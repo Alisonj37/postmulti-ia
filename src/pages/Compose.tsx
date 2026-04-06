@@ -63,6 +63,7 @@ export default function Compose() {
       const result = await generateContent(promptText, mainPlatform, modelId);
       setContent(result.content);
       setLastModel(result.model_used);
+      addEntry(result.content, result.model_used, mainPlatform);
       toast.success(`Gerado com ${result.model_used}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Erro desconhecido";
