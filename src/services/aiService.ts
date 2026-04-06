@@ -1,15 +1,18 @@
+const getKey = (envVar: string, storageKey: string): string | undefined =>
+  import.meta.env[envVar] || localStorage.getItem(storageKey) || undefined;
+
 const PROVIDERS = {
   groq: {
     baseUrl: "https://api.groq.com/openai/v1/chat/completions",
-    getKey: () => import.meta.env.VITE_GROQ_API_KEY,
+    getKey: () => getKey("VITE_GROQ_API_KEY", "multipost_groq_key"),
   },
   gemini: {
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-    getKey: () => import.meta.env.VITE_GEMINI_API_KEY,
+    getKey: () => getKey("VITE_GEMINI_API_KEY", "multipost_gemini_key"),
   },
   openai: {
     baseUrl: "https://api.openai.com/v1/chat/completions",
-    getKey: () => import.meta.env.VITE_OPENAI_API_KEY,
+    getKey: () => getKey("VITE_OPENAI_API_KEY", "multipost_openai_key"),
   },
 } as const;
 
