@@ -17,6 +17,7 @@ const navItems = [
   { to: "/analytics", icon: BarChart3, label: "Analytics" },
   { to: "/accounts", icon: Users, label: "Contas" },
   { to: "/automations", icon: Zap, label: "Automações" },
+  { to: "/settings", icon: Settings, label: "Configurações" },
 ];
 
 export default function AppLayout() {
