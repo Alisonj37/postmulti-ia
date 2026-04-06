@@ -12,6 +12,7 @@ const accounts = [
   { name: "Reddit", icon: "🤖", handle: "u/multipost", followers: "1.5K", connected: false, color: "from-orange-600 to-orange-400" },
   { name: "Discord", icon: "💬", handle: "Multipost Server", followers: "4.3K", connected: false, color: "from-indigo-600 to-indigo-400" },
   { name: "Threads", icon: "🧵", handle: "@multipost", followers: "6.9K", connected: false, color: "from-gray-500 to-gray-300" },
+  { name: "Telegram", icon: "✈️", handle: "@multipost_bot", followers: "3.7K", connected: false, color: "from-sky-500 to-sky-300" },
 ];
 
 export default function Accounts() {
@@ -47,18 +48,21 @@ export default function Accounts() {
                   <p className="text-xs text-muted-foreground">{account.handle}</p>
                 </div>
                 {account.connected ? (
-                  <span className="flex items-center gap-1 text-xs font-medium text-success bg-success/10 px-2 py-1 rounded-full">
-                    <Check className="w-3 h-3" /> Ativo
+                  <span className="flex items-center gap-1 text-xs font-medium text-green-400 bg-green-500/10 px-2 py-1 rounded-full">
+                    <Check className="w-3 h-3" /> Conectado
                   </span>
                 ) : (
-                  <span className="text-xs font-medium text-muted-foreground bg-accent px-2 py-1 rounded-full">
-                    Desconectado
-                  </span>
+                  <Button size="sm" className="h-7 text-xs bg-primary text-primary-foreground hover:bg-primary/90">
+                    Conectar
+                  </Button>
                 )}
               </div>
 
               <div className="flex items-center justify-between mt-4 pt-3 border-t border-border">
-                <span className="text-sm font-bold text-foreground">{account.followers}</span>
+                <div>
+                  <span className="text-sm font-bold text-foreground">{account.followers}</span>
+                  <span className="text-xs text-muted-foreground ml-1">seguidores</span>
+                </div>
                 <button className="text-muted-foreground hover:text-primary transition-colors">
                   <ExternalLink className="w-4 h-4" />
                 </button>
