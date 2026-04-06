@@ -34,6 +34,7 @@ export default function Compose() {
   const [scheduleDate, setScheduleDate] = useState<Date>();
   const [scheduleTime, setScheduleTime] = useState("12:00");
   const fileRef = useRef<HTMLInputElement>(null);
+  const { history, addEntry, removeEntry, clearHistory } = useAiHistory();
 
   const togglePlatform = (name: string) => {
     setSelected((prev) =>
