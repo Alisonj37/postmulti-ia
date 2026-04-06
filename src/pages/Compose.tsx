@@ -8,6 +8,9 @@ import { Input } from "@/components/ui/input";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
+import { toast } from "sonner";
+import ModelSelector, { getStoredModel } from "@/components/ModelSelector";
+import { generateContent, AI_MODELS } from "@/services/aiService";
 
 const platforms = [
   { name: "Instagram", icon: "📸" },
@@ -23,6 +26,8 @@ export default function Compose() {
   const [content, setContent] = useState("");
   const [selected, setSelected] = useState<string[]>(["Instagram", "LinkedIn"]);
   const [generating, setGenerating] = useState(false);
+  const [modelId, setModelId] = useState(getStoredModel);
+  const [lastModel, setLastModel] = useState<string | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [scheduleDate, setScheduleDate] = useState<Date>();
   const [scheduleTime, setScheduleTime] = useState("12:00");
@@ -34,14 +39,34 @@ export default function Compose() {
     );
   };
 
-  const handleAiGenerate = () => {
+  const currentModelLabel =
+    AI_MODELS.find((m) => m.id === modelId)?.label ?? "IA";
+
+  const handleAiGenerate = async () => {
+    if (selected.length === 0) {
+      toast.error("Selecione pelo menos uma plataforma");
+      return;
+    }
+
     setGenerating(true);
-    setTimeout(() => {
-      setContent(
-        "🚀 Descubra como a inteligência artificial está revolucionando o gerenciamento de redes sociais!\n\n✅ Agendamento inteligente\n✅ Geração de conteúdo com IA\n✅ Análise de métricas em tempo real\n\nO futuro do marketing digital é agora. #Multipost #IA #SocialMedia"
-      );
+    setLastModel(null);
+
+    const mainPlatform = selected[0];
+    const promptText =
+      content.trim() ||
+      `Crie um post criativo e engajador sobre tecnologia e redes sociais para ${selected.join(", ")}`;
+
+    try {
+      const result = await generateContent(promptText, mainPlatform, modelId);
+      setContent(result.content);
+      setLastModel(result.model_used);
+      toast.success(`Gerado com ${result.model_used}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Erro desconhecido";
+      toast.error(msg);
+    } finally {
       setGenerating(false);
-    }, 1500);
+    }
   };
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -63,7 +88,7 @@ export default function Compose() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Editor */}
         <div className="lg:col-span-2 space-y-4">
-          {/* Plataformas com checkboxes */}
+          {/* Plataformas */}
           <div className="glass rounded-xl p-5">
             <h2 className="font-semibold text-foreground mb-3">Plataformas</h2>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
@@ -92,16 +117,29 @@ export default function Compose() {
           <div className="glass rounded-xl p-5">
             <div className="flex items-center justify-between mb-3">
               <h2 className="font-semibold text-foreground">Conteúdo</h2>
+            </div>
+
+            {/* Model selector + generate button */}
+            <div className="flex gap-2 mb-3">
+              <div className="flex-1">
+                <ModelSelector value={modelId} onChange={setModelId} />
+              </div>
               <Button
-                size="sm"
                 onClick={handleAiGenerate}
                 disabled={generating}
-                className="bg-primary text-primary-foreground hover:bg-primary/90"
+                className="bg-primary text-primary-foreground hover:bg-primary/90 shrink-0"
               >
                 <Sparkles className="w-4 h-4 mr-1" />
-                {generating ? "Gerando..." : "Gerar com IA"}
+                {generating ? `Gerando (${currentModelLabel})...` : "Gerar com IA"}
               </Button>
             </div>
+
+            {lastModel && (
+              <p className="text-xs text-muted-foreground mb-2">
+                ✨ Gerado com <span className="text-primary font-medium">{lastModel}</span>
+              </p>
+            )}
+
             <Textarea
               value={content}
               onChange={(e) => setContent(e.target.value)}
