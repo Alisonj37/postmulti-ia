@@ -1,31 +1,32 @@
-import { useState } from "react";
-import { Sparkles, Image, Send, Clock, Check } from "lucide-react";
+import { useState, useRef } from "react";
+import { Sparkles, Upload, Send, Clock, CalendarIcon, X } from "lucide-react";
+import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Calendar } from "@/components/ui/calendar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { cn } from "@/lib/utils";
 
 const platforms = [
-  { name: "Instagram", icon: "📸", color: "bg-pink-500/10 border-pink-500/30 text-pink-400" },
-  { name: "Facebook", icon: "📘", color: "bg-blue-600/10 border-blue-600/30 text-blue-400" },
-  { name: "TikTok", icon: "🎵", color: "bg-foreground/10 border-foreground/30 text-foreground" },
-  { name: "LinkedIn", icon: "💼", color: "bg-blue-500/10 border-blue-500/30 text-blue-300" },
-  { name: "YouTube", icon: "🎬", color: "bg-red-500/10 border-red-500/30 text-red-400" },
-  { name: "X", icon: "✖", color: "bg-foreground/10 border-foreground/30 text-foreground" },
-  { name: "Pinterest", icon: "📌", color: "bg-red-600/10 border-red-600/30 text-red-400" },
-  { name: "Reddit", icon: "🤖", color: "bg-orange-500/10 border-orange-500/30 text-orange-400" },
-  { name: "Discord", icon: "💬", color: "bg-indigo-500/10 border-indigo-500/30 text-indigo-400" },
-  { name: "Threads", icon: "🧵", color: "bg-foreground/10 border-foreground/30 text-foreground" },
-];
-
-const aiSuggestions = [
-  "🔥 5 dicas para aumentar engajamento no Instagram em 2025",
-  "💡 Como usar IA para criar conteúdo viral no TikTok",
-  "📈 Estratégias de crescimento orgânico que funcionam",
+  { name: "Instagram", icon: "📸" },
+  { name: "Facebook", icon: "📘" },
+  { name: "TikTok", icon: "🎵" },
+  { name: "LinkedIn", icon: "💼" },
+  { name: "YouTube", icon: "🎬" },
+  { name: "X", icon: "✖" },
+  { name: "Pinterest", icon: "📌" },
 ];
 
 export default function Compose() {
   const [content, setContent] = useState("");
   const [selected, setSelected] = useState<string[]>(["Instagram", "LinkedIn"]);
   const [generating, setGenerating] = useState(false);
+  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [scheduleDate, setScheduleDate] = useState<Date>();
+  const [scheduleTime, setScheduleTime] = useState("12:00");
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const togglePlatform = (name: string) => {
     setSelected((prev) =>
@@ -43,6 +44,15 @@ export default function Compose() {
     }, 1500);
   };
 
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onloadend = () => setImagePreview(reader.result as string);
+      reader.readAsDataURL(file);
+    }
+  };
+
   return (
     <div className="p-6 space-y-6">
       <div>
@@ -53,6 +63,32 @@ export default function Compose() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Editor */}
         <div className="lg:col-span-2 space-y-4">
+          {/* Plataformas com checkboxes */}
+          <div className="glass rounded-xl p-5">
+            <h2 className="font-semibold text-foreground mb-3">Plataformas</h2>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              {platforms.map((p) => (
+                <label
+                  key={p.name}
+                  className={cn(
+                    "flex items-center gap-3 px-3 py-2.5 rounded-lg border cursor-pointer transition-all text-sm font-medium",
+                    selected.includes(p.name)
+                      ? "bg-primary/10 border-primary/40 text-foreground"
+                      : "bg-accent/30 border-border text-muted-foreground hover:text-foreground hover:border-border"
+                  )}
+                >
+                  <Checkbox
+                    checked={selected.includes(p.name)}
+                    onCheckedChange={() => togglePlatform(p.name)}
+                  />
+                  <span>{p.icon}</span>
+                  <span>{p.name}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          {/* Conteúdo */}
           <div className="glass rounded-xl p-5">
             <div className="flex items-center justify-between mb-3">
               <h2 className="font-semibold text-foreground">Conteúdo</h2>
@@ -70,57 +106,107 @@ export default function Compose() {
               value={content}
               onChange={(e) => setContent(e.target.value)}
               placeholder="Escreva seu post ou use a IA para gerar..."
-              className="min-h-[200px] bg-accent/30 border-border resize-none"
+              className="min-h-[180px] bg-accent/30 border-border resize-none"
             />
             <div className="flex items-center justify-between mt-3">
-              <div className="flex gap-2">
-                <Button variant="outline" size="sm"><Image className="w-4 h-4 mr-1" /> Mídia</Button>
-              </div>
               <span className="text-xs text-muted-foreground">{content.length} caracteres</span>
             </div>
           </div>
 
-          {/* Platform selection */}
+          {/* Upload de imagem */}
           <div className="glass rounded-xl p-5">
-            <h2 className="font-semibold text-foreground mb-3">Plataformas</h2>
-            <div className="flex flex-wrap gap-2">
-              {platforms.map((p) => (
+            <h2 className="font-semibold text-foreground mb-3">Mídia</h2>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={handleImageUpload}
+            />
+            {imagePreview ? (
+              <div className="relative">
+                <img
+                  src={imagePreview}
+                  alt="Preview"
+                  className="w-full max-h-60 object-cover rounded-lg border border-border"
+                />
                 <button
-                  key={p.name}
-                  onClick={() => togglePlatform(p.name)}
-                  className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-sm font-medium transition-all ${
-                    selected.includes(p.name)
-                      ? `${p.color} border-current`
-                      : "bg-accent/30 border-border text-muted-foreground hover:text-foreground"
-                  }`}
+                  onClick={() => { setImagePreview(null); if (fileRef.current) fileRef.current.value = ""; }}
+                  className="absolute top-2 right-2 p-1 rounded-full bg-background/80 text-foreground hover:bg-destructive hover:text-destructive-foreground transition-colors"
                 >
-                  <span>{p.icon}</span>
-                  <span>{p.name}</span>
-                  {selected.includes(p.name) && <Check className="w-3 h-3" />}
+                  <X className="w-4 h-4" />
                 </button>
-              ))}
+              </div>
+            ) : (
+              <button
+                onClick={() => fileRef.current?.click()}
+                className="w-full py-10 border-2 border-dashed border-border rounded-lg flex flex-col items-center gap-2 text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors"
+              >
+                <Upload className="w-8 h-8" />
+                <span className="text-sm">Clique para enviar uma imagem</span>
+              </button>
+            )}
+          </div>
+
+          {/* Agendamento */}
+          <div className="glass rounded-xl p-5">
+            <h2 className="font-semibold text-foreground mb-3">Agendamento</h2>
+            <div className="flex flex-wrap gap-3">
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="outline"
+                    className={cn(
+                      "w-[200px] justify-start text-left font-normal",
+                      !scheduleDate && "text-muted-foreground"
+                    )}
+                  >
+                    <CalendarIcon className="w-4 h-4 mr-2" />
+                    {scheduleDate ? format(scheduleDate, "dd/MM/yyyy") : "Selecionar data"}
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-auto p-0" align="start">
+                  <Calendar
+                    mode="single"
+                    selected={scheduleDate}
+                    onSelect={setScheduleDate}
+                    initialFocus
+                    className="p-3 pointer-events-auto"
+                  />
+                </PopoverContent>
+              </Popover>
+              <Input
+                type="time"
+                value={scheduleTime}
+                onChange={(e) => setScheduleTime(e.target.value)}
+                className="w-[140px] bg-accent/30 border-border"
+              />
             </div>
           </div>
 
-          {/* Actions */}
+          {/* Ações */}
           <div className="flex gap-3">
             <Button className="bg-primary text-primary-foreground hover:bg-primary/90 flex-1">
               <Send className="w-4 h-4 mr-2" /> Publicar Agora
             </Button>
-            <Button variant="outline" className="flex-1">
+            <Button className="bg-secondary text-secondary-foreground hover:bg-secondary/90 flex-1">
               <Clock className="w-4 h-4 mr-2" /> Agendar
             </Button>
           </div>
         </div>
 
-        {/* AI Suggestions */}
+        {/* Sugestões IA */}
         <div className="glass rounded-xl p-5 h-fit">
           <div className="flex items-center gap-2 mb-4">
             <Sparkles className="w-5 h-5 text-secondary" />
             <h2 className="font-semibold text-foreground">Sugestões IA</h2>
           </div>
           <div className="space-y-2">
-            {aiSuggestions.map((s, i) => (
+            {[
+              "🔥 5 dicas para aumentar engajamento no Instagram em 2025",
+              "💡 Como usar IA para criar conteúdo viral no TikTok",
+              "📈 Estratégias de crescimento orgânico que funcionam",
+            ].map((s, i) => (
               <button
                 key={i}
                 onClick={() => setContent(s)}
