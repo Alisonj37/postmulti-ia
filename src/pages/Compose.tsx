@@ -11,6 +11,8 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import ModelSelector, { getStoredModel } from "@/components/ModelSelector";
 import { generateContent, AI_MODELS } from "@/services/aiService";
+import { useAiHistory } from "@/hooks/useAiHistory";
+import AiHistoryPanel from "@/components/AiHistoryPanel";
 
 const platforms = [
   { name: "Instagram", icon: "📸" },
