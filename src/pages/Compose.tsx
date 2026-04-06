@@ -237,27 +237,37 @@ export default function Compose() {
           </div>
         </div>
 
-        {/* Sugestões IA */}
-        <div className="glass rounded-xl p-5 h-fit">
-          <div className="flex items-center gap-2 mb-4">
-            <Sparkles className="w-5 h-5 text-secondary" />
-            <h2 className="font-semibold text-foreground">Sugestões IA</h2>
+        <div className="space-y-4">
+          {/* Sugestões IA */}
+          <div className="glass rounded-xl p-5 h-fit">
+            <div className="flex items-center gap-2 mb-4">
+              <Sparkles className="w-5 h-5 text-secondary" />
+              <h2 className="font-semibold text-foreground">Sugestões IA</h2>
+            </div>
+            <div className="space-y-2">
+              {[
+                "🔥 5 dicas para aumentar engajamento no Instagram em 2025",
+                "💡 Como usar IA para criar conteúdo viral no TikTok",
+                "📈 Estratégias de crescimento orgânico que funcionam",
+              ].map((s, i) => (
+                <button
+                  key={i}
+                  onClick={() => setContent(s)}
+                  className="w-full text-left p-3 rounded-lg bg-accent/30 hover:bg-accent/50 text-sm text-foreground transition-colors border border-transparent hover:border-primary/20"
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="space-y-2">
-            {[
-              "🔥 5 dicas para aumentar engajamento no Instagram em 2025",
-              "💡 Como usar IA para criar conteúdo viral no TikTok",
-              "📈 Estratégias de crescimento orgânico que funcionam",
-            ].map((s, i) => (
-              <button
-                key={i}
-                onClick={() => setContent(s)}
-                className="w-full text-left p-3 rounded-lg bg-accent/30 hover:bg-accent/50 text-sm text-foreground transition-colors border border-transparent hover:border-primary/20"
-              >
-                {s}
-              </button>
-            ))}
-          </div>
+
+          {/* Histórico */}
+          <AiHistoryPanel
+            history={history}
+            onSelect={setContent}
+            onRemove={removeEntry}
+            onClear={clearHistory}
+          />
         </div>
       </div>
     </div>
