@@ -11,6 +11,8 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import ModelSelector, { getStoredModel } from "@/components/ModelSelector";
 import { generateContent, AI_MODELS } from "@/services/aiService";
+import { useAiHistory } from "@/hooks/useAiHistory";
+import AiHistoryPanel from "@/components/AiHistoryPanel";
 
 const platforms = [
   { name: "Instagram", icon: "📸" },
@@ -32,6 +34,7 @@ export default function Compose() {
   const [scheduleDate, setScheduleDate] = useState<Date>();
   const [scheduleTime, setScheduleTime] = useState("12:00");
   const fileRef = useRef<HTMLInputElement>(null);
+  const { history, addEntry, removeEntry, clearHistory } = useAiHistory();
 
   const togglePlatform = (name: string) => {
     setSelected((prev) =>
@@ -60,6 +63,7 @@ export default function Compose() {
       const result = await generateContent(promptText, mainPlatform, modelId);
       setContent(result.content);
       setLastModel(result.model_used);
+      addEntry(result.content, result.model_used, mainPlatform);
       toast.success(`Gerado com ${result.model_used}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Erro desconhecido";
@@ -233,27 +237,37 @@ export default function Compose() {
           </div>
         </div>
 
-        {/* Sugestões IA */}
-        <div className="glass rounded-xl p-5 h-fit">
-          <div className="flex items-center gap-2 mb-4">
-            <Sparkles className="w-5 h-5 text-secondary" />
-            <h2 className="font-semibold text-foreground">Sugestões IA</h2>
+        <div className="space-y-4">
+          {/* Sugestões IA */}
+          <div className="glass rounded-xl p-5 h-fit">
+            <div className="flex items-center gap-2 mb-4">
+              <Sparkles className="w-5 h-5 text-secondary" />
+              <h2 className="font-semibold text-foreground">Sugestões IA</h2>
+            </div>
+            <div className="space-y-2">
+              {[
+                "🔥 5 dicas para aumentar engajamento no Instagram em 2025",
+                "💡 Como usar IA para criar conteúdo viral no TikTok",
+                "📈 Estratégias de crescimento orgânico que funcionam",
+              ].map((s, i) => (
+                <button
+                  key={i}
+                  onClick={() => setContent(s)}
+                  className="w-full text-left p-3 rounded-lg bg-accent/30 hover:bg-accent/50 text-sm text-foreground transition-colors border border-transparent hover:border-primary/20"
+                >
+                  {s}
+                </button>
+              ))}
+            </div>
           </div>
-          <div className="space-y-2">
-            {[
-              "🔥 5 dicas para aumentar engajamento no Instagram em 2025",
-              "💡 Como usar IA para criar conteúdo viral no TikTok",
-              "📈 Estratégias de crescimento orgânico que funcionam",
-            ].map((s, i) => (
-              <button
-                key={i}
-                onClick={() => setContent(s)}
-                className="w-full text-left p-3 rounded-lg bg-accent/30 hover:bg-accent/50 text-sm text-foreground transition-colors border border-transparent hover:border-primary/20"
-              >
-                {s}
-              </button>
-            ))}
-          </div>
+
+          {/* Histórico */}
+          <AiHistoryPanel
+            history={history}
+            onSelect={setContent}
+            onRemove={removeEntry}
+            onClear={clearHistory}
+          />
         </div>
       </div>
     </div>
