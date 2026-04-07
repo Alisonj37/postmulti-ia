@@ -57,7 +57,7 @@ export default function Compose() {
     }
   }, []);
 
-  // Auto-generate hashtags when content changes (debounced)
+  // Auto-generate hashtags when content changes (debounced) — only if automation is active
   useEffect(() => {
     if (hashtagTimeout.current) clearTimeout(hashtagTimeout.current);
     if (content.trim().length < 20) {
@@ -65,6 +65,22 @@ export default function Compose() {
       return;
     }
     hashtagTimeout.current = setTimeout(async () => {
+      // Check if hashtag automation is active
+      try {
+        const { data: automation } = await supabase
+          .from("automations")
+          .select("is_active")
+          .eq("type", "hashtags")
+          .maybeSingle();
+
+        if (automation && !automation.is_active) {
+          setHashtags([]);
+          return;
+        }
+      } catch {
+        // If check fails, proceed anyway
+      }
+
       setLoadingHashtags(true);
       try {
         const { data, error } = await supabase.functions.invoke("generate-hashtags", {
