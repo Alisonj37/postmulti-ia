@@ -89,12 +89,13 @@ interface CreatePostParams {
   platforms: string[];
   accounts: LateAccount[];
   mediaFile?: File | null;
+  coverUrl?: string;
   scheduledAt?: string; // ISO string
   publishNow?: boolean;
 }
 
 export async function createPost(params: CreatePostParams) {
-  const { content, platforms, accounts, mediaFile, scheduledAt, publishNow } = params;
+  const { content, platforms, accounts, mediaFile, coverUrl, scheduledAt, publishNow } = params;
 
   // Map selected platform names to API account entries
   const platformEntries = platforms
@@ -113,9 +114,11 @@ export async function createPost(params: CreatePostParams) {
     );
   }
 
-  // Upload media if present
+  // Build media items: prefer coverUrl from MarkupGo, fallback to file upload
   let mediaItems: { url: string; type: string }[] | undefined;
-  if (mediaFile) {
+  if (coverUrl) {
+    mediaItems = [{ url: coverUrl, type: "image" }];
+  } else if (mediaFile) {
     const publicUrl = await uploadMedia(mediaFile);
     const type = mediaFile.type.startsWith("video/") ? "video" : "image";
     mediaItems = [{ url: publicUrl, type }];
