@@ -52,9 +52,11 @@ serve(async (req) => {
     });
   } catch (e) {
     console.error("late-proxy error:", e);
+    const message = e instanceof Error ? e.message : "Unknown error";
+    const isDns = message.includes("dns error") || message.includes("failed to lookup");
     return new Response(
-      JSON.stringify({ error: e instanceof Error ? e.message : "Unknown error" }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      JSON.stringify({ error: message, accounts: [], fallback: true }),
+      { status: isDns ? 200 : 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
 });
