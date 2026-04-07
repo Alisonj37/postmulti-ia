@@ -137,14 +137,16 @@ export default function Compose() {
 
   const handleGenerateImage = async () => {
     if (!content.trim()) {
-      toast.error("Escreva o conteúdo do post antes de gerar a imagem");
+      toast.error("Escreva o conteúdo do post primeiro");
       return;
     }
 
     setGeneratingImage(true);
     try {
+      const currentModel = AI_MODELS.find((m) => m.id === modelId);
+      const provider = currentModel?.provider || "gemini";
       const { data, error } = await supabase.functions.invoke("generate-image", {
-        body: { prompt: content.trim().slice(0, 500) },
+        body: { prompt: content.trim().slice(0, 500), provider, modelId },
       });
 
       if (error) throw new Error(error.message || "Erro ao gerar imagem");
