@@ -13,14 +13,11 @@ import { generateContent, AI_MODELS } from "@/services/aiService";
 import { useAiHistory } from "@/hooks/useAiHistory";
 import AiHistoryPanel from "@/components/AiHistoryPanel";
 import { fetchAccounts, createPost, isLateConfigured, type ZernioAccount } from "@/services/lateService";
-import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
 import { generateCoverFromTemplate, isMarkupGoConfigured } from "@/services/markupgoService";
 import { supabase } from "@/integrations/supabase/client";
 import AccountSelector from "@/components/AccountSelector";
 import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit } from "@/components/PostTypeSelector";
 import ImageGeneratorPanel from "@/components/ImageGeneratorPanel";
-import AccountSelector from "@/components/AccountSelector";
-import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit } from "@/components/PostTypeSelector";
 
 const PLATFORM_MAP: Record<string, string> = {
   instagram: "Instagram",
