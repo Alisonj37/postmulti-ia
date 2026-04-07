@@ -88,6 +88,7 @@ interface CreatePostParams {
   content: string;
   platforms: string[];
   accounts: ZernioAccount[];
+  selectedAccountIds?: string[];
   mediaFile?: File | null;
   coverUrl?: string;
   scheduledAt?: string;
@@ -95,17 +96,31 @@ interface CreatePostParams {
 }
 
 export async function createPost(params: CreatePostParams) {
-  const { content, platforms, accounts, mediaFile, coverUrl, scheduledAt, publishNow } = params;
+  const { content, platforms, accounts, selectedAccountIds, mediaFile, coverUrl, scheduledAt, publishNow } = params;
 
-  const platformEntries = platforms
-    .map((name) => {
-      const apiPlatform = PLATFORM_MAP[name];
-      if (!apiPlatform) return null;
-      const account = accounts.find((a) => a.platform === apiPlatform);
-      if (!account) return null;
-      return { platform: apiPlatform, accountId: account._id };
-    })
-    .filter(Boolean);
+  let platformEntries: { platform: string; accountId: string }[];
+
+  if (selectedAccountIds && selectedAccountIds.length > 0) {
+    // Use explicitly selected accounts
+    platformEntries = selectedAccountIds
+      .map((id) => {
+        const account = accounts.find((a) => a._id === id);
+        if (!account) return null;
+        return { platform: account.platform, accountId: account._id };
+      })
+      .filter(Boolean) as { platform: string; accountId: string }[];
+  } else {
+    // Legacy: match by platform name
+    platformEntries = platforms
+      .map((name) => {
+        const apiPlatform = PLATFORM_MAP[name];
+        if (!apiPlatform) return null;
+        const account = accounts.find((a) => a.platform === apiPlatform);
+        if (!account) return null;
+        return { platform: apiPlatform, accountId: account._id };
+      })
+      .filter(Boolean) as { platform: string; accountId: string }[];
+  }
 
   if (platformEntries.length === 0) {
     throw new Error(
