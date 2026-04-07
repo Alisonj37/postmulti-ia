@@ -68,10 +68,17 @@ export default function Analytics() {
   useEffect(() => {
     async function fetchAnalytics() {
       try {
-        const { data, error } = await supabase.functions.invoke("fetch-analytics", {
-          body: {},
-          method: "GET",
-        });
+        const resp = await fetch(
+          `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/fetch-analytics`,
+          {
+            headers: {
+              apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+              Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
+            },
+          }
+        );
+        const data = resp.ok ? await resp.json() : null;
+        const error = resp.ok ? null : new Error(`${resp.status}`);
 
         if (error || data?.fallback || data?.error) {
           console.warn("Using fallback analytics data:", error || data?.error);

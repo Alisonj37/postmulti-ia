@@ -66,11 +66,18 @@ serve(async (req) => {
     }
 
     const data = await response.json();
-    const imageUrl = data.choices?.[0]?.message?.images?.[0]?.image_url?.url;
-
-    if (!imageUrl) {
+    console.log("AI response structure:", JSON.stringify(data).slice(0, 500));
+    
+    // Try multiple paths to find the image
+    const imageUrl = data.choices?.[0]?.message?.images?.[0]?.image_url?.url
+      ?? data.choices?.[0]?.message?.content; // Sometimes the base64 is in content
+    
+    // Check if content itself is a base64 data URL
+    const isBase64Image = typeof imageUrl === "string" && imageUrl.startsWith("data:image");
+    
+    if (!imageUrl || (!isBase64Image && !imageUrl.startsWith("http"))) {
       return new Response(
-        JSON.stringify({ error: "No image was generated. Try a different prompt." }),
+        JSON.stringify({ error: "No image was generated. Try a different prompt.", debug: JSON.stringify(data).slice(0, 300) }),
         { status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
