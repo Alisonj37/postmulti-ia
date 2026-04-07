@@ -6,6 +6,16 @@ import { toast } from "sonner";
 
 const API_KEYS_CONFIG = [
   {
+    id: "late",
+    label: "Late API",
+    storageKey: "multipost_late_key",
+    envKey: "VITE_LATE_API_KEY",
+    icon: "🚀",
+    description: "Publicação e agendamento em redes sociais",
+    placeholder: "sk_...",
+    docsUrl: "https://getlate.dev",
+  },
+  {
     id: "groq",
     label: "Groq",
     storageKey: "multipost_groq_key",
