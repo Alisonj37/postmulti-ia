@@ -14,7 +14,6 @@ serve(async (req) => {
   try {
     const LATE_API_KEY = Deno.env.get("LATE_API_KEY");
     if (!LATE_API_KEY) {
-      // Return fallback flag so frontend uses mock data gracefully
       return new Response(
         JSON.stringify({ fallback: true, reason: "LATE_API_KEY not configured" }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -24,7 +23,7 @@ serve(async (req) => {
     const url = new URL(req.url);
     const endpoint = url.searchParams.get("endpoint") || "analytics";
 
-    const apiUrl = `https://api.getlate.dev/v1/${endpoint}`;
+    const apiUrl = `https://api.getlate.dev/api/v1/${endpoint}`;
     const response = await fetch(apiUrl, {
       headers: { Authorization: `Bearer ${LATE_API_KEY}` },
     });
@@ -44,7 +43,6 @@ serve(async (req) => {
     });
   } catch (e) {
     console.warn("fetch-analytics error:", e);
-    // Return 200 with fallback flag instead of 500 so frontend degrades gracefully
     return new Response(
       JSON.stringify({ fallback: true, reason: e instanceof Error ? e.message : "Unknown error" }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
