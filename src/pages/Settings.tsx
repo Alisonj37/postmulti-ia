@@ -45,6 +45,16 @@ const API_KEYS_CONFIG = [
     placeholder: "sk-...",
     docsUrl: "https://platform.openai.com/api-keys",
   },
+  {
+    id: "markupgo",
+    label: "MarkupGo",
+    storageKey: "multipost_markupgo_key",
+    envKey: "VITE_MARKUPGO_API_KEY",
+    icon: "🎨",
+    description: "Geração automática de capas e imagens",
+    placeholder: "mg_...",
+    docsUrl: "https://markupgo.com",
+  },
 ];
 
 export default function Settings() {
