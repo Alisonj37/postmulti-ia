@@ -290,6 +290,34 @@ export default function Compose() {
               onChange={setSelectedAccountIds}
             />
           </div>
+
+          {/* Tipo de publicação */}
+          {activePlatformKeys.length > 0 && (
+            <div className="glass rounded-xl p-5">
+              <h2 className="font-semibold text-foreground mb-3">Tipo de Publicação</h2>
+              <PostTypeSelector
+                activePlatforms={activePlatformKeys}
+                selectedTypes={postTypes}
+                onChange={(platform, typeId) =>
+                  setPostTypes((prev) => ({ ...prev, [platform]: typeId }))
+                }
+              />
+              {/* Video requirement warning */}
+              {isVideoRequired && !mediaIsVideo && (imageFile || imagePreview) && (
+                <div className="mt-3 flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>O tipo selecionado exige vídeo, mas o arquivo anexado é uma imagem.</span>
+                </div>
+              )}
+              {isVideoRequired && !imageFile && !imagePreview && (
+                <div className="mt-3 flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>O tipo selecionado exige vídeo. Faça upload de um vídeo antes de publicar.</span>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="glass rounded-xl p-5">
             <div className="flex items-center justify-between mb-3">
               <h2 className="font-semibold text-foreground">Conteúdo</h2>
