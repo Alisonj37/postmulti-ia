@@ -363,69 +363,17 @@ export default function Compose() {
             )}
           </div>
 
-          {/* Upload de imagem */}
-          <div className="glass rounded-xl p-5">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="font-semibold text-foreground">Mídia</h2>
-              <CoverGeneratorDialog
-                postTitle={content.split("\n")[0]?.slice(0, 80) || ""}
-                onCoverGenerated={(url) => {
-                  setImagePreview(url);
-                  setImageFile(null);
-                }}
-              />
-            </div>
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/*,video/*"
-              className="hidden"
-              onChange={handleImageUpload}
-            />
-            {imagePreview ? (
-              <div className="relative">
-                <img
-                  src={imagePreview}
-                  alt="Preview"
-                  className="w-full max-h-60 object-cover rounded-lg border border-border"
-                />
-                <button
-                  onClick={() => { setImagePreview(null); setImageFile(null); if (fileRef.current) fileRef.current.value = ""; }}
-                  className="absolute top-2 right-2 p-1 rounded-full bg-background/80 text-foreground hover:bg-destructive hover:text-destructive-foreground transition-colors"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                <button
-                  onClick={() => fileRef.current?.click()}
-                  className="w-full py-10 border-2 border-dashed border-border rounded-lg flex flex-col items-center gap-2 text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors"
-                >
-                  <Upload className="w-8 h-8" />
-                  <span className="text-sm">Clique para enviar uma imagem ou vídeo</span>
-                </button>
-                <Button
-                  onClick={handleGenerateImage}
-                  disabled={generatingImage || !content.trim()}
-                  variant="outline"
-                  className="w-full border-primary/30 text-primary hover:bg-primary/10"
-                >
-                  {generatingImage ? (
-                    <>
-                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                      Gerando imagem...
-                    </>
-                  ) : (
-                    <>
-                      <ImagePlus className="w-4 h-4 mr-2" />
-                      Gerar Imagem com IA
-                    </>
-                  )}
-                </Button>
-              </div>
-            )}
-          </div>
+          {/* Mídia / Gerador de Imagens */}
+          <ImageGeneratorPanel
+            content={content}
+            modelId={modelId}
+            postTypes={postTypes}
+            activePlatformKeys={activePlatformKeys}
+            images={images}
+            onImagesChange={setImages}
+            imageFile={imageFile}
+            onImageFileChange={setImageFile}
+          />
 
           {/* Agendamento */}
           <div className="glass rounded-xl p-5">
