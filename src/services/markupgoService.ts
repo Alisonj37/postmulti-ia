@@ -144,6 +144,46 @@ export async function generateCover(
   };
 }
 
+// ---------- Generate cover from template ----------
+
+function getTemplateId(): string | undefined {
+  return (
+    import.meta.env.VITE_MARKUPGO_TEMPLATE_FEED ||
+    localStorage.getItem("multipost_markupgo_template_feed") ||
+    undefined
+  );
+}
+
+export async function generateCoverFromTemplate(
+  title: string,
+  subtitle: string
+): Promise<string> {
+  const templateId = getTemplateId();
+  if (!templateId) throw new Error("Template ID do MarkupGo não configurado.");
+
+  const res = await fetch(`${BASE_URL}/image`, {
+    method: "POST",
+    headers: headers(),
+    body: JSON.stringify({
+      source: {
+        type: "template",
+        data: {
+          id: templateId,
+          context: { title, subtitle },
+        },
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`MarkupGo template erro: ${res.status} – ${text}`);
+  }
+
+  const data = await res.json();
+  return data.url;
+}
+
 // ---------- Image transformation (resize existing images) ----------
 
 export function getTransformedUrl(
