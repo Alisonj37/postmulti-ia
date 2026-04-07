@@ -24,7 +24,27 @@ async function getOrCreateProfileId(zernioApiKey: string): Promise<string> {
     return settings.zernio_profile_id;
   }
 
-  // Create profile via Zernio API
+  // Try to list existing profiles first
+  const listRes = await fetch(`${ZERNIO_BASE}/profiles`, {
+    headers: { Authorization: `Bearer ${zernioApiKey}` },
+  });
+
+  if (listRes.ok) {
+    const listData = await listRes.json();
+    const profiles = listData.profiles || listData.data || (Array.isArray(listData) ? listData : []);
+    if (profiles.length > 0) {
+      const existingId = profiles[0]._id || profiles[0].id;
+      if (existingId) {
+        await sb.from("user_settings").upsert(
+          { user_key: "default", zernio_profile_id: existingId },
+          { onConflict: "user_key" }
+        );
+        return existingId;
+      }
+    }
+  }
+
+  // Create new profile
   const res = await fetch(`${ZERNIO_BASE}/profiles`, {
     method: "POST",
     headers: {
