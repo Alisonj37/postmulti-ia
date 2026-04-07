@@ -1,20 +1,21 @@
-const BASE_URL = "https://api.getlate.dev/api/v1";
+import { supabase } from "@/integrations/supabase/client";
 
-function getApiKey(): string | undefined {
-  return (
-    import.meta.env.VITE_LATE_API_KEY ||
-    localStorage.getItem("multipost_late_key") ||
-    undefined
-  );
-}
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
+const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 
-function headers(): Record<string, string> {
-  const key = getApiKey();
-  if (!key) throw new Error("Late API key não configurada. Vá em Configurações para adicionar.");
-  return {
-    Authorization: `Bearer ${key}`,
-    "Content-Type": "application/json",
+/** Call the late-proxy edge function instead of Late API directly */
+async function lateProxy(path: string, method: "GET" | "POST" = "GET", body?: unknown): Promise<Response> {
+  const url = `${SUPABASE_URL}/functions/v1/late-proxy?path=${encodeURIComponent(path)}`;
+  const options: RequestInit = {
+    method,
+    headers: {
+      apikey: SUPABASE_KEY,
+      Authorization: `Bearer ${SUPABASE_KEY}`,
+      "Content-Type": "application/json",
+    },
   };
+  if (body) options.body = JSON.stringify(body);
+  return fetch(url, options);
 }
 
 // ---------- Accounts ----------
@@ -29,7 +30,7 @@ export interface LateAccount {
 }
 
 export async function fetchAccounts(): Promise<LateAccount[]> {
-  const res = await fetch(`${BASE_URL}/accounts`, { headers: headers() });
+  const res = await lateProxy("accounts");
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`Erro ao buscar contas: ${res.status} – ${text}`);
@@ -44,11 +45,7 @@ async function getPresignedUrl(
   fileName: string,
   fileType: string
 ): Promise<{ uploadUrl: string; publicUrl: string }> {
-  const res = await fetch(`${BASE_URL}/media/presign`, {
-    method: "POST",
-    headers: headers(),
-    body: JSON.stringify({ fileName, fileType }),
-  });
+  const res = await lateProxy("media/presign", "POST", { fileName, fileType });
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`Erro presign: ${res.status} – ${text}`);
@@ -90,14 +87,13 @@ interface CreatePostParams {
   accounts: LateAccount[];
   mediaFile?: File | null;
   coverUrl?: string;
-  scheduledAt?: string; // ISO string
+  scheduledAt?: string;
   publishNow?: boolean;
 }
 
 export async function createPost(params: CreatePostParams) {
   const { content, platforms, accounts, mediaFile, coverUrl, scheduledAt, publishNow } = params;
 
-  // Map selected platform names to API account entries
   const platformEntries = platforms
     .map((name) => {
       const apiPlatform = PLATFORM_MAP[name];
@@ -114,7 +110,6 @@ export async function createPost(params: CreatePostParams) {
     );
   }
 
-  // Build media items: prefer coverUrl from MarkupGo, fallback to file upload
   let mediaItems: { url: string; type: string }[] | undefined;
   if (coverUrl) {
     mediaItems = [{ url: coverUrl, type: "image" }];
@@ -136,11 +131,7 @@ export async function createPost(params: CreatePostParams) {
     body.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   }
 
-  const res = await fetch(`${BASE_URL}/posts`, {
-    method: "POST",
-    headers: headers(),
-    body: JSON.stringify(body),
-  });
+  const res = await lateProxy("posts", "POST", body);
 
   if (!res.ok) {
     const text = await res.text();
@@ -151,5 +142,6 @@ export async function createPost(params: CreatePostParams) {
 }
 
 export function isLateConfigured(): boolean {
-  return !!getApiKey();
+  // With edge function proxy, the key is server-side — always "configured"
+  return true;
 }

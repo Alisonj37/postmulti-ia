@@ -33,11 +33,6 @@ export default function Accounts() {
   const [error, setError] = useState<string | null>(null);
 
   const load = async () => {
-    if (!isLateConfigured()) {
-      setLoading(false);
-      setError("Late API key não configurada. Vá em Configurações para adicionar.");
-      return;
-    }
     setLoading(true);
     setError(null);
     try {
