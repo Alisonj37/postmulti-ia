@@ -14,9 +14,10 @@ serve(async (req) => {
   try {
     const LATE_API_KEY = Deno.env.get("LATE_API_KEY");
     if (!LATE_API_KEY) {
+      // Return fallback flag so frontend uses mock data gracefully
       return new Response(
-        JSON.stringify({ error: "LATE_API_KEY not configured" }),
-        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        JSON.stringify({ fallback: true, reason: "LATE_API_KEY not configured" }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
@@ -32,8 +33,8 @@ serve(async (req) => {
       const text = await response.text();
       console.error("Late API error:", response.status, text);
       return new Response(
-        JSON.stringify({ error: `Late API returned ${response.status}`, fallback: true }),
-        { status: response.status, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        JSON.stringify({ fallback: true, reason: `Late API returned ${response.status}` }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
@@ -42,10 +43,11 @@ serve(async (req) => {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (e) {
-    console.error("fetch-analytics error:", e);
+    console.warn("fetch-analytics error:", e);
+    // Return 200 with fallback flag instead of 500 so frontend degrades gracefully
     return new Response(
-      JSON.stringify({ error: e instanceof Error ? e.message : "Unknown error", fallback: true }),
-      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      JSON.stringify({ fallback: true, reason: e instanceof Error ? e.message : "Unknown error" }),
+      { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
 });
