@@ -4,26 +4,34 @@ import { LucideIcon } from "lucide-react";
 interface KpiCardProps {
   icon: LucideIcon;
   label: string;
-  value: number;
+  value: number | string;
   suffix?: string;
   change: number;
   color?: "primary" | "secondary";
 }
 
 export default function KpiCard({ icon: Icon, label, value, suffix = "", change, color = "primary" }: KpiCardProps) {
-  const [display, setDisplay] = useState(0);
+  const [display, setDisplay] = useState<string>(typeof value === "string" ? value : "0");
 
   useEffect(() => {
+    if (typeof value === "string") {
+      setDisplay(value);
+      return;
+    }
+    if (value === 0) {
+      setDisplay("0");
+      return;
+    }
     let start = 0;
     const duration = 1000;
     const step = value / (duration / 16);
     const timer = setInterval(() => {
       start += step;
       if (start >= value) {
-        setDisplay(value);
+        setDisplay(value.toLocaleString());
         clearInterval(timer);
       } else {
-        setDisplay(Math.floor(start));
+        setDisplay(Math.floor(start).toLocaleString());
       }
     }, 16);
     return () => clearInterval(timer);
@@ -48,7 +56,7 @@ export default function KpiCard({ icon: Icon, label, value, suffix = "", change,
         </span>
       </div>
       <p className="text-2xl font-bold text-foreground animate-count-up">
-        {display.toLocaleString()}{suffix}
+        {display}{suffix}
       </p>
       <p className="text-sm text-muted-foreground mt-1">{label}</p>
     </div>
