@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { Sparkles, Upload, Send, Clock, CalendarIcon, X, Loader2, ImagePlus } from "lucide-react";
+import { Sparkles, Upload, Send, Clock, CalendarIcon, X, Loader2, ImagePlus, AlertTriangle } from "lucide-react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -17,6 +17,7 @@ import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
 import { generateCoverFromTemplate, isMarkupGoConfigured } from "@/services/markupgoService";
 import { supabase } from "@/integrations/supabase/client";
 import AccountSelector from "@/components/AccountSelector";
+import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit } from "@/components/PostTypeSelector";
 
 const PLATFORM_MAP: Record<string, string> = {
   instagram: "Instagram",
@@ -31,6 +32,7 @@ const PLATFORM_MAP: Record<string, string> = {
 export default function Compose() {
   const [content, setContent] = useState("");
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
+  const [postTypes, setPostTypes] = useState<Record<string, string>>({});
   const [generating, setGenerating] = useState(false);
   const [generatingImage, setGeneratingImage] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -108,6 +110,20 @@ export default function Compose() {
     )
   );
 
+  // Derive raw platform keys for PostTypeSelector
+  const activePlatformKeys = Array.from(
+    new Set(
+      selectedAccountIds
+        .map((id) => accounts.find((a) => a._id === id)?.platform)
+        .filter(Boolean) as string[]
+    )
+  );
+
+  const isVideoRequired = hasVideoRequirement(activePlatformKeys, postTypes);
+  const isStory = hasStoryType(activePlatformKeys, postTypes);
+  const charLimit = getCharLimit(activePlatformKeys, postTypes);
+  const mediaIsVideo = imageFile?.type?.startsWith("video/") ?? false;
+
   const currentModelLabel =
     AI_MODELS.find((m) => m.id === modelId)?.label ?? "IA";
 
@@ -182,6 +198,10 @@ export default function Compose() {
     }
     if (selectedPlatformNames.includes("Instagram") && !imagePreview && !imageFile) {
       toast.warning("⚠️ O Instagram exige uma imagem ou vídeo. Gere uma imagem com IA ou faça upload antes de publicar.");
+      return;
+    }
+    if (isVideoRequired && (!imageFile || !imageFile.type.startsWith("video/"))) {
+      toast.warning("⚠️ O tipo de publicação selecionado exige um vídeo. Faça upload de um vídeo antes de publicar.");
       return;
     }
     if (!isLateConfigured()) {
@@ -274,6 +294,34 @@ export default function Compose() {
               onChange={setSelectedAccountIds}
             />
           </div>
+
+          {/* Tipo de publicação */}
+          {activePlatformKeys.length > 0 && (
+            <div className="glass rounded-xl p-5">
+              <h2 className="font-semibold text-foreground mb-3">Tipo de Publicação</h2>
+              <PostTypeSelector
+                activePlatforms={activePlatformKeys}
+                selectedTypes={postTypes}
+                onChange={(platform, typeId) =>
+                  setPostTypes((prev) => ({ ...prev, [platform]: typeId }))
+                }
+              />
+              {/* Video requirement warning */}
+              {isVideoRequired && !mediaIsVideo && (imageFile || imagePreview) && (
+                <div className="mt-3 flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>O tipo selecionado exige vídeo, mas o arquivo anexado é uma imagem.</span>
+                </div>
+              )}
+              {isVideoRequired && !imageFile && !imagePreview && (
+                <div className="mt-3 flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>O tipo selecionado exige vídeo. Faça upload de um vídeo antes de publicar.</span>
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="glass rounded-xl p-5">
             <div className="flex items-center justify-between mb-3">
               <h2 className="font-semibold text-foreground">Conteúdo</h2>
@@ -302,18 +350,44 @@ export default function Compose() {
 
             <Textarea
               value={content}
-              onChange={(e) => setContent(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (charLimit && val.length > charLimit) return;
+                setContent(val);
+              }}
               placeholder="Escreva seu post ou use a IA para gerar..."
               className="min-h-[180px] bg-accent/30 border-border resize-none"
+              maxLength={charLimit ?? undefined}
             />
             <div className="flex items-center justify-between mt-3">
-              <span className="text-xs text-muted-foreground">{content.length} caracteres</span>
+              <span className={cn("text-xs", charLimit && content.length > charLimit * 0.9 ? "text-destructive" : "text-muted-foreground")}>
+                {content.length}{charLimit ? ` / ${charLimit}` : ""} caracteres
+              </span>
               {loadingHashtags && (
                 <span className="text-xs text-muted-foreground flex items-center gap-1">
                   <Loader2 className="w-3 h-3 animate-spin" /> Gerando hashtags...
                 </span>
               )}
             </div>
+
+            {/* Story vertical preview */}
+            {isStory && imagePreview && (
+              <div className="mt-4">
+                <p className="text-xs font-medium text-muted-foreground mb-2">Preview Story (9:16)</p>
+                <div className="mx-auto w-[180px] aspect-[9/16] rounded-xl overflow-hidden border border-border bg-background relative">
+                  <img
+                    src={imagePreview}
+                    alt="Story preview"
+                    className="w-full h-full object-cover"
+                  />
+                  {content.trim() && (
+                    <div className="absolute bottom-0 left-0 right-0 p-3 bg-gradient-to-t from-black/70 to-transparent">
+                      <p className="text-[10px] text-white leading-tight line-clamp-3">{content.slice(0, 200)}</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Hashtag suggestions */}
             {hashtags.length > 0 && (
