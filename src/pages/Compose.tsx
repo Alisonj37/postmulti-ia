@@ -176,6 +176,10 @@ export default function Compose() {
       toast.error("Selecione pelo menos uma plataforma");
       return;
     }
+    if (selected.includes("Instagram") && !imagePreview && !imageFile) {
+      toast.warning("⚠️ O Instagram exige uma imagem ou vídeo. Gere uma imagem com IA ou faça upload antes de publicar.");
+      return;
+    }
     if (!isLateConfigured()) {
       toast.error("Configure sua Zernio API key em Configurações");
       return;
