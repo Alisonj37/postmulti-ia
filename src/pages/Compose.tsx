@@ -1,5 +1,5 @@
-import { useState, useRef } from "react";
-import { Sparkles, Upload, Send, Clock, CalendarIcon, X } from "lucide-react";
+import { useState, useRef, useEffect } from "react";
+import { Sparkles, Upload, Send, Clock, CalendarIcon, X, Loader2 } from "lucide-react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,6 +13,7 @@ import ModelSelector, { getStoredModel } from "@/components/ModelSelector";
 import { generateContent, AI_MODELS } from "@/services/aiService";
 import { useAiHistory } from "@/hooks/useAiHistory";
 import AiHistoryPanel from "@/components/AiHistoryPanel";
+import { fetchAccounts, createPost, isLateConfigured, type LateAccount } from "@/services/lateService";
 
 const platforms = [
   { name: "Instagram", icon: "📸" },
@@ -28,13 +29,25 @@ export default function Compose() {
   const [content, setContent] = useState("");
   const [selected, setSelected] = useState<string[]>(["Instagram", "LinkedIn"]);
   const [generating, setGenerating] = useState(false);
+  const [publishing, setPublishing] = useState(false);
   const [modelId, setModelId] = useState(getStoredModel);
   const [lastModel, setLastModel] = useState<string | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [imageFile, setImageFile] = useState<File | null>(null);
   const [scheduleDate, setScheduleDate] = useState<Date>();
   const [scheduleTime, setScheduleTime] = useState("12:00");
+  const [accounts, setAccounts] = useState<LateAccount[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
   const { history, addEntry, removeEntry, clearHistory } = useAiHistory();
+
+  // Fetch Late accounts on mount
+  useEffect(() => {
+    if (isLateConfigured()) {
+      fetchAccounts()
+        .then(setAccounts)
+        .catch((err) => console.warn("Late accounts fetch failed:", err));
+    }
+  }, []);
 
   const togglePlatform = (name: string) => {
     setSelected((prev) =>
@@ -73,9 +86,65 @@ export default function Compose() {
     }
   };
 
+  const handlePublish = async (schedule: boolean) => {
+    if (!content.trim()) {
+      toast.error("Escreva o conteúdo do post antes de publicar");
+      return;
+    }
+    if (selected.length === 0) {
+      toast.error("Selecione pelo menos uma plataforma");
+      return;
+    }
+    if (!isLateConfigured()) {
+      toast.error("Configure sua Late API key em Configurações");
+      return;
+    }
+
+    let scheduledAt: string | undefined;
+    if (schedule) {
+      if (!scheduleDate) {
+        toast.error("Selecione uma data para agendamento");
+        return;
+      }
+      const [hours, minutes] = scheduleTime.split(":").map(Number);
+      const dt = new Date(scheduleDate);
+      dt.setHours(hours, minutes, 0, 0);
+      scheduledAt = dt.toISOString();
+    }
+
+    setPublishing(true);
+
+    try {
+      // Re-fetch accounts to get fresh data
+      const freshAccounts = await fetchAccounts();
+      setAccounts(freshAccounts);
+
+      await createPost({
+        content,
+        platforms: selected,
+        accounts: freshAccounts,
+        mediaFile: imageFile,
+        scheduledAt,
+        publishNow: !schedule,
+      });
+
+      toast.success(schedule ? "Post agendado com sucesso! 🗓️" : "Post publicado com sucesso! 🚀");
+      setContent("");
+      setImagePreview(null);
+      setImageFile(null);
+      if (fileRef.current) fileRef.current.value = "";
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Erro desconhecido";
+      toast.error(msg);
+    } finally {
+      setPublishing(false);
+    }
+  };
+
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      setImageFile(file);
       const reader = new FileReader();
       reader.onloadend = () => setImagePreview(reader.result as string);
       reader.readAsDataURL(file);
@@ -161,7 +230,7 @@ export default function Compose() {
             <input
               ref={fileRef}
               type="file"
-              accept="image/*"
+              accept="image/*,video/*"
               className="hidden"
               onChange={handleImageUpload}
             />
@@ -173,7 +242,7 @@ export default function Compose() {
                   className="w-full max-h-60 object-cover rounded-lg border border-border"
                 />
                 <button
-                  onClick={() => { setImagePreview(null); if (fileRef.current) fileRef.current.value = ""; }}
+                  onClick={() => { setImagePreview(null); setImageFile(null); if (fileRef.current) fileRef.current.value = ""; }}
                   className="absolute top-2 right-2 p-1 rounded-full bg-background/80 text-foreground hover:bg-destructive hover:text-destructive-foreground transition-colors"
                 >
                   <X className="w-4 h-4" />
@@ -185,7 +254,7 @@ export default function Compose() {
                 className="w-full py-10 border-2 border-dashed border-border rounded-lg flex flex-col items-center gap-2 text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors"
               >
                 <Upload className="w-8 h-8" />
-                <span className="text-sm">Clique para enviar uma imagem</span>
+                <span className="text-sm">Clique para enviar uma imagem ou vídeo</span>
               </button>
             )}
           </div>
@@ -228,11 +297,29 @@ export default function Compose() {
 
           {/* Ações */}
           <div className="flex gap-3">
-            <Button className="bg-primary text-primary-foreground hover:bg-primary/90 flex-1">
-              <Send className="w-4 h-4 mr-2" /> Publicar Agora
+            <Button
+              onClick={() => handlePublish(false)}
+              disabled={publishing}
+              className="bg-primary text-primary-foreground hover:bg-primary/90 flex-1"
+            >
+              {publishing ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : (
+                <Send className="w-4 h-4 mr-2" />
+              )}
+              Publicar Agora
             </Button>
-            <Button className="bg-secondary text-secondary-foreground hover:bg-secondary/90 flex-1">
-              <Clock className="w-4 h-4 mr-2" /> Agendar
+            <Button
+              onClick={() => handlePublish(true)}
+              disabled={publishing}
+              className="bg-secondary text-secondary-foreground hover:bg-secondary/90 flex-1"
+            >
+              {publishing ? (
+                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+              ) : (
+                <Clock className="w-4 h-4 mr-2" />
+              )}
+              Agendar
             </Button>
           </div>
         </div>
