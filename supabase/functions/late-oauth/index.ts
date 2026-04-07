@@ -25,6 +25,27 @@ async function getOrCreateProfileId(): Promise<string> {
   }
 
   const zernioApiKey = Deno.env.get("ZERNIO_API_KEY")!;
+  // Try to list existing profiles first
+  const listRes = await fetch(`${ZERNIO_BASE}/profiles`, {
+    headers: { Authorization: `Bearer ${zernioApiKey}` },
+  });
+
+  if (listRes.ok) {
+    const listData = await listRes.json();
+    const profiles = listData.profiles || listData.data || (Array.isArray(listData) ? listData : []);
+    if (profiles.length > 0) {
+      const existingId = profiles[0]._id || profiles[0].id;
+      if (existingId) {
+        await sb.from("user_settings").upsert(
+          { user_key: "default", zernio_profile_id: existingId },
+          { onConflict: "user_key" }
+        );
+        return existingId;
+      }
+    }
+  }
+
+  // Create new profile
   const res = await fetch(`${ZERNIO_BASE}/profiles`, {
     method: "POST",
     headers: {
