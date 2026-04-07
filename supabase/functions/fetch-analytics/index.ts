@@ -12,10 +12,10 @@ serve(async (req) => {
   }
 
   try {
-    const LATE_API_KEY = Deno.env.get("LATE_API_KEY");
-    if (!LATE_API_KEY) {
+    const ZERNIO_API_KEY = Deno.env.get("ZERNIO_API_KEY");
+    if (!ZERNIO_API_KEY) {
       return new Response(
-        JSON.stringify({ fallback: true, reason: "LATE_API_KEY not configured" }),
+        JSON.stringify({ fallback: true, reason: "ZERNIO_API_KEY not configured" }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
@@ -23,16 +23,16 @@ serve(async (req) => {
     const url = new URL(req.url);
     const endpoint = url.searchParams.get("endpoint") || "analytics";
 
-    const apiUrl = `https://api.getlate.dev/api/v1/${endpoint}`;
+    const apiUrl = `https://zernio.com/api/v1/${endpoint}`;
     const response = await fetch(apiUrl, {
-      headers: { Authorization: `Bearer ${LATE_API_KEY}` },
+      headers: { Authorization: `Bearer ${ZERNIO_API_KEY}` },
     });
 
     if (!response.ok) {
       const text = await response.text();
-      console.error("Late API error:", response.status, text);
+      console.error("Zernio API error:", response.status, text);
       return new Response(
-        JSON.stringify({ fallback: true, reason: `Late API returned ${response.status}` }),
+        JSON.stringify({ fallback: true, reason: `Zernio API returned ${response.status}` }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
