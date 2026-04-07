@@ -34,12 +34,11 @@ export default function Compose() {
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [postTypes, setPostTypes] = useState<Record<string, string>>({});
   const [generating, setGenerating] = useState(false);
-  const [generatingImage, setGeneratingImage] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [publishStatus, setPublishStatus] = useState("");
   const [modelId, setModelId] = useState(getStoredModel);
   const [lastModel, setLastModel] = useState<string | null>(null);
-  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [images, setImages] = useState<string[]>([]);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [scheduleDate, setScheduleDate] = useState<Date>();
   const [scheduleTime, setScheduleTime] = useState("12:00");
