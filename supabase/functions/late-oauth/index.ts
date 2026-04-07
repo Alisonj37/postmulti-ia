@@ -100,7 +100,7 @@ serve(async (req) => {
 
   try {
     const profileId = await getOrCreateProfileId();
-    const zernioUrl = `${ZERNIO_BASE}/profiles/${encodeURIComponent(profileId)}/accounts/connect/${encodeURIComponent(platform)}`;
+    const zernioUrl = `${ZERNIO_BASE}/connect/${encodeURIComponent(platform)}?profileId=${encodeURIComponent(profileId)}`;
 
     const response = await fetch(zernioUrl, {
       method: "GET",

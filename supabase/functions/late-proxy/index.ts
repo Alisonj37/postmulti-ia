@@ -89,18 +89,10 @@ serve(async (req) => {
     }
 
     const url = new URL(req.url);
-    let path = url.searchParams.get("path") || "accounts";
+    const path = url.searchParams.get("path") || "accounts";
 
-    // Auto-inject profile_id into paths
-    const profileId = await getOrCreateProfileId(zernioApiKey);
-
-    if (path === "accounts" || path.startsWith("accounts/")) {
-      path = `profiles/${profileId}/${path}`;
-    } else if (path === "posts" || path.startsWith("posts/")) {
-      path = `profiles/${profileId}/${path}`;
-    } else if (path.startsWith("media/")) {
-      path = `profiles/${profileId}/${path}`;
-    }
+    // Ensure profile exists (needed for connect/accounts to work)
+    await getOrCreateProfileId(zernioApiKey);
 
     const zernioUrl = `${ZERNIO_BASE}/${path}`;
     const zernioHeaders: Record<string, string> = {
