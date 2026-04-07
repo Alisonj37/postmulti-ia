@@ -110,6 +110,20 @@ export default function Compose() {
     )
   );
 
+  // Derive raw platform keys for PostTypeSelector
+  const activePlatformKeys = Array.from(
+    new Set(
+      selectedAccountIds
+        .map((id) => accounts.find((a) => a._id === id)?.platform)
+        .filter(Boolean) as string[]
+    )
+  );
+
+  const isVideoRequired = hasVideoRequirement(activePlatformKeys, postTypes);
+  const isStory = hasStoryType(activePlatformKeys, postTypes);
+  const charLimit = getCharLimit(activePlatformKeys, postTypes);
+  const mediaIsVideo = imageFile?.type?.startsWith("video/") ?? false;
+
   const currentModelLabel =
     AI_MODELS.find((m) => m.id === modelId)?.label ?? "IA";
 
