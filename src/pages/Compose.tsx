@@ -154,37 +154,7 @@ export default function Compose() {
     }
   };
 
-  const handleGenerateImage = async () => {
-    if (!content.trim()) {
-      toast.error("Escreva o conteúdo do post primeiro");
-      return;
-    }
-
-    setGeneratingImage(true);
-    try {
-      const currentModel = AI_MODELS.find((m) => m.id === modelId);
-      const provider = currentModel?.provider || "gemini";
-      const { data, error } = await supabase.functions.invoke("generate-image", {
-        body: { prompt: content.trim().slice(0, 500), provider, modelId },
-      });
-
-      if (error) throw new Error(error.message || "Erro ao gerar imagem");
-      if (data?.error) throw new Error(data.error);
-
-      if (data?.imageUrl) {
-        setImagePreview(data.imageUrl);
-        setImageFile(null);
-        toast.success("Imagem gerada com IA! 🎨");
-      } else {
-        toast.error("Nenhuma imagem foi gerada. Tente outro texto.");
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Erro desconhecido";
-      toast.error(msg);
-    } finally {
-      setGeneratingImage(false);
-    }
-  };
+  const imagePreview = images[0] || null;
 
   const handlePublish = async (schedule: boolean) => {
     if (!content.trim()) {
@@ -195,7 +165,7 @@ export default function Compose() {
       toast.error("Selecione pelo menos um perfil");
       return;
     }
-    if (selectedPlatformNames.includes("Instagram") && !imagePreview && !imageFile) {
+    if (selectedPlatformNames.includes("Instagram") && images.length === 0 && !imageFile) {
       toast.warning("⚠️ O Instagram exige uma imagem ou vídeo. Gere uma imagem com IA ou faça upload antes de publicar.");
       return;
     }
@@ -252,26 +222,15 @@ export default function Compose() {
 
       toast.success(schedule ? "Post agendado com sucesso! 🗓️" : "Post publicado com sucesso! 🚀");
       setContent("");
-      setImagePreview(null);
+      setImages([]);
       setImageFile(null);
       setHashtags([]);
-      if (fileRef.current) fileRef.current.value = "";
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Erro desconhecido";
       toast.error(msg);
     } finally {
       setPublishing(false);
       setPublishStatus("");
-    }
-  };
-
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setImageFile(file);
-      const reader = new FileReader();
-      reader.onloadend = () => setImagePreview(reader.result as string);
-      reader.readAsDataURL(file);
     }
   };
 
