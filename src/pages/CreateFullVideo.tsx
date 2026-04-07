@@ -9,6 +9,7 @@ import {
   Globe,
   Palette,
   MonitorPlay,
+  LayoutTemplate,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,6 +23,8 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { Textarea } from "@/components/ui/textarea";
+import ViralTemplatesDialog, { type ViralTemplate } from "@/components/ViralTemplatesDialog";
 
 const VIDEO_STYLES = [
   { value: "educational", label: "Educativo", icon: "📚", desc: "Informativo e didático" },
@@ -133,23 +136,30 @@ export default function CreateFullVideo() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Left: Controls */}
         <div className="space-y-5">
-          {/* Topic */}
+           {/* Topic + Template */}
           <div className="glass rounded-xl p-5 space-y-4">
-            <div className="space-y-2">
+            <div className="flex items-center justify-between">
               <Label className="text-foreground font-medium flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-primary" />
                 Tema do Vídeo
               </Label>
-              <Input
-                placeholder="Ex: dicas de emagrecimento, receita de bolo de cenoura..."
-                value={topic}
-                onChange={(e) => setTopic(e.target.value)}
-                className="bg-accent/30 border-border text-base h-12"
-              />
-              <p className="text-xs text-muted-foreground">
-                Descreva o tema e a IA cuida de tudo: roteiro, narração, imagens e edição
-              </p>
+              <ViralTemplatesDialog onSelect={(tpl: ViralTemplate) => setTopic(tpl.script)}>
+                <Button variant="outline" size="sm" className="gap-1.5 border-primary/40 text-primary hover:bg-primary/10">
+                  <LayoutTemplate className="w-4 h-4" />
+                  Usar Template
+                </Button>
+              </ViralTemplatesDialog>
             </div>
+            <Textarea
+              placeholder="Ex: dicas de emagrecimento, receita de bolo de cenoura..."
+              value={topic}
+              onChange={(e) => setTopic(e.target.value)}
+              className="bg-accent/30 border-border text-sm min-h-[80px] resize-y"
+              rows={3}
+            />
+            <p className="text-xs text-muted-foreground">
+              Descreva o tema ou use um template viral para estruturar seu roteiro
+            </p>
           </div>
 
           {/* Style selector */}
