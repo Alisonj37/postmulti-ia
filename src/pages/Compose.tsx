@@ -14,6 +14,7 @@ import { generateContent, AI_MODELS } from "@/services/aiService";
 import { useAiHistory } from "@/hooks/useAiHistory";
 import AiHistoryPanel from "@/components/AiHistoryPanel";
 import { fetchAccounts, createPost, isLateConfigured, type LateAccount } from "@/services/lateService";
+import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
 
 const platforms = [
   { name: "Instagram", icon: "📸" },
@@ -226,7 +227,16 @@ export default function Compose() {
 
           {/* Upload de imagem */}
           <div className="glass rounded-xl p-5">
-            <h2 className="font-semibold text-foreground mb-3">Mídia</h2>
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="font-semibold text-foreground">Mídia</h2>
+              <CoverGeneratorDialog
+                postTitle={content.split("\n")[0]?.slice(0, 80) || ""}
+                onCoverGenerated={(url) => {
+                  setImagePreview(url);
+                  setImageFile(null);
+                }}
+              />
+            </div>
             <input
               ref={fileRef}
               type="file"
