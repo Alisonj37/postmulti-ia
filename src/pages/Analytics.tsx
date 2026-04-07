@@ -1,16 +1,17 @@
-import { Eye, MousePointerClick, Heart, UserPlus, TrendingUp, TrendingDown } from "lucide-react";
+import { useState, useEffect } from "react";
+import { Eye, MousePointerClick, Heart, UserPlus, TrendingUp, TrendingDown, Loader2 } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, LineChart, Line, PieChart, Pie, Cell, CartesianGrid, Legend } from "recharts";
-import KpiCard from "@/components/KpiCard";
+import { supabase } from "@/integrations/supabase/client";
 
-const kpis = [
-  { title: "Alcance Total", value: 284500, prefix: "", suffix: "", icon: Eye, trend: "+12.5%", up: true },
-  { title: "Engajamento", value: 18420, prefix: "", suffix: "", icon: Heart, trend: "+8.3%", up: true },
-  { title: "Cliques", value: 9340, prefix: "", suffix: "", icon: MousePointerClick, trend: "+5.1%", up: true },
-  { title: "Seguidores Novos", value: 1250, prefix: "+", suffix: "", icon: UserPlus, trend: "-2.4%", up: false },
+// Fallback mock data
+const mockKpis = [
+  { title: "Alcance Total", value: 284500, icon: Eye, trend: "+12.5%", up: true },
+  { title: "Engajamento", value: 18420, icon: Heart, trend: "+8.3%", up: true },
+  { title: "Cliques", value: 9340, icon: MousePointerClick, trend: "+5.1%", up: true },
+  { title: "Seguidores Novos", value: 1250, icon: UserPlus, trend: "-2.4%", up: false },
 ];
 
-// 30 days data
-const last30Days = Array.from({ length: 30 }, (_, i) => {
+const mockLast30Days = Array.from({ length: 30 }, (_, i) => {
   const d = new Date();
   d.setDate(d.getDate() - 29 + i);
   return {
@@ -45,12 +46,82 @@ const tooltipStyle = {
 
 const axisTick = { fill: "hsl(215, 15%, 55%)", fontSize: 11 };
 
+interface KpiData {
+  title: string;
+  value: number;
+  icon: typeof Eye;
+  trend: string;
+  up: boolean;
+}
+
 export default function Analytics() {
+  const [kpis, setKpis] = useState<KpiData[]>(mockKpis);
+  const [last30Days, setLast30Days] = useState(mockLast30Days);
+  const [loading, setLoading] = useState(true);
+  const [topPosts, setTopPosts] = useState([
+    { title: "Lançamento Multipost v2.0", platform: "Instagram", reach: "45.2K", engagement: "8.5%" },
+    { title: "Tutorial IA para Redes Sociais", platform: "YouTube", reach: "38.1K", engagement: "12.3%" },
+    { title: "Thread: Futuro do Marketing", platform: "X", reach: "22.8K", engagement: "6.1%" },
+    { title: "Dicas de Produtividade", platform: "LinkedIn", reach: "18.5K", engagement: "9.7%" },
+  ]);
+
+  useEffect(() => {
+    async function fetchAnalytics() {
+      try {
+        const { data, error } = await supabase.functions.invoke("fetch-analytics", {
+          body: {},
+          method: "GET",
+        });
+
+        if (error || data?.fallback || data?.error) {
+          console.warn("Using fallback analytics data:", error || data?.error);
+          return;
+        }
+
+        // Map Late API response to KPIs if data has expected shape
+        if (data?.reach !== undefined) {
+          setKpis([
+            { title: "Alcance Total", value: data.reach ?? 284500, icon: Eye, trend: data.reachTrend ?? "+12.5%", up: (data.reachTrend ?? "+").startsWith("+") },
+            { title: "Engajamento", value: data.engagement ?? 18420, icon: Heart, trend: data.engagementTrend ?? "+8.3%", up: (data.engagementTrend ?? "+").startsWith("+") },
+            { title: "Cliques", value: data.clicks ?? 9340, icon: MousePointerClick, trend: data.clicksTrend ?? "+5.1%", up: (data.clicksTrend ?? "+").startsWith("+") },
+            { title: "Seguidores Novos", value: data.newFollowers ?? 1250, icon: UserPlus, trend: data.followersTrend ?? "-2.4%", up: (data.followersTrend ?? "-").startsWith("+") },
+          ]);
+        }
+
+        if (data?.daily?.length) {
+          setLast30Days(data.daily.map((d: any) => ({
+            day: d.date ? new Date(d.date).toLocaleDateString("pt-BR", { day: "numeric", month: "numeric" }) : d.day,
+            alcance: d.reach ?? d.alcance ?? 0,
+            engajamento: d.engagement ?? d.engajamento ?? 0,
+          })));
+        }
+
+        if (data?.topPosts?.length) {
+          setTopPosts(data.topPosts.map((p: any) => ({
+            title: p.title ?? p.content?.slice(0, 40) ?? "Post",
+            platform: p.platform ?? "—",
+            reach: typeof p.reach === "number" ? (p.reach >= 1000 ? `${(p.reach / 1000).toFixed(1)}K` : String(p.reach)) : p.reach ?? "—",
+            engagement: p.engagementRate ?? p.engagement ?? "—",
+          })));
+        }
+      } catch (err) {
+        console.warn("Analytics fetch failed, using mock data:", err);
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    fetchAnalytics();
+  }, []);
+
   return (
     <div className="p-6 space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-foreground">Analytics</h1>
-        <p className="text-muted-foreground text-sm">Métricas de desempenho por rede social</p>
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-foreground">Analytics</h1>
+          <p className="text-muted-foreground text-sm">Métricas de desempenho por rede social</p>
+        </div>
+        {loading && <Loader2 className="w-5 h-5 animate-spin text-primary" />}
       </div>
 
       {/* KPIs */}
@@ -62,7 +133,7 @@ export default function Analytics() {
               <k.icon className="w-4 h-4 text-primary" />
             </div>
             <p className="text-2xl font-bold text-foreground">
-              {k.prefix}{k.value.toLocaleString("pt-BR")}
+              {k.value.toLocaleString("pt-BR")}
             </p>
             <div className={`flex items-center gap-1 text-xs ${k.up ? "text-green-400" : "text-red-400"}`}>
               {k.up ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
@@ -135,12 +206,7 @@ export default function Analytics() {
         <div className="glass rounded-xl p-5 lg:col-span-2">
           <h2 className="font-semibold text-foreground mb-4">Top Posts</h2>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {[
-              { title: "Lançamento Multipost v2.0", platform: "Instagram", reach: "45.2K", engagement: "8.5%" },
-              { title: "Tutorial IA para Redes Sociais", platform: "YouTube", reach: "38.1K", engagement: "12.3%" },
-              { title: "Thread: Futuro do Marketing", platform: "X", reach: "22.8K", engagement: "6.1%" },
-              { title: "Dicas de Produtividade", platform: "LinkedIn", reach: "18.5K", engagement: "9.7%" },
-            ].map((post, i) => (
+            {topPosts.map((post, i) => (
               <div key={i} className="flex items-center justify-between p-3 rounded-lg bg-accent/30 hover:bg-accent/50 transition-colors">
                 <div>
                   <p className="text-sm font-medium text-foreground">{post.title}</p>

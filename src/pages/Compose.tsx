@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { Sparkles, Upload, Send, Clock, CalendarIcon, X, Loader2 } from "lucide-react";
+import { Sparkles, Upload, Send, Clock, CalendarIcon, X, Loader2, ImagePlus } from "lucide-react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -16,6 +16,7 @@ import AiHistoryPanel from "@/components/AiHistoryPanel";
 import { fetchAccounts, createPost, isLateConfigured, type LateAccount } from "@/services/lateService";
 import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
 import { generateCoverFromTemplate, isMarkupGoConfigured } from "@/services/markupgoService";
+import { supabase } from "@/integrations/supabase/client";
 
 const platforms = [
   { name: "Instagram", icon: "📸" },
@@ -31,6 +32,7 @@ export default function Compose() {
   const [content, setContent] = useState("");
   const [selected, setSelected] = useState<string[]>(["Instagram", "LinkedIn"]);
   const [generating, setGenerating] = useState(false);
+  const [generatingImage, setGeneratingImage] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [publishStatus, setPublishStatus] = useState("");
   const [modelId, setModelId] = useState(getStoredModel);
@@ -40,7 +42,10 @@ export default function Compose() {
   const [scheduleDate, setScheduleDate] = useState<Date>();
   const [scheduleTime, setScheduleTime] = useState("12:00");
   const [accounts, setAccounts] = useState<LateAccount[]>([]);
+  const [hashtags, setHashtags] = useState<string[]>([]);
+  const [loadingHashtags, setLoadingHashtags] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const hashtagTimeout = useRef<ReturnType<typeof setTimeout>>();
   const { history, addEntry, removeEntry, clearHistory } = useAiHistory();
 
   // Fetch Late accounts on mount
@@ -51,6 +56,31 @@ export default function Compose() {
         .catch((err) => console.warn("Late accounts fetch failed:", err));
     }
   }, []);
+
+  // Auto-generate hashtags when content changes (debounced)
+  useEffect(() => {
+    if (hashtagTimeout.current) clearTimeout(hashtagTimeout.current);
+    if (content.trim().length < 20) {
+      setHashtags([]);
+      return;
+    }
+    hashtagTimeout.current = setTimeout(async () => {
+      setLoadingHashtags(true);
+      try {
+        const { data, error } = await supabase.functions.invoke("generate-hashtags", {
+          body: { content },
+        });
+        if (!error && data?.hashtags?.length) {
+          setHashtags(data.hashtags);
+        }
+      } catch {
+        // silent fail
+      } finally {
+        setLoadingHashtags(false);
+      }
+    }, 1500);
+    return () => { if (hashtagTimeout.current) clearTimeout(hashtagTimeout.current); };
+  }, [content]);
 
   const togglePlatform = (name: string) => {
     setSelected((prev) =>
@@ -89,6 +119,36 @@ export default function Compose() {
     }
   };
 
+  const handleGenerateImage = async () => {
+    if (!content.trim()) {
+      toast.error("Escreva o conteúdo do post antes de gerar a imagem");
+      return;
+    }
+
+    setGeneratingImage(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("generate-image", {
+        body: { prompt: content.trim().slice(0, 500) },
+      });
+
+      if (error) throw new Error(error.message || "Erro ao gerar imagem");
+      if (data?.error) throw new Error(data.error);
+
+      if (data?.imageUrl) {
+        setImagePreview(data.imageUrl);
+        setImageFile(null);
+        toast.success("Imagem gerada com IA! 🎨");
+      } else {
+        toast.error("Nenhuma imagem foi gerada. Tente outro texto.");
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Erro desconhecido";
+      toast.error(msg);
+    } finally {
+      setGeneratingImage(false);
+    }
+  };
+
   const handlePublish = async (schedule: boolean) => {
     if (!content.trim()) {
       toast.error("Escreva o conteúdo do post antes de publicar");
@@ -118,7 +178,6 @@ export default function Compose() {
     setPublishing(true);
 
     try {
-      // Step 1: Generate cover via MarkupGo if image is attached and MarkupGo is configured
       let coverUrl: string | undefined;
       if (imagePreview && isMarkupGoConfigured()) {
         setPublishStatus("Gerando capa...");
@@ -131,13 +190,12 @@ export default function Compose() {
         }
       }
 
-      // Step 2: Publish via Late API
       setPublishStatus("Publicando...");
       const freshAccounts = await fetchAccounts();
       setAccounts(freshAccounts);
 
       await createPost({
-        content,
+        content: hashtags.length > 0 ? `${content}\n\n${hashtags.join(" ")}` : content,
         platforms: selected,
         accounts: freshAccounts,
         mediaFile: coverUrl ? null : imageFile,
@@ -150,6 +208,7 @@ export default function Compose() {
       setContent("");
       setImagePreview(null);
       setImageFile(null);
+      setHashtags([]);
       if (fileRef.current) fileRef.current.value = "";
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Erro desconhecido";
@@ -240,7 +299,27 @@ export default function Compose() {
             />
             <div className="flex items-center justify-between mt-3">
               <span className="text-xs text-muted-foreground">{content.length} caracteres</span>
+              {loadingHashtags && (
+                <span className="text-xs text-muted-foreground flex items-center gap-1">
+                  <Loader2 className="w-3 h-3 animate-spin" /> Gerando hashtags...
+                </span>
+              )}
             </div>
+
+            {/* Hashtag suggestions */}
+            {hashtags.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {hashtags.map((tag, i) => (
+                  <button
+                    key={i}
+                    onClick={() => setContent((prev) => `${prev} ${tag}`)}
+                    className="px-2.5 py-1 rounded-full bg-primary/10 text-primary text-xs font-medium hover:bg-primary/20 transition-colors border border-primary/20"
+                  >
+                    {tag}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Upload de imagem */}
@@ -277,13 +356,33 @@ export default function Compose() {
                 </button>
               </div>
             ) : (
-              <button
-                onClick={() => fileRef.current?.click()}
-                className="w-full py-10 border-2 border-dashed border-border rounded-lg flex flex-col items-center gap-2 text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors"
-              >
-                <Upload className="w-8 h-8" />
-                <span className="text-sm">Clique para enviar uma imagem ou vídeo</span>
-              </button>
+              <div className="space-y-3">
+                <button
+                  onClick={() => fileRef.current?.click()}
+                  className="w-full py-10 border-2 border-dashed border-border rounded-lg flex flex-col items-center gap-2 text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors"
+                >
+                  <Upload className="w-8 h-8" />
+                  <span className="text-sm">Clique para enviar uma imagem ou vídeo</span>
+                </button>
+                <Button
+                  onClick={handleGenerateImage}
+                  disabled={generatingImage || !content.trim()}
+                  variant="outline"
+                  className="w-full border-primary/30 text-primary hover:bg-primary/10"
+                >
+                  {generatingImage ? (
+                    <>
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      Gerando imagem...
+                    </>
+                  ) : (
+                    <>
+                      <ImagePlus className="w-4 h-4 mr-2" />
+                      Gerar Imagem com IA
+                    </>
+                  )}
+                </Button>
+              </div>
             )}
           </div>
 
