@@ -87,7 +87,7 @@ const PLATFORM_MAP: Record<string, string> = {
 interface CreatePostParams {
   content: string;
   platforms: string[];
-  accounts: LateAccount[];
+  accounts: ZernioAccount[];
   mediaFile?: File | null;
   coverUrl?: string;
   scheduledAt?: string;
