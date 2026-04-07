@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { Sparkles, Upload, Send, Clock, CalendarIcon, X, Loader2, ImagePlus } from "lucide-react";
+import { Sparkles, Upload, Send, Clock, CalendarIcon, X, Loader2, ImagePlus, AlertTriangle } from "lucide-react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -17,6 +17,7 @@ import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
 import { generateCoverFromTemplate, isMarkupGoConfigured } from "@/services/markupgoService";
 import { supabase } from "@/integrations/supabase/client";
 import AccountSelector from "@/components/AccountSelector";
+import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit } from "@/components/PostTypeSelector";
 
 const PLATFORM_MAP: Record<string, string> = {
   instagram: "Instagram",
@@ -31,6 +32,7 @@ const PLATFORM_MAP: Record<string, string> = {
 export default function Compose() {
   const [content, setContent] = useState("");
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
+  const [postTypes, setPostTypes] = useState<Record<string, string>>({});
   const [generating, setGenerating] = useState(false);
   const [generatingImage, setGeneratingImage] = useState(false);
   const [publishing, setPublishing] = useState(false);
