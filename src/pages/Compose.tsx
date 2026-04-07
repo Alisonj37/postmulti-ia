@@ -48,12 +48,12 @@ export default function Compose() {
   const hashtagTimeout = useRef<ReturnType<typeof setTimeout>>();
   const { history, addEntry, removeEntry, clearHistory } = useAiHistory();
 
-  // Fetch Late accounts on mount
+  // Fetch Zernio accounts on mount
   useEffect(() => {
     if (isLateConfigured()) {
       fetchAccounts()
         .then(setAccounts)
-        .catch((err) => console.warn("Late accounts fetch failed:", err));
+        .catch((err) => console.warn("Zernio accounts fetch failed:", err));
     }
   }, []);
 
@@ -159,7 +159,7 @@ export default function Compose() {
       return;
     }
     if (!isLateConfigured()) {
-      toast.error("Configure sua Late API key em Configurações");
+      toast.error("Configure sua Zernio API key em Configurações");
       return;
     }
 
