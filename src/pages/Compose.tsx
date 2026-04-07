@@ -346,18 +346,44 @@ export default function Compose() {
 
             <Textarea
               value={content}
-              onChange={(e) => setContent(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                if (charLimit && val.length > charLimit) return;
+                setContent(val);
+              }}
               placeholder="Escreva seu post ou use a IA para gerar..."
               className="min-h-[180px] bg-accent/30 border-border resize-none"
+              maxLength={charLimit ?? undefined}
             />
             <div className="flex items-center justify-between mt-3">
-              <span className="text-xs text-muted-foreground">{content.length} caracteres</span>
+              <span className={cn("text-xs", charLimit && content.length > charLimit * 0.9 ? "text-destructive" : "text-muted-foreground")}>
+                {content.length}{charLimit ? ` / ${charLimit}` : ""} caracteres
+              </span>
               {loadingHashtags && (
                 <span className="text-xs text-muted-foreground flex items-center gap-1">
                   <Loader2 className="w-3 h-3 animate-spin" /> Gerando hashtags...
                 </span>
               )}
             </div>
+
+            {/* Story vertical preview */}
+            {isStory && imagePreview && (
+              <div className="mt-4">
+                <p className="text-xs font-medium text-muted-foreground mb-2">Preview Story (9:16)</p>
+                <div className="mx-auto w-[180px] aspect-[9/16] rounded-xl overflow-hidden border border-border bg-background relative">
+                  <img
+                    src={imagePreview}
+                    alt="Story preview"
+                    className="w-full h-full object-cover"
+                  />
+                  {content.trim() && (
+                    <div className="absolute bottom-0 left-0 right-0 p-3 bg-gradient-to-t from-black/70 to-transparent">
+                      <p className="text-[10px] text-white leading-tight line-clamp-3">{content.slice(0, 200)}</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Hashtag suggestions */}
             {hashtags.length > 0 && (
