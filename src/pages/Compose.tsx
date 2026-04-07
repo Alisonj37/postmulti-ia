@@ -13,7 +13,7 @@ import ModelSelector, { getStoredModel } from "@/components/ModelSelector";
 import { generateContent, AI_MODELS } from "@/services/aiService";
 import { useAiHistory } from "@/hooks/useAiHistory";
 import AiHistoryPanel from "@/components/AiHistoryPanel";
-import { fetchAccounts, createPost, isLateConfigured, type LateAccount } from "@/services/lateService";
+import { fetchAccounts, createPost, isLateConfigured, type ZernioAccount } from "@/services/lateService";
 import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
 import { generateCoverFromTemplate, isMarkupGoConfigured } from "@/services/markupgoService";
 import { supabase } from "@/integrations/supabase/client";
@@ -41,7 +41,7 @@ export default function Compose() {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [scheduleDate, setScheduleDate] = useState<Date>();
   const [scheduleTime, setScheduleTime] = useState("12:00");
-  const [accounts, setAccounts] = useState<LateAccount[]>([]);
+  const [accounts, setAccounts] = useState<ZernioAccount[]>([]);
   const [hashtags, setHashtags] = useState<string[]>([]);
   const [loadingHashtags, setLoadingHashtags] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);

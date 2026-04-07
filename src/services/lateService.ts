@@ -20,7 +20,7 @@ async function lateProxy(path: string, method: "GET" | "POST" = "GET", body?: un
 
 // ---------- Accounts ----------
 
-export interface LateAccount {
+export interface ZernioAccount {
   _id: string;
   platform: string;
   name?: string;
@@ -29,7 +29,10 @@ export interface LateAccount {
   status?: string;
 }
 
-export async function fetchAccounts(): Promise<LateAccount[]> {
+/** @deprecated Use ZernioAccount instead */
+export type LateAccount = ZernioAccount;
+
+export async function fetchAccounts(): Promise<ZernioAccount[]> {
   const res = await lateProxy("accounts");
   if (!res.ok) {
     const text = await res.text();
