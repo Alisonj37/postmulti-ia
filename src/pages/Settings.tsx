@@ -55,6 +55,16 @@ const API_KEYS_CONFIG = [
     placeholder: "mg_...",
     docsUrl: "https://markupgo.com",
   },
+  {
+    id: "markupgo_template",
+    label: "MarkupGo Template ID",
+    storageKey: "multipost_markupgo_template_feed",
+    envKey: "VITE_MARKUPGO_TEMPLATE_FEED",
+    icon: "🖼️",
+    description: "ID do template para geração de capas ao publicar",
+    placeholder: "tpl_...",
+    docsUrl: "https://markupgo.com",
+  },
 ];
 
 export default function Settings() {

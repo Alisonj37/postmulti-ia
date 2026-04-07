@@ -15,6 +15,7 @@ import { useAiHistory } from "@/hooks/useAiHistory";
 import AiHistoryPanel from "@/components/AiHistoryPanel";
 import { fetchAccounts, createPost, isLateConfigured, type LateAccount } from "@/services/lateService";
 import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
+import { generateCoverFromTemplate, isMarkupGoConfigured } from "@/services/markupgoService";
 
 const platforms = [
   { name: "Instagram", icon: "📸" },
@@ -31,6 +32,7 @@ export default function Compose() {
   const [selected, setSelected] = useState<string[]>(["Instagram", "LinkedIn"]);
   const [generating, setGenerating] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [publishStatus, setPublishStatus] = useState("");
   const [modelId, setModelId] = useState(getStoredModel);
   const [lastModel, setLastModel] = useState<string | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
@@ -116,7 +118,21 @@ export default function Compose() {
     setPublishing(true);
 
     try {
-      // Re-fetch accounts to get fresh data
+      // Step 1: Generate cover via MarkupGo if image is attached and MarkupGo is configured
+      let coverUrl: string | undefined;
+      if (imagePreview && isMarkupGoConfigured()) {
+        setPublishStatus("Gerando capa...");
+        const title = content.split("\n")[0]?.slice(0, 80) || "Post";
+        const subtitle = content.split("\n").slice(1).join(" ").slice(0, 120) || "";
+        try {
+          coverUrl = await generateCoverFromTemplate(title, subtitle);
+        } catch (err) {
+          console.warn("MarkupGo cover generation failed, using original image:", err);
+        }
+      }
+
+      // Step 2: Publish via Late API
+      setPublishStatus("Publicando...");
       const freshAccounts = await fetchAccounts();
       setAccounts(freshAccounts);
 
@@ -124,7 +140,8 @@ export default function Compose() {
         content,
         platforms: selected,
         accounts: freshAccounts,
-        mediaFile: imageFile,
+        mediaFile: coverUrl ? null : imageFile,
+        coverUrl,
         scheduledAt,
         publishNow: !schedule,
       });
@@ -139,6 +156,7 @@ export default function Compose() {
       toast.error(msg);
     } finally {
       setPublishing(false);
+      setPublishStatus("");
     }
   };
 
@@ -317,7 +335,7 @@ export default function Compose() {
               ) : (
                 <Send className="w-4 h-4 mr-2" />
               )}
-              Publicar Agora
+              {publishing && publishStatus ? publishStatus : "Publicar Agora"}
             </Button>
             <Button
               onClick={() => handlePublish(true)}
@@ -329,7 +347,7 @@ export default function Compose() {
               ) : (
                 <Clock className="w-4 h-4 mr-2" />
               )}
-              Agendar
+              {publishing && publishStatus ? publishStatus : "Agendar"}
             </Button>
           </div>
         </div>
