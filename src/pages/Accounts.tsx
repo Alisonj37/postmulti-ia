@@ -74,8 +74,7 @@ export default function Accounts() {
   const handleConnect = async (platform: string) => {
     setConnecting(platform);
     try {
-      const profileId = "default";
-      const url = `${SUPABASE_URL}/functions/v1/late-oauth?platform=${encodeURIComponent(platform)}&profile_id=${encodeURIComponent(profileId)}`;
+      const url = `${SUPABASE_URL}/functions/v1/late-oauth?platform=${encodeURIComponent(platform)}`;
       const res = await fetch(url, {
         headers: {
           apikey: SUPABASE_KEY,
