@@ -98,11 +98,15 @@ export default function Compose() {
     return () => { if (hashtagTimeout.current) clearTimeout(hashtagTimeout.current); };
   }, [content]);
 
-  const togglePlatform = (name: string) => {
-    setSelected((prev) =>
-      prev.includes(name) ? prev.filter((p) => p !== name) : [...prev, name]
-    );
-  };
+  // Derive selected platform names from selected account IDs
+  const selectedPlatformNames = Array.from(
+    new Set(
+      selectedAccountIds
+        .map((id) => accounts.find((a) => a._id === id)?.platform)
+        .filter(Boolean)
+        .map((p) => PLATFORM_MAP[p!] || p!)
+    )
+  );
 
   const currentModelLabel =
     AI_MODELS.find((m) => m.id === modelId)?.label ?? "IA";
