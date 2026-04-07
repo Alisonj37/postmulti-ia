@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Sparkles, Send, Clock, CalendarIcon, Loader2, AlertTriangle } from "lucide-react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
@@ -45,7 +45,6 @@ export default function Compose() {
   const [accounts, setAccounts] = useState<ZernioAccount[]>([]);
   const [hashtags, setHashtags] = useState<string[]>([]);
   const [loadingHashtags, setLoadingHashtags] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
   const hashtagTimeout = useRef<ReturnType<typeof setTimeout>>();
   const { history, addEntry, removeEntry, clearHistory } = useAiHistory();
 
