@@ -65,6 +65,16 @@ const API_KEYS_CONFIG = [
     placeholder: "tpl_...",
     docsUrl: "https://markupgo.com",
   },
+  {
+    id: "did",
+    label: "D-ID",
+    storageKey: "multipost_did_key",
+    envKey: "VITE_DID_API_KEY",
+    icon: "🗣️",
+    description: "Animação de Talking Objects com lip sync",
+    placeholder: "Basic ...",
+    docsUrl: "https://studio.d-id.com/account-settings",
+  },
 ];
 
 export default function Settings() {
