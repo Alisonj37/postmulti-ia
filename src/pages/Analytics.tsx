@@ -1,41 +1,8 @@
 import { useState, useEffect } from "react";
-import { Eye, MousePointerClick, Heart, UserPlus, TrendingUp, TrendingDown, Loader2 } from "lucide-react";
+import { Eye, MousePointerClick, Heart, UserPlus, TrendingUp, TrendingDown, Loader2, AlertCircle, RefreshCw } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, LineChart, Line, PieChart, Pie, Cell, CartesianGrid, Legend } from "recharts";
-import { supabase } from "@/integrations/supabase/client";
-
-// Fallback mock data
-const mockKpis = [
-  { title: "Alcance Total", value: 284500, icon: Eye, trend: "+12.5%", up: true },
-  { title: "Engajamento", value: 18420, icon: Heart, trend: "+8.3%", up: true },
-  { title: "Cliques", value: 9340, icon: MousePointerClick, trend: "+5.1%", up: true },
-  { title: "Seguidores Novos", value: 1250, icon: UserPlus, trend: "-2.4%", up: false },
-];
-
-const mockLast30Days = Array.from({ length: 30 }, (_, i) => {
-  const d = new Date();
-  d.setDate(d.getDate() - 29 + i);
-  return {
-    day: `${d.getDate()}/${d.getMonth() + 1}`,
-    alcance: Math.floor(6000 + Math.random() * 12000 + i * 200),
-    engajamento: Math.floor(400 + Math.random() * 1200 + i * 40),
-  };
-});
-
-const platformEngagement = [
-  { name: "Instagram", value: 4520, fill: "#E1306C" },
-  { name: "Facebook", value: 2800, fill: "#1877F2" },
-  { name: "TikTok", value: 5800, fill: "#000000" },
-  { name: "LinkedIn", value: 3200, fill: "#0A66C2" },
-  { name: "YouTube", value: 3900, fill: "#FF0000" },
-  { name: "X", value: 2100, fill: "#1DA1F2" },
-  { name: "Pinterest", value: 1600, fill: "#E60023" },
-];
-
-const pieData = [
-  { name: "Orgânico", value: 65, color: "hsl(193, 100%, 50%)" },
-  { name: "Pago", value: 25, color: "hsl(24, 100%, 50%)" },
-  { name: "Referral", value: 10, color: "hsl(145, 63%, 49%)" },
-];
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 
 const tooltipStyle = {
   background: "hsl(228, 25%, 9%)",
@@ -46,6 +13,12 @@ const tooltipStyle = {
 
 const axisTick = { fill: "hsl(215, 15%, 55%)", fontSize: 11 };
 
+const pieData = [
+  { name: "Orgânico", value: 65, color: "hsl(193, 100%, 50%)" },
+  { name: "Pago", value: 25, color: "hsl(24, 100%, 50%)" },
+  { name: "Referral", value: 10, color: "hsl(145, 63%, 49%)" },
+];
+
 interface KpiData {
   title: string;
   value: number;
@@ -54,72 +27,140 @@ interface KpiData {
   up: boolean;
 }
 
+interface TopPost {
+  title: string;
+  platform: string;
+  reach: string;
+  engagement: string;
+}
+
+interface PlatformEngData {
+  name: string;
+  value: number;
+  fill: string;
+}
+
+function KpiSkeleton() {
+  return (
+    <div className="glass rounded-xl p-4 space-y-2">
+      <div className="flex items-center justify-between">
+        <Skeleton className="h-3 w-20" />
+        <Skeleton className="h-4 w-4 rounded" />
+      </div>
+      <Skeleton className="h-8 w-28" />
+      <Skeleton className="h-3 w-24" />
+    </div>
+  );
+}
+
+function ChartSkeleton({ height = 320 }: { height?: number }) {
+  return (
+    <div className="glass rounded-xl p-5 space-y-4">
+      <Skeleton className="h-5 w-48" />
+      <Skeleton className={`w-full`} style={{ height }} />
+    </div>
+  );
+}
+
 export default function Analytics() {
-  const [kpis, setKpis] = useState<KpiData[]>(mockKpis);
-  const [last30Days, setLast30Days] = useState(mockLast30Days);
+  const [kpis, setKpis] = useState<KpiData[]>([]);
+  const [last30Days, setLast30Days] = useState<Array<{ day: string; alcance: number; engajamento: number }>>([]);
+  const [topPosts, setTopPosts] = useState<TopPost[]>([]);
+  const [platformEngagement, setPlatformEngagement] = useState<PlatformEngData[]>([]);
   const [loading, setLoading] = useState(true);
-  const [topPosts, setTopPosts] = useState([
-    { title: "Lançamento Multipost v2.0", platform: "Instagram", reach: "45.2K", engagement: "8.5%" },
-    { title: "Tutorial IA para Redes Sociais", platform: "YouTube", reach: "38.1K", engagement: "12.3%" },
-    { title: "Thread: Futuro do Marketing", platform: "X", reach: "22.8K", engagement: "6.1%" },
-    { title: "Dicas de Produtividade", platform: "LinkedIn", reach: "18.5K", engagement: "9.7%" },
-  ]);
+  const [noAccounts, setNoAccounts] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function fetchAnalytics() {
+    setLoading(true);
+    setError(null);
+    setNoAccounts(false);
+    try {
+      const resp = await fetch(
+        `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/fetch-analytics`,
+        {
+          headers: {
+            apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+            Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
+          },
+        }
+      );
+
+      if (!resp.ok) {
+        throw new Error(`Erro ${resp.status}`);
+      }
+
+      const data = await resp.json();
+
+      if (data.noAccounts) {
+        setNoAccounts(true);
+        return;
+      }
+
+      if (data.noData) {
+        setError(data.reason || "Sem dados disponíveis");
+        return;
+      }
+
+      // KPIs
+      setKpis([
+        { title: "Alcance Total", value: data.reach ?? 0, icon: Eye, trend: "", up: true },
+        { title: "Engajamento", value: data.engagement ?? 0, icon: Heart, trend: "", up: true },
+        { title: "Cliques", value: data.clicks ?? 0, icon: MousePointerClick, trend: "", up: true },
+        { title: "Seguidores Novos", value: data.newFollowers ?? 0, icon: UserPlus, trend: "", up: data.newFollowers >= 0 },
+      ]);
+
+      // Daily chart
+      if (data.daily?.length) {
+        setLast30Days(data.daily.map((d: any) => ({
+          day: new Date(d.date).toLocaleDateString("pt-BR", { day: "numeric", month: "numeric" }),
+          alcance: d.reach ?? 0,
+          engajamento: d.engagement ?? 0,
+        })));
+      }
+
+      // Top posts
+      if (data.topPosts?.length) {
+        setTopPosts(data.topPosts);
+      }
+
+      // Platform engagement
+      if (data.platformEngagement?.length) {
+        setPlatformEngagement(data.platformEngagement);
+      }
+    } catch (err) {
+      console.error("Analytics fetch failed:", err);
+      setError(err instanceof Error ? err.message : "Erro ao carregar analytics");
+    } finally {
+      setLoading(false);
+    }
+  }
 
   useEffect(() => {
-    async function fetchAnalytics() {
-      try {
-        const resp = await fetch(
-          `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/fetch-analytics`,
-          {
-            headers: {
-              apikey: import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
-              Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
-            },
-          }
-        );
-        const data = resp.ok ? await resp.json() : null;
-        const error = resp.ok ? null : new Error(`${resp.status}`);
-
-        if (error || data?.fallback || data?.error) {
-          console.warn("Using fallback analytics data:", error || data?.error);
-          return;
-        }
-
-        // Map Late API response to KPIs if data has expected shape
-        if (data?.reach !== undefined) {
-          setKpis([
-            { title: "Alcance Total", value: data.reach ?? 284500, icon: Eye, trend: data.reachTrend ?? "+12.5%", up: (data.reachTrend ?? "+").startsWith("+") },
-            { title: "Engajamento", value: data.engagement ?? 18420, icon: Heart, trend: data.engagementTrend ?? "+8.3%", up: (data.engagementTrend ?? "+").startsWith("+") },
-            { title: "Cliques", value: data.clicks ?? 9340, icon: MousePointerClick, trend: data.clicksTrend ?? "+5.1%", up: (data.clicksTrend ?? "+").startsWith("+") },
-            { title: "Seguidores Novos", value: data.newFollowers ?? 1250, icon: UserPlus, trend: data.followersTrend ?? "-2.4%", up: (data.followersTrend ?? "-").startsWith("+") },
-          ]);
-        }
-
-        if (data?.daily?.length) {
-          setLast30Days(data.daily.map((d: any) => ({
-            day: d.date ? new Date(d.date).toLocaleDateString("pt-BR", { day: "numeric", month: "numeric" }) : d.day,
-            alcance: d.reach ?? d.alcance ?? 0,
-            engajamento: d.engagement ?? d.engajamento ?? 0,
-          })));
-        }
-
-        if (data?.topPosts?.length) {
-          setTopPosts(data.topPosts.map((p: any) => ({
-            title: p.title ?? p.content?.slice(0, 40) ?? "Post",
-            platform: p.platform ?? "—",
-            reach: typeof p.reach === "number" ? (p.reach >= 1000 ? `${(p.reach / 1000).toFixed(1)}K` : String(p.reach)) : p.reach ?? "—",
-            engagement: p.engagementRate ?? p.engagement ?? "—",
-          })));
-        }
-      } catch (err) {
-        console.warn("Analytics fetch failed, using mock data:", err);
-      } finally {
-        setLoading(false);
-      }
-    }
-
     fetchAnalytics();
   }, []);
+
+  // No accounts empty state
+  if (!loading && noAccounts) {
+    return (
+      <div className="p-6 space-y-6">
+        <div>
+          <h1 className="text-2xl font-bold text-foreground">Analytics</h1>
+          <p className="text-muted-foreground text-sm">Métricas de desempenho por rede social</p>
+        </div>
+        <div className="glass rounded-xl p-12 text-center space-y-4">
+          <AlertCircle className="w-12 h-12 text-muted-foreground mx-auto" />
+          <h2 className="text-lg font-semibold text-foreground">Conecte uma conta para ver métricas reais</h2>
+          <p className="text-sm text-muted-foreground max-w-md mx-auto">
+            Vá em <strong>Contas Conectadas</strong> e vincule suas redes sociais para começar a acompanhar o desempenho dos seus posts.
+          </p>
+          <Button variant="outline" onClick={() => window.location.href = "/accounts"}>
+            Ir para Contas Conectadas
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="p-6 space-y-6">
@@ -128,63 +169,93 @@ export default function Analytics() {
           <h1 className="text-2xl font-bold text-foreground">Analytics</h1>
           <p className="text-muted-foreground text-sm">Métricas de desempenho por rede social</p>
         </div>
-        {loading && <Loader2 className="w-5 h-5 animate-spin text-primary" />}
+        <Button variant="outline" size="sm" onClick={fetchAnalytics} disabled={loading}>
+          <RefreshCw className={`w-4 h-4 mr-2 ${loading ? "animate-spin" : ""}`} />
+          Atualizar
+        </Button>
       </div>
+
+      {error && !loading && (
+        <div className="glass rounded-xl p-8 text-center space-y-3">
+          <AlertCircle className="w-10 h-10 text-destructive mx-auto" />
+          <p className="text-muted-foreground">{error}</p>
+          <Button variant="outline" onClick={fetchAnalytics}>Tentar novamente</Button>
+        </div>
+      )}
 
       {/* KPIs */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {kpis.map((k) => (
-          <div key={k.title} className="glass rounded-xl p-4 space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-muted-foreground">{k.title}</span>
-              <k.icon className="w-4 h-4 text-primary" />
+        {loading ? (
+          <>
+            <KpiSkeleton />
+            <KpiSkeleton />
+            <KpiSkeleton />
+            <KpiSkeleton />
+          </>
+        ) : (
+          kpis.map((k) => (
+            <div key={k.title} className="glass rounded-xl p-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs text-muted-foreground">{k.title}</span>
+                <k.icon className="w-4 h-4 text-primary" />
+              </div>
+              <p className="text-2xl font-bold text-foreground">
+                {k.value.toLocaleString("pt-BR")}
+              </p>
+              {k.trend && (
+                <div className={`flex items-center gap-1 text-xs ${k.up ? "text-green-400" : "text-red-400"}`}>
+                  {k.up ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
+                  <span>{k.trend} vs mês anterior</span>
+                </div>
+              )}
             </div>
-            <p className="text-2xl font-bold text-foreground">
-              {k.value.toLocaleString("pt-BR")}
-            </p>
-            <div className={`flex items-center gap-1 text-xs ${k.up ? "text-green-400" : "text-red-400"}`}>
-              {k.up ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
-              <span>{k.trend} vs mês anterior</span>
-            </div>
-          </div>
-        ))}
+          ))
+        )}
       </div>
 
-      {/* Gráfico de linha 30 dias */}
-      <div className="glass rounded-xl p-5">
-        <h2 className="font-semibold text-foreground mb-4">Desempenho — Últimos 30 dias</h2>
-        <ResponsiveContainer width="100%" height={320}>
-          <LineChart data={last30Days}>
-            <CartesianGrid strokeDasharray="3 3" stroke="hsl(228, 15%, 15%)" />
-            <XAxis dataKey="day" tick={axisTick} axisLine={false} tickLine={false} interval={4} />
-            <YAxis tick={axisTick} axisLine={false} tickLine={false} />
-            <Tooltip contentStyle={tooltipStyle} />
-            <Legend wrapperStyle={{ color: "hsl(210, 20%, 90%)", fontSize: 12 }} />
-            <Line type="monotone" dataKey="alcance" name="Alcance" stroke="hsl(193, 100%, 50%)" strokeWidth={2.5} dot={false} />
-            <Line type="monotone" dataKey="engajamento" name="Engajamento" stroke="hsl(24, 100%, 50%)" strokeWidth={2.5} dot={false} />
-          </LineChart>
-        </ResponsiveContainer>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Engajamento por plataforma */}
+      {/* Line chart */}
+      {loading ? (
+        <ChartSkeleton />
+      ) : last30Days.length > 0 && (
         <div className="glass rounded-xl p-5">
-          <h2 className="font-semibold text-foreground mb-4">Engajamento por Plataforma</h2>
-          <ResponsiveContainer width="100%" height={300}>
-            <BarChart data={platformEngagement} layout="vertical">
-              <XAxis type="number" tick={axisTick} axisLine={false} tickLine={false} />
-              <YAxis type="category" dataKey="name" tick={axisTick} axisLine={false} tickLine={false} width={80} />
+          <h2 className="font-semibold text-foreground mb-4">Desempenho — Últimos 30 dias</h2>
+          <ResponsiveContainer width="100%" height={320}>
+            <LineChart data={last30Days}>
+              <CartesianGrid strokeDasharray="3 3" stroke="hsl(228, 15%, 15%)" />
+              <XAxis dataKey="day" tick={axisTick} axisLine={false} tickLine={false} interval={4} />
+              <YAxis tick={axisTick} axisLine={false} tickLine={false} />
               <Tooltip contentStyle={tooltipStyle} />
-              <Bar dataKey="value" radius={[0, 6, 6, 0]} barSize={20}>
-                {platformEngagement.map((entry, i) => (
-                  <Cell key={i} fill={entry.fill} />
-                ))}
-              </Bar>
-            </BarChart>
+              <Legend wrapperStyle={{ color: "hsl(210, 20%, 90%)", fontSize: 12 }} />
+              <Line type="monotone" dataKey="alcance" name="Alcance" stroke="hsl(193, 100%, 50%)" strokeWidth={2.5} dot={false} />
+              <Line type="monotone" dataKey="engajamento" name="Engajamento" stroke="hsl(24, 100%, 50%)" strokeWidth={2.5} dot={false} />
+            </LineChart>
           </ResponsiveContainer>
         </div>
+      )}
 
-        {/* Fontes de tráfego */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Platform engagement */}
+        {loading ? (
+          <ChartSkeleton height={300} />
+        ) : platformEngagement.length > 0 && (
+          <div className="glass rounded-xl p-5">
+            <h2 className="font-semibold text-foreground mb-4">Engajamento por Plataforma</h2>
+            <ResponsiveContainer width="100%" height={300}>
+              <BarChart data={platformEngagement} layout="vertical">
+                <XAxis type="number" tick={axisTick} axisLine={false} tickLine={false} />
+                <YAxis type="category" dataKey="name" tick={axisTick} axisLine={false} tickLine={false} width={80} />
+                <Tooltip contentStyle={tooltipStyle} />
+                <Bar dataKey="value" radius={[0, 6, 6, 0]} barSize={20}>
+                  {platformEngagement.map((entry, i) => (
+                    <Cell key={i} fill={entry.fill} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+
+        {/* Traffic sources (static) */}
         <div className="glass rounded-xl p-5">
           <h2 className="font-semibold text-foreground mb-4">Fontes de Tráfego</h2>
           <div className="flex items-center gap-6">
@@ -210,23 +281,25 @@ export default function Analytics() {
         </div>
 
         {/* Top posts */}
-        <div className="glass rounded-xl p-5 lg:col-span-2">
-          <h2 className="font-semibold text-foreground mb-4">Top Posts</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {topPosts.map((post, i) => (
-              <div key={i} className="flex items-center justify-between p-3 rounded-lg bg-accent/30 hover:bg-accent/50 transition-colors">
-                <div>
-                  <p className="text-sm font-medium text-foreground">{post.title}</p>
-                  <p className="text-xs text-muted-foreground">{post.platform}</p>
+        {!loading && topPosts.length > 0 && (
+          <div className="glass rounded-xl p-5 lg:col-span-2">
+            <h2 className="font-semibold text-foreground mb-4">Top Posts</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {topPosts.map((post, i) => (
+                <div key={i} className="flex items-center justify-between p-3 rounded-lg bg-accent/30 hover:bg-accent/50 transition-colors">
+                  <div>
+                    <p className="text-sm font-medium text-foreground">{post.title}</p>
+                    <p className="text-xs text-muted-foreground">{post.platform}</p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-sm font-bold text-primary">{post.reach}</p>
+                    <p className="text-xs text-muted-foreground">{post.engagement} eng.</p>
+                  </div>
                 </div>
-                <div className="text-right">
-                  <p className="text-sm font-bold text-primary">{post.reach}</p>
-                  <p className="text-xs text-muted-foreground">{post.engagement} eng.</p>
-                </div>
-              </div>
-            ))}
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );
