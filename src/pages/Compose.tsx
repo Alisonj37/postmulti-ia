@@ -3,7 +3,6 @@ import { Sparkles, Upload, Send, Clock, CalendarIcon, X, Loader2, ImagePlus } fr
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -17,20 +16,21 @@ import { fetchAccounts, createPost, isLateConfigured, type ZernioAccount } from 
 import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
 import { generateCoverFromTemplate, isMarkupGoConfigured } from "@/services/markupgoService";
 import { supabase } from "@/integrations/supabase/client";
+import AccountSelector from "@/components/AccountSelector";
 
-const platforms = [
-  { name: "Instagram", icon: "📸" },
-  { name: "Facebook", icon: "📘" },
-  { name: "TikTok", icon: "🎵" },
-  { name: "LinkedIn", icon: "💼" },
-  { name: "YouTube", icon: "🎬" },
-  { name: "X", icon: "✖" },
-  { name: "Pinterest", icon: "📌" },
-];
+const PLATFORM_MAP: Record<string, string> = {
+  instagram: "Instagram",
+  facebook: "Facebook",
+  tiktok: "TikTok",
+  linkedin: "LinkedIn",
+  youtube: "YouTube",
+  twitter: "X",
+  pinterest: "Pinterest",
+};
 
 export default function Compose() {
   const [content, setContent] = useState("");
-  const [selected, setSelected] = useState<string[]>(["Instagram", "LinkedIn"]);
+  const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [generating, setGenerating] = useState(false);
   const [generatingImage, setGeneratingImage] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -48,7 +48,7 @@ export default function Compose() {
   const hashtagTimeout = useRef<ReturnType<typeof setTimeout>>();
   const { history, addEntry, removeEntry, clearHistory } = useAiHistory();
 
-  // Fetch Zernio accounts on mount
+  // Fetch accounts on mount
   useEffect(() => {
     if (isLateConfigured()) {
       fetchAccounts()
