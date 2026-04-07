@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -8,14 +9,59 @@ const corsHeaders = {
 
 const ZERNIO_BASE = "https://zernio.com/api/v1";
 
+async function getOrCreateProfileId(zernioApiKey: string): Promise<string> {
+  const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const sb = createClient(supabaseUrl, serviceKey);
+
+  const { data: settings } = await sb
+    .from("user_settings")
+    .select("zernio_profile_id")
+    .eq("user_key", "default")
+    .maybeSingle();
+
+  if (settings?.zernio_profile_id) {
+    return settings.zernio_profile_id;
+  }
+
+  // Create profile via Zernio API
+  const res = await fetch(`${ZERNIO_BASE}/profiles`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${zernioApiKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ name: "Meu Workspace" }),
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(`Failed to create Zernio profile: ${res.status} – ${text}`);
+  }
+
+  const profile = await res.json();
+  const profileId = profile._id || profile.id;
+
+  if (!profileId) {
+    throw new Error("Zernio profile creation did not return an ID");
+  }
+
+  await sb.from("user_settings").upsert(
+    { user_key: "default", zernio_profile_id: profileId },
+    { onConflict: "user_key" }
+  );
+
+  return profileId;
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
 
   try {
-    const ZERNIO_API_KEY = Deno.env.get("ZERNIO_API_KEY");
-    if (!ZERNIO_API_KEY) {
+    const zernioApiKey = Deno.env.get("ZERNIO_API_KEY");
+    if (!zernioApiKey) {
       return new Response(
         JSON.stringify({ error: "ZERNIO_API_KEY not configured" }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -23,11 +69,22 @@ serve(async (req) => {
     }
 
     const url = new URL(req.url);
-    const path = url.searchParams.get("path") || "accounts";
+    let path = url.searchParams.get("path") || "accounts";
+
+    // Auto-inject profile_id into paths
+    const profileId = await getOrCreateProfileId(zernioApiKey);
+
+    if (path === "accounts" || path.startsWith("accounts/")) {
+      path = `profiles/${profileId}/${path}`;
+    } else if (path === "posts" || path.startsWith("posts/")) {
+      path = `profiles/${profileId}/${path}`;
+    } else if (path.startsWith("media/")) {
+      path = `profiles/${profileId}/${path}`;
+    }
 
     const zernioUrl = `${ZERNIO_BASE}/${path}`;
     const zernioHeaders: Record<string, string> = {
-      Authorization: `Bearer ${ZERNIO_API_KEY}`,
+      Authorization: `Bearer ${zernioApiKey}`,
       "Content-Type": "application/json",
     };
 
@@ -51,10 +108,9 @@ serve(async (req) => {
   } catch (e) {
     console.error("late-proxy error:", e);
     const message = e instanceof Error ? e.message : "Unknown error";
-    const isDns = message.includes("dns error") || message.includes("failed to lookup");
     return new Response(
-      JSON.stringify({ error: message, accounts: [], fallback: true }),
-      { status: isDns ? 200 : 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      JSON.stringify({ error: message }),
+      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
 });
