@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   Menu,
   Video,
+  Film,
 } from "lucide-react";
 import { useState } from "react";
 
@@ -18,6 +19,7 @@ const navItems = [
   { to: "/analytics", icon: BarChart3, label: "Analytics" },
   { to: "/accounts", icon: Users, label: "Contas" },
   { to: "/talking-objects", icon: Video, label: "Talking Objects" },
+  { to: "/create-video", icon: Film, label: "Vídeo com IA" },
   { to: "/automations", icon: Zap, label: "Automações" },
   { to: "/settings", icon: Settings, label: "Configurações" },
 ];

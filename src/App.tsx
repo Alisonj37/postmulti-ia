@@ -11,6 +11,7 @@ import Accounts from "@/pages/Accounts";
 import Automations from "@/pages/Automations";
 import Settings from "@/pages/Settings";
 import TalkingObjects from "@/pages/TalkingObjects";
+import CreateFullVideo from "@/pages/CreateFullVideo";
 import NotFound from "@/pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -28,6 +29,7 @@ const App = () => (
             <Route path="/analytics" element={<Analytics />} />
             <Route path="/accounts" element={<Accounts />} />
             <Route path="/talking-objects" element={<TalkingObjects />} />
+            <Route path="/create-video" element={<CreateFullVideo />} />
             <Route path="/automations" element={<Automations />} />
             <Route path="/settings" element={<Settings />} />
           </Route>

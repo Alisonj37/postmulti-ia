@@ -75,6 +75,16 @@ const API_KEYS_CONFIG = [
     placeholder: "Basic ...",
     docsUrl: "https://studio.d-id.com/account-settings",
   },
+  {
+    id: "invideo",
+    label: "InVideo AI",
+    storageKey: "multipost_invideo_key",
+    envKey: "VITE_INVIDEO_API_KEY",
+    icon: "🎬",
+    description: "Geração de vídeos completos com IA",
+    placeholder: "iv_...",
+    docsUrl: "https://invideo.io",
+  },
 ];
 
 export default function Settings() {
