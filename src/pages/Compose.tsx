@@ -200,6 +200,10 @@ export default function Compose() {
       toast.warning("⚠️ O Instagram exige uma imagem ou vídeo. Gere uma imagem com IA ou faça upload antes de publicar.");
       return;
     }
+    if (isVideoRequired && (!imageFile || !imageFile.type.startsWith("video/"))) {
+      toast.warning("⚠️ O tipo de publicação selecionado exige um vídeo. Faça upload de um vídeo antes de publicar.");
+      return;
+    }
     if (!isLateConfigured()) {
       toast.error("Configure sua Zernio API key em Configurações");
       return;
