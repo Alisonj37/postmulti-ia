@@ -3,7 +3,6 @@ import { Sparkles, Upload, Send, Clock, CalendarIcon, X, Loader2, ImagePlus } fr
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -17,20 +16,21 @@ import { fetchAccounts, createPost, isLateConfigured, type ZernioAccount } from 
 import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
 import { generateCoverFromTemplate, isMarkupGoConfigured } from "@/services/markupgoService";
 import { supabase } from "@/integrations/supabase/client";
+import AccountSelector from "@/components/AccountSelector";
 
-const platforms = [
-  { name: "Instagram", icon: "📸" },
-  { name: "Facebook", icon: "📘" },
-  { name: "TikTok", icon: "🎵" },
-  { name: "LinkedIn", icon: "💼" },
-  { name: "YouTube", icon: "🎬" },
-  { name: "X", icon: "✖" },
-  { name: "Pinterest", icon: "📌" },
-];
+const PLATFORM_MAP: Record<string, string> = {
+  instagram: "Instagram",
+  facebook: "Facebook",
+  tiktok: "TikTok",
+  linkedin: "LinkedIn",
+  youtube: "YouTube",
+  twitter: "X",
+  pinterest: "Pinterest",
+};
 
 export default function Compose() {
   const [content, setContent] = useState("");
-  const [selected, setSelected] = useState<string[]>(["Instagram", "LinkedIn"]);
+  const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [generating, setGenerating] = useState(false);
   const [generatingImage, setGeneratingImage] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -48,7 +48,7 @@ export default function Compose() {
   const hashtagTimeout = useRef<ReturnType<typeof setTimeout>>();
   const { history, addEntry, removeEntry, clearHistory } = useAiHistory();
 
-  // Fetch Zernio accounts on mount
+  // Fetch accounts on mount
   useEffect(() => {
     if (isLateConfigured()) {
       fetchAccounts()
@@ -98,28 +98,32 @@ export default function Compose() {
     return () => { if (hashtagTimeout.current) clearTimeout(hashtagTimeout.current); };
   }, [content]);
 
-  const togglePlatform = (name: string) => {
-    setSelected((prev) =>
-      prev.includes(name) ? prev.filter((p) => p !== name) : [...prev, name]
-    );
-  };
+  // Derive selected platform names from selected account IDs
+  const selectedPlatformNames = Array.from(
+    new Set(
+      selectedAccountIds
+        .map((id) => accounts.find((a) => a._id === id)?.platform)
+        .filter(Boolean)
+        .map((p) => PLATFORM_MAP[p!] || p!)
+    )
+  );
 
   const currentModelLabel =
     AI_MODELS.find((m) => m.id === modelId)?.label ?? "IA";
 
   const handleAiGenerate = async () => {
-    if (selected.length === 0) {
-      toast.error("Selecione pelo menos uma plataforma");
+    if (selectedAccountIds.length === 0) {
+      toast.error("Selecione pelo menos um perfil");
       return;
     }
 
     setGenerating(true);
     setLastModel(null);
 
-    const mainPlatform = selected[0];
+    const mainPlatform = selectedPlatformNames[0] || "Instagram";
     const promptText =
       content.trim() ||
-      `Crie um post criativo e engajador sobre tecnologia e redes sociais para ${selected.join(", ")}`;
+      `Crie um post criativo e engajador sobre tecnologia e redes sociais para ${selectedPlatformNames.join(", ")}`;
 
     try {
       const result = await generateContent(promptText, mainPlatform, modelId);
@@ -172,11 +176,11 @@ export default function Compose() {
       toast.error("Escreva o conteúdo do post antes de publicar");
       return;
     }
-    if (selected.length === 0) {
-      toast.error("Selecione pelo menos uma plataforma");
+    if (selectedAccountIds.length === 0) {
+      toast.error("Selecione pelo menos um perfil");
       return;
     }
-    if (selected.includes("Instagram") && !imagePreview && !imageFile) {
+    if (selectedPlatformNames.includes("Instagram") && !imagePreview && !imageFile) {
       toast.warning("⚠️ O Instagram exige uma imagem ou vídeo. Gere uma imagem com IA ou faça upload antes de publicar.");
       return;
     }
@@ -218,8 +222,9 @@ export default function Compose() {
 
       await createPost({
         content: hashtags.length > 0 ? `${content}\n\n${hashtags.join(" ")}` : content,
-        platforms: selected,
+        platforms: selectedPlatformNames,
         accounts: freshAccounts,
+        selectedAccountIds,
         mediaFile: coverUrl ? null : imageFile,
         coverUrl,
         scheduledAt,
@@ -261,32 +266,14 @@ export default function Compose() {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Editor */}
         <div className="lg:col-span-2 space-y-4">
-          {/* Plataformas */}
+          {/* Perfis / Contas */}
           <div className="glass rounded-xl p-5">
-            <h2 className="font-semibold text-foreground mb-3">Plataformas</h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              {platforms.map((p) => (
-                <label
-                  key={p.name}
-                  className={cn(
-                    "flex items-center gap-3 px-3 py-2.5 rounded-lg border cursor-pointer transition-all text-sm font-medium",
-                    selected.includes(p.name)
-                      ? "bg-primary/10 border-primary/40 text-foreground"
-                      : "bg-accent/30 border-border text-muted-foreground hover:text-foreground hover:border-border"
-                  )}
-                >
-                  <Checkbox
-                    checked={selected.includes(p.name)}
-                    onCheckedChange={() => togglePlatform(p.name)}
-                  />
-                  <span>{p.icon}</span>
-                  <span>{p.name}</span>
-                </label>
-              ))}
-            </div>
+            <h2 className="font-semibold text-foreground mb-3">Perfis</h2>
+            <AccountSelector
+              selectedIds={selectedAccountIds}
+              onChange={setSelectedAccountIds}
+            />
           </div>
-
-          {/* Conteúdo */}
           <div className="glass rounded-xl p-5">
             <div className="flex items-center justify-between mb-3">
               <h2 className="font-semibold text-foreground">Conteúdo</h2>
