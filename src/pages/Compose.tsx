@@ -13,7 +13,7 @@ import ModelSelector, { getStoredModel } from "@/components/ModelSelector";
 import { generateContent, AI_MODELS } from "@/services/aiService";
 import { useAiHistory } from "@/hooks/useAiHistory";
 import AiHistoryPanel from "@/components/AiHistoryPanel";
-import { fetchAccounts, createPost, isLateConfigured, type LateAccount } from "@/services/lateService";
+import { fetchAccounts, createPost, isLateConfigured, type ZernioAccount } from "@/services/lateService";
 import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
 import { generateCoverFromTemplate, isMarkupGoConfigured } from "@/services/markupgoService";
 import { supabase } from "@/integrations/supabase/client";
@@ -41,19 +41,19 @@ export default function Compose() {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [scheduleDate, setScheduleDate] = useState<Date>();
   const [scheduleTime, setScheduleTime] = useState("12:00");
-  const [accounts, setAccounts] = useState<LateAccount[]>([]);
+  const [accounts, setAccounts] = useState<ZernioAccount[]>([]);
   const [hashtags, setHashtags] = useState<string[]>([]);
   const [loadingHashtags, setLoadingHashtags] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const hashtagTimeout = useRef<ReturnType<typeof setTimeout>>();
   const { history, addEntry, removeEntry, clearHistory } = useAiHistory();
 
-  // Fetch Late accounts on mount
+  // Fetch Zernio accounts on mount
   useEffect(() => {
     if (isLateConfigured()) {
       fetchAccounts()
         .then(setAccounts)
-        .catch((err) => console.warn("Late accounts fetch failed:", err));
+        .catch((err) => console.warn("Zernio accounts fetch failed:", err));
     }
   }, []);
 
@@ -159,7 +159,7 @@ export default function Compose() {
       return;
     }
     if (!isLateConfigured()) {
-      toast.error("Configure sua Late API key em Configurações");
+      toast.error("Configure sua Zernio API key em Configurações");
       return;
     }
 

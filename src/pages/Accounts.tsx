@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Check, Plus, ExternalLink, Loader2, RefreshCw, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { fetchAccounts, type LateAccount } from "@/services/lateService";
+import { fetchAccounts, type ZernioAccount } from "@/services/lateService";
 import { toast } from "sonner";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
@@ -43,7 +43,7 @@ function platformLabel(platform: string): string {
 }
 
 export default function Accounts() {
-  const [accounts, setAccounts] = useState<LateAccount[]>([]);
+  const [accounts, setAccounts] = useState<ZernioAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [showConnectModal, setShowConnectModal] = useState(false);
@@ -74,8 +74,8 @@ export default function Accounts() {
   const handleConnect = async (platform: string) => {
     setConnecting(platform);
     try {
-      const redirectUri = `${window.location.origin}/contas`;
-      const url = `${SUPABASE_URL}/functions/v1/late-oauth?platform=${encodeURIComponent(platform)}&redirect_uri=${encodeURIComponent(redirectUri)}`;
+      const profileId = "default";
+      const url = `${SUPABASE_URL}/functions/v1/late-oauth?platform=${encodeURIComponent(platform)}&profile_id=${encodeURIComponent(profileId)}`;
       const res = await fetch(url, {
         headers: {
           apikey: SUPABASE_KEY,
@@ -110,7 +110,7 @@ export default function Accounts() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-foreground">Contas Conectadas</h1>
-          <p className="text-muted-foreground text-sm">Gerencie suas redes sociais via Late API</p>
+          <p className="text-muted-foreground text-sm">Gerencie suas redes sociais via Zernio API</p>
         </div>
         <div className="flex gap-2">
           <Button variant="outline" onClick={load} disabled={loading}>

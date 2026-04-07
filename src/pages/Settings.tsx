@@ -6,14 +6,14 @@ import { toast } from "sonner";
 
 const API_KEYS_CONFIG = [
   {
-    id: "late",
-    label: "Late API",
-    storageKey: "multipost_late_key",
-    envKey: "VITE_LATE_API_KEY",
+    id: "zernio",
+    label: "Zernio API",
+    storageKey: "multipost_zernio_key",
+    envKey: "VITE_ZERNIO_API_KEY",
     icon: "🚀",
     description: "Publicação e agendamento em redes sociais",
     placeholder: "sk_...",
-    docsUrl: "https://getlate.dev",
+    docsUrl: "https://zernio.com",
   },
   {
     id: "groq",

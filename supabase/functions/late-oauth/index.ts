@@ -11,17 +11,17 @@ serve(async (req) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
-  const lateApiKey = Deno.env.get("LATE_API_KEY");
-  if (!lateApiKey) {
+  const zernioApiKey = Deno.env.get("ZERNIO_API_KEY");
+  if (!zernioApiKey) {
     return new Response(
-      JSON.stringify({ error: "LATE_API_KEY not configured" }),
+      JSON.stringify({ error: "ZERNIO_API_KEY not configured" }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
 
   const { searchParams } = new URL(req.url);
   const platform = searchParams.get("platform");
-  const redirectUri = searchParams.get("redirect_uri");
+  const profileId = searchParams.get("profile_id");
 
   if (!platform) {
     return new Response(
@@ -30,27 +30,27 @@ serve(async (req) => {
     );
   }
 
-  if (!redirectUri) {
+  if (!profileId) {
     return new Response(
-      JSON.stringify({ error: "redirect_uri query param is required" }),
+      JSON.stringify({ error: "profile_id query param is required" }),
       { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
 
   try {
-    const lateUrl = `https://api.getlate.dev/v1/oauth/connect?platform=${encodeURIComponent(platform)}&redirect_uri=${encodeURIComponent(redirectUri)}`;
+    const zernioUrl = `https://zernio.com/api/v1/profiles/${encodeURIComponent(profileId)}/accounts/connect/${encodeURIComponent(platform)}`;
 
-    const response = await fetch(lateUrl, {
+    const response = await fetch(zernioUrl, {
       method: "GET",
-      headers: { Authorization: `Bearer ${lateApiKey}` },
+      headers: { Authorization: `Bearer ${zernioApiKey}` },
     });
 
     const body = await response.text();
 
     if (!response.ok) {
-      console.error("Late OAuth error:", response.status, body);
+      console.error("Zernio OAuth error:", response.status, body);
       return new Response(
-        JSON.stringify({ error: `Late API returned ${response.status}`, detail: body }),
+        JSON.stringify({ error: `Zernio API returned ${response.status}`, detail: body }),
         { status: response.status, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
