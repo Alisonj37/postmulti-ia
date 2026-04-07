@@ -1,0 +1,379 @@
+import { useState, useRef } from "react";
+import { ImagePlus, Loader2, ChevronLeft, ChevronRight, RefreshCw, X, Upload } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
+import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
+import { AI_MODELS } from "@/services/aiService";
+import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
+
+const QUANTITY_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 10];
+
+const ASPECT_RATIOS: { value: string; label: string }[] = [
+  { value: "1:1", label: "1:1 — Quadrado" },
+  { value: "9:16", label: "9:16 — Vertical (Story/Reels)" },
+  { value: "16:9", label: "16:9 — Horizontal (YouTube)" },
+  { value: "1.91:1", label: "1.91:1 — Horizontal (LinkedIn)" },
+];
+
+/** Map post-type IDs to recommended aspect ratios */
+const POST_TYPE_ASPECT: Record<string, string> = {
+  "ig-feed": "1:1",
+  "ig-reels": "9:16",
+  "ig-story": "9:16",
+  "ig-carousel": "1:1",
+  "fb-feed": "1:1",
+  "fb-reels": "9:16",
+  "fb-story": "9:16",
+  "fb-video": "16:9",
+  "tt-video": "9:16",
+  "tt-story": "9:16",
+  "yt-video": "16:9",
+  "yt-shorts": "9:16",
+  "yt-community": "1:1",
+  "li-text": "1.91:1",
+  "li-article": "1.91:1",
+  "li-video": "16:9",
+  "li-document": "1:1",
+};
+
+interface ImageGeneratorPanelProps {
+  content: string;
+  modelId: string;
+  postTypes: Record<string, string>;
+  activePlatformKeys: string[];
+  images: string[];
+  onImagesChange: (imgs: string[]) => void;
+  imageFile: File | null;
+  onImageFileChange: (f: File | null) => void;
+}
+
+export default function ImageGeneratorPanel({
+  content,
+  modelId,
+  postTypes,
+  activePlatformKeys,
+  images,
+  onImagesChange,
+  imageFile,
+  onImageFileChange,
+}: ImageGeneratorPanelProps) {
+  const [quantity, setQuantity] = useState(1);
+  const [aspectRatio, setAspectRatio] = useState("1:1");
+  const [generating, setGenerating] = useState(false);
+  const [regeneratingIdx, setRegeneratingIdx] = useState<number | null>(null);
+  const [carouselIdx, setCarouselIdx] = useState(0);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  // Auto-detect carousel mode
+  const isCarousel = Object.values(postTypes).some((t) => t === "ig-carousel");
+
+  // Auto-detect best aspect ratio from selected post types
+  const detectedRatio = (() => {
+    for (const pk of activePlatformKeys) {
+      const typeId = postTypes[pk];
+      if (typeId && POST_TYPE_ASPECT[typeId]) return POST_TYPE_ASPECT[typeId];
+    }
+    return null;
+  })();
+
+  const effectiveRatio = detectedRatio || aspectRatio;
+  const effectiveQuantity = isCarousel && quantity < 2 ? 3 : quantity;
+
+  const handleGenerate = async () => {
+    if (!content.trim()) {
+      toast.error("Escreva o conteúdo do post primeiro");
+      return;
+    }
+    setGenerating(true);
+    try {
+      const currentModel = AI_MODELS.find((m) => m.id === modelId);
+      const provider = currentModel?.provider || "gemini";
+      const { data, error } = await supabase.functions.invoke("generate-image", {
+        body: {
+          prompt: content.trim().slice(0, 500),
+          provider,
+          modelId,
+          quantity: effectiveQuantity,
+          aspectRatio: effectiveRatio,
+        },
+      });
+      if (error) throw new Error(error.message || "Erro ao gerar imagem");
+      if (data?.error) throw new Error(data.error);
+
+      if (data?.imageUrls?.length) {
+        onImagesChange(data.imageUrls);
+        onImageFileChange(null);
+        setCarouselIdx(0);
+        toast.success(`${data.imageUrls.length} imagens geradas! 🎨`);
+      } else if (data?.imageUrl) {
+        onImagesChange([data.imageUrl]);
+        onImageFileChange(null);
+        setCarouselIdx(0);
+        toast.success("Imagem gerada com IA! 🎨");
+      } else {
+        toast.error("Nenhuma imagem foi gerada. Tente outro texto.");
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro desconhecido");
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleRegenerate = async (idx: number) => {
+    if (!content.trim()) return;
+    setRegeneratingIdx(idx);
+    try {
+      const currentModel = AI_MODELS.find((m) => m.id === modelId);
+      const provider = currentModel?.provider || "gemini";
+      const { data, error } = await supabase.functions.invoke("generate-image", {
+        body: {
+          prompt: content.trim().slice(0, 500),
+          provider,
+          modelId,
+          quantity: 1,
+          aspectRatio: effectiveRatio,
+          carouselIndex: idx,
+          carouselTotal: images.length,
+        },
+      });
+      if (error) throw new Error(error.message);
+      if (data?.error) throw new Error(data.error);
+      const newUrl = data?.imageUrl || data?.imageUrls?.[0];
+      if (newUrl) {
+        const updated = [...images];
+        updated[idx] = newUrl;
+        onImagesChange(updated);
+        toast.success(`Imagem ${idx + 1} regenerada! 🔄`);
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro");
+    } finally {
+      setRegeneratingIdx(null);
+    }
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      onImageFileChange(file);
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        onImagesChange([reader.result as string]);
+        setCarouselIdx(0);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const clearAll = () => {
+    onImagesChange([]);
+    onImageFileChange(null);
+    if (fileRef.current) fileRef.current.value = "";
+    setCarouselIdx(0);
+  };
+
+  const aspectClass: Record<string, string> = {
+    "1:1": "aspect-square",
+    "9:16": "aspect-[9/16]",
+    "16:9": "aspect-video",
+    "1.91:1": "aspect-[1.91/1]",
+  };
+
+  return (
+    <div className="glass rounded-xl p-5 space-y-4">
+      <div className="flex items-center justify-between">
+        <h2 className="font-semibold text-foreground">Mídia</h2>
+        <CoverGeneratorDialog
+          postTitle={content.split("\n")[0]?.slice(0, 80) || ""}
+          onCoverGenerated={(url) => {
+            onImagesChange([url]);
+            onImageFileChange(null);
+          }}
+        />
+      </div>
+
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*,video/*"
+        className="hidden"
+        onChange={handleFileUpload}
+      />
+
+      {/* Controls */}
+      <div className="flex flex-wrap gap-2">
+        <Select value={String(effectiveQuantity)} onValueChange={(v) => setQuantity(Number(v))}>
+          <SelectTrigger className="w-[100px] bg-accent/30 border-border">
+            <SelectValue placeholder="Qtd" />
+          </SelectTrigger>
+          <SelectContent>
+            {QUANTITY_OPTIONS.map((n) => (
+              <SelectItem key={n} value={String(n)}>
+                {n} {n === 1 ? "imagem" : "imagens"}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+
+        <Select
+          value={effectiveRatio}
+          onValueChange={(v) => setAspectRatio(v)}
+        >
+          <SelectTrigger className="flex-1 min-w-[160px] bg-accent/30 border-border">
+            <SelectValue placeholder="Proporção" />
+          </SelectTrigger>
+          <SelectContent>
+            {ASPECT_RATIOS.map((r) => (
+              <SelectItem key={r.value} value={r.value}>
+                {r.label}
+                {detectedRatio === r.value && " ✓"}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      {detectedRatio && (
+        <p className="text-xs text-muted-foreground">
+          📐 Proporção <span className="text-primary font-medium">{detectedRatio}</span> detectada automaticamente pelo tipo de publicação
+        </p>
+      )}
+
+      {isCarousel && (
+        <p className="text-xs text-primary font-medium">
+          🎠 Modo carrossel ativo — imagens serão geradas com estilo visual consistente
+        </p>
+      )}
+
+      {/* Image preview / carousel */}
+      {images.length > 0 ? (
+        <div className="space-y-3">
+          {/* Main preview */}
+          <div className="relative">
+            <div className={cn(
+              "w-full overflow-hidden rounded-lg border border-border bg-background flex items-center justify-center",
+              images.length === 1 ? "max-h-80" : ""
+            )}>
+              <img
+                src={images[carouselIdx] || images[0]}
+                alt={`Preview ${carouselIdx + 1}`}
+                className={cn(
+                  "w-full object-contain rounded-lg",
+                  aspectClass[effectiveRatio] || "max-h-80"
+                )}
+              />
+            </div>
+
+            {/* Close */}
+            <button
+              onClick={clearAll}
+              className="absolute top-2 right-2 p-1 rounded-full bg-background/80 text-foreground hover:bg-destructive hover:text-destructive-foreground transition-colors"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            {/* Regenerate single */}
+            <button
+              onClick={() => handleRegenerate(carouselIdx)}
+              disabled={regeneratingIdx !== null}
+              className="absolute top-2 left-2 p-1.5 rounded-full bg-background/80 text-foreground hover:bg-primary/20 transition-colors"
+              title="Regenerar esta imagem"
+            >
+              {regeneratingIdx === carouselIdx ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <RefreshCw className="w-4 h-4" />
+              )}
+            </button>
+
+            {/* Carousel navigation */}
+            {images.length > 1 && (
+              <>
+                <button
+                  onClick={() => setCarouselIdx((i) => Math.max(0, i - 1))}
+                  disabled={carouselIdx === 0}
+                  className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-background/80 text-foreground hover:bg-accent disabled:opacity-30 transition-colors"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+                <button
+                  onClick={() => setCarouselIdx((i) => Math.min(images.length - 1, i + 1))}
+                  disabled={carouselIdx === images.length - 1}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-background/80 text-foreground hover:bg-accent disabled:opacity-30 transition-colors"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+              </>
+            )}
+          </div>
+
+          {/* Thumbnail strip */}
+          {images.length > 1 && (
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {images.map((img, i) => (
+                <button
+                  key={i}
+                  onClick={() => setCarouselIdx(i)}
+                  className={cn(
+                    "relative w-16 h-16 rounded-lg border-2 overflow-hidden shrink-0 transition-all",
+                    carouselIdx === i ? "border-primary" : "border-border opacity-60 hover:opacity-100"
+                  )}
+                >
+                  <img src={img} alt={`Thumb ${i + 1}`} className="w-full h-full object-cover" />
+                  {regeneratingIdx === i && (
+                    <div className="absolute inset-0 bg-background/60 flex items-center justify-center">
+                      <Loader2 className="w-4 h-4 animate-spin text-primary" />
+                    </div>
+                  )}
+                  <span className="absolute bottom-0.5 right-1 text-[10px] font-bold text-foreground bg-background/70 rounded px-0.5">
+                    {i + 1}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Counter */}
+          {images.length > 1 && (
+            <p className="text-xs text-muted-foreground text-center">
+              {carouselIdx + 1} de {images.length} imagens
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="space-y-3">
+          <button
+            onClick={() => fileRef.current?.click()}
+            className="w-full py-10 border-2 border-dashed border-border rounded-lg flex flex-col items-center gap-2 text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors"
+          >
+            <Upload className="w-8 h-8" />
+            <span className="text-sm">Clique para enviar uma imagem ou vídeo</span>
+          </button>
+        </div>
+      )}
+
+      {/* Generate button */}
+      <Button
+        onClick={handleGenerate}
+        disabled={generating || !content.trim()}
+        variant="outline"
+        className="w-full border-primary/30 text-primary hover:bg-primary/10"
+      >
+        {generating ? (
+          <>
+            <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+            Gerando {effectiveQuantity > 1 ? `${effectiveQuantity} imagens` : "imagem"}...
+          </>
+        ) : (
+          <>
+            <ImagePlus className="w-4 h-4 mr-2" />
+            Gerar {effectiveQuantity > 1 ? `${effectiveQuantity} Imagens` : "Imagem"} com IA
+          </>
+        )}
+      </Button>
+    </div>
+  );
+}

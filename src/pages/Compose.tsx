@@ -1,5 +1,5 @@
-import { useState, useRef, useEffect } from "react";
-import { Sparkles, Upload, Send, Clock, CalendarIcon, X, Loader2, ImagePlus, AlertTriangle } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { Sparkles, Send, Clock, CalendarIcon, Loader2, AlertTriangle } from "lucide-react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,11 +13,11 @@ import { generateContent, AI_MODELS } from "@/services/aiService";
 import { useAiHistory } from "@/hooks/useAiHistory";
 import AiHistoryPanel from "@/components/AiHistoryPanel";
 import { fetchAccounts, createPost, isLateConfigured, type ZernioAccount } from "@/services/lateService";
-import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
 import { generateCoverFromTemplate, isMarkupGoConfigured } from "@/services/markupgoService";
 import { supabase } from "@/integrations/supabase/client";
 import AccountSelector from "@/components/AccountSelector";
 import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit } from "@/components/PostTypeSelector";
+import ImageGeneratorPanel from "@/components/ImageGeneratorPanel";
 
 const PLATFORM_MAP: Record<string, string> = {
   instagram: "Instagram",
@@ -34,19 +34,17 @@ export default function Compose() {
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [postTypes, setPostTypes] = useState<Record<string, string>>({});
   const [generating, setGenerating] = useState(false);
-  const [generatingImage, setGeneratingImage] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [publishStatus, setPublishStatus] = useState("");
   const [modelId, setModelId] = useState(getStoredModel);
   const [lastModel, setLastModel] = useState<string | null>(null);
-  const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [images, setImages] = useState<string[]>([]);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [scheduleDate, setScheduleDate] = useState<Date>();
   const [scheduleTime, setScheduleTime] = useState("12:00");
   const [accounts, setAccounts] = useState<ZernioAccount[]>([]);
   const [hashtags, setHashtags] = useState<string[]>([]);
   const [loadingHashtags, setLoadingHashtags] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
   const hashtagTimeout = useRef<ReturnType<typeof setTimeout>>();
   const { history, addEntry, removeEntry, clearHistory } = useAiHistory();
 
@@ -155,37 +153,7 @@ export default function Compose() {
     }
   };
 
-  const handleGenerateImage = async () => {
-    if (!content.trim()) {
-      toast.error("Escreva o conteúdo do post primeiro");
-      return;
-    }
-
-    setGeneratingImage(true);
-    try {
-      const currentModel = AI_MODELS.find((m) => m.id === modelId);
-      const provider = currentModel?.provider || "gemini";
-      const { data, error } = await supabase.functions.invoke("generate-image", {
-        body: { prompt: content.trim().slice(0, 500), provider, modelId },
-      });
-
-      if (error) throw new Error(error.message || "Erro ao gerar imagem");
-      if (data?.error) throw new Error(data.error);
-
-      if (data?.imageUrl) {
-        setImagePreview(data.imageUrl);
-        setImageFile(null);
-        toast.success("Imagem gerada com IA! 🎨");
-      } else {
-        toast.error("Nenhuma imagem foi gerada. Tente outro texto.");
-      }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : "Erro desconhecido";
-      toast.error(msg);
-    } finally {
-      setGeneratingImage(false);
-    }
-  };
+  const imagePreview = images[0] || null;
 
   const handlePublish = async (schedule: boolean) => {
     if (!content.trim()) {
@@ -196,7 +164,7 @@ export default function Compose() {
       toast.error("Selecione pelo menos um perfil");
       return;
     }
-    if (selectedPlatformNames.includes("Instagram") && !imagePreview && !imageFile) {
+    if (selectedPlatformNames.includes("Instagram") && images.length === 0 && !imageFile) {
       toast.warning("⚠️ O Instagram exige uma imagem ou vídeo. Gere uma imagem com IA ou faça upload antes de publicar.");
       return;
     }
@@ -253,26 +221,15 @@ export default function Compose() {
 
       toast.success(schedule ? "Post agendado com sucesso! 🗓️" : "Post publicado com sucesso! 🚀");
       setContent("");
-      setImagePreview(null);
+      setImages([]);
       setImageFile(null);
       setHashtags([]);
-      if (fileRef.current) fileRef.current.value = "";
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Erro desconhecido";
       toast.error(msg);
     } finally {
       setPublishing(false);
       setPublishStatus("");
-    }
-  };
-
-  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setImageFile(file);
-      const reader = new FileReader();
-      reader.onloadend = () => setImagePreview(reader.result as string);
-      reader.readAsDataURL(file);
     }
   };
 
@@ -405,69 +362,17 @@ export default function Compose() {
             )}
           </div>
 
-          {/* Upload de imagem */}
-          <div className="glass rounded-xl p-5">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="font-semibold text-foreground">Mídia</h2>
-              <CoverGeneratorDialog
-                postTitle={content.split("\n")[0]?.slice(0, 80) || ""}
-                onCoverGenerated={(url) => {
-                  setImagePreview(url);
-                  setImageFile(null);
-                }}
-              />
-            </div>
-            <input
-              ref={fileRef}
-              type="file"
-              accept="image/*,video/*"
-              className="hidden"
-              onChange={handleImageUpload}
-            />
-            {imagePreview ? (
-              <div className="relative">
-                <img
-                  src={imagePreview}
-                  alt="Preview"
-                  className="w-full max-h-60 object-cover rounded-lg border border-border"
-                />
-                <button
-                  onClick={() => { setImagePreview(null); setImageFile(null); if (fileRef.current) fileRef.current.value = ""; }}
-                  className="absolute top-2 right-2 p-1 rounded-full bg-background/80 text-foreground hover:bg-destructive hover:text-destructive-foreground transition-colors"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                <button
-                  onClick={() => fileRef.current?.click()}
-                  className="w-full py-10 border-2 border-dashed border-border rounded-lg flex flex-col items-center gap-2 text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors"
-                >
-                  <Upload className="w-8 h-8" />
-                  <span className="text-sm">Clique para enviar uma imagem ou vídeo</span>
-                </button>
-                <Button
-                  onClick={handleGenerateImage}
-                  disabled={generatingImage || !content.trim()}
-                  variant="outline"
-                  className="w-full border-primary/30 text-primary hover:bg-primary/10"
-                >
-                  {generatingImage ? (
-                    <>
-                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                      Gerando imagem...
-                    </>
-                  ) : (
-                    <>
-                      <ImagePlus className="w-4 h-4 mr-2" />
-                      Gerar Imagem com IA
-                    </>
-                  )}
-                </Button>
-              </div>
-            )}
-          </div>
+          {/* Mídia / Gerador de Imagens */}
+          <ImageGeneratorPanel
+            content={content}
+            modelId={modelId}
+            postTypes={postTypes}
+            activePlatformKeys={activePlatformKeys}
+            images={images}
+            onImagesChange={setImages}
+            imageFile={imageFile}
+            onImageFileChange={setImageFile}
+          />
 
           {/* Agendamento */}
           <div className="glass rounded-xl p-5">
