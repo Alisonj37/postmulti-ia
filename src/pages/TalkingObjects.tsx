@@ -16,7 +16,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { invokeEdgeFunction } from "@/services/edgeFunctionDebug";
 import VideoActions from "@/components/VideoActions";
 
 const STYLES = [

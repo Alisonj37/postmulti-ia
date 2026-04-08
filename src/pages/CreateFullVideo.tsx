@@ -88,15 +88,13 @@ export default function CreateFullVideo() {
       setGeneratingStep("Enviando para InVideo AI...");
       setProgress(10);
 
-      const { data, error } = await supabase.functions.invoke("invideo-generate", {
-        body: {
+      const { data, error } = await invokeEdgeFunction("invideo-generate", {
           topic: topic.trim(),
           style,
           format,
           duration: parseInt(duration),
           language,
           invideoApiKey: invideoKey,
-        },
       });
 
       if (error || !data?.videoUrl) {

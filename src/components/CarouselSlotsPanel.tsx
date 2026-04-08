@@ -3,7 +3,7 @@ import { Loader2, RefreshCw, ImagePlus, Check, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { invokeEdgeFunction } from "@/services/edgeFunctionDebug";
 import { AI_MODELS } from "@/services/aiService";
 
 interface CarouselSlotsPanelProps {

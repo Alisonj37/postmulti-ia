@@ -5,6 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { invokeEdgeFunction } from "@/services/edgeFunctionDebug";
 import { AI_MODELS } from "@/services/aiService";
 import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
 
