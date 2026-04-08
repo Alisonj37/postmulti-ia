@@ -2,10 +2,7 @@ import { useState, useRef } from "react";
 import {
   Video,
   Sparkles,
-  Play,
-  Upload,
   Loader2,
-  Share2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -20,6 +17,7 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import VideoActions from "@/components/VideoActions";
 
 const STYLES = [
   { value: "cartoon_2d", label: "Cartoon 2D", icon: "🎨" },
@@ -150,9 +148,6 @@ export default function TalkingObjects() {
     }
   };
 
-  const handlePublish = (platform: string) => {
-    toast.info(`Publicação no ${platform} será implementada em breve!`);
-  };
 
   return (
     <div className="p-6 space-y-6 max-w-4xl">
@@ -350,38 +345,7 @@ export default function TalkingObjects() {
                   />
                 </div>
 
-                {/* Publish buttons */}
-                <div className="space-y-2">
-                  <p className="text-sm font-medium text-foreground">
-                    Publicar em:
-                  </p>
-                  <div className="grid grid-cols-3 gap-2">
-                    <Button
-                      variant="outline"
-                      onClick={() => handlePublish("TikTok")}
-                      className="flex items-center gap-2 border-border hover:bg-primary/10 hover:text-primary"
-                    >
-                      <Share2 className="w-4 h-4" />
-                      TikTok
-                    </Button>
-                    <Button
-                      variant="outline"
-                      onClick={() => handlePublish("Reels")}
-                      className="flex items-center gap-2 border-border hover:bg-primary/10 hover:text-primary"
-                    >
-                      <Share2 className="w-4 h-4" />
-                      Reels
-                    </Button>
-                    <Button
-                      variant="outline"
-                      onClick={() => handlePublish("Shorts")}
-                      className="flex items-center gap-2 border-border hover:bg-primary/10 hover:text-primary"
-                    >
-                      <Share2 className="w-4 h-4" />
-                      Shorts
-                    </Button>
-                  </div>
-                </div>
+                <VideoActions videoUrl={videoUrl} />
               </div>
             )}
           </div>
