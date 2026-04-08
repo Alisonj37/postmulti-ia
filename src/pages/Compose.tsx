@@ -224,11 +224,13 @@ export default function Compose() {
     try {
       // Handle Instagram Carousel via direct Graph API
       if (isCarousel && !schedule) {
-        const igAccessToken = await getApiKey("instagram_access_token");
-        const igUserId = await getApiKey("instagram_user_id");
+        // Find the selected Instagram account from connected accounts
+        const igAccount = accounts.find(
+          (a) => a.platform === "instagram" && selectedAccountIds.includes(a._id)
+        );
 
-        if (!igAccessToken || !igUserId) {
-          toast.error("Configure o Instagram Access Token e User ID em Configurações para publicar carrosséis.");
+        if (!igAccount) {
+          toast.error("Selecione uma conta do Instagram conectada para publicar carrosséis.");
           setPublishing(false);
           return;
         }
@@ -236,8 +238,7 @@ export default function Compose() {
         const carouselImages = [coverSlide!, ...images, ctaSlide!];
 
         await publishInstagramCarousel({
-          igUserId,
-          accessToken: igAccessToken,
+          accountId: igAccount._id,
           imageUrls: carouselImages,
           caption: hashtags.length > 0 ? `${content}\n\n${hashtags.join(" ")}` : content,
           onProgress: (progress) => {
