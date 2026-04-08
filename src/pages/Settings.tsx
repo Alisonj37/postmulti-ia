@@ -195,6 +195,8 @@ export default function Settings() {
         return next;
       });
       setInputValues((prev) => ({ ...prev, [id]: "" }));
+      setValidation((prev) => ({ ...prev, [id]: null }));
+      invalidateApiKeyCache(cfg.apiKeyName);
       toast.success(`Chave ${cfg.label} removida`);
     } catch (err) {
       console.error("Error removing key:", err);
