@@ -222,6 +222,7 @@ export default function ImageGeneratorPanel({
         accept="image/*,video/*"
         className="hidden"
         onChange={handleFileUpload}
+        multiple={isCarousel}
       />
 
       {/* Controls */}
