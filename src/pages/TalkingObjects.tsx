@@ -112,11 +112,17 @@ export default function TalkingObjects() {
         }
       );
 
-      if (imgError || !imgData?.images?.[0]) {
-        throw new Error("Falha ao gerar imagem");
+      if (imgError) {
+        const errorMsg = typeof imgError === "object" && "message" in imgError
+          ? (imgError as any).message
+          : "Falha ao gerar imagem. Verifique se as API Keys de IA estão configuradas em Configurações.";
+        throw new Error(errorMsg);
       }
 
-      const imageUrl = imgData.images[0];
+      const imageUrl = imgData?.imageUrl || imgData?.images?.[0];
+      if (!imageUrl) {
+        throw new Error("Nenhuma imagem foi retornada. Configure sua API Key de imagem (OpenAI ou Gemini) em Configurações.");
+      }
       setImagePreview(imageUrl);
 
       // Step 2: Animate with D-ID
@@ -142,7 +148,12 @@ export default function TalkingObjects() {
       toast.success("Vídeo gerado com sucesso!");
     } catch (err: any) {
       console.error("Error generating talking object:", err);
-      toast.error(err.message || "Erro ao gerar vídeo");
+      const msg = err.message || "Erro ao gerar vídeo";
+      if (msg.toLowerCase().includes("not configured") || msg.toLowerCase().includes("api_key")) {
+        toast.error("Configure sua API Key de imagem em Configurações antes de gerar.");
+      } else {
+        toast.error(msg);
+      }
     } finally {
       setGenerating(false);
       setGeneratingStep("");

@@ -26,7 +26,7 @@ interface InstagramCredentials {
 async function getInstagramCredentialsFromZernio(accountId: string): Promise<InstagramCredentials> {
   const zernioApiKey = Deno.env.get("ZERNIO_API_KEY");
   if (!zernioApiKey) {
-    throw new Error("ZERNIO_API_KEY not configured on server");
+    throw new Error("ZERNIO_API_KEY não configurada no servidor. Entre em contato com o suporte.");
   }
 
   // Try fetching the specific account details from Zernio
@@ -40,13 +40,15 @@ async function getInstagramCredentialsFromZernio(accountId: string): Promise<Ins
       headers: { Authorization: `Bearer ${zernioApiKey}` },
     });
     if (!listRes.ok) {
-      throw new Error(`Failed to fetch accounts from Zernio: ${listRes.status}`);
+      throw new Error(`Falha ao buscar contas conectadas (${listRes.status}). Verifique sua conexão.`);
     }
     const listData = await listRes.json();
     const accounts = listData.accounts || listData.data || (Array.isArray(listData) ? listData : []);
     const account = accounts.find((a: any) => a._id === accountId || a.id === accountId);
     if (!account) {
-      throw new Error(`Instagram account ${accountId} not found in connected accounts`);
+      throw new Error(
+        `Conta do Instagram (${accountId}) não encontrada nas contas conectadas. Reconecte a conta na página Contas Conectadas.`
+      );
     }
     return extractCredentials(account);
   }
@@ -61,11 +63,13 @@ function extractCredentials(account: any): InstagramCredentials {
   const ig_user_id = account.instagram_user_id || account.ig_user_id || account.social_id || account.platformUserId || account._id;
 
   if (!access_token) {
+    console.error("Account data keys:", Object.keys(account));
     throw new Error(
-      "Instagram access token not found in connected account. The account may need to be reconnected."
+      "Token de acesso do Instagram não encontrado na conta conectada. Reconecte a conta na página Contas Conectadas."
     );
   }
 
+  console.log("Instagram credentials resolved: ig_user_id=", ig_user_id?.slice(0, 8) + "...");
   return { access_token, ig_user_id };
 }
 

@@ -280,6 +280,7 @@ export default function Compose() {
         accounts: freshAccounts,
         selectedAccountIds,
         mediaFile: coverUrl ? null : imageFile,
+        mediaUrl: !coverUrl && !imageFile && images.length > 0 ? images[0] : undefined,
         coverUrl,
         scheduledAt,
         publishNow: !schedule,
