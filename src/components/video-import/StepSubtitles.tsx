@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { invokeEdgeFunction } from "@/services/edgeFunctionDebug";
 import type { SubtitleEntry } from "./types";
 
 interface StepSubtitlesProps {
@@ -40,12 +40,10 @@ export default function StepSubtitles({ videoFile, subtitles, onSubtitlesChange,
         new Uint8Array(buffer).reduce((data, byte) => data + String.fromCharCode(byte), "")
       );
 
-      const { data, error } = await supabase.functions.invoke("whisper-transcribe", {
-        body: {
+      const { data, error } = await invokeEdgeFunction("whisper-transcribe", {
           audioBase64: base64,
           fileName: videoFile.name,
           openaiApiKey: openaiKey,
-        },
       });
 
       if (error || !data?.segments) {
