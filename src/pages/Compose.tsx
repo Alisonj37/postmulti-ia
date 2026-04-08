@@ -463,6 +463,33 @@ export default function Compose() {
             </div>
           </div>
 
+          {/* Carousel progress */}
+          {publishing && carouselProgress && (
+            <div className="glass rounded-xl p-5 space-y-3">
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-foreground font-medium">{carouselProgress.label}</span>
+                <span className="text-muted-foreground">
+                  {carouselProgress.step}/{carouselProgress.totalSteps}
+                </span>
+              </div>
+              <Progress
+                value={(carouselProgress.step / carouselProgress.totalSteps) * 100}
+                className="h-2"
+              />
+              {carouselProgress.detail && (
+                <p className="text-xs text-muted-foreground">{carouselProgress.detail}</p>
+              )}
+            </div>
+          )}
+
+          {/* Carousel image count warning */}
+          {isCarouselPost(postTypes) && images.length > 0 && images.length < 2 && (
+            <div className="flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>Carrossel exige no mínimo 2 imagens. Adicione mais imagens.</span>
+            </div>
+          )}
+
           {/* Ações */}
           <div className="flex gap-3">
             <Button
