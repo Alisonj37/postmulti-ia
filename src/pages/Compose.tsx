@@ -440,7 +440,23 @@ export default function Compose() {
             onImageFileChange={setImageFile}
           />
 
-          {/* Agendamento */}
+          {/* Carousel Slots (cover + CTA) */}
+          {isCarouselPost(postTypes) && (
+            <div className="glass rounded-xl p-5 space-y-3">
+              <h2 className="font-semibold text-foreground">Carrossel — Slides Automáticos</h2>
+              <CarouselSlotsPanel
+                content={content}
+                modelId={modelId}
+                coverSlide={coverSlide}
+                ctaSlide={ctaSlide}
+                userImages={images}
+                onCoverChange={setCoverSlide}
+                onCtaChange={setCtaSlide}
+                onUserImagesChange={setImages}
+              />
+            </div>
+          )}
+
           <div className="glass rounded-xl p-5">
             <h2 className="font-semibold text-foreground mb-3">Agendamento</h2>
             <div className="flex flex-wrap gap-3">
