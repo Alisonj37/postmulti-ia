@@ -250,6 +250,8 @@ export default function Compose() {
         setContent("");
         setImages([]);
         setImageFile(null);
+        setCoverSlide(null);
+        setCtaSlide(null);
         setHashtags([]);
         return;
       }
