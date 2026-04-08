@@ -115,7 +115,7 @@ export async function generateCover(
 ): Promise<GeneratedCover> {
   const res = await fetch(`${BASE_URL}/image`, {
     method: "POST",
-    headers: headers(),
+    headers: await headers(),
     body: JSON.stringify({
       source: {
         type: "html",
@@ -157,12 +157,12 @@ export async function generateCoverFromTemplate(
   title: string,
   subtitle: string
 ): Promise<string> {
-  const templateId = getTemplateId();
+  const templateId = await getTemplateId();
   if (!templateId) throw new Error("Template ID do MarkupGo não configurado.");
 
   const res = await fetch(`${BASE_URL}/image`, {
     method: "POST",
-    headers: headers(),
+    headers: await headers(),
     body: JSON.stringify({
       source: {
         type: "template",
