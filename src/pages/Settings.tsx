@@ -1,14 +1,15 @@
-import { useState } from "react";
-import { Key, Eye, EyeOff, Save, Trash2, CheckCircle } from "lucide-react";
+import { useState, useEffect } from "react";
+import { Key, Eye, EyeOff, Save, Trash2, CheckCircle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
+import { supabase } from "@/integrations/supabase/client";
 
 const API_KEYS_CONFIG = [
   {
     id: "zernio",
     label: "Zernio API",
-    storageKey: "multipost_zernio_key",
+    apiKeyName: "zernio",
     envKey: "VITE_ZERNIO_API_KEY",
     icon: "🚀",
     description: "Publicação e agendamento em redes sociais",
@@ -18,7 +19,7 @@ const API_KEYS_CONFIG = [
   {
     id: "groq",
     label: "Groq",
-    storageKey: "multipost_groq_key",
+    apiKeyName: "groq",
     envKey: "VITE_GROQ_API_KEY",
     icon: "⚡",
     description: "Modelos Llama 4 gratuitos e ultra-rápidos",
@@ -28,7 +29,7 @@ const API_KEYS_CONFIG = [
   {
     id: "gemini",
     label: "Google Gemini",
-    storageKey: "multipost_gemini_key",
+    apiKeyName: "gemini",
     envKey: "VITE_GEMINI_API_KEY",
     icon: "✨",
     description: "Gemini 2.5 Flash (grátis) e Pro",
@@ -38,7 +39,7 @@ const API_KEYS_CONFIG = [
   {
     id: "openai",
     label: "OpenAI",
-    storageKey: "multipost_openai_key",
+    apiKeyName: "openai",
     envKey: "VITE_OPENAI_API_KEY",
     icon: "🤖",
     description: "GPT-4.1 e modelos de raciocínio o3/o4",
@@ -48,7 +49,7 @@ const API_KEYS_CONFIG = [
   {
     id: "markupgo",
     label: "MarkupGo",
-    storageKey: "multipost_markupgo_key",
+    apiKeyName: "markupgo",
     envKey: "VITE_MARKUPGO_API_KEY",
     icon: "🎨",
     description: "Geração automática de capas e imagens",
@@ -58,7 +59,7 @@ const API_KEYS_CONFIG = [
   {
     id: "markupgo_template",
     label: "MarkupGo Template ID",
-    storageKey: "multipost_markupgo_template_feed",
+    apiKeyName: "markupgo_template",
     envKey: "VITE_MARKUPGO_TEMPLATE_FEED",
     icon: "🖼️",
     description: "ID do template para geração de capas ao publicar",
@@ -68,7 +69,7 @@ const API_KEYS_CONFIG = [
   {
     id: "did",
     label: "D-ID",
-    storageKey: "multipost_did_key",
+    apiKeyName: "did",
     envKey: "VITE_DID_API_KEY",
     icon: "🗣️",
     description: "Animação de Talking Objects com lip sync",
@@ -78,7 +79,7 @@ const API_KEYS_CONFIG = [
   {
     id: "invideo",
     label: "InVideo AI",
-    storageKey: "multipost_invideo_key",
+    apiKeyName: "invideo",
     envKey: "VITE_INVIDEO_API_KEY",
     icon: "🎬",
     description: "Geração de vídeos completos com IA",
@@ -87,36 +88,114 @@ const API_KEYS_CONFIG = [
   },
 ];
 
+const USER_KEY = "default";
+
+function maskKey(value: string): string {
+  if (!value || value.length <= 4) return "••••";
+  return "••••••••" + value.slice(-4);
+}
+
 export default function Settings() {
   const [visible, setVisible] = useState<Record<string, boolean>>({});
-  const [values, setValues] = useState<Record<string, string>>(() => {
-    const stored: Record<string, string> = {};
-    API_KEYS_CONFIG.forEach((cfg) => {
-      stored[cfg.id] = localStorage.getItem(cfg.storageKey) ?? "";
-    });
-    return stored;
-  });
+  const [inputValues, setInputValues] = useState<Record<string, string>>({});
+  const [savedKeys, setSavedKeys] = useState<Record<string, string>>({});
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState<Record<string, boolean>>({});
+
+  useEffect(() => {
+    loadKeys();
+  }, []);
+
+  const loadKeys = async () => {
+    setLoading(true);
+    try {
+      const { data, error } = await supabase
+        .from("user_api_keys")
+        .select("api_key_name, api_key_value")
+        .eq("user_key", USER_KEY);
+
+      if (error) throw error;
+
+      const keys: Record<string, string> = {};
+      data?.forEach((row) => {
+        keys[row.api_key_name] = row.api_key_value;
+      });
+      setSavedKeys(keys);
+    } catch (err) {
+      console.error("Error loading keys:", err);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   const toggleVisibility = (id: string) =>
     setVisible((prev) => ({ ...prev, [id]: !prev[id] }));
 
-  const handleSave = (id: string) => {
+  const handleSave = async (id: string) => {
     const cfg = API_KEYS_CONFIG.find((c) => c.id === id)!;
-    const value = values[id]?.trim();
-    if (value) {
-      localStorage.setItem(cfg.storageKey, value);
+    const value = inputValues[id]?.trim();
+    if (!value) return;
+
+    setSaving((prev) => ({ ...prev, [id]: true }));
+    try {
+      const { error } = await supabase
+        .from("user_api_keys")
+        .upsert(
+          {
+            user_key: USER_KEY,
+            api_key_name: cfg.apiKeyName,
+            api_key_value: value,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "user_key,api_key_name" }
+        );
+
+      if (error) throw error;
+
+      setSavedKeys((prev) => ({ ...prev, [cfg.apiKeyName]: value }));
+      setInputValues((prev) => ({ ...prev, [id]: "" }));
       toast.success(`Chave ${cfg.label} salva com sucesso`);
+    } catch (err) {
+      console.error("Error saving key:", err);
+      toast.error(`Erro ao salvar chave ${cfg.label}`);
+    } finally {
+      setSaving((prev) => ({ ...prev, [id]: false }));
     }
   };
 
-  const handleRemove = (id: string) => {
+  const handleRemove = async (id: string) => {
     const cfg = API_KEYS_CONFIG.find((c) => c.id === id)!;
-    localStorage.removeItem(cfg.storageKey);
-    setValues((prev) => ({ ...prev, [id]: "" }));
-    toast.success(`Chave ${cfg.label} removida`);
+    try {
+      const { error } = await supabase
+        .from("user_api_keys")
+        .delete()
+        .eq("user_key", USER_KEY)
+        .eq("api_key_name", cfg.apiKeyName);
+
+      if (error) throw error;
+
+      setSavedKeys((prev) => {
+        const next = { ...prev };
+        delete next[cfg.apiKeyName];
+        return next;
+      });
+      setInputValues((prev) => ({ ...prev, [id]: "" }));
+      toast.success(`Chave ${cfg.label} removida`);
+    } catch (err) {
+      console.error("Error removing key:", err);
+      toast.error(`Erro ao remover chave ${cfg.label}`);
+    }
   };
 
   const hasEnvKey = (envKey: string) => !!import.meta.env[envKey];
+
+  if (loading) {
+    return (
+      <div className="p-6 flex items-center justify-center min-h-[300px]">
+        <Loader2 className="w-8 h-8 animate-spin text-primary" />
+      </div>
+    );
+  }
 
   return (
     <div className="p-6 space-y-6 max-w-3xl">
@@ -130,7 +209,8 @@ export default function Settings() {
       <div className="space-y-4">
         {API_KEYS_CONFIG.map((cfg) => {
           const envActive = hasEnvKey(cfg.envKey);
-          const saved = !!values[cfg.id];
+          const hasSaved = !!savedKeys[cfg.apiKeyName];
+          const isEditing = !!inputValues[cfg.id]?.trim();
 
           return (
             <div key={cfg.id} className="glass rounded-xl p-5 space-y-3">
@@ -148,7 +228,7 @@ export default function Settings() {
                       <CheckCircle className="w-3 h-3" /> ENV
                     </span>
                   )}
-                  {saved && !envActive && (
+                  {hasSaved && !envActive && (
                     <span className="flex items-center gap-1 text-xs text-primary bg-primary/10 px-2 py-1 rounded-full">
                       <CheckCircle className="w-3 h-3" /> Salva
                     </span>
@@ -156,39 +236,52 @@ export default function Settings() {
                 </div>
               </div>
 
+              {/* Show masked saved key */}
+              {hasSaved && !envActive && (
+                <div className="text-sm text-muted-foreground font-mono bg-accent/20 rounded-lg px-3 py-2">
+                  {visible[cfg.id] ? savedKeys[cfg.apiKeyName] : maskKey(savedKeys[cfg.apiKeyName])}
+                  <button
+                    onClick={() => toggleVisibility(cfg.id)}
+                    className="ml-2 text-muted-foreground hover:text-foreground inline-flex"
+                  >
+                    {visible[cfg.id] ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+              )}
+
               <div className="flex gap-2">
                 <div className="relative flex-1">
                   <Key className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                   <Input
-                    type={visible[cfg.id] ? "text" : "password"}
-                    placeholder={envActive ? "Usando variável de ambiente" : cfg.placeholder}
-                    value={values[cfg.id]}
+                    type="password"
+                    placeholder={
+                      envActive
+                        ? "Usando variável de ambiente"
+                        : hasSaved
+                        ? "Digite nova chave para substituir..."
+                        : cfg.placeholder
+                    }
+                    value={inputValues[cfg.id] || ""}
                     onChange={(e) =>
-                      setValues((prev) => ({ ...prev, [cfg.id]: e.target.value }))
+                      setInputValues((prev) => ({ ...prev, [cfg.id]: e.target.value }))
                     }
                     disabled={envActive}
-                    className="pl-9 pr-10 bg-accent/30 border-border"
+                    className="pl-9 bg-accent/30 border-border"
                   />
-                  <button
-                    onClick={() => toggleVisibility(cfg.id)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                  >
-                    {visible[cfg.id] ? (
-                      <EyeOff className="w-4 h-4" />
-                    ) : (
-                      <Eye className="w-4 h-4" />
-                    )}
-                  </button>
                 </div>
                 <Button
                   size="icon"
                   onClick={() => handleSave(cfg.id)}
-                  disabled={envActive || !values[cfg.id]?.trim()}
+                  disabled={envActive || !isEditing || saving[cfg.id]}
                   className="bg-primary text-primary-foreground hover:bg-primary/90"
                 >
-                  <Save className="w-4 h-4" />
+                  {saving[cfg.id] ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Save className="w-4 h-4" />
+                  )}
                 </Button>
-                {saved && (
+                {hasSaved && (
                   <Button
                     size="icon"
                     variant="outline"
@@ -216,10 +309,10 @@ export default function Settings() {
       <div className="glass rounded-xl p-5">
         <h3 className="font-semibold text-foreground mb-2">ℹ️ Como funciona</h3>
         <ul className="text-sm text-muted-foreground space-y-1 list-disc list-inside">
-          <li>Chaves são salvas localmente no seu navegador (localStorage)</li>
+          <li>Chaves são salvas de forma segura no banco de dados</li>
           <li>Variáveis de ambiente (VITE_*) têm prioridade sobre chaves salvas</li>
+          <li>Chaves são exibidas mascaradas — apenas os últimos 4 caracteres são visíveis</li>
           <li>Modelos Groq e Gemini Flash são gratuitos — basta criar a chave</li>
-          <li>Se um modelo falhar, o sistema tenta automaticamente outro gratuito</li>
         </ul>
       </div>
     </div>
