@@ -156,8 +156,29 @@ export default function ImageGeneratorPanel({
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    if (isCarousel && files.length > 1) {
+      // Multi-file upload for carousel
+      const fileArray = Array.from(files).slice(0, 10);
+      const newImages: string[] = [];
+      let loaded = 0;
+      fileArray.forEach((file) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          newImages.push(reader.result as string);
+          loaded++;
+          if (loaded === fileArray.length) {
+            onImagesChange([...images, ...newImages]);
+            setCarouselIdx(0);
+          }
+        };
+        reader.readAsDataURL(file);
+      });
+      onImageFileChange(null); // carousel uses image URLs directly
+    } else {
+      const file = files[0];
       onImageFileChange(file);
       const reader = new FileReader();
       reader.onloadend = () => {
