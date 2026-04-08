@@ -73,7 +73,8 @@ export default function CreateFullVideo() {
       return;
     }
 
-    const invideoKey = localStorage.getItem("multipost_invideo_key");
+    const { getApiKey } = await import("@/services/apiKeyService");
+    const invideoKey = await getApiKey("invideo", "VITE_INVIDEO_API_KEY");
     if (!invideoKey) {
       toast.error("Configure sua chave InVideo AI em Configurações");
       return;
