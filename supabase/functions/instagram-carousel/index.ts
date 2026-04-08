@@ -7,12 +7,66 @@ const corsHeaders = {
 };
 
 const IG_GRAPH = "https://graph.instagram.com/v21.0";
+const ZERNIO_BASE = "https://zernio.com/api/v1";
 
 interface CarouselRequest {
-  ig_user_id: string;
-  access_token: string;
+  account_id: string;
   image_urls: string[];
   caption?: string;
+  // Legacy fields (still accepted for backwards compat)
+  ig_user_id?: string;
+  access_token?: string;
+}
+
+interface InstagramCredentials {
+  access_token: string;
+  ig_user_id: string;
+}
+
+async function getInstagramCredentialsFromZernio(accountId: string): Promise<InstagramCredentials> {
+  const zernioApiKey = Deno.env.get("ZERNIO_API_KEY");
+  if (!zernioApiKey) {
+    throw new Error("ZERNIO_API_KEY not configured on server");
+  }
+
+  // Try fetching the specific account details from Zernio
+  const res = await fetch(`${ZERNIO_BASE}/accounts/${accountId}`, {
+    headers: { Authorization: `Bearer ${zernioApiKey}` },
+  });
+
+  if (!res.ok) {
+    // Fallback: list all accounts and find by ID
+    const listRes = await fetch(`${ZERNIO_BASE}/accounts`, {
+      headers: { Authorization: `Bearer ${zernioApiKey}` },
+    });
+    if (!listRes.ok) {
+      throw new Error(`Failed to fetch accounts from Zernio: ${listRes.status}`);
+    }
+    const listData = await listRes.json();
+    const accounts = listData.accounts || listData.data || (Array.isArray(listData) ? listData : []);
+    const account = accounts.find((a: any) => a._id === accountId || a.id === accountId);
+    if (!account) {
+      throw new Error(`Instagram account ${accountId} not found in connected accounts`);
+    }
+    return extractCredentials(account);
+  }
+
+  const account = await res.json();
+  return extractCredentials(account);
+}
+
+function extractCredentials(account: any): InstagramCredentials {
+  // Zernio stores tokens in various possible fields
+  const access_token = account.access_token || account.accessToken || account.token || account.credentials?.access_token;
+  const ig_user_id = account.instagram_user_id || account.ig_user_id || account.social_id || account.platformUserId || account._id;
+
+  if (!access_token) {
+    throw new Error(
+      "Instagram access token not found in connected account. The account may need to be reconnected."
+    );
+  }
+
+  return { access_token, ig_user_id };
 }
 
 async function createMediaItem(
@@ -94,11 +148,23 @@ serve(async (req) => {
 
   try {
     const body: CarouselRequest = await req.json();
-    const { ig_user_id, access_token, image_urls, caption } = body;
+    const { account_id, image_urls, caption } = body;
 
-    if (!ig_user_id || !access_token) {
+    // Resolve Instagram credentials: from Zernio account or legacy manual fields
+    let ig_user_id: string;
+    let access_token: string;
+
+    if (account_id) {
+      const creds = await getInstagramCredentialsFromZernio(account_id);
+      ig_user_id = creds.ig_user_id;
+      access_token = creds.access_token;
+    } else if (body.ig_user_id && body.access_token) {
+      // Legacy: manual tokens
+      ig_user_id = body.ig_user_id;
+      access_token = body.access_token;
+    } else {
       return new Response(
-        JSON.stringify({ error: "ig_user_id and access_token are required" }),
+        JSON.stringify({ error: "account_id is required (or legacy ig_user_id + access_token)" }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
