@@ -193,7 +193,7 @@ export default function Compose() {
 
     try {
       let coverUrl: string | undefined;
-      if (imagePreview && isMarkupGoConfigured()) {
+      if (imagePreview && await isMarkupGoConfigured()) {
         setPublishStatus("Gerando capa...");
         const title = content.split("\n")[0]?.slice(0, 80) || "Post";
         const subtitle = content.split("\n").slice(1).join(" ").slice(0, 120) || "";
