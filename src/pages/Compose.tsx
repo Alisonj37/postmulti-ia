@@ -233,13 +233,13 @@ export default function Compose() {
           return;
         }
 
-        const finalContent = hashtags.length > 0 ? `${content}\n\n${hashtags.join(" ")}` : content;
+        const carouselImages = [coverSlide!, ...images, ctaSlide!];
 
         await publishInstagramCarousel({
           igUserId,
           accessToken: igAccessToken,
-          imageUrls: images,
-          caption: finalContent,
+          imageUrls: carouselImages,
+          caption: hashtags.length > 0 ? `${content}\n\n${hashtags.join(" ")}` : content,
           onProgress: (progress) => {
             setCarouselProgress(progress);
             setPublishStatus(progress.label);
