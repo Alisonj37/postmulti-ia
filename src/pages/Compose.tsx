@@ -20,6 +20,7 @@ import { supabase } from "@/integrations/supabase/client";
 import AccountSelector from "@/components/AccountSelector";
 import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit } from "@/components/PostTypeSelector";
 import ImageGeneratorPanel from "@/components/ImageGeneratorPanel";
+import CarouselSlotsPanel from "@/components/CarouselSlotsPanel";
 
 const PLATFORM_MAP: Record<string, string> = {
   instagram: "Instagram",
@@ -43,6 +44,8 @@ export default function Compose() {
   const [lastModel, setLastModel] = useState<string | null>(null);
   const [images, setImages] = useState<string[]>([]);
   const [imageFile, setImageFile] = useState<File | null>(null);
+  const [coverSlide, setCoverSlide] = useState<string | null>(null);
+  const [ctaSlide, setCtaSlide] = useState<string | null>(null);
   const [scheduleDate, setScheduleDate] = useState<Date>();
   const [scheduleTime, setScheduleTime] = useState("12:00");
   const [accounts, setAccounts] = useState<ZernioAccount[]>([]);
@@ -172,12 +175,20 @@ export default function Compose() {
 
     // Carousel validation
     if (isCarousel) {
-      if (images.length < 2) {
-        toast.error("Carrossel exige no mínimo 2 imagens. Gere ou faça upload de mais imagens.");
+      if (!coverSlide) {
+        toast.error("Gere a capa do carrossel antes de publicar.");
         return;
       }
-      if (images.length > 10) {
-        toast.error("Carrossel suporta no máximo 10 imagens.");
+      if (images.length < 1) {
+        toast.error("Carrossel exige no mínimo 1 imagem de conteúdo.");
+        return;
+      }
+      if (images.length > 8) {
+        toast.error("Carrossel suporta no máximo 8 imagens de conteúdo.");
+        return;
+      }
+      if (!ctaSlide) {
+        toast.error("Gere o slide de CTA antes de publicar.");
         return;
       }
     }
@@ -222,13 +233,13 @@ export default function Compose() {
           return;
         }
 
-        const finalContent = hashtags.length > 0 ? `${content}\n\n${hashtags.join(" ")}` : content;
+        const carouselImages = [coverSlide!, ...images, ctaSlide!];
 
         await publishInstagramCarousel({
           igUserId,
           accessToken: igAccessToken,
-          imageUrls: images,
-          caption: finalContent,
+          imageUrls: carouselImages,
+          caption: hashtags.length > 0 ? `${content}\n\n${hashtags.join(" ")}` : content,
           onProgress: (progress) => {
             setCarouselProgress(progress);
             setPublishStatus(progress.label);
@@ -239,6 +250,8 @@ export default function Compose() {
         setContent("");
         setImages([]);
         setImageFile(null);
+        setCoverSlide(null);
+        setCtaSlide(null);
         setHashtags([]);
         return;
       }
@@ -427,7 +440,23 @@ export default function Compose() {
             onImageFileChange={setImageFile}
           />
 
-          {/* Agendamento */}
+          {/* Carousel Slots (cover + CTA) */}
+          {isCarouselPost(postTypes) && (
+            <div className="glass rounded-xl p-5 space-y-3">
+              <h2 className="font-semibold text-foreground">Carrossel — Slides Automáticos</h2>
+              <CarouselSlotsPanel
+                content={content}
+                modelId={modelId}
+                coverSlide={coverSlide}
+                ctaSlide={ctaSlide}
+                userImages={images}
+                onCoverChange={setCoverSlide}
+                onCtaChange={setCtaSlide}
+                onUserImagesChange={setImages}
+              />
+            </div>
+          )}
+
           <div className="glass rounded-xl p-5">
             <h2 className="font-semibold text-foreground mb-3">Agendamento</h2>
             <div className="flex flex-wrap gap-3">
@@ -482,11 +511,15 @@ export default function Compose() {
             </div>
           )}
 
-          {/* Carousel image count warning */}
-          {isCarouselPost(postTypes) && images.length > 0 && images.length < 2 && (
+          {/* Carousel slot warnings */}
+          {isCarouselPost(postTypes) && (!coverSlide || images.length < 1 || !ctaSlide) && (
             <div className="flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>Carrossel exige no mínimo 2 imagens. Adicione mais imagens.</span>
+              <span>
+                {!coverSlide && "Gere a capa. "}
+                {images.length < 1 && "Adicione pelo menos 1 imagem. "}
+                {!ctaSlide && "Gere o CTA."}
+              </span>
             </div>
           )}
 
