@@ -56,6 +56,33 @@ export type Database = {
         }
         Relationships: []
       }
+      user_api_keys: {
+        Row: {
+          api_key_name: string
+          api_key_value: string
+          created_at: string | null
+          id: string
+          updated_at: string | null
+          user_key: string
+        }
+        Insert: {
+          api_key_name: string
+          api_key_value: string
+          created_at?: string | null
+          id?: string
+          updated_at?: string | null
+          user_key?: string
+        }
+        Update: {
+          api_key_name?: string
+          api_key_value?: string
+          created_at?: string | null
+          id?: string
+          updated_at?: string | null
+          user_key?: string
+        }
+        Relationships: []
+      }
       user_settings: {
         Row: {
           created_at: string | null
