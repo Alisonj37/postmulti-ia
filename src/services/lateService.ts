@@ -163,3 +163,91 @@ export function isLateConfigured(): boolean {
   // With edge function proxy, the key is server-side — always "configured"
   return true;
 }
+
+// ---------- Instagram Carousel (3-step Graph API flow) ----------
+
+export interface CarouselProgress {
+  step: number;
+  totalSteps: number;
+  label: string;
+  detail?: string;
+}
+
+interface PublishCarouselParams {
+  igUserId: string;
+  accessToken: string;
+  imageUrls: string[];
+  caption?: string;
+  onProgress?: (progress: CarouselProgress) => void;
+}
+
+export async function publishInstagramCarousel(params: PublishCarouselParams) {
+  const { igUserId, accessToken, imageUrls, caption, onProgress } = params;
+
+  if (imageUrls.length < 2) {
+    throw new Error("Carrossel exige no mínimo 2 imagens");
+  }
+  if (imageUrls.length > 10) {
+    throw new Error("Carrossel suporta no máximo 10 imagens");
+  }
+
+  const totalSteps = imageUrls.length + 2; // N uploads + container + publish
+
+  // Step 1: Create individual media items
+  const childrenIds: string[] = [];
+  for (let i = 0; i < imageUrls.length; i++) {
+    onProgress?.({
+      step: i + 1,
+      totalSteps,
+      label: `Enviando imagem ${i + 1} de ${imageUrls.length}...`,
+      detail: `Etapa 1/3 — Criando itens de mídia`,
+    });
+
+    const res = await fetch(
+      `${SUPABASE_URL}/functions/v1/instagram-carousel`,
+      {
+        method: "POST",
+        headers: {
+          apikey: SUPABASE_KEY,
+          Authorization: `Bearer ${SUPABASE_KEY}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          ig_user_id: igUserId,
+          access_token: accessToken,
+          image_urls: imageUrls,
+          caption,
+        }),
+      }
+    );
+
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`Erro no carrossel: ${res.status} – ${text}`);
+    }
+
+    const data = await res.json();
+
+    // The edge function handles all 3 steps internally
+    onProgress?.({
+      step: totalSteps - 1,
+      totalSteps,
+      label: "Criando container do carrossel...",
+      detail: "Etapa 2/3 — Montando carrossel",
+    });
+
+    onProgress?.({
+      step: totalSteps,
+      totalSteps,
+      label: "Publicando carrossel...",
+      detail: "Etapa 3/3 — Publicando no Instagram",
+    });
+
+    return data;
+  }
+}
+
+/** Check if the selected post type is a carousel for Instagram */
+export function isCarouselPost(postTypes: Record<string, string>): boolean {
+  return Object.values(postTypes).some((t) => t === "ig-carousel");
+}
