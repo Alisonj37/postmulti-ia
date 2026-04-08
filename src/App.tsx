@@ -12,6 +12,7 @@ import Automations from "@/pages/Automations";
 import Settings from "@/pages/Settings";
 import TalkingObjects from "@/pages/TalkingObjects";
 import CreateFullVideo from "@/pages/CreateFullVideo";
+import ImportSubtitleVideo from "@/pages/ImportSubtitleVideo";
 import NotFound from "@/pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -30,6 +31,7 @@ const App = () => (
             <Route path="/accounts" element={<Accounts />} />
             <Route path="/talking-objects" element={<TalkingObjects />} />
             <Route path="/create-video" element={<CreateFullVideo />} />
+            <Route path="/import-subtitle" element={<ImportSubtitleVideo />} />
             <Route path="/automations" element={<Automations />} />
             <Route path="/settings" element={<Settings />} />
           </Route>
