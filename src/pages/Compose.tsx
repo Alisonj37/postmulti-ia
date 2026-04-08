@@ -175,12 +175,20 @@ export default function Compose() {
 
     // Carousel validation
     if (isCarousel) {
-      if (images.length < 2) {
-        toast.error("Carrossel exige no mínimo 2 imagens. Gere ou faça upload de mais imagens.");
+      if (!coverSlide) {
+        toast.error("Gere a capa do carrossel antes de publicar.");
         return;
       }
-      if (images.length > 10) {
-        toast.error("Carrossel suporta no máximo 10 imagens.");
+      if (images.length < 1) {
+        toast.error("Carrossel exige no mínimo 1 imagem de conteúdo.");
+        return;
+      }
+      if (images.length > 8) {
+        toast.error("Carrossel suporta no máximo 8 imagens de conteúdo.");
+        return;
+      }
+      if (!ctaSlide) {
+        toast.error("Gere o slide de CTA antes de publicar.");
         return;
       }
     }
