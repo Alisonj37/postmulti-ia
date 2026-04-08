@@ -167,6 +167,21 @@ export default function Compose() {
       toast.error("Selecione pelo menos um perfil");
       return;
     }
+
+    const isCarousel = isCarouselPost(postTypes);
+
+    // Carousel validation
+    if (isCarousel) {
+      if (images.length < 2) {
+        toast.error("Carrossel exige no mínimo 2 imagens. Gere ou faça upload de mais imagens.");
+        return;
+      }
+      if (images.length > 10) {
+        toast.error("Carrossel suporta no máximo 10 imagens.");
+        return;
+      }
+    }
+
     if (selectedPlatformNames.includes("Instagram") && images.length === 0 && !imageFile) {
       toast.warning("⚠️ O Instagram exige uma imagem ou vídeo. Gere uma imagem com IA ou faça upload antes de publicar.");
       return;
@@ -193,8 +208,42 @@ export default function Compose() {
     }
 
     setPublishing(true);
+    setCarouselProgress(null);
 
     try {
+      // Handle Instagram Carousel via direct Graph API
+      if (isCarousel && !schedule) {
+        const igAccessToken = await getApiKey("instagram_access_token");
+        const igUserId = await getApiKey("instagram_user_id");
+
+        if (!igAccessToken || !igUserId) {
+          toast.error("Configure o Instagram Access Token e User ID em Configurações para publicar carrosséis.");
+          setPublishing(false);
+          return;
+        }
+
+        const finalContent = hashtags.length > 0 ? `${content}\n\n${hashtags.join(" ")}` : content;
+
+        await publishInstagramCarousel({
+          igUserId,
+          accessToken: igAccessToken,
+          imageUrls: images,
+          caption: finalContent,
+          onProgress: (progress) => {
+            setCarouselProgress(progress);
+            setPublishStatus(progress.label);
+          },
+        });
+
+        toast.success("Carrossel publicado com sucesso no Instagram! 🎠🚀");
+        setContent("");
+        setImages([]);
+        setImageFile(null);
+        setHashtags([]);
+        return;
+      }
+
+      // Standard flow
       let coverUrl: string | undefined;
       if (imagePreview && await isMarkupGoConfigured()) {
         setPublishStatus("Gerando capa...");
@@ -233,6 +282,7 @@ export default function Compose() {
     } finally {
       setPublishing(false);
       setPublishStatus("");
+      setCarouselProgress(null);
     }
   };
 
