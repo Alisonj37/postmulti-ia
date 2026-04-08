@@ -37,6 +37,7 @@ export default function Compose() {
   const [postTypes, setPostTypes] = useState<Record<string, string>>({});
   const [generating, setGenerating] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [carouselProgress, setCarouselProgress] = useState<CarouselProgress | null>(null);
   const [publishStatus, setPublishStatus] = useState("");
   const [modelId, setModelId] = useState(getStoredModel);
   const [lastModel, setLastModel] = useState<string | null>(null);
