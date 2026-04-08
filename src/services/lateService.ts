@@ -90,18 +90,18 @@ interface CreatePostParams {
   accounts: ZernioAccount[];
   selectedAccountIds?: string[];
   mediaFile?: File | null;
+  mediaUrl?: string;
   coverUrl?: string;
   scheduledAt?: string;
   publishNow?: boolean;
 }
 
 export async function createPost(params: CreatePostParams) {
-  const { content, platforms, accounts, selectedAccountIds, mediaFile, coverUrl, scheduledAt, publishNow } = params;
+  const { content, platforms, accounts, selectedAccountIds, mediaFile, mediaUrl, coverUrl, scheduledAt, publishNow } = params;
 
   let platformEntries: { platform: string; accountId: string }[];
 
   if (selectedAccountIds && selectedAccountIds.length > 0) {
-    // Use explicitly selected accounts
     platformEntries = selectedAccountIds
       .map((id) => {
         const account = accounts.find((a) => a._id === id);
@@ -110,7 +110,6 @@ export async function createPost(params: CreatePostParams) {
       })
       .filter(Boolean) as { platform: string; accountId: string }[];
   } else {
-    // Legacy: match by platform name
     platformEntries = platforms
       .map((name) => {
         const apiPlatform = PLATFORM_MAP[name];
@@ -135,6 +134,8 @@ export async function createPost(params: CreatePostParams) {
     const publicUrl = await uploadMedia(mediaFile);
     const type = mediaFile.type.startsWith("video/") ? "video" : "image";
     mediaItems = [{ url: publicUrl, type }];
+  } else if (mediaUrl) {
+    mediaItems = [{ url: mediaUrl, type: "image" }];
   }
 
   const body: Record<string, unknown> = {
