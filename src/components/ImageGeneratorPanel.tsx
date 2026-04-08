@@ -91,14 +91,12 @@ export default function ImageGeneratorPanel({
     try {
       const currentModel = AI_MODELS.find((m) => m.id === modelId);
       const provider = currentModel?.provider || "gemini";
-      const { data, error } = await supabase.functions.invoke("generate-image", {
-        body: {
+      const { data, error } = await invokeEdgeFunction("generate-image", {
           prompt: content.trim().slice(0, 500),
           provider,
           modelId,
           quantity: effectiveQuantity,
           aspectRatio: effectiveRatio,
-        },
       });
       if (error) throw new Error(error.message || "Erro ao gerar imagem");
       if (data?.error) throw new Error(data.error);
@@ -129,8 +127,7 @@ export default function ImageGeneratorPanel({
     try {
       const currentModel = AI_MODELS.find((m) => m.id === modelId);
       const provider = currentModel?.provider || "gemini";
-      const { data, error } = await supabase.functions.invoke("generate-image", {
-        body: {
+      const { data, error } = await invokeEdgeFunction("generate-image", {
           prompt: content.trim().slice(0, 500),
           provider,
           modelId,
@@ -138,7 +135,6 @@ export default function ImageGeneratorPanel({
           aspectRatio: effectiveRatio,
           carouselIndex: idx,
           carouselTotal: images.length,
-        },
       });
       if (error) throw new Error(error.message);
       if (data?.error) throw new Error(data.error);

@@ -90,9 +90,7 @@ export default function Compose() {
 
       setLoadingHashtags(true);
       try {
-        const { data, error } = await supabase.functions.invoke("generate-hashtags", {
-          body: { content },
-        });
+        const { data, error } = await invokeEdgeFunction("generate-hashtags", { content });
         if (!error && data?.hashtags?.length) {
           setHashtags(data.hashtags);
         }
