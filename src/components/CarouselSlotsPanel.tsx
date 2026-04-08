@@ -62,14 +62,12 @@ export default function CarouselSlotsPanel({
         prompt = `Create a call-to-action Instagram carousel final slide. Display the text "${randomCta}" as the main element. Use engaging design, arrows or icons pointing to action. Bold typography, modern social media style. Match a professional brand identity.`;
       }
 
-      const { data, error } = await supabase.functions.invoke("generate-image", {
-        body: {
+      const { data, error } = await invokeEdgeFunction("generate-image", {
           prompt,
           provider,
           modelId,
           quantity: 1,
           aspectRatio: "1:1",
-        },
       });
 
       if (error) throw new Error(error.message);
