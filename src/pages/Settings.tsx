@@ -315,7 +315,7 @@ export default function Settings() {
                 </div>
               )}
 
-              <
+              <a
                 href={cfg.docsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
