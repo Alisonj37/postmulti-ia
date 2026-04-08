@@ -174,15 +174,14 @@ export interface CarouselProgress {
 }
 
 interface PublishCarouselParams {
-  igUserId: string;
-  accessToken: string;
+  accountId: string;
   imageUrls: string[];
   caption?: string;
   onProgress?: (progress: CarouselProgress) => void;
 }
 
 export async function publishInstagramCarousel(params: PublishCarouselParams) {
-  const { igUserId, accessToken, imageUrls, caption, onProgress } = params;
+  const { accountId, imageUrls, caption, onProgress } = params;
 
   if (imageUrls.length < 2) {
     throw new Error("Carrossel exige no mínimo 2 imagens");
@@ -213,8 +212,7 @@ export async function publishInstagramCarousel(params: PublishCarouselParams) {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          ig_user_id: igUserId,
-          access_token: accessToken,
+          account_id: accountId,
           image_urls: imageUrls,
           caption,
         }),
