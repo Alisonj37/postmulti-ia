@@ -3,8 +3,6 @@ import {
   Film,
   Sparkles,
   Loader2,
-  Share2,
-  Play,
   Clock,
   Globe,
   Palette,
@@ -25,6 +23,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Textarea } from "@/components/ui/textarea";
 import ViralTemplatesDialog, { type ViralTemplate } from "@/components/ViralTemplatesDialog";
+import VideoActions from "@/components/VideoActions";
 
 const VIDEO_STYLES = [
   { value: "educational", label: "Educativo", icon: "📚", desc: "Informativo e didático" },
@@ -113,10 +112,6 @@ export default function CreateFullVideo() {
       setGenerating(false);
       setGeneratingStep("");
     }
-  };
-
-  const handlePublish = (platform: string) => {
-    toast.info(`Publicação no ${platform} será implementada em breve!`);
   };
 
   const selectedStyle = VIDEO_STYLES.find((s) => s.value === style);
@@ -350,32 +345,7 @@ export default function CreateFullVideo() {
                   />
                 </div>
 
-                {/* Publish buttons */}
-                <div className="space-y-2">
-                  <p className="text-sm font-medium text-foreground">
-                    Publicar em:
-                  </p>
-                  <div className="grid grid-cols-2 gap-2">
-                    {[
-                      { name: "TikTok", icon: "📱" },
-                      { name: "Reels", icon: "🎞️" },
-                      { name: "Shorts", icon: "▶️" },
-                      { name: "YouTube", icon: "🖥️" },
-                      { name: "Facebook", icon: "📘" },
-                      { name: "LinkedIn", icon: "💼" },
-                    ].map((p) => (
-                      <Button
-                        key={p.name}
-                        variant="outline"
-                        onClick={() => handlePublish(p.name)}
-                        className="flex items-center gap-2 border-border hover:bg-primary/10 hover:text-primary"
-                      >
-                        <span>{p.icon}</span>
-                        {p.name}
-                      </Button>
-                    ))}
-                  </div>
-                </div>
+                <VideoActions videoUrl={videoUrl} />
               </div>
             )}
           </div>
