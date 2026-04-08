@@ -20,6 +20,7 @@ import { supabase } from "@/integrations/supabase/client";
 import AccountSelector from "@/components/AccountSelector";
 import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit } from "@/components/PostTypeSelector";
 import ImageGeneratorPanel from "@/components/ImageGeneratorPanel";
+import CarouselSlotsPanel from "@/components/CarouselSlotsPanel";
 
 const PLATFORM_MAP: Record<string, string> = {
   instagram: "Instagram",
@@ -43,6 +44,8 @@ export default function Compose() {
   const [lastModel, setLastModel] = useState<string | null>(null);
   const [images, setImages] = useState<string[]>([]);
   const [imageFile, setImageFile] = useState<File | null>(null);
+  const [coverSlide, setCoverSlide] = useState<string | null>(null);
+  const [ctaSlide, setCtaSlide] = useState<string | null>(null);
   const [scheduleDate, setScheduleDate] = useState<Date>();
   const [scheduleTime, setScheduleTime] = useState("12:00");
   const [accounts, setAccounts] = useState<ZernioAccount[]>([]);
