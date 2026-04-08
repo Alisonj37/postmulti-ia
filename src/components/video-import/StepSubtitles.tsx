@@ -25,7 +25,8 @@ export default function StepSubtitles({ videoFile, subtitles, onSubtitlesChange,
       return;
     }
 
-    const openaiKey = localStorage.getItem("multipost_openai_key");
+    const { getApiKey } = await import("@/services/apiKeyService");
+    const openaiKey = await getApiKey("openai", "VITE_OPENAI_API_KEY");
     if (!openaiKey) {
       toast.error("Configure sua chave OpenAI em Configurações");
       return;
