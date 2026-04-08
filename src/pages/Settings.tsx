@@ -308,7 +308,14 @@ export default function Settings() {
                 )}
               </div>
 
-              <a
+              {validation[cfg.id] && (
+                <div className={`flex items-center gap-2 text-sm ${validation[cfg.id]!.valid ? "text-green-400" : "text-destructive"}`}>
+                  {validation[cfg.id]!.valid ? <CheckCircle className="w-4 h-4" /> : <XCircle className="w-4 h-4" />}
+                  <span>{validation[cfg.id]!.message}</span>
+                </div>
+              )}
+
+              <
                 href={cfg.docsUrl}
                 target="_blank"
                 rel="noopener noreferrer"
