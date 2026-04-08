@@ -511,11 +511,15 @@ export default function Compose() {
             </div>
           )}
 
-          {/* Carousel image count warning */}
-          {isCarouselPost(postTypes) && images.length > 0 && images.length < 2 && (
+          {/* Carousel slot warnings */}
+          {isCarouselPost(postTypes) && (!coverSlide || images.length < 1 || !ctaSlide) && (
             <div className="flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>Carrossel exige no mínimo 2 imagens. Adicione mais imagens.</span>
+              <span>
+                {!coverSlide && "Gere a capa. "}
+                {images.length < 1 && "Adicione pelo menos 1 imagem. "}
+                {!ctaSlide && "Gere o CTA."}
+              </span>
             </div>
           )}
 
