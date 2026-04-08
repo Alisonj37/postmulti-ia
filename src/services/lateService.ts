@@ -6,6 +6,7 @@ const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 /** Call the late-proxy edge function instead of Late API directly */
 async function lateProxy(path: string, method: "GET" | "POST" = "GET", body?: unknown): Promise<Response> {
   const url = `${SUPABASE_URL}/functions/v1/late-proxy?path=${encodeURIComponent(path)}`;
+  console.log(`[EdgeFn] Chamando "late-proxy" path=${path} method=${method}`, body);
   const options: RequestInit = {
     method,
     headers: {
@@ -15,7 +16,11 @@ async function lateProxy(path: string, method: "GET" | "POST" = "GET", body?: un
     },
   };
   if (body) options.body = JSON.stringify(body);
-  return fetch(url, options);
+  const res = await fetch(url, options);
+  if (!res.ok) {
+    console.error(`[EdgeFn ERROR] late-proxy path=${path} | Status: ${res.status}`);
+  }
+  return res;
 }
 
 // ---------- Accounts ----------
@@ -220,8 +225,13 @@ export async function publishInstagramCarousel(params: PublishCarouselParams) {
       }
     );
 
+    console.log(`[EdgeFn] Chamando "instagram-carousel" | Status: ${res.status}`);
+
     if (!res.ok) {
       const text = await res.text();
+      console.error(`[EdgeFn ERROR] instagram-carousel | Status: ${res.status} | Body: ${text}`);
+      const { toast } = await import("sonner");
+      toast.error(`🔴 EdgeFn "instagram-carousel" falhou\nStatus: ${res.status}\n${text}`, { duration: 12000 });
       throw new Error(`Erro no carrossel: ${res.status} – ${text}`);
     }
 

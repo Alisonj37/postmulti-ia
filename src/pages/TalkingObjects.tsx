@@ -16,7 +16,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { invokeEdgeFunction } from "@/services/edgeFunctionDebug";
 import VideoActions from "@/components/VideoActions";
 
 const STYLES = [
@@ -101,14 +101,12 @@ export default function TalkingObjects() {
       setGeneratingStep("Gerando imagem do objeto...");
       const prompt = getStylePrompt();
 
-      const { data: imgData, error: imgError } = await supabase.functions.invoke(
+      const { data: imgData, error: imgError } = await invokeEdgeFunction(
         "generate-image",
         {
-          body: {
-            prompt,
-            quantity: 1,
-            aspectRatio: "1:1",
-          },
+          prompt,
+          quantity: 1,
+          aspectRatio: "1:1",
         }
       );
 
@@ -127,16 +125,14 @@ export default function TalkingObjects() {
 
       // Step 2: Animate with D-ID
       setGeneratingStep("Animando objeto com lip sync...");
-      const { data: vidData, error: vidError } = await supabase.functions.invoke(
+      const { data: vidData, error: vidError } = await invokeEdgeFunction(
         "animate-talking-object",
         {
-          body: {
-            imageUrl,
-            text: speechText,
-            language,
-            duration: parseInt(duration),
-            didApiKey: didKey,
-          },
+          imageUrl,
+          text: speechText,
+          language,
+          duration: parseInt(duration),
+          didApiKey: didKey,
         }
       );
 

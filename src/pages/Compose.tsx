@@ -17,6 +17,7 @@ import { getApiKey } from "@/services/apiKeyService";
 import { Progress } from "@/components/ui/progress";
 import { generateCoverFromTemplate, isMarkupGoConfigured } from "@/services/markupgoService";
 import { supabase } from "@/integrations/supabase/client";
+import { invokeEdgeFunction } from "@/services/edgeFunctionDebug";
 import AccountSelector from "@/components/AccountSelector";
 import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit } from "@/components/PostTypeSelector";
 import ImageGeneratorPanel from "@/components/ImageGeneratorPanel";
@@ -89,9 +90,7 @@ export default function Compose() {
 
       setLoadingHashtags(true);
       try {
-        const { data, error } = await supabase.functions.invoke("generate-hashtags", {
-          body: { content },
-        });
+        const { data, error } = await invokeEdgeFunction("generate-hashtags", { content });
         if (!error && data?.hashtags?.length) {
           setHashtags(data.hashtags);
         }
