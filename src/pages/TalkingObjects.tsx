@@ -85,7 +85,8 @@ export default function TalkingObjects() {
       return;
     }
 
-    const didKey = localStorage.getItem("multipost_did_key");
+    const { getApiKey } = await import("@/services/apiKeyService");
+    const didKey = await getApiKey("did", "VITE_DID_API_KEY");
     if (!didKey) {
       toast.error("Configure sua chave D-ID em Configurações");
       return;

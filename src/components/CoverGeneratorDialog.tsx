@@ -41,7 +41,7 @@ export default function CoverGeneratorDialog({ postTitle, onCoverGenerated }: Pr
   };
 
   const handleGenerate = async () => {
-    if (!isMarkupGoConfigured()) {
+    if (!(await isMarkupGoConfigured())) {
       toast.error("Configure sua MarkupGo API key em Configurações");
       return;
     }
@@ -60,7 +60,7 @@ export default function CoverGeneratorDialog({ postTitle, onCoverGenerated }: Pr
   };
 
   const handleGenerateAll = async () => {
-    if (!isMarkupGoConfigured()) {
+    if (!(await isMarkupGoConfigured())) {
       toast.error("Configure sua MarkupGo API key em Configurações");
       return;
     }

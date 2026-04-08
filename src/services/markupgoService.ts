@@ -1,15 +1,17 @@
+import { getApiKey as fetchApiKey } from "./apiKeyService";
+
 const BASE_URL = "https://api.markupgo.com/api/v1";
 
-function getApiKey(): string | undefined {
-  return (
-    import.meta.env.VITE_MARKUPGO_API_KEY ||
-    localStorage.getItem("multipost_markupgo_key") ||
-    undefined
-  );
+let cachedMarkupGoKey: string | null = null;
+
+async function loadApiKey(): Promise<string | undefined> {
+  const key = await fetchApiKey("markupgo", "VITE_MARKUPGO_API_KEY");
+  cachedMarkupGoKey = key;
+  return key ?? undefined;
 }
 
-function headers(): Record<string, string> {
-  const key = getApiKey();
+async function headers(): Promise<Record<string, string>> {
+  const key = await loadApiKey();
   if (!key) throw new Error("MarkupGo API key não configurada. Vá em Configurações.");
   return {
     "Content-Type": "application/json",
@@ -17,8 +19,9 @@ function headers(): Record<string, string> {
   };
 }
 
-export function isMarkupGoConfigured(): boolean {
-  return !!getApiKey();
+export async function isMarkupGoConfigured(): Promise<boolean> {
+  const key = await loadApiKey();
+  return !!key;
 }
 
 // ---------- Cover formats ----------
@@ -112,7 +115,7 @@ export async function generateCover(
 ): Promise<GeneratedCover> {
   const res = await fetch(`${BASE_URL}/image`, {
     method: "POST",
-    headers: headers(),
+    headers: await headers(),
     body: JSON.stringify({
       source: {
         type: "html",
@@ -146,24 +149,20 @@ export async function generateCover(
 
 // ---------- Generate cover from template ----------
 
-function getTemplateId(): string | undefined {
-  return (
-    import.meta.env.VITE_MARKUPGO_TEMPLATE_FEED ||
-    localStorage.getItem("multipost_markupgo_template_feed") ||
-    undefined
-  );
+async function getTemplateId(): Promise<string | undefined> {
+  return await fetchApiKey("markupgo_template", "VITE_MARKUPGO_TEMPLATE_FEED") ?? undefined;
 }
 
 export async function generateCoverFromTemplate(
   title: string,
   subtitle: string
 ): Promise<string> {
-  const templateId = getTemplateId();
+  const templateId = await getTemplateId();
   if (!templateId) throw new Error("Template ID do MarkupGo não configurado.");
 
   const res = await fetch(`${BASE_URL}/image`, {
     method: "POST",
-    headers: headers(),
+    headers: await headers(),
     body: JSON.stringify({
       source: {
         type: "template",

@@ -1,18 +1,20 @@
-const getKey = (envVar: string, storageKey: string): string | undefined =>
-  import.meta.env[envVar] || localStorage.getItem(storageKey) || undefined;
+import { getApiKey } from "./apiKeyService";
 
 const PROVIDERS = {
   groq: {
     baseUrl: "https://api.groq.com/openai/v1/chat/completions",
-    getKey: () => getKey("VITE_GROQ_API_KEY", "multipost_groq_key"),
+    keyName: "groq",
+    envVar: "VITE_GROQ_API_KEY",
   },
   gemini: {
     baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-    getKey: () => getKey("VITE_GEMINI_API_KEY", "multipost_gemini_key"),
+    keyName: "gemini",
+    envVar: "VITE_GEMINI_API_KEY",
   },
   openai: {
     baseUrl: "https://api.openai.com/v1/chat/completions",
-    getKey: () => getKey("VITE_OPENAI_API_KEY", "multipost_openai_key"),
+    keyName: "openai",
+    envVar: "VITE_OPENAI_API_KEY",
   },
 } as const;
 
@@ -26,14 +28,11 @@ interface ModelDef {
 }
 
 export const AI_MODELS: ModelDef[] = [
-  // Groq (free)
   { id: "meta-llama/llama-4-scout-17b-16e-instruct", provider: "groq", label: "Llama 4 Scout (Groq)", free: true },
   { id: "meta-llama/llama-4-maverick-17b-128e-instruct", provider: "groq", label: "Llama 4 Maverick (Groq)", free: true },
   { id: "llama-3.3-70b-versatile", provider: "groq", label: "Llama 3.3 70B (Groq)", free: true },
-  // Gemini (free)
   { id: "gemini-2.5-flash", provider: "gemini", label: "Gemini 2.5 Flash", free: true },
   { id: "gemini-2.5-pro", provider: "gemini", label: "Gemini 2.5 Pro", free: false },
-  // OpenAI (paid)
   { id: "gpt-4.1", provider: "openai", label: "GPT-4.1", free: false },
   { id: "gpt-4.1-mini", provider: "openai", label: "GPT-4.1 Mini", free: false },
   { id: "gpt-4.1-nano", provider: "openai", label: "GPT-4.1 Nano", free: false },
@@ -58,14 +57,14 @@ const PLATFORM_HINTS: Record<string, string> = {
 };
 
 async function callModel(modelId: string, provider: Provider, prompt: string): Promise<string> {
-  const { baseUrl, getKey } = PROVIDERS[provider];
-  const apiKey = getKey();
+  const cfg = PROVIDERS[provider];
+  const apiKey = await getApiKey(cfg.keyName, cfg.envVar);
 
   if (!apiKey) {
-    throw new Error(`API key not configured for ${provider}`);
+    throw new Error(`API key não configurada para ${provider}. Vá em Configurações para cadastrar.`);
   }
 
-  const res = await fetch(baseUrl, {
+  const res = await fetch(cfg.baseUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -120,5 +119,5 @@ export async function generateContent(
     }
   }
 
-  throw new Error("All AI models failed. Please check your API keys.");
+  throw new Error("Todos os modelos de IA falharam. Verifique suas API Keys em Configurações.");
 }

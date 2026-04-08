@@ -1,9 +1,10 @@
 import { useState, useEffect } from "react";
-import { Key, Eye, EyeOff, Save, Trash2, CheckCircle, Loader2 } from "lucide-react";
+import { Key, Eye, EyeOff, Save, Trash2, CheckCircle, Loader2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
+import { validateApiKey, invalidateApiKeyCache } from "@/services/apiKeyService";
 
 const API_KEYS_CONFIG = [
   {
@@ -101,6 +102,7 @@ export default function Settings() {
   const [savedKeys, setSavedKeys] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<Record<string, boolean>>({});
+  const [validation, setValidation] = useState<Record<string, { valid: boolean; message: string } | null>>({});
 
   useEffect(() => {
     loadKeys();
@@ -137,7 +139,19 @@ export default function Settings() {
     if (!value) return;
 
     setSaving((prev) => ({ ...prev, [id]: true }));
+    setValidation((prev) => ({ ...prev, [id]: null }));
+
     try {
+      // Validate key first
+      const result = await validateApiKey(cfg.apiKeyName, value);
+      setValidation((prev) => ({ ...prev, [id]: result }));
+
+      if (!result.valid) {
+        toast.error(`❌ ${result.message}`);
+        setSaving((prev) => ({ ...prev, [id]: false }));
+        return;
+      }
+
       const { error } = await supabase
         .from("user_api_keys")
         .upsert(
@@ -152,9 +166,10 @@ export default function Settings() {
 
       if (error) throw error;
 
+      invalidateApiKeyCache(cfg.apiKeyName);
       setSavedKeys((prev) => ({ ...prev, [cfg.apiKeyName]: value }));
       setInputValues((prev) => ({ ...prev, [id]: "" }));
-      toast.success(`Chave ${cfg.label} salva com sucesso`);
+      toast.success(`✅ ${result.message} — Chave salva com sucesso`);
     } catch (err) {
       console.error("Error saving key:", err);
       toast.error(`Erro ao salvar chave ${cfg.label}`);
@@ -180,6 +195,8 @@ export default function Settings() {
         return next;
       });
       setInputValues((prev) => ({ ...prev, [id]: "" }));
+      setValidation((prev) => ({ ...prev, [id]: null }));
+      invalidateApiKeyCache(cfg.apiKeyName);
       toast.success(`Chave ${cfg.label} removida`);
     } catch (err) {
       console.error("Error removing key:", err);
@@ -292,6 +309,13 @@ export default function Settings() {
                   </Button>
                 )}
               </div>
+
+              {validation[cfg.id] && (
+                <div className={`flex items-center gap-2 text-sm ${validation[cfg.id]!.valid ? "text-green-400" : "text-destructive"}`}>
+                  {validation[cfg.id]!.valid ? <CheckCircle className="w-4 h-4" /> : <XCircle className="w-4 h-4" />}
+                  <span>{validation[cfg.id]!.message}</span>
+                </div>
+              )}
 
               <a
                 href={cfg.docsUrl}
