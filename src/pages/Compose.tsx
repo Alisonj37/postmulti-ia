@@ -12,7 +12,9 @@ import ModelSelector, { getStoredModel } from "@/components/ModelSelector";
 import { generateContent, AI_MODELS } from "@/services/aiService";
 import { useAiHistory } from "@/hooks/useAiHistory";
 import AiHistoryPanel from "@/components/AiHistoryPanel";
-import { fetchAccounts, createPost, isLateConfigured, type ZernioAccount } from "@/services/lateService";
+import { fetchAccounts, createPost, isLateConfigured, publishInstagramCarousel, isCarouselPost, type ZernioAccount, type CarouselProgress } from "@/services/lateService";
+import { getApiKey } from "@/services/apiKeyService";
+import { Progress } from "@/components/ui/progress";
 import { generateCoverFromTemplate, isMarkupGoConfigured } from "@/services/markupgoService";
 import { supabase } from "@/integrations/supabase/client";
 import AccountSelector from "@/components/AccountSelector";
@@ -35,6 +37,7 @@ export default function Compose() {
   const [postTypes, setPostTypes] = useState<Record<string, string>>({});
   const [generating, setGenerating] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [carouselProgress, setCarouselProgress] = useState<CarouselProgress | null>(null);
   const [publishStatus, setPublishStatus] = useState("");
   const [modelId, setModelId] = useState(getStoredModel);
   const [lastModel, setLastModel] = useState<string | null>(null);
@@ -164,6 +167,21 @@ export default function Compose() {
       toast.error("Selecione pelo menos um perfil");
       return;
     }
+
+    const isCarousel = isCarouselPost(postTypes);
+
+    // Carousel validation
+    if (isCarousel) {
+      if (images.length < 2) {
+        toast.error("Carrossel exige no mínimo 2 imagens. Gere ou faça upload de mais imagens.");
+        return;
+      }
+      if (images.length > 10) {
+        toast.error("Carrossel suporta no máximo 10 imagens.");
+        return;
+      }
+    }
+
     if (selectedPlatformNames.includes("Instagram") && images.length === 0 && !imageFile) {
       toast.warning("⚠️ O Instagram exige uma imagem ou vídeo. Gere uma imagem com IA ou faça upload antes de publicar.");
       return;
@@ -190,8 +208,42 @@ export default function Compose() {
     }
 
     setPublishing(true);
+    setCarouselProgress(null);
 
     try {
+      // Handle Instagram Carousel via direct Graph API
+      if (isCarousel && !schedule) {
+        const igAccessToken = await getApiKey("instagram_access_token");
+        const igUserId = await getApiKey("instagram_user_id");
+
+        if (!igAccessToken || !igUserId) {
+          toast.error("Configure o Instagram Access Token e User ID em Configurações para publicar carrosséis.");
+          setPublishing(false);
+          return;
+        }
+
+        const finalContent = hashtags.length > 0 ? `${content}\n\n${hashtags.join(" ")}` : content;
+
+        await publishInstagramCarousel({
+          igUserId,
+          accessToken: igAccessToken,
+          imageUrls: images,
+          caption: finalContent,
+          onProgress: (progress) => {
+            setCarouselProgress(progress);
+            setPublishStatus(progress.label);
+          },
+        });
+
+        toast.success("Carrossel publicado com sucesso no Instagram! 🎠🚀");
+        setContent("");
+        setImages([]);
+        setImageFile(null);
+        setHashtags([]);
+        return;
+      }
+
+      // Standard flow
       let coverUrl: string | undefined;
       if (imagePreview && await isMarkupGoConfigured()) {
         setPublishStatus("Gerando capa...");
@@ -230,6 +282,7 @@ export default function Compose() {
     } finally {
       setPublishing(false);
       setPublishStatus("");
+      setCarouselProgress(null);
     }
   };
 
@@ -409,6 +462,33 @@ export default function Compose() {
               />
             </div>
           </div>
+
+          {/* Carousel progress */}
+          {publishing && carouselProgress && (
+            <div className="glass rounded-xl p-5 space-y-3">
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-foreground font-medium">{carouselProgress.label}</span>
+                <span className="text-muted-foreground">
+                  {carouselProgress.step}/{carouselProgress.totalSteps}
+                </span>
+              </div>
+              <Progress
+                value={(carouselProgress.step / carouselProgress.totalSteps) * 100}
+                className="h-2"
+              />
+              {carouselProgress.detail && (
+                <p className="text-xs text-muted-foreground">{carouselProgress.detail}</p>
+              )}
+            </div>
+          )}
+
+          {/* Carousel image count warning */}
+          {isCarouselPost(postTypes) && images.length > 0 && images.length < 2 && (
+            <div className="flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>Carrossel exige no mínimo 2 imagens. Adicione mais imagens.</span>
+            </div>
+          )}
 
           {/* Ações */}
           <div className="flex gap-3">
