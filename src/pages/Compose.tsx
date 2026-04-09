@@ -21,7 +21,7 @@ import { invokeEdgeFunction } from "@/services/edgeFunctionDebug";
 import AccountSelector from "@/components/AccountSelector";
 import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit } from "@/components/PostTypeSelector";
 import ImageGeneratorPanel from "@/components/ImageGeneratorPanel";
-import CarouselSlotsPanel from "@/components/CarouselSlotsPanel";
+import CarouselBuilder, { type CarouselSlide } from "@/components/CarouselBuilder";
 
 const PLATFORM_MAP: Record<string, string> = {
   instagram: "Instagram",
