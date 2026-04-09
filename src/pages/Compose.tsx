@@ -221,44 +221,21 @@ export default function Compose() {
     setCarouselProgress(null);
 
     try {
-      // Handle Instagram Carousel via direct Graph API
-      if (isCarousel && !schedule) {
-        // Find the selected Instagram account from connected accounts
-        const igAccount = accounts.find(
-          (a) => a.platform === "instagram" && selectedAccountIds.includes(a._id)
-        );
+      // Determine post type for Zernio
+      let zernioPostType: string | undefined;
+      if (isCarousel) zernioPostType = "carousel";
+      if (isStory) zernioPostType = "story";
 
-        if (!igAccount) {
-          toast.error("Selecione uma conta do Instagram conectada para publicar carrosséis.");
-          setPublishing(false);
-          return;
-        }
-
-        const carouselImages = [coverSlide!, ...images, ctaSlide!];
-
-        await publishInstagramCarousel({
-          accountId: igAccount._id,
-          imageUrls: carouselImages,
-          caption: hashtags.length > 0 ? `${content}\n\n${hashtags.join(" ")}` : content,
-          onProgress: (progress) => {
-            setCarouselProgress(progress);
-            setPublishStatus(progress.label);
-          },
-        });
-
-        toast.success("Carrossel publicado com sucesso no Instagram! 🎠🚀");
-        setContent("");
-        setImages([]);
-        setImageFile(null);
-        setCoverSlide(null);
-        setCtaSlide(null);
-        setHashtags([]);
-        return;
+      // Carousel: collect all images (cover + content + CTA)
+      let carouselImageUrls: string[] | undefined;
+      if (isCarousel) {
+        carouselImageUrls = [coverSlide!, ...images, ctaSlide!];
+        setPublishStatus(`Enviando carrossel (${carouselImageUrls.length} slides)...`);
       }
 
-      // Standard flow
+      // Standard flow (also handles carousel and story now via Zernio)
       let coverUrl: string | undefined;
-      if (imagePreview && await isMarkupGoConfigured()) {
+      if (!isCarousel && imagePreview && await isMarkupGoConfigured()) {
         setPublishStatus("Gerando capa...");
         const title = content.split("\n")[0]?.slice(0, 80) || "Post";
         const subtitle = content.split("\n").slice(1).join(" ").slice(0, 120) || "";
@@ -269,7 +246,7 @@ export default function Compose() {
         }
       }
 
-      setPublishStatus("Publicando...");
+      setPublishStatus(isCarousel ? "Publicando carrossel..." : isStory ? "Publicando story..." : "Publicando...");
       const freshAccounts = await fetchAccounts();
       setAccounts(freshAccounts);
 
@@ -278,14 +255,24 @@ export default function Compose() {
         platforms: selectedPlatformNames,
         accounts: freshAccounts,
         selectedAccountIds,
-        mediaFile: coverUrl ? null : imageFile,
-        mediaUrl: !coverUrl && !imageFile && images.length > 0 ? images[0] : undefined,
-        coverUrl,
+        mediaFile: coverUrl || isCarousel ? null : imageFile,
+        mediaUrl: !coverUrl && !isCarousel && !imageFile && images.length > 0 ? images[0] : undefined,
+        coverUrl: isCarousel ? undefined : coverUrl,
         scheduledAt,
         publishNow: !schedule,
+        carouselImageUrls,
+        postType: zernioPostType,
       });
 
-      toast.success(schedule ? "Post agendado com sucesso! 🗓️" : "Post publicado com sucesso! 🚀");
+      if (isCarousel) {
+        toast.success("Carrossel publicado com sucesso no Instagram! 🎠🚀");
+        setCoverSlide(null);
+        setCtaSlide(null);
+      } else if (isStory) {
+        toast.success("Story publicado com sucesso! 📱🚀");
+      } else {
+        toast.success(schedule ? "Post agendado com sucesso! 🗓️" : "Post publicado com sucesso! 🚀");
+      }
       setContent("");
       setImages([]);
       setImageFile(null);
