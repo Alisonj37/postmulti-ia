@@ -45,8 +45,8 @@ export default function Compose() {
   const [lastModel, setLastModel] = useState<string | null>(null);
   const [images, setImages] = useState<string[]>([]);
   const [imageFile, setImageFile] = useState<File | null>(null);
-  const [coverSlide, setCoverSlide] = useState<string | null>(null);
-  const [ctaSlide, setCtaSlide] = useState<string | null>(null);
+  const [carouselSlides, setCarouselSlides] = useState<CarouselSlide[]>([]);
+  const [carouselImageUrls, setCarouselImageUrls] = useState<string[]>([]);
   const [scheduleDate, setScheduleDate] = useState<Date>();
   const [scheduleTime, setScheduleTime] = useState("12:00");
   const [accounts, setAccounts] = useState<ZernioAccount[]>([]);
