@@ -174,20 +174,8 @@ export default function Compose() {
 
     // Carousel validation
     if (isCarousel) {
-      if (!coverSlide) {
-        toast.error("Gere a capa do carrossel antes de publicar.");
-        return;
-      }
-      if (images.length < 1) {
-        toast.error("Carrossel exige no mínimo 1 imagem de conteúdo.");
-        return;
-      }
-      if (images.length > 8) {
-        toast.error("Carrossel suporta no máximo 8 imagens de conteúdo.");
-        return;
-      }
-      if (!ctaSlide) {
-        toast.error("Gere o slide de CTA antes de publicar.");
+      if (carouselImageUrls.length < 2) {
+        toast.error("Gere o carrossel primeiro (mínimo 2 slides).");
         return;
       }
     }
@@ -226,11 +214,11 @@ export default function Compose() {
       if (isCarousel) zernioPostType = "carousel";
       if (isStory) zernioPostType = "story";
 
-      // Carousel: collect all images (cover + content + CTA)
-      let carouselImageUrls: string[] | undefined;
+      // Carousel: use pre-generated image URLs
+      let publishCarouselUrls: string[] | undefined;
       if (isCarousel) {
-        carouselImageUrls = [coverSlide!, ...images, ctaSlide!];
-        setPublishStatus(`Enviando carrossel (${carouselImageUrls.length} slides)...`);
+        publishCarouselUrls = carouselImageUrls;
+        setPublishStatus(`Enviando carrossel (${publishCarouselUrls.length} slides)...`);
       }
 
       // Standard flow (also handles carousel and story now via Zernio)
@@ -260,14 +248,14 @@ export default function Compose() {
         coverUrl: isCarousel ? undefined : coverUrl,
         scheduledAt,
         publishNow: !schedule,
-        carouselImageUrls,
+        carouselImageUrls: publishCarouselUrls,
         postType: zernioPostType,
       });
 
       if (isCarousel) {
-        toast.success("Carrossel publicado com sucesso no Instagram! 🎠🚀");
-        setCoverSlide(null);
-        setCtaSlide(null);
+        toast.success("Carrossel publicado com sucesso! 🎠🚀");
+        setCarouselSlides([]);
+        setCarouselImageUrls([]);
       } else if (isStory) {
         toast.success("Story publicado com sucesso! 📱🚀");
       } else {
@@ -428,19 +416,15 @@ export default function Compose() {
             onImageFileChange={setImageFile}
           />
 
-          {/* Carousel Slots (cover + CTA) */}
+          {/* Carousel Builder */}
           {isCarouselPost(postTypes) && (
             <div className="glass rounded-xl p-5 space-y-3">
-              <h2 className="font-semibold text-foreground">Carrossel — Slides Automáticos</h2>
-              <CarouselSlotsPanel
+              <h2 className="font-semibold text-foreground">🎠 Carrossel — Design Consistente</h2>
+              <CarouselBuilder
                 content={content}
                 modelId={modelId}
-                coverSlide={coverSlide}
-                ctaSlide={ctaSlide}
-                userImages={images}
-                onCoverChange={setCoverSlide}
-                onCtaChange={setCtaSlide}
-                onUserImagesChange={setImages}
+                onSlidesReady={setCarouselSlides}
+                onImageUrlsChange={setCarouselImageUrls}
               />
             </div>
           )}
@@ -500,14 +484,10 @@ export default function Compose() {
           )}
 
           {/* Carousel slot warnings */}
-          {isCarouselPost(postTypes) && (!coverSlide || images.length < 1 || !ctaSlide) && (
+          {isCarouselPost(postTypes) && carouselImageUrls.length < 2 && (
             <div className="flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>
-                {!coverSlide && "Gere a capa. "}
-                {images.length < 1 && "Adicione pelo menos 1 imagem. "}
-                {!ctaSlide && "Gere o CTA."}
-              </span>
+              <span>Gere o carrossel antes de publicar.</span>
             </div>
           )}
 
