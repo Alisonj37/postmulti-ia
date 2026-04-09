@@ -58,3 +58,39 @@ export async function invokeEdgeFunction<T = any>(
     return { data: null, error: err };
   }
 }
+
+/**
+ * Fetch API keys from user_api_keys table for use in edge function calls.
+ */
+export async function fetchApiKeysForEdge(): Promise<{
+  openaiApiKey?: string;
+  geminiApiKey?: string;
+  groqApiKey?: string;
+}> {
+  try {
+    const { data, error } = await supabase
+      .from("user_api_keys")
+      .select("api_key_name, api_key_value")
+      .eq("user_key", "default")
+      .in("api_key_name", ["openai", "gemini", "groq"]);
+
+    if (error) {
+      console.warn("[fetchApiKeysForEdge] Erro ao buscar chaves:", error);
+      return {};
+    }
+
+    const keys: Record<string, string> = {};
+    for (const row of data || []) {
+      keys[row.api_key_name] = row.api_key_value;
+    }
+
+    return {
+      openaiApiKey: keys["openai"],
+      geminiApiKey: keys["gemini"],
+      groqApiKey: keys["groq"],
+    };
+  } catch (err) {
+    console.warn("[fetchApiKeysForEdge] Exception:", err);
+    return {};
+  }
+}
