@@ -12,7 +12,7 @@ import ModelSelector, { getStoredModel } from "@/components/ModelSelector";
 import { generateContent, AI_MODELS } from "@/services/aiService";
 import { useAiHistory } from "@/hooks/useAiHistory";
 import AiHistoryPanel from "@/components/AiHistoryPanel";
-import { fetchAccounts, createPost, isLateConfigured, publishInstagramCarousel, isCarouselPost, type ZernioAccount, type CarouselProgress } from "@/services/lateService";
+import { fetchAccounts, createPost, isLateConfigured, isCarouselPost, type ZernioAccount, type CarouselProgress } from "@/services/lateService";
 import { getApiKey } from "@/services/apiKeyService";
 import { Progress } from "@/components/ui/progress";
 import { generateCoverFromTemplate, isMarkupGoConfigured } from "@/services/markupgoService";
