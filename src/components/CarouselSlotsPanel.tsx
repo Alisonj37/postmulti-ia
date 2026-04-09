@@ -3,7 +3,7 @@ import { Loader2, RefreshCw, ImagePlus, Check, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import { invokeEdgeFunction } from "@/services/edgeFunctionDebug";
+import { invokeEdgeFunction, fetchApiKeysForEdge } from "@/services/edgeFunctionDebug";
 import { AI_MODELS } from "@/services/aiService";
 
 interface CarouselSlotsPanelProps {
@@ -68,6 +68,7 @@ export default function CarouselSlotsPanel({
           modelId,
           quantity: 1,
           aspectRatio: "1:1",
+          ...(await fetchApiKeysForEdge()),
       });
 
       if (error) throw new Error(error.message);

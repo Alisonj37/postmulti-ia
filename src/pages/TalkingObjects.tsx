@@ -16,7 +16,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { invokeEdgeFunction } from "@/services/edgeFunctionDebug";
+import { invokeEdgeFunction, fetchApiKeysForEdge } from "@/services/edgeFunctionDebug";
 import VideoActions from "@/components/VideoActions";
 
 const STYLES = [
@@ -100,6 +100,7 @@ export default function TalkingObjects() {
       // Step 1: Generate image
       setGeneratingStep("Gerando imagem do objeto...");
       const prompt = getStylePrompt();
+      const apiKeys = await fetchApiKeysForEdge();
 
       const { data: imgData, error: imgError } = await invokeEdgeFunction(
         "generate-image",
@@ -107,6 +108,7 @@ export default function TalkingObjects() {
           prompt,
           quantity: 1,
           aspectRatio: "1:1",
+          ...apiKeys,
         }
       );
 
