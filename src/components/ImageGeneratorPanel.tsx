@@ -24,6 +24,7 @@ const POST_TYPE_ASPECT: Record<string, string> = {
   "ig-reels": "9:16",
   "ig-story": "9:16",
   "ig-carousel": "1:1",
+  "fb-feed": "1:1",
   "fb-carousel": "1:1",
   "fb-reels": "9:16",
   "fb-story": "9:16",
