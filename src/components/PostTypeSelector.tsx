@@ -22,6 +22,7 @@ const POST_TYPES: Record<string, PostTypeOption[]> = {
     { id: "fb-feed", label: "Post no feed", icon: Image },
     { id: "fb-reels", label: "Reels", icon: Film, requiresVideo: true },
     { id: "fb-story", label: "Story", icon: CircleDot, isStory: true, maxChars: 2200 },
+    { id: "fb-carousel", label: "Carrossel", icon: LayoutGrid },
     { id: "fb-video", label: "Vídeo", icon: Video, requiresVideo: true },
   ],
   tiktok: [
