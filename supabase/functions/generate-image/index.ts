@@ -13,11 +13,20 @@ const ASPECT_TO_SIZE: Record<string, string> = {
   "1.91:1": "1792x1024",
 };
 
+// Resolve an API key: prefer body-provided key, fallback to env var
+function resolveKey(bodyKey: string | undefined, envName: string): string | null {
+  if (bodyKey && bodyKey.trim().length > 0) return bodyKey.trim();
+  const envVal = Deno.env.get(envName);
+  if (envVal && envVal.trim().length > 0) return envVal.trim();
+  return null;
+}
+
 // STEP 1: Generate a detailed image prompt using the selected text model
 async function generateImagePrompt(
   postText: string,
   provider: string,
   modelId: string,
+  keys: { openai: string | null; gemini: string | null; groq: string | null },
   carouselContext?: string
 ): Promise<string> {
   const baseInstruction =
@@ -28,11 +37,11 @@ async function generateImagePrompt(
   const userPrompt = `Create a detailed image generation prompt for this social media post:\n\n${postText}`;
 
   if (provider === "openai") {
-    const OPENAI_API_KEY = Deno.env.get("OPENAI_API_KEY");
-    if (!OPENAI_API_KEY) throw new Error("OPENAI_API_KEY not configured.");
+    const key = keys.openai;
+    if (!key) throw new Error("OPENAI_API_KEY não configurada. Adicione em Configurações.");
     const res = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
-      headers: { Authorization: `Bearer ${OPENAI_API_KEY}`, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         model: "gpt-4.1-mini",
         messages: [{ role: "system", content: systemPrompt }, { role: "user", content: userPrompt }],
@@ -45,11 +54,11 @@ async function generateImagePrompt(
   }
 
   if (provider === "groq") {
-    const GROQ_API_KEY = Deno.env.get("GROQ_API_KEY");
-    if (!GROQ_API_KEY) throw new Error("GROQ_API_KEY not configured.");
+    const key = keys.groq;
+    if (!key) throw new Error("GROQ_API_KEY não configurada. Adicione em Configurações.");
     const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
-      headers: { Authorization: `Bearer ${GROQ_API_KEY}`, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify({
         model: modelId,
         messages: [{ role: "system", content: systemPrompt }, { role: "user", content: userPrompt }],
@@ -62,11 +71,11 @@ async function generateImagePrompt(
   }
 
   // Gemini
-  const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY");
-  if (!GEMINI_API_KEY) throw new Error("GEMINI_API_KEY not configured.");
+  const key = keys.gemini;
+  if (!key) throw new Error("GEMINI_API_KEY não configurada. Adicione em Configurações.");
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/openai/chat/completions`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${GEMINI_API_KEY}`, "Content-Type": "application/json" },
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({
       model: modelId,
       messages: [{ role: "system", content: systemPrompt }, { role: "user", content: userPrompt }],
@@ -79,15 +88,20 @@ async function generateImagePrompt(
 }
 
 // STEP 2: Generate the image
-async function generateImage(prompt: string, provider: string, aspectRatio?: string): Promise<string> {
+async function generateImage(
+  prompt: string,
+  provider: string,
+  keys: { openai: string | null; gemini: string | null; groq: string | null },
+  aspectRatio?: string
+): Promise<string> {
   const size = ASPECT_TO_SIZE[aspectRatio || "1:1"] || "1024x1024";
 
   if (provider === "openai") {
-    const OPENAI_API_KEY = Deno.env.get("OPENAI_API_KEY");
-    if (!OPENAI_API_KEY) throw new Error("OPENAI_API_KEY not configured.");
+    const key = keys.openai;
+    if (!key) throw new Error("OPENAI_API_KEY não configurada. Adicione em Configurações.");
     const res = await fetch("https://api.openai.com/v1/images/generations", {
       method: "POST",
-      headers: { Authorization: `Bearer ${OPENAI_API_KEY}`, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify({ model: "dall-e-3", prompt, n: 1, size }),
     });
     if (!res.ok) throw new Error(`DALL-E image generation failed: ${res.status}`);
@@ -98,10 +112,10 @@ async function generateImage(prompt: string, provider: string, aspectRatio?: str
   }
 
   // Gemini or Groq → Imagen 3.0
-  const GEMINI_API_KEY = Deno.env.get("GEMINI_API_KEY");
-  if (!GEMINI_API_KEY) throw new Error("GEMINI_API_KEY not configured.");
+  const key = keys.gemini;
+  if (!key) throw new Error("GEMINI_API_KEY não configurada. Adicione em Configurações.");
   const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-001:predict?key=${GEMINI_API_KEY}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-001:predict?key=${key}`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -127,7 +141,11 @@ serve(async (req) => {
   }
 
   try {
-    const { prompt, provider, modelId, quantity, aspectRatio, carouselIndex, carouselTotal } = await req.json();
+    const {
+      prompt, provider, modelId, quantity, aspectRatio,
+      carouselIndex, carouselTotal,
+      openaiApiKey, geminiApiKey, groqApiKey,
+    } = await req.json();
 
     if (!prompt || typeof prompt !== "string" || prompt.trim().length === 0) {
       return new Response(
@@ -136,10 +154,16 @@ serve(async (req) => {
       );
     }
 
+    // Build keys object: body keys take priority over env vars
+    const keys = {
+      openai: resolveKey(openaiApiKey, "OPENAI_API_KEY"),
+      gemini: resolveKey(geminiApiKey, "GEMINI_API_KEY"),
+      groq: resolveKey(groqApiKey, "GROQ_API_KEY"),
+    };
+
     const resolvedProvider = provider || "gemini";
     const count = Math.min(Math.max(quantity || 1, 1), 10);
 
-    // Build carousel context if generating multiple
     let carouselContext: string | undefined;
     if (count > 1 || (carouselIndex !== undefined && carouselTotal)) {
       const idx = carouselIndex !== undefined ? carouselIndex + 1 : undefined;
@@ -155,10 +179,10 @@ serve(async (req) => {
         ? `This is slide ${i + 1} of ${count}. Each slide should have a unique visual focus but maintain consistency.`
         : carouselContext;
 
-      console.log(`Generating image ${i + 1}/${count} with ${resolvedProvider}`);
-      const imagePrompt = await generateImagePrompt(prompt.trim(), resolvedProvider, modelId || "gemini-2.5-flash", ctx);
-      console.log(`Image prompt ${i + 1}:`, imagePrompt.slice(0, 150));
-      const imageUrl = await generateImage(imagePrompt, resolvedProvider, aspectRatio);
+      console.log(`[generate-image] Generating image ${i + 1}/${count} with ${resolvedProvider}`);
+      const imagePrompt = await generateImagePrompt(prompt.trim(), resolvedProvider, modelId || "gemini-2.5-flash", keys, ctx);
+      console.log(`[generate-image] Image prompt ${i + 1}:`, imagePrompt.slice(0, 150));
+      const imageUrl = await generateImage(imagePrompt, resolvedProvider, keys, aspectRatio);
       imageUrls.push(imageUrl);
     }
 
@@ -167,7 +191,7 @@ serve(async (req) => {
       { headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   } catch (e) {
-    console.error("generate-image error:", e);
+    console.error("[generate-image] error:", e);
     return new Response(
       JSON.stringify({ error: e instanceof Error ? e.message : "Erro desconhecido" }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
