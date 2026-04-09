@@ -99,10 +99,14 @@ interface CreatePostParams {
   coverUrl?: string;
   scheduledAt?: string;
   publishNow?: boolean;
+  /** Multiple image URLs for Instagram carousel */
+  carouselImageUrls?: string[];
+  /** Post type override: "story", "reels", etc. */
+  postType?: string;
 }
 
 export async function createPost(params: CreatePostParams) {
-  const { content, platforms, accounts, selectedAccountIds, mediaFile, mediaUrl, coverUrl, scheduledAt, publishNow } = params;
+  const { content, platforms, accounts, selectedAccountIds, mediaFile, mediaUrl, coverUrl, scheduledAt, publishNow, carouselImageUrls, postType } = params;
 
   let platformEntries: { platform: string; accountId: string }[];
 
@@ -133,7 +137,11 @@ export async function createPost(params: CreatePostParams) {
   }
 
   let mediaItems: { url: string; type: string }[] | undefined;
-  if (coverUrl) {
+
+  // Carousel: multiple images
+  if (carouselImageUrls && carouselImageUrls.length > 0) {
+    mediaItems = carouselImageUrls.map((url) => ({ url, type: "image" }));
+  } else if (coverUrl) {
     mediaItems = [{ url: coverUrl, type: "image" }];
   } else if (mediaFile) {
     const publicUrl = await uploadMedia(mediaFile);
@@ -150,15 +158,21 @@ export async function createPost(params: CreatePostParams) {
 
   if (mediaItems) body.mediaItems = mediaItems;
   if (publishNow) body.publishNow = true;
+  if (postType) body.postType = postType;
   if (scheduledAt) {
     body.scheduledFor = scheduledAt;
     body.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   }
 
+  console.log(`[Zernio] createPost body:`, JSON.stringify(body, null, 2));
+
   const res = await lateProxy("posts", "POST", body);
 
   if (!res.ok) {
     const text = await res.text();
+    console.error(`[Zernio ERROR] createPost | Status: ${res.status} | Body: ${text}`);
+    const { toast } = await import("sonner");
+    toast.error(`🔴 Zernio "posts" falhou\nStatus: ${res.status}\n${text}`, { duration: 12000 });
     throw new Error(`Erro ao criar post: ${res.status} – ${text}`);
   }
 
