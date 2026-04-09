@@ -270,7 +270,7 @@ export async function publishInstagramCarousel(params: PublishCarouselParams) {
   }
 }
 
-/** Check if the selected post type is a carousel for Instagram */
+/** Check if the selected post type is a carousel for Instagram or Facebook */
 export function isCarouselPost(postTypes: Record<string, string>): boolean {
-  return Object.values(postTypes).some((t) => t === "ig-carousel");
+  return Object.values(postTypes).some((t) => t === "ig-carousel" || t === "fb-carousel");
 }
