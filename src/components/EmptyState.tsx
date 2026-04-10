@@ -10,7 +10,7 @@ export default function EmptyState({ title, description }: EmptyStateProps) {
     <div className="flex flex-col items-center justify-center py-20 text-center">
       <img
         src={mascot}
-        alt="Mascote Multipost"
+        alt="Mascote PostMulti"
         className="w-40 h-40 animate-float mb-6 opacity-80"
         loading="lazy"
         width={160}

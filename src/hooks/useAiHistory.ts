@@ -8,7 +8,7 @@ export interface HistoryEntry {
   createdAt: string;
 }
 
-const STORAGE_KEY = "multipost_ai_history";
+const STORAGE_KEY = "postmulti_ai_history";
 const MAX_ENTRIES = 20;
 
 function loadHistory(): HistoryEntry[] {

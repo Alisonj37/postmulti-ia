@@ -10,7 +10,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
-const STORAGE_KEY = "multipost_preferred_model";
+const STORAGE_KEY = "postmulti_preferred_model";
 
 const FREE_MODELS = AI_MODELS.filter((m) => m.free);
 const PREMIUM_MODELS = AI_MODELS.filter((m) => !m.free);

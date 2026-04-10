@@ -44,7 +44,7 @@ export default function AppLayout() {
           </div>
           {!collapsed && (
             <span className="text-lg font-bold tracking-tight text-gradient-primary">
-              Multipost
+              PostMulti IA
             </span>
           )}
         </div>
