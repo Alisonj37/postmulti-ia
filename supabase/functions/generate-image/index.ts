@@ -92,19 +92,28 @@ async function generateImage(
   prompt: string,
   provider: string,
   keys: { openai: string | null; gemini: string | null; groq: string | null },
-  aspectRatio?: string
+  aspectRatio?: string,
+  quality?: string,
+  imageStyle?: string
 ): Promise<string> {
   const size = ASPECT_TO_SIZE[aspectRatio || "1:1"] || "1024x1024";
 
   if (provider === "openai") {
     const key = keys.openai;
     if (!key) throw new Error("OPENAI_API_KEY não configurada. Adicione em Configurações.");
+    const body: Record<string, unknown> = { model: "dall-e-3", prompt, n: 1, size };
+    if (quality) body.quality = quality;
+    if (imageStyle) body.style = imageStyle;
     const res = await fetch("https://api.openai.com/v1/images/generations", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: "dall-e-3", prompt, n: 1, size }),
+      body: JSON.stringify(body),
     });
-    if (!res.ok) throw new Error(`DALL-E image generation failed: ${res.status}`);
+    if (!res.ok) {
+      const errText = await res.text();
+      console.error("[generate-image] DALL-E error:", res.status, errText);
+      throw new Error(`DALL-E image generation failed: ${res.status} - ${errText}`);
+    }
     const data = await res.json();
     const url = data.data?.[0]?.url;
     if (!url) throw new Error("No image returned from DALL-E");
@@ -145,6 +154,7 @@ serve(async (req) => {
       prompt, provider, modelId, quantity, aspectRatio,
       carouselIndex, carouselTotal,
       openaiApiKey, geminiApiKey, groqApiKey,
+      quality, imageSize, imageStyle,
     } = await req.json();
 
     if (!prompt || typeof prompt !== "string" || prompt.trim().length === 0) {
@@ -182,7 +192,7 @@ serve(async (req) => {
       console.log(`[generate-image] Generating image ${i + 1}/${count} with ${resolvedProvider}`);
       const imagePrompt = await generateImagePrompt(prompt.trim(), resolvedProvider, modelId || "gemini-2.5-flash", keys, ctx);
       console.log(`[generate-image] Image prompt ${i + 1}:`, imagePrompt.slice(0, 150));
-      const imageUrl = await generateImage(imagePrompt, resolvedProvider, keys, aspectRatio);
+      const imageUrl = await generateImage(imagePrompt, resolvedProvider, keys, aspectRatio, quality, imageStyle);
       imageUrls.push(imageUrl);
     }
 

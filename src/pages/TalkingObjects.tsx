@@ -59,20 +59,20 @@ export default function TalkingObjects() {
   const videoRef = useRef<HTMLVideoElement>(null);
 
   const getStylePrompt = () => {
-    const s = STYLES.find((s) => s.value === style);
-    const e = EMOTIONS.find((e) => e.value === emotion);
     const styleMap: Record<string, string> = {
-      cartoon_2d: "2D cartoon style, bold outlines, vibrant colors, flat shading",
-      "3d_realistic": "3D realistic render, photorealistic lighting, detailed textures",
-      anime: "anime style, large expressive eyes, cel shading, Japanese animation aesthetic",
+      cartoon_2d: `${objectDesc}, cute cartoon character with face and arms, friendly expression, clean white background, professional 2D illustration, Pixar style, high quality, centered`,
+      "3d_realistic": `${objectDesc} as a realistic 3D character with a face, photorealistic texture, natural lighting, white background, professional product render, high quality, centered, 4K`,
+      anime: `${objectDesc} as anime character with face, Studio Ghibli style, soft colors, clean lines, white background, high quality, centered`,
     };
     const emotionMap: Record<string, string> = {
-      happy: "with a big happy smile, cheerful expression",
-      angry: "with an angry frowning expression, furrowed brows",
-      excited: "with an excited wide-eyed expression, jumping with joy",
-      funny: "with a goofy silly expression, tongue sticking out",
+      happy: "happy, smiling, cheerful expression",
+      angry: "angry, serious, intense expression",
+      excited: "excited, energetic, enthusiastic",
+      funny: "funny, laughing, playful expression",
     };
-    return `A ${objectDesc}, ${styleMap[style] || ""}, ${emotionMap[emotion] || ""}, with a mouth that can talk, facing forward, centered composition, clean background, high quality`;
+    const base = styleMap[style] || `${objectDesc}, high quality, centered`;
+    const emotionSuffix = emotionMap[emotion] || "";
+    return emotionSuffix ? `${base}, ${emotionSuffix}` : base;
   };
 
   const handleGenerate = async () => {
@@ -111,6 +111,9 @@ export default function TalkingObjects() {
           modelId: provider === "openai" ? "dall-e-3" : "gemini-2.5-flash",
           quantity: 1,
           aspectRatio: "1:1",
+          quality: "hd",
+          imageSize: "1024x1024",
+          imageStyle: "natural",
           ...apiKeys,
         }
       );
