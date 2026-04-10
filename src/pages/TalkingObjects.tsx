@@ -102,10 +102,13 @@ export default function TalkingObjects() {
       const prompt = getStylePrompt();
       const apiKeys = await fetchApiKeysForEdge();
 
+      const provider = apiKeys.openaiApiKey ? "openai" : "gemini";
       const { data: imgData, error: imgError } = await invokeEdgeFunction(
         "generate-image",
         {
           prompt,
+          provider,
+          modelId: provider === "openai" ? "dall-e-3" : "gemini-2.5-flash",
           quantity: 1,
           aspectRatio: "1:1",
           ...apiKeys,
