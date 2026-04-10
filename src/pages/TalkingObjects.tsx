@@ -244,11 +244,16 @@ export default function TalkingObjects() {
                 placeholder="Digite aqui o que o objeto vai dizer..."
                 value={speechText}
                 onChange={(e) => setSpeechText(e.target.value)}
-                className="bg-accent/30 border-border min-h-[100px]"
-                maxLength={500}
+                className="bg-accent/30 border-border min-h-[100px] resize-none overflow-hidden"
+                maxLength={3000}
+                onInput={(e) => {
+                  const target = e.target as HTMLTextAreaElement;
+                  target.style.height = "auto";
+                  target.style.height = target.scrollHeight + "px";
+                }}
               />
               <p className="text-xs text-muted-foreground text-right">
-                {speechText.length}/500
+                {speechText.length}/3000
               </p>
             </div>
 
