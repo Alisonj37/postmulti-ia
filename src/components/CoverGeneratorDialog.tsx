@@ -78,7 +78,7 @@ export default function CoverGeneratorDialog({ postTitle, onCoverGenerated }: Pr
     }
   };
 
-  const previewHtml = selectedTemplate.buildHtml(title || "Título do Post", subtitle || "@multipost");
+  const previewHtml = selectedTemplate.buildHtml(title || "Título do Post", subtitle || "@postmulti");
   const isLoading = generating || generatingAll;
 
   return (
