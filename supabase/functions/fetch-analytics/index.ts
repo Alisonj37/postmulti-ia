@@ -1,5 +1,4 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -9,38 +8,45 @@ const corsHeaders = {
 
 const ZERNIO_BASE = "https://zernio.com/api/v1";
 
-async function getProfileId(zernioApiKey: string): Promise<string | null> {
-  const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-  const sb = createClient(supabaseUrl, serviceKey);
+interface PlatformAnalytics {
+  platform: string;
+  accountName: string;
+  accountId: string;
+  impressions: number;
+  reach: number;
+  engagement: number;
+  followers: number;
+  followersGained: number;
+  clicks: number;
+  posts: PostAnalytics[];
+  daily: DailyData[];
+  error?: string;
+}
 
-  const { data } = await sb
-    .from("user_settings")
-    .select("zernio_profile_id")
-    .eq("user_key", "default")
-    .maybeSingle();
+interface PostAnalytics {
+  id: string;
+  content: string;
+  platform: string;
+  publishedAt: string;
+  reach: number;
+  impressions: number;
+  likes: number;
+  comments: number;
+  shares: number;
+  engagement: number;
+  engagementRate: number;
+}
 
-  if (data?.zernio_profile_id) return data.zernio_profile_id;
+interface DailyData {
+  date: string;
+  reach: number;
+  engagement: number;
+}
 
-  // Try listing profiles
-  const listRes = await fetch(`${ZERNIO_BASE}/profiles`, {
-    headers: { Authorization: `Bearer ${zernioApiKey}` },
+async function zernioGet(path: string, apiKey: string): Promise<Response> {
+  return fetch(`${ZERNIO_BASE}/${path}`, {
+    headers: { Authorization: `Bearer ${apiKey}` },
   });
-  if (listRes.ok) {
-    const listData = await listRes.json();
-    const profiles = listData.profiles || listData.data || (Array.isArray(listData) ? listData : []);
-    if (profiles.length > 0) {
-      const id = profiles[0]._id || profiles[0].id;
-      if (id) {
-        await sb.from("user_settings").upsert(
-          { user_key: "default", zernio_profile_id: id },
-          { onConflict: "user_key" }
-        );
-        return id;
-      }
-    }
-  }
-  return null;
 }
 
 serve(async (req) => {
@@ -52,199 +58,243 @@ serve(async (req) => {
     const zernioApiKey = Deno.env.get("ZERNIO_API_KEY");
     if (!zernioApiKey) {
       return new Response(
-        JSON.stringify({ noAccounts: true, reason: "ZERNIO_API_KEY not configured" }),
+        JSON.stringify({ noAccounts: true, reason: "API key não configurada" }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    // Check if there are connected accounts
-    const accountsRes = await fetch(`${ZERNIO_BASE}/accounts`, {
-      headers: { Authorization: `Bearer ${zernioApiKey}` },
-    });
-
-    let hasAccounts = false;
-    if (accountsRes.ok) {
-      const accountsData = await accountsRes.json();
-      const accounts = accountsData.accounts || [];
-      hasAccounts = accounts.length > 0;
+    // 1. Get connected accounts
+    const accountsRes = await zernioGet("accounts", zernioApiKey);
+    if (!accountsRes.ok) {
+      const text = await accountsRes.text();
+      console.error("Accounts fetch failed:", accountsRes.status, text);
+      return new Response(
+        JSON.stringify({ noAccounts: true, reason: `Erro ao buscar contas: ${accountsRes.status}` }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
     }
 
-    if (!hasAccounts) {
+    const accountsData = await accountsRes.json();
+    const accounts = accountsData.accounts || accountsData.data || (Array.isArray(accountsData) ? accountsData : []);
+
+    if (accounts.length === 0) {
       return new Response(
         JSON.stringify({ noAccounts: true }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    // Get analytics - last 30 days
+    // 2. Get posts/analytics from Zernio
     const fromDate = new Date();
     fromDate.setDate(fromDate.getDate() - 30);
     const fromStr = fromDate.toISOString().split("T")[0];
     const toStr = new Date().toISOString().split("T")[0];
 
-    const profileId = await getProfileId(zernioApiKey);
-
+    // Try analytics endpoint
     const analyticsUrl = new URL(`${ZERNIO_BASE}/analytics`);
     analyticsUrl.searchParams.set("fromDate", fromStr);
     analyticsUrl.searchParams.set("toDate", toStr);
-    analyticsUrl.searchParams.set("limit", "100");
+    analyticsUrl.searchParams.set("limit", "200");
     analyticsUrl.searchParams.set("sortBy", "date");
     analyticsUrl.searchParams.set("order", "desc");
-    if (profileId) analyticsUrl.searchParams.set("profileId", profileId);
 
+    let posts: any[] = [];
     const analyticsRes = await fetch(analyticsUrl.toString(), {
       headers: { Authorization: `Bearer ${zernioApiKey}` },
     });
 
-    if (!analyticsRes.ok) {
-      const text = await analyticsRes.text();
-      console.error("Zernio analytics error:", analyticsRes.status, text);
-      return new Response(
-        JSON.stringify({ noAccounts: false, noData: true, reason: `API ${analyticsRes.status}` }),
-        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
+    if (analyticsRes.ok) {
+      const rawData = await analyticsRes.json();
+      posts = Array.isArray(rawData) ? rawData : rawData.posts || rawData.data || (rawData.postId ? [rawData] : []);
+    } else {
+      // Try posts endpoint as fallback
+      const postsUrl = new URL(`${ZERNIO_BASE}/posts`);
+      postsUrl.searchParams.set("limit", "200");
+      postsUrl.searchParams.set("sortBy", "date");
+      postsUrl.searchParams.set("order", "desc");
+      
+      const postsRes = await fetch(postsUrl.toString(), {
+        headers: { Authorization: `Bearer ${zernioApiKey}` },
+      });
+      if (postsRes.ok) {
+        const postsData = await postsRes.json();
+        posts = Array.isArray(postsData) ? postsData : postsData.posts || postsData.data || [];
+      }
     }
 
-    const rawData = await analyticsRes.json();
+    // 3. Build per-platform analytics
+    const platformMap: Record<string, PlatformAnalytics> = {};
 
-    // rawData can be a single post or an array/paginated list
-    const posts = Array.isArray(rawData) ? rawData : rawData.posts || rawData.data || (rawData.postId ? [rawData] : []);
+    // Initialize from accounts
+    for (const acc of accounts) {
+      const platform = acc.platform || "other";
+      if (!platformMap[platform]) {
+        platformMap[platform] = {
+          platform,
+          accountName: acc.name || acc.username || platform,
+          accountId: acc._id || acc.id || "",
+          impressions: 0,
+          reach: 0,
+          engagement: 0,
+          followers: acc.followers || acc.followerCount || 0,
+          followersGained: 0,
+          clicks: 0,
+          posts: [],
+          daily: [],
+        };
+      }
+    }
 
-    // Aggregate KPIs from all posts
-    let totalReach = 0;
-    let totalEngagement = 0;
-    let totalClicks = 0;
-    let totalImpressions = 0;
-
-    // Build daily aggregation
-    const dailyMap: Record<string, { reach: number; engagement: number }> = {};
-
-    // Top posts by engagement
-    const postsList: Array<{
-      title: string;
-      platform: string;
-      reach: number;
-      engagementRate: number;
-    }> = [];
-
-    // Platform engagement aggregation
-    const platformMap: Record<string, number> = {};
+    // Aggregate posts by platform
+    const dailyMap: Record<string, Record<string, { reach: number; engagement: number }>> = {};
 
     for (const post of posts) {
+      const platform = post.platform || "other";
+      if (!platformMap[platform]) {
+        platformMap[platform] = {
+          platform,
+          accountName: platform,
+          accountId: "",
+          impressions: 0,
+          reach: 0,
+          engagement: 0,
+          followers: 0,
+          followersGained: 0,
+          clicks: 0,
+          posts: [],
+          daily: [],
+        };
+      }
+
       const a = post.analytics || {};
       const reach = a.reach || 0;
+      const impressions = a.impressions || 0;
       const likes = a.likes || 0;
       const comments = a.comments || 0;
       const shares = a.shares || 0;
       const clicks = a.clicks || 0;
-      const impressions = a.impressions || 0;
       const engagement = likes + comments + shares;
 
-      totalReach += reach;
-      totalEngagement += engagement;
-      totalClicks += clicks;
-      totalImpressions += impressions;
+      platformMap[platform].reach += reach;
+      platformMap[platform].impressions += impressions;
+      platformMap[platform].engagement += engagement;
+      platformMap[platform].clicks += clicks;
 
-      // Daily
+      // Post entry
+      platformMap[platform].posts.push({
+        id: post._id || post.id || "",
+        content: post.content?.slice(0, 120) || "Post",
+        platform,
+        publishedAt: post.publishedAt || post.scheduledFor || "",
+        reach,
+        impressions,
+        likes,
+        comments,
+        shares,
+        engagement,
+        engagementRate: a.engagementRate || (reach > 0 ? (engagement / reach) * 100 : 0),
+      });
+
+      // Daily aggregation
       const publishDate = post.publishedAt || post.scheduledFor;
       if (publishDate) {
         const dayKey = publishDate.split("T")[0];
-        if (!dailyMap[dayKey]) dailyMap[dayKey] = { reach: 0, engagement: 0 };
-        dailyMap[dayKey].reach += reach;
-        dailyMap[dayKey].engagement += engagement;
+        if (!dailyMap[platform]) dailyMap[platform] = {};
+        if (!dailyMap[platform][dayKey]) dailyMap[platform][dayKey] = { reach: 0, engagement: 0 };
+        dailyMap[platform][dayKey].reach += reach;
+        dailyMap[platform][dayKey].engagement += engagement;
       }
-
-      // Platform
-      const platform = post.platform || "other";
-      platformMap[platform] = (platformMap[platform] || 0) + engagement;
-
-      // Top posts
-      postsList.push({
-        title: post.content?.slice(0, 50) || "Post",
-        platform,
-        reach,
-        engagementRate: a.engagementRate || 0,
-      });
     }
 
-    // Sort top posts by reach
-    postsList.sort((a, b) => b.reach - a.reach);
-    const topPosts = postsList.slice(0, 4).map((p) => ({
-      title: p.title,
-      platform: p.platform,
-      reach: p.reach >= 1000 ? `${(p.reach / 1000).toFixed(1)}K` : String(p.reach),
-      engagement: `${p.engagementRate.toFixed(1)}%`,
-    }));
-
-    // Build daily array for last 30 days
-    const daily: Array<{ date: string; reach: number; engagement: number }> = [];
-    for (let i = 0; i < 30; i++) {
-      const d = new Date();
-      d.setDate(d.getDate() - 29 + i);
-      const key = d.toISOString().split("T")[0];
-      daily.push({
-        date: key,
-        reach: dailyMap[key]?.reach || 0,
-        engagement: dailyMap[key]?.engagement || 0,
-      });
+    // Build daily arrays for last 30 days
+    for (const platform of Object.keys(platformMap)) {
+      const daily: DailyData[] = [];
+      for (let i = 0; i < 30; i++) {
+        const d = new Date();
+        d.setDate(d.getDate() - 29 + i);
+        const key = d.toISOString().split("T")[0];
+        daily.push({
+          date: key,
+          reach: dailyMap[platform]?.[key]?.reach || 0,
+          engagement: dailyMap[platform]?.[key]?.engagement || 0,
+        });
+      }
+      platformMap[platform].daily = daily;
+      // Sort posts by reach desc
+      platformMap[platform].posts.sort((a, b) => b.reach - a.reach);
+      // Keep top 10
+      platformMap[platform].posts = platformMap[platform].posts.slice(0, 10);
     }
-
-    // Platform engagement for chart
-    const PLATFORM_COLORS: Record<string, string> = {
-      instagram: "#E1306C",
-      facebook: "#1877F2",
-      tiktok: "#000000",
-      linkedin: "#0A66C2",
-      youtube: "#FF0000",
-      twitter: "#1DA1F2",
-      pinterest: "#E60023",
-      bluesky: "#0085FF",
-      threads: "#666666",
-    };
-
-    const platformEngagement = Object.entries(platformMap).map(([name, value]) => ({
-      name: name.charAt(0).toUpperCase() + name.slice(1),
-      value,
-      fill: PLATFORM_COLORS[name] || "#888888",
-    }));
 
     // Try follower stats
-    let newFollowers = 0;
     try {
-      const followerRes = await fetch(`${ZERNIO_BASE}/accounts/follower-stats`, {
-        headers: { Authorization: `Bearer ${zernioApiKey}` },
-      });
+      const followerRes = await zernioGet("accounts/follower-stats", zernioApiKey);
       if (followerRes.ok) {
         const fData = await followerRes.json();
-        // Sum net change across all accounts
-        if (Array.isArray(fData)) {
-          newFollowers = fData.reduce((sum: number, a: any) => sum + (a.netChange || a.newFollowers || 0), 0);
-        } else if (fData.accounts) {
-          newFollowers = fData.accounts.reduce((sum: number, a: any) => sum + (a.netChange || a.newFollowers || 0), 0);
-        } else {
-          newFollowers = fData.newFollowers || fData.netChange || 0;
+        const fArray = Array.isArray(fData) ? fData : fData.accounts || [];
+        for (const f of fArray) {
+          const platform = f.platform;
+          if (platform && platformMap[platform]) {
+            platformMap[platform].followersGained = f.netChange || f.newFollowers || 0;
+            if (f.followers || f.followerCount) {
+              platformMap[platform].followers = f.followers || f.followerCount;
+            }
+          }
         }
       }
     } catch { /* ignore */ }
 
+    // Build aggregated totals
+    const platforms = Object.values(platformMap);
+    const totals = {
+      impressions: platforms.reduce((s, p) => s + p.impressions, 0),
+      reach: platforms.reduce((s, p) => s + p.reach, 0),
+      engagement: platforms.reduce((s, p) => s + p.engagement, 0),
+      followers: platforms.reduce((s, p) => s + p.followers, 0),
+      followersGained: platforms.reduce((s, p) => s + p.followersGained, 0),
+      clicks: platforms.reduce((s, p) => s + p.clicks, 0),
+      totalPosts: platforms.reduce((s, p) => s + p.posts.length, 0),
+    };
+
+    // Build aggregated daily
+    const aggDaily: DailyData[] = [];
+    for (let i = 0; i < 30; i++) {
+      const d = new Date();
+      d.setDate(d.getDate() - 29 + i);
+      const key = d.toISOString().split("T")[0];
+      let reach = 0, engagement = 0;
+      for (const p of platforms) {
+        const day = p.daily.find(dd => dd.date === key);
+        if (day) { reach += day.reach; engagement += day.engagement; }
+      }
+      aggDaily.push({ date: key, reach, engagement });
+    }
+
+    // All top posts aggregated
+    const allPosts = platforms.flatMap(p => p.posts).sort((a, b) => b.reach - a.reach).slice(0, 10);
+
+    // Connected accounts list
+    const connectedAccounts = accounts.map((a: any) => ({
+      id: a._id || a.id,
+      platform: a.platform,
+      name: a.name || a.username || a.platform,
+      picture: a.picture,
+    }));
+
     return new Response(JSON.stringify({
       noAccounts: false,
-      reach: totalReach,
-      engagement: totalEngagement,
-      clicks: totalClicks,
-      impressions: totalImpressions,
-      newFollowers,
-      daily,
-      topPosts,
-      platformEngagement,
-      totalPosts: posts.length,
+      totals,
+      daily: aggDaily,
+      platforms: Object.fromEntries(platforms.map(p => [p.platform, p])),
+      topPosts: allPosts,
+      connectedAccounts,
     }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (e) {
     console.error("fetch-analytics error:", e);
     return new Response(
-      JSON.stringify({ noAccounts: false, noData: true, reason: e instanceof Error ? e.message : "Unknown error" }),
+      JSON.stringify({ noAccounts: false, error: e instanceof Error ? e.message : "Erro desconhecido" }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
