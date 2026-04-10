@@ -192,7 +192,7 @@ serve(async (req) => {
       console.log(`[generate-image] Generating image ${i + 1}/${count} with ${resolvedProvider}`);
       const imagePrompt = await generateImagePrompt(prompt.trim(), resolvedProvider, modelId || "gemini-2.5-flash", keys, ctx);
       console.log(`[generate-image] Image prompt ${i + 1}:`, imagePrompt.slice(0, 150));
-      const imageUrl = await generateImage(imagePrompt, resolvedProvider, keys, aspectRatio);
+      const imageUrl = await generateImage(imagePrompt, resolvedProvider, keys, aspectRatio, quality, imageStyle);
       imageUrls.push(imageUrl);
     }
 
