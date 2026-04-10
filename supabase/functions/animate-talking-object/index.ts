@@ -82,7 +82,7 @@ serve(async (req) => {
       await new Promise((r) => setTimeout(r, 2000));
 
       const statusRes = await fetch(`https://api.d-id.com/talks/${talkId}`, {
-        headers: { Authorization: `Basic ${didApiKey}` },
+        headers: { Authorization: `Basic ${authToken}` },
       });
 
       if (!statusRes.ok) continue;
