@@ -29,11 +29,20 @@ serve(async (req) => {
 
     const voiceConfig = langVoiceMap[language] || langVoiceMap["pt-BR"];
 
+    // Ensure the key is properly base64-encoded for Basic auth
+    // If it contains a colon, it's raw credentials (email:key) — encode it
+    // If it's already pure base64 (no colon), use as-is
+    const authToken = didApiKey.includes(":")
+      ? btoa(didApiKey)
+      : didApiKey;
+
+    console.log("D-ID auth token length:", authToken.length, "| has colon:", didApiKey.includes(":"));
+
     // Step 1: Create a talk
     const createRes = await fetch("https://api.d-id.com/talks", {
       method: "POST",
       headers: {
-        Authorization: `Basic ${didApiKey}`,
+        Authorization: `Basic ${authToken}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
