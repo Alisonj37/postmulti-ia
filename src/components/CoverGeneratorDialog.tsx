@@ -27,7 +27,7 @@ export default function CoverGeneratorDialog({ postTitle, onCoverGenerated }: Pr
   const [selectedTemplate, setSelectedTemplate] = useState<CoverTemplate>(COVER_TEMPLATES[0]);
   const [selectedFormat, setSelectedFormat] = useState<CoverFormat>(COVER_FORMATS[0]);
   const [title, setTitle] = useState(postTitle || "");
-  const [subtitle, setSubtitle] = useState("@multipost");
+  const [subtitle, setSubtitle] = useState("@postmulti");
   const [generating, setGenerating] = useState(false);
   const [generatingAll, setGeneratingAll] = useState(false);
   const [results, setResults] = useState<GeneratedCover[]>([]);
