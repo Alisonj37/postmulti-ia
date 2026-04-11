@@ -11,12 +11,15 @@ import {
   Video,
   Film,
   Subtitles,
+  Bot,
 } from "lucide-react";
 import { useState } from "react";
+import MaxFloatingChat from "@/components/MaxFloatingChat";
 
 const navItems = [
   { to: "/", icon: LayoutDashboard, label: "Dashboard" },
   { to: "/compose", icon: PenSquare, label: "Criar Post" },
+  { to: "/max", icon: Bot, label: "MAX — Agente IA" },
   { to: "/analytics", icon: BarChart3, label: "Analytics" },
   { to: "/accounts", icon: Users, label: "Contas" },
   { to: "/talking-objects", icon: Video, label: "Talking Objects" },
@@ -83,6 +86,8 @@ export default function AppLayout() {
       <main className="flex-1 overflow-y-auto">
         <Outlet />
       </main>
+
+      <MaxFloatingChat />
     </div>
   );
 }

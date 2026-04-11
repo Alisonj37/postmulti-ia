@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from "react";
-import { Bot, Send, X, Sparkles, Minimize2 } from "lucide-react";
+import { Bot, Send, Sparkles, Minimize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/hooks/use-toast";
@@ -26,8 +26,7 @@ export default function MaxFloatingChat() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
 
-  // Hide on /max page
-  if (location.pathname === "/max") return null;
+  const isMaxPage = location.pathname === "/max";
 
   useEffect(() => {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
@@ -124,24 +123,23 @@ export default function MaxFloatingChat() {
     }
   };
 
+  if (isMaxPage) return null;
+
   return (
     <>
-      {/* Floating button */}
       {!open && (
         <button
           onClick={() => setOpen(true)}
-          className="fixed bottom-6 right-6 z-50 w-14 h-14 rounded-full bg-gradient-to-br from-primary to-cyan-400 shadow-lg shadow-primary/30 flex items-center justify-center hover:scale-110 transition-transform"
+          className="fixed bottom-6 right-6 z-50 w-14 h-14 rounded-full bg-gradient-to-br from-primary to-primary/70 shadow-lg shadow-primary/30 flex items-center justify-center hover:scale-110 transition-transform"
         >
           <Bot className="w-6 h-6 text-primary-foreground" />
         </button>
       )}
 
-      {/* Chat panel */}
       {open && (
         <div className="fixed bottom-6 right-6 z-50 w-[360px] h-[500px] bg-background border border-border rounded-2xl shadow-2xl flex flex-col overflow-hidden">
-          {/* Header */}
           <div className="flex items-center gap-2 px-4 py-3 border-b border-border bg-muted/30">
-            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-primary to-cyan-400 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-primary to-primary/70 flex items-center justify-center">
               <Sparkles className="w-4 h-4 text-primary-foreground" />
             </div>
             <div className="flex-1">
@@ -153,7 +151,6 @@ export default function MaxFloatingChat() {
             </Button>
           </div>
 
-          {/* Messages */}
           <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3" ref={scrollRef}>
             {messages.map((msg) => (
               <div key={msg.id} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
@@ -183,7 +180,6 @@ export default function MaxFloatingChat() {
             )}
           </div>
 
-          {/* Input */}
           <div className="border-t border-border p-2 flex gap-1.5">
             <Textarea
               value={input}
