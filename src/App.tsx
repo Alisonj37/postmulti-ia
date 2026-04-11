@@ -13,6 +13,7 @@ import Settings from "@/pages/Settings";
 import TalkingObjects from "@/pages/TalkingObjects";
 import CreateFullVideo from "@/pages/CreateFullVideo";
 import ImportSubtitleVideo from "@/pages/ImportSubtitleVideo";
+import MaxAgent from "@/pages/MaxAgent";
 import NotFound from "@/pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -27,6 +28,7 @@ const App = () => (
           <Route element={<AppLayout />}>
             <Route path="/" element={<Dashboard />} />
             <Route path="/compose" element={<Compose />} />
+            <Route path="/max" element={<MaxAgent />} />
             <Route path="/analytics" element={<Analytics />} />
             <Route path="/accounts" element={<Accounts />} />
             <Route path="/talking-objects" element={<TalkingObjects />} />
