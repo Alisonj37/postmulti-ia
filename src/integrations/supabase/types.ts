@@ -56,6 +56,30 @@ export type Database = {
         }
         Relationships: []
       }
+      max_conversations: {
+        Row: {
+          content: string
+          created_at: string
+          id: string
+          role: string
+          user_key: string
+        }
+        Insert: {
+          content: string
+          created_at?: string
+          id?: string
+          role: string
+          user_key?: string
+        }
+        Update: {
+          content?: string
+          created_at?: string
+          id?: string
+          role?: string
+          user_key?: string
+        }
+        Relationships: []
+      }
       user_api_keys: {
         Row: {
           api_key_name: string
