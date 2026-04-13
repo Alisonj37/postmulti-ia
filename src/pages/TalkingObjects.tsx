@@ -371,7 +371,6 @@ export default function TalkingObjects() {
               </div>
             )}
           </div>
-        </div>
 
           {/* KIE.AI Talking Section */}
           <KieAiTalkingSection />
