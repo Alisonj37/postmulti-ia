@@ -25,6 +25,7 @@ import { invokeEdgeFunction } from "@/services/edgeFunctionDebug";
 import { Textarea } from "@/components/ui/textarea";
 import ViralTemplatesDialog, { type ViralTemplate } from "@/components/ViralTemplatesDialog";
 import VideoActions from "@/components/VideoActions";
+import KieAiVideoSection from "@/components/KieAiVideoSection";
 
 const VIDEO_STYLES = [
   { value: "educational", label: "Educativo", icon: "📚", desc: "Informativo e didático" },
@@ -366,6 +367,17 @@ export default function CreateFullVideo() {
             </div>
           )}
         </div>
+      </div>
+
+      {/* KIE.AI Video Generation */}
+      <div className="border-t border-border pt-6">
+        <h2 className="text-xl font-bold text-foreground flex items-center gap-2 mb-1">
+          🎬 Gerar Vídeo com IA (Kie.ai)
+        </h2>
+        <p className="text-muted-foreground text-sm mb-5">
+          Use modelos avançados como Veo 3.1 e Runway para gerar vídeos com IA
+        </p>
+        <KieAiVideoSection />
       </div>
     </div>
   );

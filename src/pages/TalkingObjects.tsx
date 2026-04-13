@@ -18,6 +18,7 @@ import {
 import { toast } from "sonner";
 import { invokeEdgeFunction, fetchApiKeysForEdge } from "@/services/edgeFunctionDebug";
 import VideoActions from "@/components/VideoActions";
+import KieAiTalkingSection from "@/components/KieAiTalkingSection";
 
 const STYLES = [
   { value: "cartoon_2d", label: "Cartoon 2D", icon: "🎨" },
@@ -318,7 +319,7 @@ export default function TalkingObjects() {
           </Button>
         </div>
 
-        {/* Right: Preview */}
+        {/* Right: Preview + KIE.AI */}
         <div className="space-y-4">
           <div className="glass rounded-xl p-5 space-y-4">
             <h3 className="font-semibold text-foreground">Preview</h3>
@@ -370,6 +371,9 @@ export default function TalkingObjects() {
               </div>
             )}
           </div>
+
+          {/* KIE.AI Talking Section */}
+          <KieAiTalkingSection />
         </div>
       </div>
     </div>

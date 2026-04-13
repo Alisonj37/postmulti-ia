@@ -12,6 +12,7 @@ import {
   Film,
   Subtitles,
   Bot,
+  Palette,
 } from "lucide-react";
 import { useState } from "react";
 import MaxFloatingChat from "@/components/MaxFloatingChat";
@@ -26,6 +27,7 @@ const navItems = [
   { to: "/create-video", icon: Film, label: "Vídeo com IA" },
   { to: "/import-subtitle", icon: Subtitles, label: "Legendar Vídeo" },
   { to: "/automations", icon: Zap, label: "Automações" },
+  { to: "/design-tools", icon: Palette, label: "Design Tools" },
   { to: "/settings", icon: Settings, label: "Configurações" },
 ];
 

@@ -22,6 +22,7 @@ import AccountSelector from "@/components/AccountSelector";
 import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit } from "@/components/PostTypeSelector";
 import ImageGeneratorPanel from "@/components/ImageGeneratorPanel";
 import CarouselBuilder, { type CarouselSlide } from "@/components/CarouselBuilder";
+import KieAiComposeSection from "@/components/KieAiComposeSection";
 
 const PLATFORM_MAP: Record<string, string> = {
   instagram: "Instagram",
@@ -403,6 +404,17 @@ export default function Compose() {
               </div>
             )}
           </div>
+
+          {/* KIE.AI generation section */}
+          {activePlatformKeys.length > 0 && (
+            <KieAiComposeSection
+              activePlatformKeys={activePlatformKeys}
+              postTypes={postTypes}
+              onMediaReady={(url) => {
+                setImages([url]);
+              }}
+            />
+          )}
 
           {/* Mídia / Gerador de Imagens */}
           <ImageGeneratorPanel
