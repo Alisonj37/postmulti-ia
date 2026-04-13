@@ -14,6 +14,7 @@ import TalkingObjects from "@/pages/TalkingObjects";
 import CreateFullVideo from "@/pages/CreateFullVideo";
 import ImportSubtitleVideo from "@/pages/ImportSubtitleVideo";
 import MaxAgent from "@/pages/MaxAgent";
+import DesignTools from "@/pages/DesignTools";
 import NotFound from "@/pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -35,6 +36,7 @@ const App = () => (
             <Route path="/create-video" element={<CreateFullVideo />} />
             <Route path="/import-subtitle" element={<ImportSubtitleVideo />} />
             <Route path="/automations" element={<Automations />} />
+            <Route path="/design-tools" element={<DesignTools />} />
             <Route path="/settings" element={<Settings />} />
           </Route>
           <Route path="*" element={<NotFound />} />
