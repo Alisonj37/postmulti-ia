@@ -5,7 +5,7 @@ import StepSubtitles from "@/components/video-import/StepSubtitles";
 import StepVideoTransitions from "@/components/video-import/StepVideoTransitions";
 import StepSubtitleTransitions from "@/components/video-import/StepSubtitleTransitions";
 import SubtitlePreviewOverlay from "@/components/video-import/SubtitlePreviewOverlay";
-import VideoActions from "@/components/VideoActions";
+import VideoSubtitleActions from "@/components/video-import/VideoSubtitleActions";
 import type {
   SubtitleEntry,
   VideoTransition,
@@ -129,9 +129,7 @@ export default function ImportSubtitleVideo() {
             )}
 
             {/* Step 5: Actions */}
-            {videoPreviewUrl && subtitles.length > 0 && (
-              <VideoActions videoUrl={videoPreviewUrl} />
-            )}
+              <VideoSubtitleActions videoFile={videoFile} subtitles={subtitles} />
           </div>
 
           {/* Info */}
