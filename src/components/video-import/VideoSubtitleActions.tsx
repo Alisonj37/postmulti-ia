@@ -71,7 +71,8 @@ export default function VideoSubtitleActions({
       ]);
 
       const data = await ffmpeg.readFile("output.mp4");
-      const blob = new Blob([data], { type: "video/mp4" });
+      const uint8 = data instanceof Uint8Array ? data : new TextEncoder().encode(data as string);
+      const blob = new Blob([uint8.buffer], { type: "video/mp4" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
