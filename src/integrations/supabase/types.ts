@@ -14,6 +14,27 @@ export type Database = {
   }
   public: {
     Tables: {
+      analytics_cache: {
+        Row: {
+          cache_key: string
+          cached_at: string
+          data: Json
+          id: string
+        }
+        Insert: {
+          cache_key: string
+          cached_at?: string
+          data?: Json
+          id?: string
+        }
+        Update: {
+          cache_key?: string
+          cached_at?: string
+          data?: Json
+          id?: string
+        }
+        Relationships: []
+      }
       automations: {
         Row: {
           config: Json | null
