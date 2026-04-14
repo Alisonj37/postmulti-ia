@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import {
   Eye, MousePointerClick, Heart, UserPlus, TrendingUp, TrendingDown,
-  Loader2, AlertCircle, RefreshCw, Clock,
+  Loader2, AlertCircle, RefreshCw, Clock, AlertTriangle,
 } from "lucide-react";
 import {
   LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer,
@@ -77,7 +77,7 @@ interface PlatformData {
   followersGained: number;
   clicks: number;
   posts: PostData[];
-  daily: { date: string; reach: number; engagement: number }[];
+  daily: { date: string; reach: number; engagement: number; impressions: number }[];
   error?: string;
 }
 
@@ -93,10 +93,18 @@ interface AnalyticsData {
     clicks: number;
     totalPosts: number;
   };
-  daily?: { date: string; reach: number; engagement: number }[];
+  changes?: {
+    impressions: number;
+    reach: number;
+    engagement: number;
+    clicks: number;
+  };
+  platformChanges?: Record<string, { impressions: number; reach: number; engagement: number }>;
+  daily?: { date: string; reach: number; engagement: number; impressions: number }[];
   platforms?: Record<string, PlatformData>;
   topPosts?: PostData[];
-  connectedAccounts?: { id: string; platform: string; name: string; picture?: string }[];
+  connectedAccounts?: { id: string; platform: string; name: string; picture?: string; status?: string }[];
+  cachedAt?: string;
 }
 
 type PeriodFilter = "7d" | "14d" | "30d";
@@ -130,7 +138,7 @@ function formatNumber(n: number): string {
 }
 
 function filterDaily(
-  daily: { date: string; reach: number; engagement: number }[],
+  daily: { date: string; reach: number; engagement: number; impressions: number }[],
   period: PeriodFilter
 ) {
   const days = period === "7d" ? 7 : period === "14d" ? 14 : 30;
@@ -144,10 +152,11 @@ export default function Analytics() {
   const [period, setPeriod] = useState<PeriodFilter>("30d");
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
-  const fetchAnalytics = useCallback(async () => {
+  const fetchAnalytics = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     try {
-      const resp = await fetch(`${SUPABASE_URL}/functions/v1/fetch-analytics`, {
+      const urlParams = forceRefresh ? "?refresh=true" : "";
+      const resp = await fetch(`${SUPABASE_URL}/functions/v1/fetch-analytics${urlParams}`, {
         headers: {
           apikey: SUPABASE_KEY,
           Authorization: `Bearer ${SUPABASE_KEY}`,
@@ -156,9 +165,9 @@ export default function Analytics() {
       if (!resp.ok) throw new Error(`Erro ${resp.status}`);
       const json: AnalyticsData = await resp.json();
       setData(json);
-      setLastUpdated(new Date());
+      setLastUpdated(json.cachedAt ? new Date(json.cachedAt) : new Date());
       if (!json.noAccounts && !json.error) {
-        toast.success("Dados atualizados!");
+        if (forceRefresh) toast.success("✅ Dados atualizados!");
       }
     } catch (err) {
       console.error("Analytics fetch failed:", err);
@@ -183,10 +192,12 @@ export default function Analytics() {
         clicks: data.totals?.clicks ?? 0,
         daily: data.daily ?? [],
         posts: data.topPosts ?? [],
+        changes: data.changes ?? { impressions: 0, reach: 0, engagement: 0, clicks: 0 },
       };
     }
     const p = data.platforms?.[activeTab];
     if (!p) return null;
+    const pc = data.platformChanges?.[activeTab];
     return {
       impressions: p.impressions,
       reach: p.reach,
@@ -196,6 +207,7 @@ export default function Analytics() {
       clicks: p.clicks,
       daily: p.daily,
       posts: p.posts,
+      changes: pc ?? { impressions: 0, reach: 0, engagement: 0 },
     };
   };
 
@@ -204,7 +216,10 @@ export default function Analytics() {
     ? [...new Set(data.connectedAccounts.map((a) => a.platform))]
     : [];
 
-  // Donut data: posts by platform
+  // Expired token check
+  const expiredAccounts = data?.connectedAccounts?.filter(a => a.status === "expired" || a.status === "error") || [];
+
+  // Donut data
   const donutData = data?.platforms
     ? Object.entries(data.platforms).map(([key, p]) => ({
         name: PLATFORM_LABELS[key] || key,
@@ -223,7 +238,6 @@ export default function Analytics() {
       })()
     : null;
 
-  // No accounts state
   if (!loading && data?.noAccounts) {
     return (
       <div className="p-6 space-y-6">
@@ -260,18 +274,35 @@ export default function Analytics() {
             )}
           </p>
         </div>
-        <Button variant="outline" size="sm" onClick={fetchAnalytics} disabled={loading}>
+        <Button variant="outline" size="sm" onClick={() => fetchAnalytics(true)} disabled={loading}>
           <RefreshCw className={`w-4 h-4 mr-2 ${loading ? "animate-spin" : ""}`} />
           Atualizar
         </Button>
       </div>
+
+      {/* Expired token banners */}
+      {expiredAccounts.length > 0 && (
+        <div className="space-y-2">
+          {expiredAccounts.map((acc) => (
+            <div key={acc.id} className="flex items-center gap-3 rounded-lg border border-yellow-500/30 bg-yellow-500/10 p-3">
+              <AlertTriangle className="w-5 h-5 text-yellow-400 shrink-0" />
+              <p className="text-sm text-yellow-200 flex-1">
+                Token do <strong>{PLATFORM_LABELS[acc.platform] || acc.platform}</strong> expirado. Reconecte para ver seus dados.
+              </p>
+              <Button variant="outline" size="sm" onClick={() => (window.location.href = "/accounts")} className="border-yellow-500/40 text-yellow-300 hover:bg-yellow-500/20">
+                Reconectar
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Error banner */}
       {data?.error && !loading && (
         <div className="glass rounded-xl p-6 text-center space-y-3">
           <AlertCircle className="w-10 h-10 text-destructive mx-auto" />
           <p className="text-muted-foreground">{data.error}</p>
-          <Button variant="outline" onClick={fetchAnalytics}>Tentar novamente</Button>
+          <Button variant="outline" onClick={() => fetchAnalytics(true)}>Tentar novamente</Button>
         </div>
       )}
 
@@ -317,18 +348,21 @@ export default function Analytics() {
               icon={Eye}
               label="Impressões"
               value={formatNumber(activeData.impressions)}
+              change={activeData.changes?.impressions ?? 0}
               color="hsl(193, 100%, 50%)"
             />
             <KpiCard
               icon={MousePointerClick}
               label="Alcance"
               value={formatNumber(activeData.reach)}
+              change={activeData.changes?.reach ?? 0}
               color="hsl(24, 100%, 50%)"
             />
             <KpiCard
               icon={Heart}
               label="Engajamento"
               value={formatNumber(activeData.engagement)}
+              change={activeData.changes?.engagement ?? 0}
               subtitle={activeData.reach > 0 ? `Taxa: ${((activeData.engagement / activeData.reach) * 100).toFixed(1)}%` : undefined}
               color="hsl(330, 80%, 55%)"
             />
@@ -342,11 +376,14 @@ export default function Analytics() {
             />
           </>
         ) : (
-          <div className="col-span-full glass rounded-xl p-6 text-center">
+          <div className="col-span-full glass rounded-xl p-6 text-center space-y-3">
+            <AlertCircle className="w-8 h-8 text-muted-foreground mx-auto" />
             <p className="text-sm text-muted-foreground">
-              Não foi possível carregar dados de {PLATFORM_LABELS[activeTab] || activeTab}.
-              Tente reconectar a conta.
+              Não foi possível carregar dados do {PLATFORM_LABELS[activeTab] || activeTab}. Reconecte a conta.
             </p>
+            <Button variant="outline" size="sm" onClick={() => (window.location.href = "/accounts")}>
+              Reconectar
+            </Button>
           </div>
         )}
       </div>
@@ -382,10 +419,15 @@ export default function Analytics() {
               <CartesianGrid strokeDasharray="3 3" stroke="hsl(228, 15%, 15%)" />
               <XAxis dataKey="day" tick={axisTick} axisLine={false} tickLine={false} interval="preserveStartEnd" />
               <YAxis tick={axisTick} axisLine={false} tickLine={false} />
-              <Tooltip contentStyle={tooltipStyle} />
+              <Tooltip
+                contentStyle={tooltipStyle}
+                formatter={(value: number, name: string) => [formatNumber(value), name]}
+                labelFormatter={(label) => `Dia ${label}`}
+              />
               <Legend wrapperStyle={{ color: "hsl(210, 20%, 90%)", fontSize: 12 }} />
               <Line type="monotone" dataKey="reach" name="Alcance" stroke="hsl(193, 100%, 50%)" strokeWidth={2.5} dot={false} />
               <Line type="monotone" dataKey="engagement" name="Engajamento" stroke="hsl(330, 80%, 55%)" strokeWidth={2.5} dot={false} />
+              <Line type="monotone" dataKey="impressions" name="Impressões" stroke="hsl(24, 100%, 50%)" strokeWidth={2} dot={false} strokeDasharray="5 5" />
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -422,7 +464,6 @@ export default function Analytics() {
           </div>
         ) : null}
 
-        {/* Empty space for layout when donut is hidden */}
         {activeTab !== "all" && !loading && <div />}
       </div>
 
@@ -487,11 +528,15 @@ interface KpiCardProps {
   label: string;
   value: string;
   color: string;
+  change?: number;
   subtitle?: string;
   up?: boolean;
 }
 
-function KpiCard({ icon: Icon, label, value, color, subtitle, up }: KpiCardProps) {
+function KpiCard({ icon: Icon, label, value, color, change, subtitle, up }: KpiCardProps) {
+  const showChange = change !== undefined && change !== 0;
+  const isPositive = change !== undefined ? change >= 0 : up !== false;
+
   return (
     <div
       className="glass rounded-xl p-4 space-y-2 transition-all duration-300 hover:scale-[1.02]"
@@ -499,11 +544,24 @@ function KpiCard({ icon: Icon, label, value, color, subtitle, up }: KpiCardProps
     >
       <div className="flex items-center justify-between">
         <span className="text-xs text-muted-foreground">{label}</span>
-        <div
-          className="w-8 h-8 rounded-lg flex items-center justify-center"
-          style={{ backgroundColor: `${color}18`, color }}
-        >
-          <Icon className="w-4 h-4" />
+        <div className="flex items-center gap-2">
+          {showChange && (
+            <span
+              className={`text-[11px] font-semibold px-1.5 py-0.5 rounded-full ${
+                isPositive
+                  ? "bg-green-500/15 text-green-400"
+                  : "bg-red-500/15 text-red-400"
+              }`}
+            >
+              {isPositive ? "+" : ""}{change}%
+            </span>
+          )}
+          <div
+            className="w-8 h-8 rounded-lg flex items-center justify-center"
+            style={{ backgroundColor: `${color}18`, color }}
+          >
+            <Icon className="w-4 h-4" />
+          </div>
         </div>
       </div>
       <p className="text-2xl font-bold text-foreground">{value}</p>
