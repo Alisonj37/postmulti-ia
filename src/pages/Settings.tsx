@@ -87,6 +87,16 @@ const API_KEYS_CONFIG = [
     placeholder: "iv_...",
     docsUrl: "https://invideo.io",
   },
+  {
+    id: "kieai",
+    label: "Kie.ai",
+    apiKeyName: "kieai",
+    envKey: "VITE_KIE_API_KEY",
+    icon: "🤖",
+    description: "Modelos de vídeo e imagem com IA (Veo 3, Runway)",
+    placeholder: "kie_...",
+    docsUrl: "https://kie.ai",
+  },
 ];
 
 const USER_KEY = "default";

@@ -13,6 +13,11 @@ async function getKieApiKey(): Promise<string | null> {
   return getApiKey("kieai", "VITE_KIE_API_KEY");
 }
 
+// Synchronous check for UI guards (checks env var only, use isKieConfigured for full check)
+export function getKieApiKeySync(): string {
+  return import.meta.env.VITE_KIE_API_KEY || '';
+}
+
 async function kieRequest<T>(endpoint: string, body: Record<string, unknown>): Promise<T> {
   const apiKey = await getKieApiKey();
   if (!apiKey) {
