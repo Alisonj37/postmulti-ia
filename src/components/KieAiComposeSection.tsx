@@ -16,12 +16,14 @@ import {
   generateAIImage,
   generateAIVideo,
   getTaskStatus,
+  isKieConfigured,
   type ImageModel,
   type ImageAspectRatio,
   type VideoModel,
   type VideoAspectRatio,
   type TaskStatus,
 } from "@/services/kieai";
+import { Link } from "react-router-dom";
 
 interface KieAiComposeSectionProps {
   activePlatformKeys: string[];
@@ -57,6 +59,11 @@ function getAspectRatioForPlatform(platforms: string[], postTypes: Record<string
 export default function KieAiComposeSection({ activePlatformKeys, postTypes, onMediaReady }: KieAiComposeSectionProps) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState("image");
+  const [configured, setConfigured] = useState<boolean | null>(null);
+
+  useEffect(() => {
+    isKieConfigured().then(setConfigured);
+  }, []);
 
   // Image state
   const [imgModel, setImgModel] = useState<ImageModel>("4o-image");
@@ -204,6 +211,16 @@ export default function KieAiComposeSection({ activePlatformKeys, postTypes, onM
       </CollapsibleTrigger>
       <CollapsibleContent>
         <div className="glass rounded-b-xl p-5 -mt-2 space-y-4">
+          {configured === false && (
+            <div className="flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>
+                ⚠️ Configure sua chave Kie.ai em{" "}
+                <Link to="/settings" className="underline text-primary">Configurações</Link>
+                {" "}para usar esta funcionalidade.
+              </span>
+            </div>
+          )}
           <p className="text-xs text-muted-foreground">
             Aspect ratio automático: <span className="text-primary font-medium">{ratios.image}</span> baseado na plataforma
           </p>
@@ -265,7 +282,7 @@ export default function KieAiComposeSection({ activePlatformKeys, postTypes, onM
 
               <Button
                 onClick={handleImageGenerate}
-                disabled={imgGenerating || !imgPrompt.trim()}
+                disabled={imgGenerating || !imgPrompt.trim() || configured === false}
                 className="w-full bg-primary text-primary-foreground hover:bg-primary/90"
               >
                 {imgGenerating ? (
@@ -348,7 +365,7 @@ export default function KieAiComposeSection({ activePlatformKeys, postTypes, onM
 
               <Button
                 onClick={handleVideoGenerate}
-                disabled={vidGenerating || !vidPrompt.trim()}
+                disabled={vidGenerating || !vidPrompt.trim() || configured === false}
                 className="w-full bg-primary text-primary-foreground hover:bg-primary/90"
               >
                 {vidGenerating ? (
