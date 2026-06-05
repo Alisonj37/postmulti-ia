@@ -6,13 +6,14 @@ import {
   Users,
   Zap,
   Settings,
-  ChevronLeft,
   Menu,
+  X,
   Video,
   Film,
   Subtitles,
   Bot,
   Palette,
+  ChevronDown,
 } from "lucide-react";
 import { useState } from "react";
 import MaxFloatingChat from "@/components/MaxFloatingChat";
@@ -22,7 +23,7 @@ const navItems = [
   { to: "/compose", icon: PenSquare, label: "Criar Post" },
   { to: "/max", icon: Bot, label: "MAX — Agente IA" },
   { to: "/analytics", icon: BarChart3, label: "Analytics" },
-  { to: "/accounts", icon: Users, label: "Contas" },
+  { to: "/accounts", icon: Users, label: "Canais" },
   { to: "/talking-objects", icon: Video, label: "Talking Objects" },
   { to: "/create-video", icon: Film, label: "Vídeo com IA" },
   { to: "/import-subtitle", icon: Subtitles, label: "Legendar Vídeo" },
@@ -31,63 +32,183 @@ const navItems = [
   { to: "/settings", icon: Settings, label: "Configurações" },
 ];
 
+function SidebarContent({ onItemClick }: { onItemClick?: () => void }) {
+  return (
+    <>
+      <nav className="flex-1 overflow-y-auto px-3 py-5 space-y-1">
+        {navItems.map((item) => (
+          <NavLink
+            key={item.to}
+            to={item.to}
+            end={item.to === "/"}
+            onClick={onItemClick}
+            className={({ isActive }) =>
+              `flex items-center gap-3 px-3 py-2.5 rounded-[10px] text-sm font-medium transition-all duration-200 border-l-[3px] ${
+                isActive
+                  ? "border-l-[var(--accent-primary)] text-[var(--accent-primary)] bg-[var(--accent-glow)]"
+                  : "border-l-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+              }`
+            }
+          >
+            <item.icon className="w-[18px] h-[18px] shrink-0" />
+            <span className="truncate">{item.label}</span>
+          </NavLink>
+        ))}
+      </nav>
+
+      <div className="px-4 py-4 border-t border-[var(--border-subtle)] space-y-3">
+        <div
+          className="rounded-[var(--radius-md)] p-3 text-xs"
+          style={{ background: "var(--gradient-accent)" }}
+        >
+          <p className="font-semibold text-white mb-1">Upgrade para Pro</p>
+          <p className="text-white/80 mb-2">Posts ilimitados e IA avançada</p>
+          <button className="w-full bg-white/15 hover:bg-white/25 transition text-white font-semibold py-1.5 rounded-md">
+            Ver planos
+          </button>
+        </div>
+        <p
+          className="text-[11px] text-center text-[var(--text-muted)]"
+          style={{ fontFamily: "var(--font-mono)" }}
+        >
+          v1.0.0
+        </p>
+      </div>
+    </>
+  );
+}
+
 export default function AppLayout() {
-  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
 
   return (
-    <div className="flex h-screen overflow-hidden bg-background">
-      {/* Sidebar */}
-      <aside
-        className={`${
-          collapsed ? "w-16" : "w-60"
-        } flex flex-col border-r border-border bg-sidebar transition-all duration-300 shrink-0`}
+    <div className="min-h-screen flex flex-col" style={{ background: "var(--bg-base)" }}>
+      {/* Topbar */}
+      <header
+        className="fixed top-0 left-0 right-0 z-[100] h-[60px] flex items-center px-4 md:px-6 border-b backdrop-blur-xl"
+        style={{
+          background: "rgba(15,20,32,0.85)",
+          borderColor: "var(--border-subtle)",
+        }}
       >
+        {/* Mobile hamburger */}
+        <button
+          onClick={() => setMobileOpen(true)}
+          className="md:hidden mr-3 p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          aria-label="Abrir menu"
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+
         {/* Logo */}
-        <div className="flex items-center gap-2 px-4 h-16 border-b border-border">
-          <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center shrink-0">
-            <Zap className="w-4 h-4 text-primary-foreground" />
+        <div className="flex items-center gap-2">
+          <div
+            className="w-8 h-8 rounded-lg flex items-center justify-center"
+            style={{ background: "var(--gradient-accent)", boxShadow: "var(--shadow-glow)" }}
+          >
+            <Zap className="w-4 h-4 text-white" />
           </div>
-          {!collapsed && (
-            <span className="text-lg font-bold tracking-tight text-gradient-primary">
-              PostMulti IA
-            </span>
-          )}
+          <span
+            className="text-[18px] font-bold text-[var(--text-primary)] tracking-tight"
+            style={{ fontFamily: "var(--font-display)" }}
+          >
+            PostMulti IA
+          </span>
         </div>
 
-        {/* Nav */}
-        <nav className="flex-1 py-4 space-y-1 px-2">
-          {navItems.map((item) => (
-            <NavLink
-              key={item.to}
-              to={item.to}
-              end={item.to === "/"}
-              className={({ isActive }) =>
-                `flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all duration-200 ${
-                  isActive
-                    ? "bg-primary/10 text-primary glow-primary"
-                    : "text-muted-foreground hover:text-foreground hover:bg-accent"
-                }`
-              }
+        <div className="flex-1" />
+
+        {/* Right side */}
+        <div className="flex items-center gap-3">
+          <span className="badge badge-info hidden sm:inline-flex">Pro · 450 posts</span>
+
+          <div className="relative">
+            <button
+              onClick={() => setUserMenuOpen((v) => !v)}
+              className="flex items-center gap-2 p-1 pr-2 rounded-full hover:bg-[var(--bg-hover)] transition"
             >
-              <item.icon className="w-5 h-5 shrink-0" />
-              {!collapsed && <span>{item.label}</span>}
-            </NavLink>
-          ))}
-        </nav>
+              <div
+                className="w-9 h-9 rounded-full flex items-center justify-center text-white font-bold text-sm"
+                style={{ background: "var(--gradient-accent)" }}
+              >
+                U
+              </div>
+              <ChevronDown className="w-4 h-4 text-[var(--text-secondary)] hidden sm:block" />
+            </button>
 
-        {/* Collapse toggle */}
-        <button
-          onClick={() => setCollapsed(!collapsed)}
-          className="flex items-center justify-center h-12 border-t border-border text-muted-foreground hover:text-foreground transition-colors"
+            {userMenuOpen && (
+              <>
+                <div className="fixed inset-0 z-40" onClick={() => setUserMenuOpen(false)} />
+                <div
+                  className="absolute right-0 mt-2 w-56 rounded-[var(--radius-md)] border z-50 overflow-hidden"
+                  style={{
+                    background: "var(--bg-elevated)",
+                    borderColor: "var(--border-subtle)",
+                    boxShadow: "0 10px 40px rgba(0,0,0,0.5)",
+                  }}
+                >
+                  <div className="px-4 py-3 border-b" style={{ borderColor: "var(--border-subtle)" }}>
+                    <p className="text-sm font-semibold text-[var(--text-primary)]">Usuário</p>
+                    <p className="text-xs text-[var(--text-secondary)] truncate">user@postmulti.ai</p>
+                  </div>
+                  <button className="w-full text-left px-4 py-2.5 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition">
+                    Sair
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </header>
+
+      <div className="flex flex-1 pt-[60px]">
+        {/* Desktop Sidebar */}
+        <aside
+          className="hidden md:flex flex-col fixed left-0 top-[60px] bottom-0 w-[240px] border-r"
+          style={{
+            background: "var(--bg-surface)",
+            borderColor: "var(--border-subtle)",
+          }}
         >
-          {collapsed ? <Menu className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
-        </button>
-      </aside>
+          <SidebarContent />
+        </aside>
 
-      {/* Main */}
-      <main className="flex-1 overflow-y-auto">
-        <Outlet />
-      </main>
+        {/* Mobile drawer */}
+        {mobileOpen && (
+          <div className="md:hidden fixed inset-0 z-[200] flex">
+            <div
+              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+              onClick={() => setMobileOpen(false)}
+            />
+            <aside
+              className="relative flex flex-col w-[260px] border-r"
+              style={{
+                background: "var(--bg-surface)",
+                borderColor: "var(--border-subtle)",
+              }}
+            >
+              <div className="flex items-center justify-between h-[60px] px-4 border-b" style={{ borderColor: "var(--border-subtle)" }}>
+                <span className="font-bold text-[var(--text-primary)]" style={{ fontFamily: "var(--font-display)" }}>
+                  Menu
+                </span>
+                <button
+                  onClick={() => setMobileOpen(false)}
+                  className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+              <SidebarContent onItemClick={() => setMobileOpen(false)} />
+            </aside>
+          </div>
+        )}
+
+        {/* Main */}
+        <main className="flex-1 md:ml-[240px] overflow-y-auto p-4 md:p-8">
+          <Outlet />
+        </main>
+      </div>
 
       <MaxFloatingChat />
     </div>
