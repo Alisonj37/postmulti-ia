@@ -1,4 +1,5 @@
 import html2canvas from "html2canvas";
+import { supabase } from "@/integrations/supabase/client";
 
 /**
  * Render a full HTML string (a 100%×100% slide) into a PNG data URL using
