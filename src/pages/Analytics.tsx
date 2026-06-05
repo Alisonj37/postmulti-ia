@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
+import PlatformIcon from "@/components/PlatformIcon";
+import EmptyState from "@/components/EmptyState";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
@@ -240,21 +242,17 @@ export default function Analytics() {
 
   if (!loading && data?.noAccounts) {
     return (
-      <div className="p-6 space-y-6">
+      <div className="p-4 md:p-6 space-y-6 max-w-[1400px] mx-auto">
         <div>
           <h1 className="text-2xl font-bold text-foreground">Analytics</h1>
           <p className="text-muted-foreground text-sm">Métricas de desempenho por rede social</p>
         </div>
-        <div className="glass rounded-xl p-12 text-center space-y-4">
-          <AlertCircle className="w-12 h-12 text-muted-foreground mx-auto" />
-          <h2 className="text-lg font-semibold text-foreground">Conecte uma conta para ver métricas reais</h2>
-          <p className="text-sm text-muted-foreground max-w-md mx-auto">
-            Vá em <strong>Contas Conectadas</strong> e vincule suas redes sociais para começar a acompanhar o desempenho.
-          </p>
-          <Button variant="outline" onClick={() => (window.location.href = "/accounts")}>
-            Ir para Contas Conectadas
-          </Button>
-        </div>
+        <EmptyState
+          title="Sem dados ainda"
+          description="Conecte uma rede social e publique seu primeiro post para ver métricas de desempenho aqui."
+          ctaLabel="Criar primeiro post"
+          ctaHref="/compose"
+        />
       </div>
     );
   }
@@ -320,7 +318,7 @@ export default function Analytics() {
                 value={p}
                 className="data-[state=active]:bg-primary/20 data-[state=active]:text-primary gap-1.5"
               >
-                <span>{PLATFORM_ICONS[p] || "🌐"}</span>
+                <PlatformIcon platform={p} size={18} />
                 <span className="hidden sm:inline">{PLATFORM_LABELS[p] || p}</span>
                 {account && (
                   <span className="text-[10px] text-muted-foreground hidden lg:inline">

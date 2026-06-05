@@ -143,7 +143,7 @@ export default function Accounts() {
                 {connecting === p.id ? (
                   <Loader2 className="w-5 h-5 animate-spin text-primary" />
                 ) : (
-                  <span className="text-xl">{p.icon}</span>
+                  <PlatformIcon platform={p.id} size={28} />
                 )}
                 <span className="text-sm font-medium text-foreground">{p.label}</span>
               </button>
@@ -167,12 +167,12 @@ export default function Accounts() {
       )}
 
       {!loading && !error && accounts.length === 0 && (
-        <div className="glass rounded-xl p-8 text-center space-y-3">
-          <p className="text-muted-foreground">Nenhuma conta conectada ainda.</p>
-          <p className="text-xs text-muted-foreground">
-            Clique em "Conectar Conta" para vincular suas redes sociais.
-          </p>
-        </div>
+        <EmptyState
+          title="Nenhuma rede conectada"
+          description="Conecte sua primeira rede social para começar a agendar e publicar posts."
+          ctaLabel="Conectar primeira rede"
+          onCta={() => setShowConnectModal(true)}
+        />
       )}
 
       {!loading && !error && accounts.length > 0 && (
@@ -186,11 +186,11 @@ export default function Accounts() {
               >
                 <div className={`h-16 bg-gradient-to-r ${meta.color} opacity-80`} />
                 <div className="p-4 -mt-6">
-                  <div className="w-12 h-12 rounded-xl bg-card border-2 border-border flex items-center justify-center text-2xl mb-3 overflow-hidden">
+                  <div className="w-12 h-12 rounded-xl border-2 border-border mb-3 overflow-hidden bg-card flex items-center justify-center">
                     {account.picture ? (
-                      <img src={account.picture} alt="" className="w-full h-full object-cover rounded-xl" />
+                      <img src={account.picture} alt="" className="w-full h-full object-cover" />
                     ) : (
-                      meta.icon
+                      <PlatformIcon platform={account.platform} size={44} />
                     )}
                   </div>
 
