@@ -39,6 +39,7 @@ export default function Compose() {
   const [content, setContent] = useState("");
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [postTypes, setPostTypes] = useState<Record<string, string>>({});
+  const [manualPlatforms, setManualPlatforms] = useState<string[]>([]);
   const [generating, setGenerating] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [carouselProgress, setCarouselProgress] = useState<CarouselProgress | null>(null);
