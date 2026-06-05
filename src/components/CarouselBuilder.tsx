@@ -16,7 +16,7 @@ import {
   type CarouselTemplate,
   type SlideRenderOptions,
 } from "@/services/carouselTemplates";
-import { generateCover, COVER_FORMATS, type CoverFormat } from "@/services/markupgoService";
+import { renderAndUploadSlide } from "@/services/slideRenderer";
 import { generateContent } from "@/services/aiService";
 
 export interface CarouselSlide {
@@ -37,7 +37,7 @@ interface CarouselBuilderProps {
 
 const SLIDE_COUNTS = [3, 4, 5, 6, 7, 8, 9, 10];
 const DEFAULT_ACCENT = "#00c8ff";
-const FEED_FORMAT: CoverFormat = COVER_FORMATS[0]; // 1080x1080
+const SLIDE_SIZE = { width: 1080, height: 1080 };
 
 export default function CarouselBuilder({
   content,
@@ -87,7 +87,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
     return JSON.parse(jsonMatch[0]);
   }, [content, topic, modelId]);
 
-  // ─── Generate single slide image via MarkupGo ───
+  // ─── Render slide image in-browser (html2canvas) + upload to public bucket ───
   const generateSlideImage = useCallback(async (
     slide: CarouselSlide,
     tmpl: CarouselTemplate,
@@ -105,8 +105,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       ctaText: slide.type === "cta" ? ctaText : undefined,
     };
     const html = tmpl.buildSlideHtml(opts);
-    const result = await generateCover(html, FEED_FORMAT);
-    return result.url;
+    return await renderAndUploadSlide(html, slideNum, SLIDE_SIZE.width, SLIDE_SIZE.height);
   }, [accentColor, logoUrl, ctaText]);
 
   // ─── Generate Full Carousel ───
