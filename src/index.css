@@ -1,4 +1,4 @@
-@import url('https://api.fontshare.com/v2/css?f[]=satoshi@400,500,700,900&display=swap');
+
 
 @tailwind base;
 @tailwind components;
@@ -85,8 +85,14 @@
     background-image: linear-gradient(135deg, hsl(24 100% 50%), hsl(38 92% 50%));
   }
   .glass {
-    background: linear-gradient(145deg, hsl(var(--card) / 0.9), hsl(var(--popover) / 0.9));
-    @apply backdrop-blur-xl border border-border/60 shadow-[0_4px_20px_rgba(0,0,0,0.25)];
+    background: var(--gradient-card);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border-subtle);
+    box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3);
+    transition: border-color 0.2s ease;
+  }
+  .glass:hover {
+    border-color: var(--border-accent);
   }
 }
 

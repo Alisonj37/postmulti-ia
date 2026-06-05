@@ -33,19 +33,20 @@ const navItems = [
   { to: "/settings", icon: Settings, label: "Configurações" },
 ];
 
-function SidebarContent({ onItemClick }: { onItemClick?: () => void }) {
+function SidebarContent({ onItemClick, compact = false }: { onItemClick?: () => void; compact?: boolean }) {
   const navigate = useNavigate();
   return (
     <>
-      <nav className="flex-1 overflow-y-auto px-3 py-5 space-y-1">
+      <nav className={`flex-1 overflow-y-auto ${compact ? "px-2" : "px-3"} py-5 space-y-1`}>
         {navItems.map((item) => (
           <NavLink
             key={item.to}
             to={item.to}
             end={item.to === "/"}
             onClick={onItemClick}
+            title={compact ? item.label : undefined}
             className={({ isActive }) =>
-              `flex items-center gap-3 px-3 py-2.5 rounded-[10px] text-sm font-medium transition-all duration-200 border-l-[3px] ${
+              `flex items-center ${compact ? "justify-center px-2" : "gap-3 px-3"} py-2.5 rounded-[10px] text-sm font-medium transition-all duration-200 border-l-[3px] ${
                 isActive
                   ? "border-l-[var(--accent-primary)] text-[var(--accent-primary)] bg-[var(--accent-glow)]"
                   : "border-l-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
@@ -53,34 +54,50 @@ function SidebarContent({ onItemClick }: { onItemClick?: () => void }) {
             }
           >
             <item.icon className="w-[18px] h-[18px] shrink-0" />
-            <span className="truncate">{item.label}</span>
+            {!compact && <span className="truncate">{item.label}</span>}
           </NavLink>
         ))}
       </nav>
 
-      <div className="px-4 py-4 border-t border-[var(--border-subtle)] space-y-3">
-        <div
-          className="rounded-[var(--radius-md)] p-3 text-xs"
-          style={{ background: "var(--gradient-accent)" }}
-        >
-          <p className="font-semibold text-white mb-1">Upgrade para Pro</p>
-          <p className="text-white/80 mb-2">Posts ilimitados e IA avançada</p>
+      <div className={`${compact ? "px-2" : "px-4"} py-4 border-t border-[var(--border-subtle)] space-y-3`}>
+        {compact ? (
           <button
             onClick={() => {
               navigate("/planos");
               onItemClick?.();
             }}
-            className="w-full bg-white/15 hover:bg-white/25 transition text-white font-semibold py-1.5 rounded-md"
+            title="Upgrade para Pro"
+            className="w-full flex items-center justify-center py-2 rounded-[var(--radius-md)] text-white"
+            style={{ background: "var(--gradient-accent)" }}
           >
-            Ver planos
+            <Zap className="w-4 h-4" />
           </button>
-        </div>
-        <p
-          className="text-[11px] text-center text-[var(--text-muted)]"
-          style={{ fontFamily: "var(--font-mono)" }}
-        >
-          v1.0.0
-        </p>
+        ) : (
+          <div
+            className="rounded-[var(--radius-md)] p-3 text-xs"
+            style={{ background: "var(--gradient-accent)" }}
+          >
+            <p className="font-semibold text-white mb-1">Upgrade para Pro</p>
+            <p className="text-white/80 mb-2">Posts ilimitados e IA avançada</p>
+            <button
+              onClick={() => {
+                navigate("/planos");
+                onItemClick?.();
+              }}
+              className="w-full bg-white/15 hover:bg-white/25 transition text-white font-semibold py-1.5 rounded-md"
+            >
+              Ver planos
+            </button>
+          </div>
+        )}
+        {!compact && (
+          <p
+            className="text-[11px] text-center text-[var(--text-muted)]"
+            style={{ fontFamily: "var(--font-mono)" }}
+          >
+            v1.0.0
+          </p>
+        )}
       </div>
     </>
   );
@@ -190,13 +207,16 @@ export default function AppLayout() {
       </header>
 
       <div className="flex flex-1 pt-[60px]">
-        {/* Desktop Sidebar */}
+        {/* Desktop Sidebar — compact on tablet (md), full on desktop (lg+) */}
         <aside
-          className="hidden md:flex flex-col fixed left-0 top-[60px] bottom-0 w-[240px] border-r"
-          style={{
-            background: "var(--bg-surface)",
-            borderColor: "var(--border-subtle)",
-          }}
+          className="hidden md:flex lg:hidden flex-col fixed left-0 top-[60px] bottom-0 w-[72px] border-r"
+          style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
+        >
+          <SidebarContent compact />
+        </aside>
+        <aside
+          className="hidden lg:flex flex-col fixed left-0 top-[60px] bottom-0 w-[240px] border-r"
+          style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
         >
           <SidebarContent />
         </aside>
@@ -232,7 +252,7 @@ export default function AppLayout() {
         )}
 
         {/* Main */}
-        <main className="flex-1 md:ml-[240px] overflow-y-auto p-4 md:p-8">
+        <main className="flex-1 md:ml-[72px] lg:ml-[240px] overflow-y-auto p-4 md:p-6 lg:p-8">
           <Outlet />
         </main>
       </div>
