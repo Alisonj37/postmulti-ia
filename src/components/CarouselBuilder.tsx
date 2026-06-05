@@ -16,7 +16,7 @@ import {
   type CarouselTemplate,
   type SlideRenderOptions,
 } from "@/services/carouselTemplates";
-import { renderSlideHtmlToDataUrl } from "@/services/slideRenderer";
+import { renderAndUploadSlide } from "@/services/slideRenderer";
 import { generateContent } from "@/services/aiService";
 
 export interface CarouselSlide {

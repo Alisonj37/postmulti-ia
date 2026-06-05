@@ -39,13 +39,49 @@ export async function renderSlideHtmlToDataUrl(
   }
 }
 
-/** Convert a dataURL to a Blob URL (useful for downloads/previews). */
-export function dataUrlToBlobUrl(dataUrl: string): string {
+/** Convert a dataURL to a Blob (used for upload + downloads). */
+export function dataUrlToBlob(dataUrl: string): Blob {
   const [meta, b64] = dataUrl.split(",");
   const mime = /data:(.*?);base64/.exec(meta)?.[1] ?? "image/png";
   const bin = atob(b64);
-  const len = bin.length;
-  const arr = new Uint8Array(len);
-  for (let i = 0; i < len; i++) arr[i] = bin.charCodeAt(i);
-  return URL.createObjectURL(new Blob([arr], { type: mime }));
+  const arr = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  return new Blob([arr], { type: mime });
 }
+
+export function dataUrlToBlobUrl(dataUrl: string): string {
+  return URL.createObjectURL(dataUrlToBlob(dataUrl));
+}
+
+/**
+ * Render a slide AND upload it to the public `carousel-slides` bucket so the
+ * publishing flow (Zernio/Late → Instagram/Facebook) can fetch it via HTTPS.
+ * Falls back to the raw dataURL when the user isn't authenticated.
+ */
+export async function renderAndUploadSlide(
+  html: string,
+  index: number,
+  width = 1080,
+  height = 1080,
+): Promise<string> {
+  const dataUrl = await renderSlideHtmlToDataUrl(html, width, height);
+  const blob = dataUrlToBlob(dataUrl);
+
+  const { data: userData } = await supabase.auth.getUser();
+  const userId = userData?.user?.id;
+  if (!userId) return dataUrl;
+
+  const path = `${userId}/${Date.now()}-${index}.png`;
+  const { error } = await supabase.storage
+    .from("carousel-slides")
+    .upload(path, blob, { contentType: "image/png", upsert: true });
+
+  if (error) {
+    console.error("[slideRenderer] upload failed, using dataURL", error);
+    return dataUrl;
+  }
+
+  const { data } = supabase.storage.from("carousel-slides").getPublicUrl(path);
+  return data.publicUrl;
+}
+
