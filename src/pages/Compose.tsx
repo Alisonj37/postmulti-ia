@@ -116,14 +116,15 @@ export default function Compose() {
     )
   );
 
-  // Derive raw platform keys for PostTypeSelector
-  const activePlatformKeys = Array.from(
+  // Derive raw platform keys for PostTypeSelector (account-derived ∪ manual)
+  const accountPlatformKeys = Array.from(
     new Set(
       selectedAccountIds
         .map((id) => accounts.find((a) => a._id === id)?.platform)
         .filter(Boolean) as string[]
     )
   );
+  const activePlatformKeys = Array.from(new Set([...accountPlatformKeys, ...manualPlatforms]));
 
   const isVideoRequired = hasVideoRequirement(activePlatformKeys, postTypes);
   const isStory = hasStoryType(activePlatformKeys, postTypes);
