@@ -207,13 +207,16 @@ export default function AppLayout() {
       </header>
 
       <div className="flex flex-1 pt-[60px]">
-        {/* Desktop Sidebar */}
+        {/* Desktop Sidebar — compact on tablet (md), full on desktop (lg+) */}
         <aside
-          className="hidden md:flex flex-col fixed left-0 top-[60px] bottom-0 w-[240px] border-r"
-          style={{
-            background: "var(--bg-surface)",
-            borderColor: "var(--border-subtle)",
-          }}
+          className="hidden md:flex lg:hidden flex-col fixed left-0 top-[60px] bottom-0 w-[72px] border-r"
+          style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
+        >
+          <SidebarContent compact />
+        </aside>
+        <aside
+          className="hidden lg:flex flex-col fixed left-0 top-[60px] bottom-0 w-[240px] border-r"
+          style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
         >
           <SidebarContent />
         </aside>
@@ -249,7 +252,7 @@ export default function AppLayout() {
         )}
 
         {/* Main */}
-        <main className="flex-1 md:ml-[240px] overflow-y-auto p-4 md:p-8">
+        <main className="flex-1 md:ml-[72px] lg:ml-[240px] overflow-y-auto p-4 md:p-6 lg:p-8">
           <Outlet />
         </main>
       </div>
