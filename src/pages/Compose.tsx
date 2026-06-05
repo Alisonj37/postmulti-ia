@@ -298,6 +298,18 @@ export default function Compose() {
             />
           </div>
 
+          {/* Plataformas (escolha manual — funciona mesmo sem contas conectadas) */}
+          <div className="glass rounded-xl p-5">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="font-semibold text-foreground">Plataformas</h2>
+              <span className="text-xs text-muted-foreground">Escolha onde publicar</span>
+            </div>
+            <PlatformPicker selected={manualPlatforms} onChange={setManualPlatforms} />
+            <p className="text-xs text-muted-foreground mt-2">
+              Para publicar automaticamente, conecte as contas em Configurações. Sem contas conectadas você ainda pode criar o conteúdo e baixar/copiar.
+            </p>
+          </div>
+
           {/* Tipo de publicação */}
           {activePlatformKeys.length > 0 && (
             <div className="glass rounded-xl p-5">
