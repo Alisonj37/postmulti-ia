@@ -127,7 +127,7 @@ export default function Settings() {
       const { data, error } = await supabase
         .from("user_api_keys")
         .select("api_key_name, api_key_value")
-        .eq("user_key", USER_KEY);
+        .eq("user_key", userId);
 
       if (error) throw error;
 
@@ -169,7 +169,7 @@ export default function Settings() {
         .from("user_api_keys")
         .upsert(
           {
-            user_key: USER_KEY,
+            user_key: userId,
             api_key_name: cfg.apiKeyName,
             api_key_value: value,
             updated_at: new Date().toISOString(),
@@ -197,7 +197,7 @@ export default function Settings() {
       const { error } = await supabase
         .from("user_api_keys")
         .delete()
-        .eq("user_key", USER_KEY)
+        .eq("user_key", userId)
         .eq("api_key_name", cfg.apiKeyName);
 
       if (error) throw error;
