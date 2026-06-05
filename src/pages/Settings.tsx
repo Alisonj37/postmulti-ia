@@ -119,7 +119,8 @@ export default function Settings() {
 
   useEffect(() => {
     loadKeys();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
 
   const loadKeys = async () => {
     setLoading(true);
