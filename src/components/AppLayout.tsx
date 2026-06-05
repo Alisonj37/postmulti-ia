@@ -34,6 +34,7 @@ const navItems = [
 ];
 
 function SidebarContent({ onItemClick }: { onItemClick?: () => void }) {
+  const navigate = useNavigate();
   return (
     <>
       <nav className="flex-1 overflow-y-auto px-3 py-5 space-y-1">
@@ -64,7 +65,13 @@ function SidebarContent({ onItemClick }: { onItemClick?: () => void }) {
         >
           <p className="font-semibold text-white mb-1">Upgrade para Pro</p>
           <p className="text-white/80 mb-2">Posts ilimitados e IA avançada</p>
-          <button className="w-full bg-white/15 hover:bg-white/25 transition text-white font-semibold py-1.5 rounded-md">
+          <button
+            onClick={() => {
+              navigate("/planos");
+              onItemClick?.();
+            }}
+            className="w-full bg-white/15 hover:bg-white/25 transition text-white font-semibold py-1.5 rounded-md"
+          >
             Ver planos
           </button>
         </div>
