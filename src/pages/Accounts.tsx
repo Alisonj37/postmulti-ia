@@ -4,6 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { fetchAccounts, type ZernioAccount } from "@/services/lateService";
 import { toast } from "sonner";
+import PlatformIcon from "@/components/PlatformIcon";
+import EmptyState from "@/components/EmptyState";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
 const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
