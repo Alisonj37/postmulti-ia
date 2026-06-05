@@ -27,10 +27,14 @@ export default function Auth() {
     setSubmitting(true);
     try {
       if (mode === "login") {
+        console.log("Supabase URL:", import.meta.env.VITE_SUPABASE_URL);
+        console.log("Supabase Key:", import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.slice(0, 20));
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw error;
         toast.success("Bem-vindo de volta! 👋");
       } else if (mode === "register") {
+        console.log("Supabase URL:", import.meta.env.VITE_SUPABASE_URL);
+        console.log("Supabase Key:", import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.slice(0, 20));
         const { error } = await supabase.auth.signUp({
           email,
           password,
@@ -42,6 +46,8 @@ export default function Auth() {
         if (error) throw error;
         toast.success("Conta criada! Verifique seu e-mail para confirmar.");
       } else {
+        console.log("Supabase URL:", import.meta.env.VITE_SUPABASE_URL);
+        console.log("Supabase Key:", import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY?.slice(0, 20));
         const { error } = await supabase.auth.resetPasswordForEmail(email, {
           redirectTo: `${window.location.origin}/login`,
         });
@@ -50,7 +56,7 @@ export default function Auth() {
         toast.success("Link de redefinição enviado.");
       }
     } catch (err: any) {
-      const msg = err?.message || "Erro desconhecido";
+      const msg = err?.message || err?.error_description || JSON.stringify(err) || "Erro desconhecido";
       if (msg.includes("Invalid login credentials")) toast.error("E-mail ou senha incorretos");
       else if (msg.includes("already registered")) toast.error("Este e-mail já está cadastrado");
       else if (msg.includes("Email not confirmed")) toast.error("Confirme seu e-mail antes de entrar");
