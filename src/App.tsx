@@ -15,6 +15,7 @@ import CreateFullVideo from "@/pages/CreateFullVideo";
 import ImportSubtitleVideo from "@/pages/ImportSubtitleVideo";
 import MaxAgent from "@/pages/MaxAgent";
 import DesignTools from "@/pages/DesignTools";
+import Plans from "@/pages/Plans";
 import NotFound from "@/pages/NotFound";
 
 const queryClient = new QueryClient();
@@ -38,6 +39,7 @@ const App = () => (
             <Route path="/automations" element={<Automations />} />
             <Route path="/design-tools" element={<DesignTools />} />
             <Route path="/settings" element={<Settings />} />
+            <Route path="/planos" element={<Plans />} />
           </Route>
           <Route path="*" element={<NotFound />} />
         </Routes>
