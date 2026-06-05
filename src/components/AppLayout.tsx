@@ -160,7 +160,25 @@ export default function AppLayout() {
                     <p className="text-sm font-semibold text-[var(--text-primary)]">Usuário</p>
                     <p className="text-xs text-[var(--text-secondary)] truncate">user@postmulti.ai</p>
                   </div>
-                  <button className="w-full text-left px-4 py-2.5 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition">
+                  <button
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      navigate("/planos");
+                    }}
+                    className="w-full text-left px-4 py-2.5 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition"
+                  >
+                    Planos & Cobrança
+                  </button>
+                  <button
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      navigate("/settings");
+                    }}
+                    className="w-full text-left px-4 py-2.5 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition"
+                  >
+                    Configurações
+                  </button>
+                  <button className="w-full text-left px-4 py-2.5 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition border-t" style={{ borderColor: "var(--border-subtle)" }}>
                     Sair
                   </button>
                 </div>
