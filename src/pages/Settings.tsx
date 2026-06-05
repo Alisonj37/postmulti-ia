@@ -100,7 +100,7 @@ const API_KEYS_CONFIG = [
   },
 ];
 
-const USER_KEY = "default";
+const USER_KEY_FALLBACK = "default";
 
 function maskKey(value: string): string {
   if (!value || value.length <= 4) return "••••";
