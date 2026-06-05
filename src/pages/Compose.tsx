@@ -23,6 +23,7 @@ import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit } fro
 import ImageGeneratorPanel from "@/components/ImageGeneratorPanel";
 import CarouselBuilder, { type CarouselSlide } from "@/components/CarouselBuilder";
 import KieAiComposeSection from "@/components/KieAiComposeSection";
+import PlatformPicker from "@/components/PlatformPicker";
 
 const PLATFORM_MAP: Record<string, string> = {
   instagram: "Instagram",
