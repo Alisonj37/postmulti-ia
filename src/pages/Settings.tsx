@@ -108,6 +108,8 @@ function maskKey(value: string): string {
 }
 
 export default function Settings() {
+  const { user } = useAuthContext();
+  const userId = user?.id ?? USER_KEY_FALLBACK;
   const [visible, setVisible] = useState<Record<string, boolean>>({});
   const [inputValues, setInputValues] = useState<Record<string, string>>({});
   const [savedKeys, setSavedKeys] = useState<Record<string, string>>({});
