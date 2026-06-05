@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { validateApiKey, invalidateApiKeyCache } from "@/services/apiKeyService";
+import { useAuthContext } from "@/contexts/AuthContext";
 
 const API_KEYS_CONFIG = [
   {
