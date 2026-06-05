@@ -87,7 +87,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
     return JSON.parse(jsonMatch[0]);
   }, [content, topic, modelId]);
 
-  // ─── Generate single slide image via MarkupGo ───
+  // ─── Render slide image in-browser (html2canvas) + upload to public bucket ───
   const generateSlideImage = useCallback(async (
     slide: CarouselSlide,
     tmpl: CarouselTemplate,
@@ -105,7 +105,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       ctaText: slide.type === "cta" ? ctaText : undefined,
     };
     const html = tmpl.buildSlideHtml(opts);
-    return await renderSlideHtmlToDataUrl(html, SLIDE_SIZE.width, SLIDE_SIZE.height);
+    return await renderAndUploadSlide(html, slideNum, SLIDE_SIZE.width, SLIDE_SIZE.height);
   }, [accentColor, logoUrl, ctaText]);
 
   // ─── Generate Full Carousel ───
