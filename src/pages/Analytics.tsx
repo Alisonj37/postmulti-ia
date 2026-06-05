@@ -35,15 +35,6 @@ const PLATFORM_COLORS: Record<string, string> = {
   pinterest: "#E60023",
 };
 
-const PLATFORM_ICONS: Record<string, string> = {
-  instagram: "📸",
-  facebook: "📘",
-  tiktok: "🎵",
-  youtube: "🎬",
-  linkedin: "💼",
-  twitter: "✖",
-  pinterest: "📌",
-};
 
 const PLATFORM_LABELS: Record<string, string> = {
   instagram: "Instagram",
