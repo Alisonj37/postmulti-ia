@@ -1,33 +1,26 @@
 import { supabase } from "@/integrations/supabase/client";
 
-const USER_KEY = "default";
-
-// In-memory cache to avoid repeated DB calls within the same session
 const cache: Record<string, { value: string; ts: number }> = {};
-const CACHE_TTL = 60_000; // 1 minute
+const CACHE_TTL = 60_000;
 
-/**
- * Fetch an API key from the user_api_keys table in Supabase.
- * Falls back to env var if available.
- */
+async function getCurrentUserId(): Promise<string | null> {
+  const { data: { user } } = await supabase.auth.getUser();
+  return user?.id ?? null;
+}
+
 export async function getApiKey(keyName: string, envVar?: string): Promise<string | null> {
-  // 1. Check env var first
-  if (envVar && import.meta.env[envVar]) {
-    return import.meta.env[envVar] as string;
-  }
+  if (envVar && import.meta.env[envVar]) return import.meta.env[envVar] as string;
 
-  // 2. Check cache
   const cached = cache[keyName];
-  if (cached && Date.now() - cached.ts < CACHE_TTL) {
-    return cached.value;
-  }
+  if (cached && Date.now() - cached.ts < CACHE_TTL) return cached.value;
 
-  // 3. Fetch from Supabase
   try {
+    const userId = await getCurrentUserId();
+    if (!userId) return null;
     const { data, error } = await supabase
       .from("user_api_keys")
       .select("api_key_value")
-      .eq("user_key", USER_KEY)
+      .eq("user_key", userId)
       .eq("api_key_name", keyName)
       .maybeSingle();
 
@@ -47,7 +40,6 @@ export async function getApiKey(keyName: string, envVar?: string): Promise<strin
   return null;
 }
 
-/** Invalidate cache for a specific key (call after saving) */
 export function invalidateApiKeyCache(keyName?: string) {
   if (keyName) {
     delete cache[keyName];
@@ -56,7 +48,6 @@ export function invalidateApiKeyCache(keyName?: string) {
   }
 }
 
-/** Validate an API key by making a lightweight test call */
 export async function validateApiKey(
   keyName: string,
   keyValue: string
@@ -89,13 +80,12 @@ export async function validateApiKey(
         return { valid: false, message: `Erro Gemini: ${res.status}` };
       }
       default:
-        // For keys we can't validate, assume valid if non-empty
         if (keyValue.trim().length > 5) {
           return { valid: true, message: "Chave salva (validação automática não disponível)" };
         }
         return { valid: false, message: "Chave muito curta" };
     }
-  } catch (err) {
+  } catch {
     return { valid: false, message: "Erro de rede ao validar chave" };
   }
 }
