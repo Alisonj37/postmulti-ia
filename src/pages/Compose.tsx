@@ -23,6 +23,7 @@ import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit } fro
 import ImageGeneratorPanel from "@/components/ImageGeneratorPanel";
 import CarouselBuilder, { type CarouselSlide } from "@/components/CarouselBuilder";
 import KieAiComposeSection from "@/components/KieAiComposeSection";
+import PlatformPicker from "@/components/PlatformPicker";
 
 const PLATFORM_MAP: Record<string, string> = {
   instagram: "Instagram",
@@ -38,6 +39,7 @@ export default function Compose() {
   const [content, setContent] = useState("");
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [postTypes, setPostTypes] = useState<Record<string, string>>({});
+  const [manualPlatforms, setManualPlatforms] = useState<string[]>([]);
   const [generating, setGenerating] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [carouselProgress, setCarouselProgress] = useState<CarouselProgress | null>(null);
@@ -114,14 +116,15 @@ export default function Compose() {
     )
   );
 
-  // Derive raw platform keys for PostTypeSelector
-  const activePlatformKeys = Array.from(
+  // Derive raw platform keys for PostTypeSelector (account-derived ∪ manual)
+  const accountPlatformKeys = Array.from(
     new Set(
       selectedAccountIds
         .map((id) => accounts.find((a) => a._id === id)?.platform)
         .filter(Boolean) as string[]
     )
   );
+  const activePlatformKeys = Array.from(new Set([...accountPlatformKeys, ...manualPlatforms]));
 
   const isVideoRequired = hasVideoRequirement(activePlatformKeys, postTypes);
   const isStory = hasStoryType(activePlatformKeys, postTypes);
@@ -293,6 +296,18 @@ export default function Compose() {
               selectedIds={selectedAccountIds}
               onChange={setSelectedAccountIds}
             />
+          </div>
+
+          {/* Plataformas (escolha manual — funciona mesmo sem contas conectadas) */}
+          <div className="glass rounded-xl p-5">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="font-semibold text-foreground">Plataformas</h2>
+              <span className="text-xs text-muted-foreground">Escolha onde publicar</span>
+            </div>
+            <PlatformPicker selected={manualPlatforms} onChange={setManualPlatforms} />
+            <p className="text-xs text-muted-foreground mt-2">
+              Para publicar automaticamente, conecte as contas em Configurações. Sem contas conectadas você ainda pode criar o conteúdo e baixar/copiar.
+            </p>
           </div>
 
           {/* Tipo de publicação */}
