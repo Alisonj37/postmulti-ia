@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { validateApiKey, invalidateApiKeyCache } from "@/services/apiKeyService";
+import { useAuthContext } from "@/contexts/AuthContext";
 
 const API_KEYS_CONFIG = [
   {
@@ -99,7 +100,7 @@ const API_KEYS_CONFIG = [
   },
 ];
 
-const USER_KEY = "default";
+const USER_KEY_FALLBACK = "default";
 
 function maskKey(value: string): string {
   if (!value || value.length <= 4) return "••••";
@@ -107,6 +108,8 @@ function maskKey(value: string): string {
 }
 
 export default function Settings() {
+  const { user } = useAuthContext();
+  const userId = user?.id ?? USER_KEY_FALLBACK;
   const [visible, setVisible] = useState<Record<string, boolean>>({});
   const [inputValues, setInputValues] = useState<Record<string, string>>({});
   const [savedKeys, setSavedKeys] = useState<Record<string, string>>({});
@@ -116,7 +119,8 @@ export default function Settings() {
 
   useEffect(() => {
     loadKeys();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
 
   const loadKeys = async () => {
     setLoading(true);
@@ -124,7 +128,7 @@ export default function Settings() {
       const { data, error } = await supabase
         .from("user_api_keys")
         .select("api_key_name, api_key_value")
-        .eq("user_key", USER_KEY);
+        .eq("user_key", userId);
 
       if (error) throw error;
 
@@ -166,7 +170,7 @@ export default function Settings() {
         .from("user_api_keys")
         .upsert(
           {
-            user_key: USER_KEY,
+            user_key: userId,
             api_key_name: cfg.apiKeyName,
             api_key_value: value,
             updated_at: new Date().toISOString(),
@@ -194,7 +198,7 @@ export default function Settings() {
       const { error } = await supabase
         .from("user_api_keys")
         .delete()
-        .eq("user_key", USER_KEY)
+        .eq("user_key", userId)
         .eq("api_key_name", cfg.apiKeyName);
 
       if (error) throw error;

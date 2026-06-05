@@ -35,15 +35,6 @@ const PLATFORM_COLORS: Record<string, string> = {
   pinterest: "#E60023",
 };
 
-const PLATFORM_ICONS: Record<string, string> = {
-  instagram: "📸",
-  facebook: "📘",
-  tiktok: "🎵",
-  youtube: "🎬",
-  linkedin: "💼",
-  twitter: "✖",
-  pinterest: "📌",
-};
 
 const PLATFORM_LABELS: Record<string, string> = {
   instagram: "Instagram",
@@ -488,7 +479,7 @@ export default function Analytics() {
                   <tr key={post.id || i} className="border-b border-border/50 hover:bg-accent/20 transition-colors">
                     <td className="py-2.5 pr-3">
                       <span className="inline-flex items-center gap-1.5">
-                        <span>{PLATFORM_ICONS[post.platform] || "🌐"}</span>
+                        <PlatformIcon platform={post.platform} size={20} />
                         <span className="text-xs text-muted-foreground">{PLATFORM_LABELS[post.platform] || post.platform}</span>
                       </span>
                     </td>
