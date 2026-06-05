@@ -18,6 +18,9 @@ import {
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import MaxFloatingChat from "@/components/MaxFloatingChat";
+import { useAuthContext } from "@/contexts/AuthContext";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { toast } from "sonner";
 
 const navItems = [
   { to: "/", icon: LayoutDashboard, label: "Dashboard" },
@@ -35,43 +38,62 @@ const navItems = [
 
 function SidebarContent({ onItemClick, compact = false }: { onItemClick?: () => void; compact?: boolean }) {
   const navigate = useNavigate();
+
+  const renderLink = (item: typeof navItems[number]) => {
+    const link = (
+      <NavLink
+        key={item.to}
+        to={item.to}
+        end={item.to === "/"}
+        onClick={onItemClick}
+        className={({ isActive }) =>
+          `flex items-center ${compact ? "justify-center px-2" : "gap-3 px-3"} py-2.5 rounded-[10px] text-sm font-medium transition-all duration-200 border-l-[3px] ${
+            isActive
+              ? "border-l-[var(--accent-primary)] text-[var(--accent-primary)] bg-[var(--accent-glow)]"
+              : "border-l-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          }`
+        }
+      >
+        <item.icon className="w-[18px] h-[18px] shrink-0" />
+        {!compact && <span className="truncate">{item.label}</span>}
+      </NavLink>
+    );
+
+    if (!compact) return link;
+
+    return (
+      <Tooltip key={item.to}>
+        <TooltipTrigger asChild>{link}</TooltipTrigger>
+        <TooltipContent side="right" className="font-medium">
+          {item.label}
+        </TooltipContent>
+      </Tooltip>
+    );
+  };
+
   return (
     <>
       <nav className={`flex-1 overflow-y-auto ${compact ? "px-2" : "px-3"} py-5 space-y-1`}>
-        {navItems.map((item) => (
-          <NavLink
-            key={item.to}
-            to={item.to}
-            end={item.to === "/"}
-            onClick={onItemClick}
-            title={compact ? item.label : undefined}
-            className={({ isActive }) =>
-              `flex items-center ${compact ? "justify-center px-2" : "gap-3 px-3"} py-2.5 rounded-[10px] text-sm font-medium transition-all duration-200 border-l-[3px] ${
-                isActive
-                  ? "border-l-[var(--accent-primary)] text-[var(--accent-primary)] bg-[var(--accent-glow)]"
-                  : "border-l-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-              }`
-            }
-          >
-            <item.icon className="w-[18px] h-[18px] shrink-0" />
-            {!compact && <span className="truncate">{item.label}</span>}
-          </NavLink>
-        ))}
+        {navItems.map(renderLink)}
       </nav>
 
       <div className={`${compact ? "px-2" : "px-4"} py-4 border-t border-[var(--border-subtle)] space-y-3`}>
         {compact ? (
-          <button
-            onClick={() => {
-              navigate("/planos");
-              onItemClick?.();
-            }}
-            title="Upgrade para Pro"
-            className="w-full flex items-center justify-center py-2 rounded-[var(--radius-md)] text-white"
-            style={{ background: "var(--gradient-accent)" }}
-          >
-            <Zap className="w-4 h-4" />
-          </button>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                onClick={() => {
+                  navigate("/planos");
+                  onItemClick?.();
+                }}
+                className="w-full flex items-center justify-center py-2 rounded-[var(--radius-md)] text-white"
+                style={{ background: "var(--gradient-accent)" }}
+              >
+                <Zap className="w-4 h-4" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="right">Upgrade para Pro</TooltipContent>
+          </Tooltip>
         ) : (
           <div
             className="rounded-[var(--radius-md)] p-3 text-xs"
@@ -107,10 +129,26 @@ export default function AppLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const navigate = useNavigate();
+  const { user, signOut } = useAuthContext();
+
+  const displayName =
+    (user?.user_metadata as any)?.full_name ||
+    user?.email?.split("@")[0] ||
+    "Usuário";
+  const initial = (displayName?.[0] || user?.email?.[0] || "U").toUpperCase();
+
+  const handleSignOut = async () => {
+    setUserMenuOpen(false);
+    try {
+      await signOut();
+      toast.success("Você saiu da sua conta");
+    } catch {
+      toast.error("Erro ao sair");
+    }
+  };
 
   return (
     <div className="min-h-screen flex flex-col" style={{ background: "var(--bg-base)" }}>
-      {/* Topbar */}
       <header
         className="fixed top-0 left-0 right-0 z-[100] h-[60px] flex items-center px-4 md:px-6 border-b backdrop-blur-xl"
         style={{
@@ -118,7 +156,6 @@ export default function AppLayout() {
           borderColor: "var(--border-subtle)",
         }}
       >
-        {/* Mobile hamburger */}
         <button
           onClick={() => setMobileOpen(true)}
           className="md:hidden mr-3 p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
@@ -127,7 +164,6 @@ export default function AppLayout() {
           <Menu className="w-5 h-5" />
         </button>
 
-        {/* Logo */}
         <div className="flex items-center gap-2">
           <div
             className="w-8 h-8 rounded-lg flex items-center justify-center"
@@ -145,7 +181,6 @@ export default function AppLayout() {
 
         <div className="flex-1" />
 
-        {/* Right side */}
         <div className="flex items-center gap-3">
           <span className="badge badge-info hidden sm:inline-flex">Pro · 450 posts</span>
 
@@ -158,7 +193,7 @@ export default function AppLayout() {
                 className="w-9 h-9 rounded-full flex items-center justify-center text-white font-bold text-sm"
                 style={{ background: "var(--gradient-accent)" }}
               >
-                U
+                {initial}
               </div>
               <ChevronDown className="w-4 h-4 text-[var(--text-secondary)] hidden sm:block" />
             </button>
@@ -175,8 +210,8 @@ export default function AppLayout() {
                   }}
                 >
                   <div className="px-4 py-3 border-b" style={{ borderColor: "var(--border-subtle)" }}>
-                    <p className="text-sm font-semibold text-[var(--text-primary)]">Usuário</p>
-                    <p className="text-xs text-[var(--text-secondary)] truncate">user@postmulti.ai</p>
+                    <p className="text-sm font-semibold text-[var(--text-primary)] truncate">{displayName}</p>
+                    <p className="text-xs text-[var(--text-secondary)] truncate">{user?.email || ""}</p>
                   </div>
                   <button
                     onClick={() => {
@@ -196,7 +231,11 @@ export default function AppLayout() {
                   >
                     Configurações
                   </button>
-                  <button className="w-full text-left px-4 py-2.5 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition border-t" style={{ borderColor: "var(--border-subtle)" }}>
+                  <button
+                    onClick={handleSignOut}
+                    className="w-full text-left px-4 py-2.5 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition border-t"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
                     Sair
                   </button>
                 </div>
@@ -207,7 +246,6 @@ export default function AppLayout() {
       </header>
 
       <div className="flex flex-1 pt-[60px]">
-        {/* Desktop Sidebar — compact on tablet (md), full on desktop (lg+) */}
         <aside
           className="hidden md:flex lg:hidden flex-col fixed left-0 top-[60px] bottom-0 w-[72px] border-r"
           style={{ background: "var(--bg-surface)", borderColor: "var(--border-subtle)" }}
@@ -221,7 +259,6 @@ export default function AppLayout() {
           <SidebarContent />
         </aside>
 
-        {/* Mobile drawer */}
         {mobileOpen && (
           <div className="md:hidden fixed inset-0 z-[200] flex">
             <div
@@ -251,9 +288,10 @@ export default function AppLayout() {
           </div>
         )}
 
-        {/* Main */}
-        <main className="flex-1 md:ml-[72px] lg:ml-[240px] overflow-y-auto p-4 md:p-6 lg:p-8">
-          <Outlet />
+        <main className="flex-1 md:ml-[72px] lg:ml-[240px] overflow-y-auto">
+          <div className="max-w-[1400px] mx-auto">
+            <Outlet />
+          </div>
         </main>
       </div>
 
