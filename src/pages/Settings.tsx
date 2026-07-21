@@ -422,8 +422,18 @@ export default function Settings() {
                 </div>
               </div>
 
-              <div className="space-y-1">
-                <p className="text-xs font-medium text-muted-foreground">Comando para Claude Code:</p>
+              <div className="space-y-2 border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
+                <p className="text-xs font-semibold text-foreground">📱 Claude.ai e ChatGPT (login/OAuth)</p>
+                <p className="text-xs text-muted-foreground">
+                  Adicione um conector/servidor MCP do tipo “HTTP” usando apenas a <strong>URL do servidor</strong> acima
+                  (sem token na URL). Na primeira conexão vai abrir uma tela pedindo seu token —
+                  cole o token acima ali para autorizar.
+                </p>
+              </div>
+
+              <div className="space-y-1 border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
+                <p className="text-xs font-semibold text-foreground">💻 Claude Code e Codex (terminal)</p>
+                <p className="text-xs text-muted-foreground">Cole este comando (já com seu token):</p>
                 <div className="flex items-center gap-2 text-xs font-mono bg-accent/20 rounded-lg px-3 py-2 break-all">
                   <span className="flex-1">{claudeCodeCommand}</span>
                   <button onClick={() => copyText(claudeCodeCommand, "Comando")} className="text-muted-foreground hover:text-foreground shrink-0">
@@ -431,8 +441,8 @@ export default function Settings() {
                   </button>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  Em outras ferramentas (ChatGPT, Codex, Cursor…), adicione um servidor MCP do tipo
-                  “HTTP” com a URL acima e o header <span className="font-mono">Authorization: Bearer &lt;token&gt;</span>.
+                  No Codex/Cursor, adicione um servidor MCP “HTTP” com a URL acima e o header
+                  <span className="font-mono"> Authorization: Bearer &lt;token&gt;</span>.
                 </p>
               </div>
 
