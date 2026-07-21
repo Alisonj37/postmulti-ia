@@ -4,7 +4,5 @@ project_id = "jtvegdcgafzujgzyktps"
 site_url = "https://multipost.aiconteudo.com.br"
 additional_redirect_urls = [
   "https://multipost.aiconteudo.com.br",
-  "https://multipost.aiconteudo.com.br/**",
-  "https://id-preview--9e5dbcb8-c80a-49ac-a4fe-b703d83fc3a1.lovable.app",
-  "https://id-preview--9e5dbcb8-c80a-49ac-a4fe-b703d83fc3a1.lovable.app/**"
+  "https://multipost.aiconteudo.com.br/**"
 ]
