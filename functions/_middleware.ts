@@ -14,20 +14,18 @@
 //     only the owner can authorize. Everything is stateless (signed codes/
 //     tokens via HMAC), so no database/KV is needed.
 //
-// The MCP tools reuse the app's already-deployed Supabase edge functions
-// (late-proxy, fetch-analytics) through the public anon key.
+// The MCP tools call the Zernio API directly (shared with the /api functions),
+// reading ZERNIO_API_KEY from a Cloudflare environment variable.
+
+import { zernioProxy } from "../cf-shared/zernio";
+import { fetchAnalytics } from "../cf-shared/analytics";
 
 interface Env {
   MCP_ACCESS_TOKEN?: string;
-  SUPABASE_URL?: string;
-  SUPABASE_ANON_KEY?: string;
+  ZERNIO_API_KEY?: string;
 }
 
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
-
-const DEFAULT_SUPABASE_URL = "https://jtvegdcgafzujgzyktps.supabase.co";
-const DEFAULT_SUPABASE_ANON_KEY =
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp0dmVnZGNnYWZ6dWpnenlrdHBzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU1MTg0NjAsImV4cCI6MjA5MTA5NDQ2MH0.hcAdhNBoio71YkG_WA7HLYfdkOgjBdtThDqM4-3p8tg";
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const SERVER_INFO = { name: "postmulti-ia", version: "1.1.0" };
@@ -113,15 +111,8 @@ async function verifyPayload(secret: string, token: string): Promise<Record<stri
 }
 
 // ==================================================================
-// Backend helpers (reuse the deployed Supabase edge functions)
+// Backend helpers (call the Zernio API directly)
 // ==================================================================
-
-function supabaseUrl(env: Env): string {
-  return (env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/$/, "");
-}
-function anonKey(env: Env): string {
-  return env.SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY;
-}
 
 interface ZernioAccount {
   _id?: string;
@@ -143,20 +134,19 @@ const PLATFORM_ALIASES: Record<string, string> = {
   pinterest: "pinterest",
 };
 
+function zernioKey(env: Env): string {
+  if (!env.ZERNIO_API_KEY) throw new Error("ZERNIO_API_KEY não configurada no Cloudflare");
+  return env.ZERNIO_API_KEY;
+}
+
 async function lateProxy(env: Env, path: string, method: "GET" | "POST" = "GET", body?: unknown): Promise<unknown> {
-  const url = `${supabaseUrl(env)}/functions/v1/late-proxy?path=${encodeURIComponent(path)}`;
-  const options: RequestInit = {
+  const { status, body: text } = await zernioProxy(
+    zernioKey(env),
+    path,
     method,
-    headers: {
-      apikey: anonKey(env),
-      Authorization: `Bearer ${anonKey(env)}`,
-      "Content-Type": "application/json",
-    },
-  };
-  if (body !== undefined) options.body = JSON.stringify(body);
-  const res = await fetch(url, options);
-  const text = await res.text();
-  if (!res.ok) throw new Error(`Backend late-proxy (${path}) falhou: ${res.status} – ${text}`);
+    body !== undefined ? JSON.stringify(body) : undefined
+  );
+  if (status < 200 || status >= 300) throw new Error(`Zernio (${path}) falhou: ${status} – ${text}`);
   try {
     return JSON.parse(text);
   } catch {
@@ -279,14 +269,8 @@ async function toolListPosts(env: Env, args: Record<string, unknown>): Promise<u
   return { total: posts.length, posts };
 }
 
-async function toolGetAnalytics(env: Env, args: Record<string, unknown>): Promise<unknown> {
-  const refresh = Boolean(args.refresh);
-  const url = `${supabaseUrl(env)}/functions/v1/fetch-analytics${refresh ? "?refresh=true" : ""}`;
-  const res = await fetch(url, {
-    headers: { apikey: anonKey(env), Authorization: `Bearer ${anonKey(env)}` },
-  });
-  if (!res.ok) throw new Error(`Erro ao buscar analytics: ${res.status} – ${await res.text()}`);
-  return res.json();
+async function toolGetAnalytics(env: Env): Promise<unknown> {
+  return fetchAnalytics(zernioKey(env));
 }
 
 const TOOLS = [
@@ -365,7 +349,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>): 
     case "list_posts":
       return toolListPosts(env, args);
     case "get_analytics":
-      return toolGetAnalytics(env, args);
+      return toolGetAnalytics(env);
     default:
       throw new Error(`Ferramenta desconhecida: ${name}`);
   }

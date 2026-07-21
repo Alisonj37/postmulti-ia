@@ -1,24 +1,20 @@
 import { supabase } from "@/integrations/supabase/client";
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
-const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+// Backend now runs on Cloudflare (same origin), not Supabase.
+const API_BASE = "/api";
 
-/** Call the late-proxy edge function instead of Late API directly */
+/** Call the late-proxy Cloudflare function (Zernio passthrough) */
 async function lateProxy(path: string, method: "GET" | "POST" = "GET", body?: unknown): Promise<Response> {
-  const url = `${SUPABASE_URL}/functions/v1/late-proxy?path=${encodeURIComponent(path)}`;
-  console.log(`[EdgeFn] Chamando "late-proxy" path=${path} method=${method}`, body);
+  const url = `${API_BASE}/late-proxy?path=${encodeURIComponent(path)}`;
+  console.log(`[API] Chamando "late-proxy" path=${path} method=${method}`, body);
   const options: RequestInit = {
     method,
-    headers: {
-      apikey: SUPABASE_KEY,
-      Authorization: `Bearer ${SUPABASE_KEY}`,
-      "Content-Type": "application/json",
-    },
+    headers: { "Content-Type": "application/json" },
   };
   if (body) options.body = JSON.stringify(body);
   const res = await fetch(url, options);
   if (!res.ok) {
-    console.error(`[EdgeFn ERROR] late-proxy path=${path} | Status: ${res.status}`);
+    console.error(`[API ERROR] late-proxy path=${path} | Status: ${res.status}`);
   }
   return res;
 }
@@ -223,14 +219,10 @@ export async function publishInstagramCarousel(params: PublishCarouselParams) {
     });
 
     const res = await fetch(
-      `${SUPABASE_URL}/functions/v1/instagram-carousel`,
+      `${API_BASE}/instagram-carousel`,
       {
         method: "POST",
-        headers: {
-          apikey: SUPABASE_KEY,
-          Authorization: `Bearer ${SUPABASE_KEY}`,
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           account_id: accountId,
           image_urls: imageUrls,

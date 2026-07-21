@@ -7,9 +7,6 @@ import { toast } from "sonner";
 import PlatformIcon from "@/components/PlatformIcon";
 import EmptyState from "@/components/EmptyState";
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
-const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
-
 const PLATFORM_META: Record<string, { icon: string; color: string }> = {
   instagram: { icon: "📸", color: "from-pink-500 to-purple-500" },
   facebook: { icon: "📘", color: "from-blue-600 to-blue-400" },
@@ -76,13 +73,8 @@ export default function Accounts() {
   const handleConnect = async (platform: string) => {
     setConnecting(platform);
     try {
-      const url = `${SUPABASE_URL}/functions/v1/late-oauth?platform=${encodeURIComponent(platform)}`;
-      const res = await fetch(url, {
-        headers: {
-          apikey: SUPABASE_KEY,
-          Authorization: `Bearer ${SUPABASE_KEY}`,
-        },
-      });
+      const url = `/api/late-oauth?platform=${encodeURIComponent(platform)}`;
+      const res = await fetch(url);
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
