@@ -1,23 +1,37 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
-
-// MCP server (Streamable HTTP transport, stateless JSON mode).
-// Exposes PostMulti IA's publishing features as MCP tools so external AI
-// clients (Claude Code, Claude.ai, ChatGPT/Codex, etc.) can create, schedule,
-// publish and search posts on the connected social accounts.
+// MCP server as a Cloudflare Pages Function.
+// Route: /mcp-server (a file in /functions maps to that path automatically).
 //
-// Auth: Bearer token in the Authorization header (or ?token= query param for
-// clients that can't set headers). The token is matched against the
-// MCP_ACCESS_TOKEN env secret or the "mcp_access_token" row in user_api_keys.
+// Exposes PostMulti IA's publishing features as MCP tools so external AI
+// clients (Claude Code, Claude.ai, ChatGPT/Codex, Cursor, etc.) can create,
+// schedule, publish and search posts on the connected social accounts —
+// without opening the app.
+//
+// It reuses the app's already-deployed Supabase edge functions (late-proxy,
+// fetch-analytics) via the public anon key, so it needs no access to the
+// Supabase dashboard. The only secret is MCP_ACCESS_TOKEN, set as a Cloudflare
+// environment variable — clients authenticate with it as a bearer token.
 
-const corsHeaders = {
+interface Env {
+  MCP_ACCESS_TOKEN?: string;
+  // Optional overrides; default to the app's public values.
+  SUPABASE_URL?: string;
+  SUPABASE_ANON_KEY?: string;
+}
+
+// Public values (same ones committed in the frontend .env). Safe to inline —
+// the anon key is a public client key, not a secret.
+const DEFAULT_SUPABASE_URL = "https://jtvegdcgafzujgzyktps.supabase.co";
+const DEFAULT_SUPABASE_ANON_KEY =
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp0dmVnZGNnYWZ6dWpnenlrdHBzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU1MTg0NjAsImV4cCI6MjA5MTA5NDQ2MH0.hcAdhNBoio71YkG_WA7HLYfdkOgjBdtThDqM4-3p8tg";
+
+const corsHeaders: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, OPTIONS, DELETE",
   "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type, mcp-session-id, mcp-protocol-version",
+    "authorization, content-type, mcp-session-id, mcp-protocol-version",
   "Access-Control-Expose-Headers": "mcp-session-id, mcp-protocol-version",
 };
 
-const ZERNIO_BASE = "https://zernio.com/api/v1";
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const SERVER_INFO = { name: "postmulti-ia", version: "1.0.0" };
 
@@ -48,107 +62,54 @@ interface ZernioAccount {
   status?: string;
 }
 
-function getSupabase() {
-  return createClient(
-    Deno.env.get("SUPABASE_URL")!,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
-  );
+// ---------- Backend helpers (reuse deployed Supabase functions) ----------
+
+function supabaseUrl(env: Env): string {
+  return (env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/$/, "");
+}
+function anonKey(env: Env): string {
+  return env.SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY;
 }
 
-// ---------- Auth ----------
-
-async function isAuthorized(req: Request): Promise<boolean> {
-  const url = new URL(req.url);
-  const header = req.headers.get("authorization") || "";
-  const bearer = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
-  const token = bearer || url.searchParams.get("token") || "";
-  if (!token) return false;
-
-  const envToken = Deno.env.get("MCP_ACCESS_TOKEN");
-  if (envToken && token === envToken) return true;
-
-  try {
-    const sb = getSupabase();
-    const { data } = await sb
-      .from("user_api_keys")
-      .select("id")
-      .eq("api_key_name", "mcp_access_token")
-      .eq("api_key_value", token)
-      .maybeSingle();
-    return !!data;
-  } catch {
-    return false;
-  }
-}
-
-// ---------- Zernio helpers ----------
-
-function zernioKey(): string {
-  const key = Deno.env.get("ZERNIO_API_KEY");
-  if (!key) throw new Error("ZERNIO_API_KEY não configurada no Supabase");
-  return key;
-}
-
-async function zernioFetch(path: string, method = "GET", body?: unknown): Promise<Response> {
+async function lateProxy(
+  env: Env,
+  path: string,
+  method: "GET" | "POST" = "GET",
+  body?: unknown
+): Promise<unknown> {
+  const url = `${supabaseUrl(env)}/functions/v1/late-proxy?path=${encodeURIComponent(path)}`;
   const options: RequestInit = {
     method,
     headers: {
-      Authorization: `Bearer ${zernioKey()}`,
+      apikey: anonKey(env),
+      Authorization: `Bearer ${anonKey(env)}`,
       "Content-Type": "application/json",
     },
   };
   if (body !== undefined) options.body = JSON.stringify(body);
-  return fetch(`${ZERNIO_BASE}/${path}`, options);
-}
-
-async function ensureProfile(): Promise<void> {
-  const sb = getSupabase();
-  const { data: settings } = await sb
-    .from("user_settings")
-    .select("zernio_profile_id")
-    .eq("user_key", "default")
-    .maybeSingle();
-  if (settings?.zernio_profile_id) return;
-
-  const listRes = await zernioFetch("profiles");
-  if (listRes.ok) {
-    const listData = await listRes.json();
-    const profiles = listData.profiles || listData.data || (Array.isArray(listData) ? listData : []);
-    if (profiles.length > 0) {
-      const existingId = profiles[0]._id || profiles[0].id;
-      if (existingId) {
-        await sb.from("user_settings").upsert(
-          { user_key: "default", zernio_profile_id: existingId },
-          { onConflict: "user_key" }
-        );
-        return;
-      }
-    }
+  const res = await fetch(url, options);
+  const text = await res.text();
+  if (!res.ok) throw new Error(`Backend late-proxy (${path}) falhou: ${res.status} – ${text}`);
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { raw: text };
   }
-
-  const res = await zernioFetch("profiles", "POST", { name: "Meu Workspace" });
-  if (!res.ok) throw new Error(`Falha ao criar profile Zernio: ${res.status} – ${await res.text()}`);
-  const profile = await res.json();
-  const profileId = profile._id || profile.id;
-  if (!profileId) throw new Error("Zernio não retornou ID do profile");
-  await sb.from("user_settings").upsert(
-    { user_key: "default", zernio_profile_id: profileId },
-    { onConflict: "user_key" }
-  );
 }
 
-async function fetchAccounts(): Promise<ZernioAccount[]> {
-  await ensureProfile();
-  const res = await zernioFetch("accounts");
-  if (!res.ok) throw new Error(`Erro ao buscar contas: ${res.status} – ${await res.text()}`);
-  const data = await res.json();
-  return data.accounts || data.data || (Array.isArray(data) ? data : []);
+async function fetchAccounts(env: Env): Promise<ZernioAccount[]> {
+  const data = (await lateProxy(env, "accounts")) as Record<string, unknown>;
+  return (data.accounts || data.data || (Array.isArray(data) ? data : [])) as ZernioAccount[];
+}
+
+function detectMediaType(url: string): string {
+  return /\.(mp4|mov|webm|avi|m4v)(\?|$)/i.test(url) ? "video" : "image";
 }
 
 // ---------- Tool implementations ----------
 
-async function toolListAccounts(): Promise<unknown> {
-  const accounts = await fetchAccounts();
+async function toolListAccounts(env: Env): Promise<unknown> {
+  const accounts = await fetchAccounts(env);
   return {
     accounts: accounts.map((a) => ({
       id: a._id || a.id,
@@ -159,11 +120,7 @@ async function toolListAccounts(): Promise<unknown> {
   };
 }
 
-function detectMediaType(url: string): string {
-  return /\.(mp4|mov|webm|avi|m4v)(\?|$)/i.test(url) ? "video" : "image";
-}
-
-async function toolCreatePost(args: Record<string, unknown>): Promise<unknown> {
+async function toolCreatePost(env: Env, args: Record<string, unknown>): Promise<unknown> {
   const content = String(args.content ?? "").trim();
   if (!content) throw new Error("O campo 'content' é obrigatório");
 
@@ -175,7 +132,7 @@ async function toolCreatePost(args: Record<string, unknown>): Promise<unknown> {
   const postType = args.post_type ? String(args.post_type) : undefined;
   const publishNow = args.publish_now !== undefined ? Boolean(args.publish_now) : !scheduledAt;
 
-  const accounts = await fetchAccounts();
+  const accounts = await fetchAccounts(env);
   let entries: { platform: string; accountId: string }[] = [];
 
   if (accountIdsArg.length > 0) {
@@ -196,7 +153,6 @@ async function toolCreatePost(args: Record<string, unknown>): Promise<unknown> {
       })
       .filter((e): e is { platform: string; accountId: string } => !!e);
   } else {
-    // No platform filter: post to every connected account
     entries = accounts
       .filter((a) => a._id || a.id)
       .map((a) => ({ platform: a.platform || "", accountId: (a._id || a.id)! }));
@@ -220,16 +176,7 @@ async function toolCreatePost(args: Record<string, unknown>): Promise<unknown> {
     body.publishNow = true;
   }
 
-  const res = await zernioFetch("posts", "POST", body);
-  const text = await res.text();
-  if (!res.ok) throw new Error(`Erro ao criar post: ${res.status} – ${text}`);
-
-  let result: unknown;
-  try {
-    result = JSON.parse(text);
-  } catch {
-    result = { raw: text };
-  }
+  const result = await lateProxy(env, "posts", "POST", body);
   return {
     status: scheduledAt ? "agendado" : publishNow ? "publicado" : "rascunho criado",
     platforms: entries.map((e) => e.platform),
@@ -238,7 +185,7 @@ async function toolCreatePost(args: Record<string, unknown>): Promise<unknown> {
   };
 }
 
-async function toolListPosts(args: Record<string, unknown>): Promise<unknown> {
+async function toolListPosts(env: Env, args: Record<string, unknown>): Promise<unknown> {
   const query = args.query ? String(args.query).toLowerCase() : "";
   const status = args.status ? String(args.status).toLowerCase() : "";
   const limit = Math.min(Number(args.limit) || 20, 100);
@@ -247,10 +194,8 @@ async function toolListPosts(args: Record<string, unknown>): Promise<unknown> {
   if (args.from_date) params.set("fromDate", String(args.from_date));
   if (args.to_date) params.set("toDate", String(args.to_date));
 
-  const res = await zernioFetch(`posts?${params.toString()}`);
-  if (!res.ok) throw new Error(`Erro ao listar posts: ${res.status} – ${await res.text()}`);
-  const data = await res.json();
-  const rawPosts: Record<string, unknown>[] = Array.isArray(data) ? data : data.posts || data.data || [];
+  const data = (await lateProxy(env, `posts?${params.toString()}`)) as Record<string, unknown>;
+  const rawPosts = (Array.isArray(data) ? data : data.posts || data.data || []) as Record<string, unknown>[];
 
   const posts = rawPosts
     .map((p) => ({
@@ -267,13 +212,11 @@ async function toolListPosts(args: Record<string, unknown>): Promise<unknown> {
   return { total: posts.length, posts };
 }
 
-async function toolGetAnalytics(args: Record<string, unknown>): Promise<unknown> {
+async function toolGetAnalytics(env: Env, args: Record<string, unknown>): Promise<unknown> {
   const refresh = Boolean(args.refresh);
-  const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-  const url = `${supabaseUrl}/functions/v1/fetch-analytics${refresh ? "?refresh=true" : ""}`;
+  const url = `${supabaseUrl(env)}/functions/v1/fetch-analytics${refresh ? "?refresh=true" : ""}`;
   const res = await fetch(url, {
-    headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}` },
+    headers: { apikey: anonKey(env), Authorization: `Bearer ${anonKey(env)}` },
   });
   if (!res.ok) throw new Error(`Erro ao buscar analytics: ${res.status} – ${await res.text()}`);
   return res.json();
@@ -316,18 +259,9 @@ const TOOLS = [
           type: "string",
           description: "Data/hora ISO 8601 para agendar (ex.: 2026-07-25T14:30:00). Omitir para publicar agora.",
         },
-        timezone: {
-          type: "string",
-          description: "Fuso horário IANA do agendamento (padrão: America/Sao_Paulo).",
-        },
-        publish_now: {
-          type: "boolean",
-          description: "Publicar imediatamente (padrão: true quando não há scheduled_at).",
-        },
-        post_type: {
-          type: "string",
-          description: "Tipo de post opcional: story, reels, etc.",
-        },
+        timezone: { type: "string", description: "Fuso horário IANA do agendamento (padrão: America/Sao_Paulo)." },
+        publish_now: { type: "boolean", description: "Publicar imediatamente (padrão: true quando não há scheduled_at)." },
+        post_type: { type: "string", description: "Tipo de post opcional: story, reels, etc." },
       },
       required: ["content"],
       additionalProperties: false,
@@ -363,16 +297,16 @@ const TOOLS = [
   },
 ];
 
-async function callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
+async function callTool(env: Env, name: string, args: Record<string, unknown>): Promise<unknown> {
   switch (name) {
     case "list_accounts":
-      return toolListAccounts();
+      return toolListAccounts(env);
     case "create_post":
-      return toolCreatePost(args);
+      return toolCreatePost(env, args);
     case "list_posts":
-      return toolListPosts(args);
+      return toolListPosts(env, args);
     case "get_analytics":
-      return toolGetAnalytics(args);
+      return toolGetAnalytics(env, args);
     default:
       throw new Error(`Ferramenta desconhecida: ${name}`);
   }
@@ -383,11 +317,9 @@ async function callTool(name: string, args: Record<string, unknown>): Promise<un
 function rpcResult(id: number | string | null, result: unknown) {
   return { jsonrpc: "2.0", id, result };
 }
-
 function rpcError(id: number | string | null, code: number, message: string) {
   return { jsonrpc: "2.0", id, error: { code, message } };
 }
-
 function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
     status,
@@ -395,10 +327,9 @@ function jsonResponse(payload: unknown, status = 200): Response {
   });
 }
 
-async function handleRpc(message: JsonRpcRequest): Promise<Response> {
+async function handleRpc(env: Env, message: JsonRpcRequest): Promise<Response> {
   const id = message.id ?? null;
 
-  // Notifications (no id) get an empty 202 per the Streamable HTTP spec
   if (message.id === undefined || message.method.startsWith("notifications/")) {
     return new Response(null, { status: 202, headers: corsHeaders });
   }
@@ -430,19 +361,14 @@ async function handleRpc(message: JsonRpcRequest): Promise<Response> {
       const name = String(params.name ?? "");
       const args = (params.arguments ?? {}) as Record<string, unknown>;
       try {
-        const result = await callTool(name, args);
+        const result = await callTool(env, name, args);
         return jsonResponse(
-          rpcResult(id, {
-            content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
-          })
+          rpcResult(id, { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] })
         );
       } catch (e) {
         const msg = e instanceof Error ? e.message : "Erro desconhecido";
         return jsonResponse(
-          rpcResult(id, {
-            content: [{ type: "text", text: `Erro: ${msg}` }],
-            isError: true,
-          })
+          rpcResult(id, { content: [{ type: "text", text: `Erro: ${msg}` }], isError: true })
         );
       }
     }
@@ -451,36 +377,52 @@ async function handleRpc(message: JsonRpcRequest): Promise<Response> {
   }
 }
 
-serve(async (req) => {
-  if (req.method === "OPTIONS") {
+function isAuthorized(request: Request, env: Env): boolean {
+  const expected = env.MCP_ACCESS_TOKEN;
+  if (!expected) return false; // no token configured → deny (fail closed)
+  const url = new URL(request.url);
+  const header = request.headers.get("authorization") || "";
+  const bearer = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  const token = bearer || url.searchParams.get("token") || "";
+  return token === expected;
+}
+
+// ---------- Cloudflare Pages Function entry point ----------
+
+export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
+  const { request, env } = context;
+
+  if (request.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });
   }
-
-  if (req.method === "DELETE") {
-    // Session termination — stateless server, nothing to clean up
+  if (request.method === "DELETE") {
     return new Response(null, { status: 200, headers: corsHeaders });
   }
-
-  if (req.method !== "POST") {
+  if (request.method !== "POST") {
     return jsonResponse(rpcError(null, -32000, "Use POST para mensagens JSON-RPC do MCP"), 405);
   }
 
-  if (!(await isAuthorized(req))) {
+  if (!env.MCP_ACCESS_TOKEN) {
+    return jsonResponse(
+      rpcError(null, -32000, "Servidor MCP sem token configurado. Defina MCP_ACCESS_TOKEN nas variáveis de ambiente do Cloudflare."),
+      503
+    );
+  }
+  if (!isAuthorized(request, env)) {
     return jsonResponse(rpcError(null, -32000, "Não autorizado: token MCP ausente ou inválido"), 401);
   }
 
-  let message: JsonRpcRequest;
+  let message: JsonRpcRequest | JsonRpcRequest[];
   try {
-    message = await req.json();
+    message = await request.json();
   } catch {
     return jsonResponse(rpcError(null, -32700, "JSON inválido"), 400);
   }
 
   if (Array.isArray(message)) {
-    // Minimal batch support: process sequentially, return array of responses
     const responses: unknown[] = [];
     for (const m of message) {
-      const res = await handleRpc(m as JsonRpcRequest);
+      const res = await handleRpc(env, m);
       if (res.status !== 202) responses.push(await res.json());
     }
     return responses.length > 0
@@ -489,10 +431,9 @@ serve(async (req) => {
   }
 
   try {
-    return await handleRpc(message);
+    return await handleRpc(env, message);
   } catch (e) {
-    console.error("mcp-server error:", e);
     const msg = e instanceof Error ? e.message : "Erro interno";
     return jsonResponse(rpcError(message.id ?? null, -32603, msg), 500);
   }
-});
+};

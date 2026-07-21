@@ -30,37 +30,34 @@ O app expõe um servidor MCP (Model Context Protocol) que permite a IAs como
 Claude Code, Claude.ai, ChatGPT/Codex e Cursor criarem, agendarem e publicarem
 posts nas redes conectadas sem abrir o aplicativo.
 
-**Endpoint:** `https://<seu-projeto>.supabase.co/functions/v1/mcp-server`
+O servidor roda como uma **Cloudflare Pages Function** (`functions/mcp-server.ts`),
+publicada automaticamente junto com o site a cada push — não depende do
+Supabase Dashboard. Ele reaproveita as edge functions já existentes
+(`late-proxy`, `fetch-analytics`) usando a chave pública (anon).
+
+**Endpoint:** `https://<seu-site>/mcp-server`
 
 **Ferramentas disponíveis:** `list_accounts`, `create_post` (publicar agora ou
 agendar), `list_posts` (pesquisa) e `get_analytics`.
 
-### Como conectar
-1. No app, abra **Configurações → Integração MCP** e gere um token de acesso.
+### Configuração (uma vez)
+1. No Cloudflare (**Workers & Pages → seu projeto → Settings → Variables and
+   Secrets**), adicione a variável `MCP_ACCESS_TOKEN` com um token secreto
+   (gere um em **Configurações → Integração MCP** no próprio app) e faça um novo
+   deploy. Sem essa variável o servidor responde `503` e recusa conexões.
 2. Na ferramenta de IA, adicione um servidor MCP HTTP com a URL acima e o
-   header `Authorization: Bearer <token>`.
+   header `Authorization: Bearer <token>` (o mesmo valor de `MCP_ACCESS_TOKEN`).
 
 Claude Code:
 ```sh
 claude mcp add --transport http postmulti \
-  https://<seu-projeto>.supabase.co/functions/v1/mcp-server \
+  https://<seu-site>/mcp-server \
   --header "Authorization: Bearer <token>"
 ```
 
 Para clientes que não suportam headers, o token também pode ir na URL:
-`.../mcp-server?token=<token>` (menos seguro — a URL pode vazar em logs).
+`https://<seu-site>/mcp-server?token=<token>` (menos seguro — a URL pode vazar
+em logs).
 
-### Deploy das funções
-A integração usa duas Edge Functions que precisam ser publicadas no Supabase
-(via CLI ou pelo editor no painel em **Edge Functions**):
-
-```sh
-supabase functions deploy mcp-server --no-verify-jwt
-supabase functions deploy mcp-token
-```
-
-- `mcp-server`: o servidor MCP em si. O token é validado pela própria função
-  (tabela `user_api_keys` ou secret `MCP_ACCESS_TOKEN`), por isso o
-  `--no-verify-jwt` (no painel: desative "Enforce JWT verification").
-- `mcp-token`: gera/consulta/revoga o token usado pela tela de Configurações
-  (mantém a verificação de JWT padrão).
+> Ao migrar a hospedagem (ex.: para a Hostinger), reimplemente `functions/mcp-server.ts`
+> no novo ambiente e redefina a variável `MCP_ACCESS_TOKEN` lá.
