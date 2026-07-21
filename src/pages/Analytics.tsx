@@ -13,6 +13,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import PlatformIcon from "@/components/PlatformIcon";
 import EmptyState from "@/components/EmptyState";
+import { apiFetch } from "@/lib/apiClient";
 
 
 const tooltipStyle = {
@@ -147,7 +148,7 @@ export default function Analytics() {
     setLoading(true);
     try {
       const urlParams = forceRefresh ? "?refresh=true" : "";
-      const resp = await fetch(`/api/fetch-analytics${urlParams}`);
+      const resp = await apiFetch(`/api/fetch-analytics${urlParams}`);
       if (!resp.ok) throw new Error(`Erro ${resp.status}`);
       const json: AnalyticsData = await resp.json();
       setData(json);

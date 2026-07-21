@@ -3,9 +3,11 @@
 // (set as a Cloudflare environment variable). Route: /api/late-proxy?path=...
 
 import { zernioProxy } from "../../cf-shared/zernio";
+import { requireSession } from "../../cf-shared/session";
 
 interface Env {
   ZERNIO_API_KEY?: string;
+  APP_PASSWORD?: string;
 }
 
 const cors: Record<string, string> = {
@@ -25,6 +27,9 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
 
+  if (!(await requireSession(request, env))) {
+    return json({ error: "Não autorizado — faça login" }, 401);
+  }
   if (!env.ZERNIO_API_KEY) {
     return json({ error: "ZERNIO_API_KEY não configurada no Cloudflare" }, 500);
   }

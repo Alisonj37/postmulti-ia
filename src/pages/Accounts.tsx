@@ -6,6 +6,7 @@ import { fetchAccounts, type ZernioAccount } from "@/services/lateService";
 import { toast } from "sonner";
 import PlatformIcon from "@/components/PlatformIcon";
 import EmptyState from "@/components/EmptyState";
+import { apiFetch } from "@/lib/apiClient";
 
 const PLATFORM_META: Record<string, { icon: string; color: string }> = {
   instagram: { icon: "📸", color: "from-pink-500 to-purple-500" },
@@ -74,7 +75,7 @@ export default function Accounts() {
     setConnecting(platform);
     try {
       const url = `/api/late-oauth?platform=${encodeURIComponent(platform)}`;
-      const res = await fetch(url);
+      const res = await apiFetch(url);
 
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));

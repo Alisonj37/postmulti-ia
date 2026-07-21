@@ -1,31 +1,42 @@
-import { useState, useEffect } from "react";
-import { supabase } from "@/integrations/supabase/client";
-import type { User, Session } from "@supabase/supabase-js";
+import { useState, useEffect, useCallback } from "react";
+import {
+  fetchAuthStatus,
+  login as apiLogin,
+  clearSessionToken,
+} from "@/lib/apiClient";
+
+export interface AuthState {
+  loading: boolean;
+  // Whether the app is locked down (APP_PASSWORD configured on the server).
+  required: boolean;
+  // Whether the current visitor is allowed in (owner logged in, or app open).
+  authed: boolean;
+}
 
 export function useAuth() {
-  const [user, setUser] = useState<User | null>(null);
-  const [session, setSession] = useState<Session | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [state, setState] = useState<AuthState>({ loading: true, required: false, authed: false });
 
-  useEffect(() => {
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-      setLoading(false);
-    });
-
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setSession(session);
-      setUser(session?.user ?? null);
-      setLoading(false);
-    });
-
-    return () => subscription.unsubscribe();
+  const refresh = useCallback(async () => {
+    const status = await fetchAuthStatus();
+    setState({ loading: false, required: status.required, authed: status.authed || !status.required });
   }, []);
 
-  const signOut = async () => {
-    await supabase.auth.signOut();
-  };
+  useEffect(() => {
+    refresh();
+  }, [refresh]);
 
-  return { user, session, loading, signOut };
+  const login = useCallback(
+    async (password: string) => {
+      await apiLogin(password);
+      await refresh();
+    },
+    [refresh]
+  );
+
+  const signOut = useCallback(async () => {
+    clearSessionToken();
+    setState((s) => ({ ...s, authed: !s.required }));
+  }, []);
+
+  return { ...state, login, signOut, refresh };
 }
