@@ -1,0 +1,743 @@
+// PostMulti IA — MCP server + OAuth, as a single Cloudflare Pages middleware.
+//
+// This one entry point handles every request to the site:
+//   • /mcp-server ................ the MCP (Model Context Protocol) endpoint
+//   • /oauth/register|authorize|token ... a minimal OAuth 2.1 authorization server
+//   • /.well-known/oauth-* ....... OAuth discovery metadata
+//   • everything else ............ passes through to the static site (context.next)
+//
+// Two auth modes coexist against the SAME server:
+//   • Static bearer token (MCP_ACCESS_TOKEN) — for header-based clients like
+//     Claude Code and Codex: Authorization: Bearer <token>.
+//   • OAuth 2.1 login — for claude.ai and ChatGPT connectors, which require an
+//     OAuth flow. The consent screen asks the user to paste the same token, so
+//     only the owner can authorize. Everything is stateless (signed codes/
+//     tokens via HMAC), so no database/KV is needed.
+//
+// The MCP tools reuse the app's already-deployed Supabase edge functions
+// (late-proxy, fetch-analytics) through the public anon key.
+
+interface Env {
+  MCP_ACCESS_TOKEN?: string;
+  SUPABASE_URL?: string;
+  SUPABASE_ANON_KEY?: string;
+}
+
+type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
+
+const DEFAULT_SUPABASE_URL = "https://jtvegdcgafzujgzyktps.supabase.co";
+const DEFAULT_SUPABASE_ANON_KEY =
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imp0dmVnZGNnYWZ6dWpnenlrdHBzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzU1MTg0NjAsImV4cCI6MjA5MTA5NDQ2MH0.hcAdhNBoio71YkG_WA7HLYfdkOgjBdtThDqM4-3p8tg";
+
+const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+const SERVER_INFO = { name: "postmulti-ia", version: "1.1.0" };
+const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
+const CODE_TTL = 600; // 10 minutes
+
+const corsHeaders: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS, DELETE",
+  "Access-Control-Allow-Headers":
+    "authorization, content-type, mcp-session-id, mcp-protocol-version",
+  "Access-Control-Expose-Headers": "mcp-session-id, mcp-protocol-version, www-authenticate",
+};
+
+// ==================================================================
+// Crypto helpers (Web Crypto, available in the Workers runtime)
+// ==================================================================
+
+const te = new TextEncoder();
+const td = new TextDecoder();
+
+function b64urlFromBytes(bytes: Uint8Array): string {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function b64urlFromStr(str: string): string {
+  return b64urlFromBytes(te.encode(str));
+}
+function b64urlToStr(s: string): string {
+  const pad = s.length % 4 === 0 ? "" : "=".repeat(4 - (s.length % 4));
+  const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/") + pad);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return td.decode(bytes);
+}
+
+async function hmac(secret: string, msg: string): Promise<Uint8Array> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    te.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, te.encode(msg));
+  return new Uint8Array(sig);
+}
+
+async function sha256b64url(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", te.encode(input));
+  return b64urlFromBytes(new Uint8Array(digest));
+}
+
+function timingSafeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let out = 0;
+  for (let i = 0; i < a.length; i++) out |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return out === 0;
+}
+
+// Signed, self-contained token: base64url(payload).base64url(hmac)
+async function signPayload(secret: string, payload: Record<string, unknown>): Promise<string> {
+  const p = b64urlFromStr(JSON.stringify(payload));
+  const sig = b64urlFromBytes(await hmac(secret, p));
+  return `${p}.${sig}`;
+}
+async function verifyPayload(secret: string, token: string): Promise<Record<string, unknown> | null> {
+  const dot = token.indexOf(".");
+  if (dot < 0) return null;
+  const p = token.slice(0, dot);
+  const sig = token.slice(dot + 1);
+  const expected = b64urlFromBytes(await hmac(secret, p));
+  if (!timingSafeEqual(sig, expected)) return null;
+  let payload: Record<string, unknown>;
+  try {
+    payload = JSON.parse(b64urlToStr(p));
+  } catch {
+    return null;
+  }
+  if (typeof payload.exp === "number" && Date.now() / 1000 > payload.exp) return null;
+  return payload;
+}
+
+// ==================================================================
+// Backend helpers (reuse the deployed Supabase edge functions)
+// ==================================================================
+
+function supabaseUrl(env: Env): string {
+  return (env.SUPABASE_URL || DEFAULT_SUPABASE_URL).replace(/\/$/, "");
+}
+function anonKey(env: Env): string {
+  return env.SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY;
+}
+
+interface ZernioAccount {
+  _id?: string;
+  id?: string;
+  platform?: string;
+  name?: string;
+  username?: string;
+  status?: string;
+}
+
+const PLATFORM_ALIASES: Record<string, string> = {
+  instagram: "instagram",
+  facebook: "facebook",
+  tiktok: "tiktok",
+  linkedin: "linkedin",
+  youtube: "youtube",
+  twitter: "twitter",
+  x: "twitter",
+  pinterest: "pinterest",
+};
+
+async function lateProxy(env: Env, path: string, method: "GET" | "POST" = "GET", body?: unknown): Promise<unknown> {
+  const url = `${supabaseUrl(env)}/functions/v1/late-proxy?path=${encodeURIComponent(path)}`;
+  const options: RequestInit = {
+    method,
+    headers: {
+      apikey: anonKey(env),
+      Authorization: `Bearer ${anonKey(env)}`,
+      "Content-Type": "application/json",
+    },
+  };
+  if (body !== undefined) options.body = JSON.stringify(body);
+  const res = await fetch(url, options);
+  const text = await res.text();
+  if (!res.ok) throw new Error(`Backend late-proxy (${path}) falhou: ${res.status} – ${text}`);
+  try {
+    return JSON.parse(text);
+  } catch {
+    return { raw: text };
+  }
+}
+
+async function fetchAccounts(env: Env): Promise<ZernioAccount[]> {
+  const data = (await lateProxy(env, "accounts")) as Record<string, unknown>;
+  return (data.accounts || data.data || (Array.isArray(data) ? data : [])) as ZernioAccount[];
+}
+
+function detectMediaType(url: string): string {
+  return /\.(mp4|mov|webm|avi|m4v)(\?|$)/i.test(url) ? "video" : "image";
+}
+
+// ==================================================================
+// MCP tool implementations
+// ==================================================================
+
+async function toolListAccounts(env: Env): Promise<unknown> {
+  const accounts = await fetchAccounts(env);
+  return {
+    accounts: accounts.map((a) => ({
+      id: a._id || a.id,
+      platform: a.platform,
+      name: a.name || a.username || a.platform,
+      status: a.status,
+    })),
+  };
+}
+
+async function toolCreatePost(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const content = String(args.content ?? "").trim();
+  if (!content) throw new Error("O campo 'content' é obrigatório");
+
+  const platformsArg = Array.isArray(args.platforms) ? args.platforms.map(String) : [];
+  const accountIdsArg = Array.isArray(args.account_ids) ? args.account_ids.map(String) : [];
+  const mediaUrls = Array.isArray(args.media_urls) ? args.media_urls.map(String) : [];
+  const scheduledAt = args.scheduled_at ? String(args.scheduled_at) : undefined;
+  const timezone = args.timezone ? String(args.timezone) : "America/Sao_Paulo";
+  const postType = args.post_type ? String(args.post_type) : undefined;
+  const publishNow = args.publish_now !== undefined ? Boolean(args.publish_now) : !scheduledAt;
+
+  const accounts = await fetchAccounts(env);
+  let entries: { platform: string; accountId: string }[] = [];
+
+  if (accountIdsArg.length > 0) {
+    entries = accountIdsArg
+      .map((id) => {
+        const acc = accounts.find((a) => (a._id || a.id) === id);
+        return acc ? { platform: acc.platform || "", accountId: id } : null;
+      })
+      .filter((e): e is { platform: string; accountId: string } => !!e);
+  } else if (platformsArg.length > 0) {
+    entries = platformsArg
+      .map((name) => {
+        const normalized = PLATFORM_ALIASES[name.toLowerCase()];
+        if (!normalized) return null;
+        const acc = accounts.find((a) => a.platform === normalized);
+        if (!acc) return null;
+        return { platform: normalized, accountId: (acc._id || acc.id)! };
+      })
+      .filter((e): e is { platform: string; accountId: string } => !!e);
+  } else {
+    entries = accounts
+      .filter((a) => a._id || a.id)
+      .map((a) => ({ platform: a.platform || "", accountId: (a._id || a.id)! }));
+  }
+
+  if (entries.length === 0) {
+    throw new Error(
+      "Nenhuma conta conectada encontrada para as plataformas pedidas. Use list_accounts para ver as contas disponíveis."
+    );
+  }
+
+  const body: Record<string, unknown> = { content, platforms: entries };
+  if (mediaUrls.length > 0) body.mediaItems = mediaUrls.map((url) => ({ url, type: detectMediaType(url) }));
+  if (postType) body.postType = postType;
+  if (scheduledAt) {
+    body.scheduledFor = scheduledAt;
+    body.timezone = timezone;
+  } else if (publishNow) {
+    body.publishNow = true;
+  }
+
+  const result = await lateProxy(env, "posts", "POST", body);
+  return {
+    status: scheduledAt ? "agendado" : publishNow ? "publicado" : "rascunho criado",
+    platforms: entries.map((e) => e.platform),
+    scheduled_for: scheduledAt ?? null,
+    result,
+  };
+}
+
+async function toolListPosts(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const query = args.query ? String(args.query).toLowerCase() : "";
+  const status = args.status ? String(args.status).toLowerCase() : "";
+  const limit = Math.min(Number(args.limit) || 20, 100);
+
+  const params = new URLSearchParams({ limit: "200", sortBy: "date", order: "desc" });
+  if (args.from_date) params.set("fromDate", String(args.from_date));
+  if (args.to_date) params.set("toDate", String(args.to_date));
+
+  const data = (await lateProxy(env, `posts?${params.toString()}`)) as Record<string, unknown>;
+  const rawPosts = (Array.isArray(data) ? data : data.posts || data.data || []) as Record<string, unknown>[];
+
+  const posts = rawPosts
+    .map((p) => ({
+      id: p._id || p.id || "",
+      content: String(p.content || p.caption || p.message || ""),
+      platform: p.platform || "",
+      status: String(p.status || ""),
+      published_at: p.publishedAt || p.scheduledFor || p.created_time || null,
+    }))
+    .filter((p) => !query || p.content.toLowerCase().includes(query))
+    .filter((p) => !status || p.status.toLowerCase() === status)
+    .slice(0, limit);
+
+  return { total: posts.length, posts };
+}
+
+async function toolGetAnalytics(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const refresh = Boolean(args.refresh);
+  const url = `${supabaseUrl(env)}/functions/v1/fetch-analytics${refresh ? "?refresh=true" : ""}`;
+  const res = await fetch(url, {
+    headers: { apikey: anonKey(env), Authorization: `Bearer ${anonKey(env)}` },
+  });
+  if (!res.ok) throw new Error(`Erro ao buscar analytics: ${res.status} – ${await res.text()}`);
+  return res.json();
+}
+
+const TOOLS = [
+  {
+    name: "list_accounts",
+    description:
+      "Lista as contas de redes sociais conectadas ao PostMulti IA (Instagram, Facebook, TikTok, LinkedIn, YouTube, X/Twitter, Pinterest). Retorna id, plataforma, nome e status.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "create_post",
+    description:
+      "Cria uma publicação nas redes conectadas. Publica imediatamente (padrão) ou agenda. Sem 'platforms' nem 'account_ids', publica em TODAS as contas conectadas.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        content: { type: "string", description: "Texto/legenda da publicação" },
+        platforms: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Plataformas: instagram, facebook, tiktok, linkedin, youtube, twitter (ou x), pinterest. Omitir para todas.",
+        },
+        account_ids: {
+          type: "array",
+          items: { type: "string" },
+          description: "IDs de contas (via list_accounts). Tem prioridade sobre 'platforms'.",
+        },
+        media_urls: {
+          type: "array",
+          items: { type: "string" },
+          description: "URLs públicas de imagens/vídeos (tipo detectado pela extensão).",
+        },
+        scheduled_at: { type: "string", description: "Data/hora ISO 8601 para agendar. Omitir para publicar agora." },
+        timezone: { type: "string", description: "Fuso IANA do agendamento (padrão: America/Sao_Paulo)." },
+        publish_now: { type: "boolean", description: "Publicar já (padrão: true quando não há scheduled_at)." },
+        post_type: { type: "string", description: "Tipo opcional: story, reels, etc." },
+      },
+      required: ["content"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_posts",
+    description: "Lista e pesquisa publicações já criadas (publicadas ou agendadas), por texto, status e datas.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Texto a pesquisar no conteúdo" },
+        status: { type: "string", description: "Filtrar por status (published, scheduled, failed…)" },
+        from_date: { type: "string", description: "Data inicial YYYY-MM-DD" },
+        to_date: { type: "string", description: "Data final YYYY-MM-DD" },
+        limit: { type: "number", description: "Máx de resultados (padrão 20, máx 100)" },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_analytics",
+    description:
+      "Métricas dos últimos 30 dias: alcance, impressões, engajamento, seguidores, top posts e comparação com o período anterior.",
+    inputSchema: {
+      type: "object",
+      properties: { refresh: { type: "boolean", description: "Ignorar o cache de 1 hora" } },
+      additionalProperties: false,
+    },
+  },
+];
+
+async function callTool(env: Env, name: string, args: Record<string, unknown>): Promise<unknown> {
+  switch (name) {
+    case "list_accounts":
+      return toolListAccounts(env);
+    case "create_post":
+      return toolCreatePost(env, args);
+    case "list_posts":
+      return toolListPosts(env, args);
+    case "get_analytics":
+      return toolGetAnalytics(env, args);
+    default:
+      throw new Error(`Ferramenta desconhecida: ${name}`);
+  }
+}
+
+// ==================================================================
+// JSON-RPC (MCP)
+// ==================================================================
+
+interface JsonRpcRequest {
+  jsonrpc: string;
+  id?: number | string | null;
+  method: string;
+  params?: Record<string, unknown>;
+}
+
+function rpcResult(id: number | string | null, result: unknown) {
+  return { jsonrpc: "2.0", id, result };
+}
+function rpcError(id: number | string | null, code: number, message: string) {
+  return { jsonrpc: "2.0", id, error: { code, message } };
+}
+function jsonResponse(payload: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json", ...extraHeaders },
+  });
+}
+
+async function handleRpc(env: Env, message: JsonRpcRequest): Promise<Response> {
+  const id = message.id ?? null;
+  if (message.id === undefined || message.method.startsWith("notifications/")) {
+    return new Response(null, { status: 202, headers: corsHeaders });
+  }
+
+  switch (message.method) {
+    case "initialize": {
+      const requested = String((message.params as Record<string, unknown> | undefined)?.protocolVersion ?? "");
+      const protocolVersion = SUPPORTED_PROTOCOL_VERSIONS.includes(requested)
+        ? requested
+        : SUPPORTED_PROTOCOL_VERSIONS[0];
+      return jsonResponse(
+        rpcResult(id, {
+          protocolVersion,
+          capabilities: { tools: {} },
+          serverInfo: SERVER_INFO,
+          instructions:
+            "Servidor MCP do PostMulti IA. Use list_accounts, create_post (publicar/agendar), list_posts (pesquisa) e get_analytics.",
+        })
+      );
+    }
+    case "ping":
+      return jsonResponse(rpcResult(id, {}));
+    case "tools/list":
+      return jsonResponse(rpcResult(id, { tools: TOOLS }));
+    case "tools/call": {
+      const params = (message.params ?? {}) as Record<string, unknown>;
+      const name = String(params.name ?? "");
+      const args = (params.arguments ?? {}) as Record<string, unknown>;
+      try {
+        const result = await callTool(env, name, args);
+        return jsonResponse(rpcResult(id, { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] }));
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : "Erro desconhecido";
+        return jsonResponse(rpcResult(id, { content: [{ type: "text", text: `Erro: ${msg}` }], isError: true }));
+      }
+    }
+    default:
+      return jsonResponse(rpcError(id, -32601, `Método não suportado: ${message.method}`));
+  }
+}
+
+// Accept either the static token or a valid OAuth access token.
+async function authorizeMcp(request: Request, env: Env): Promise<boolean> {
+  const expected = env.MCP_ACCESS_TOKEN;
+  if (!expected) return false;
+  const url = new URL(request.url);
+  const header = request.headers.get("authorization") || "";
+  const bearer = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  const token = bearer || url.searchParams.get("token") || "";
+  if (!token) return false;
+  if (timingSafeEqual(token, expected)) return true;
+  const payload = await verifyPayload(expected, token);
+  return !!payload && payload.typ === "at";
+}
+
+async function handleMcp(request: Request, env: Env): Promise<Response> {
+  if (request.method === "DELETE") return new Response(null, { status: 200, headers: corsHeaders });
+  if (request.method === "GET") {
+    return jsonResponse(rpcError(null, -32000, "Use POST para mensagens JSON-RPC do MCP"), 405);
+  }
+  if (request.method !== "POST") {
+    return jsonResponse(rpcError(null, -32000, "Método não suportado"), 405);
+  }
+
+  const origin = new URL(request.url).origin;
+  const challenge = {
+    "WWW-Authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
+  };
+
+  if (!env.MCP_ACCESS_TOKEN) {
+    return jsonResponse(
+      rpcError(null, -32000, "Servidor MCP sem token configurado. Defina MCP_ACCESS_TOKEN no Cloudflare."),
+      503
+    );
+  }
+  if (!(await authorizeMcp(request, env))) {
+    return jsonResponse(rpcError(null, -32000, "Não autorizado"), 401, challenge);
+  }
+
+  let message: JsonRpcRequest | JsonRpcRequest[];
+  try {
+    message = await request.json();
+  } catch {
+    return jsonResponse(rpcError(null, -32700, "JSON inválido"), 400);
+  }
+
+  if (Array.isArray(message)) {
+    const responses: unknown[] = [];
+    for (const m of message) {
+      const res = await handleRpc(env, m);
+      if (res.status !== 202) responses.push(await res.json());
+    }
+    return responses.length > 0 ? jsonResponse(responses) : new Response(null, { status: 202, headers: corsHeaders });
+  }
+
+  try {
+    return await handleRpc(env, message);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "Erro interno";
+    return jsonResponse(rpcError(message.id ?? null, -32603, msg), 500);
+  }
+}
+
+// ==================================================================
+// OAuth 2.1 authorization server (stateless)
+// ==================================================================
+
+function oauthProtectedResource(origin: string): Response {
+  return jsonResponse({
+    resource: `${origin}/mcp-server`,
+    authorization_servers: [origin],
+  });
+}
+
+function oauthAuthServerMetadata(origin: string): Response {
+  return jsonResponse({
+    issuer: origin,
+    authorization_endpoint: `${origin}/oauth/authorize`,
+    token_endpoint: `${origin}/oauth/token`,
+    registration_endpoint: `${origin}/oauth/register`,
+    response_types_supported: ["code"],
+    grant_types_supported: ["authorization_code"],
+    code_challenge_methods_supported: ["S256"],
+    token_endpoint_auth_methods_supported: ["none"],
+    scopes_supported: ["mcp"],
+  });
+}
+
+async function oauthRegister(request: Request): Promise<Response> {
+  let body: Record<string, unknown> = {};
+  try {
+    body = await request.json();
+  } catch {
+    /* empty body allowed */
+  }
+  const redirectUris = Array.isArray(body.redirect_uris) ? body.redirect_uris : [];
+  const clientId = `pmia-client-${b64urlFromBytes(crypto.getRandomValues(new Uint8Array(12)))}`;
+  return jsonResponse(
+    {
+      client_id: clientId,
+      client_id_issued_at: Math.floor(Date.now() / 1000),
+      redirect_uris: redirectUris,
+      token_endpoint_auth_method: "none",
+      grant_types: ["authorization_code"],
+      response_types: ["code"],
+      client_name: typeof body.client_name === "string" ? body.client_name : "MCP Client",
+    },
+    201
+  );
+}
+
+function consentPage(params: Record<string, string>, errorMsg?: string): Response {
+  const hidden = Object.entries(params)
+    .map(
+      ([k, v]) =>
+        `<input type="hidden" name="${k}" value="${String(v).replace(/"/g, "&quot;")}">`
+    )
+    .join("\n");
+  const err = errorMsg
+    ? `<p style="color:#ef4444;font-size:14px;margin:0 0 12px">${errorMsg}</p>`
+    : "";
+  const html = `<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Autorizar — PostMulti IA</title></head>
+<body style="margin:0;background:#0b0d14;color:#e6e8ef;font-family:system-ui,-apple-system,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px">
+  <form method="POST" action="/oauth/authorize" style="width:100%;max-width:400px;background:#141826;border:1px solid #232838;border-radius:16px;padding:28px">
+    <h1 style="font-size:20px;margin:0 0 6px">Autorizar acesso</h1>
+    <p style="font-size:14px;color:#9aa3b2;margin:0 0 20px">
+      Uma IA está pedindo acesso para publicar nas suas redes via PostMulti IA.
+      Cole seu <strong>token MCP</strong> para autorizar.
+    </p>
+    ${err}
+    ${hidden}
+    <input type="password" name="mcp_token" placeholder="pmia_..." autocomplete="off" required
+      style="width:100%;box-sizing:border-box;padding:12px 14px;border-radius:10px;border:1px solid #232838;background:#0b0d14;color:#e6e8ef;font-size:14px;margin-bottom:16px">
+    <button type="submit"
+      style="width:100%;padding:12px;border:0;border-radius:10px;background:#00c8ff;color:#00121a;font-size:15px;font-weight:600;cursor:pointer">
+      Autorizar
+    </button>
+    <p style="font-size:12px;color:#6b7280;margin:16px 0 0">
+      O token é o mesmo que você gerou em Configurações → Integração MCP.
+    </p>
+  </form>
+</body></html>`;
+  return new Response(html, {
+    status: 200,
+    headers: { ...corsHeaders, "Content-Type": "text/html; charset=utf-8" },
+  });
+}
+
+const AUTH_PARAM_KEYS = [
+  "client_id",
+  "redirect_uri",
+  "response_type",
+  "scope",
+  "state",
+  "code_challenge",
+  "code_challenge_method",
+  "resource",
+];
+
+async function oauthAuthorize(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const secret = env.MCP_ACCESS_TOKEN;
+  if (!secret) return new Response("Servidor sem token configurado (MCP_ACCESS_TOKEN).", { status: 503 });
+
+  if (request.method === "GET") {
+    const params: Record<string, string> = {};
+    for (const k of AUTH_PARAM_KEYS) {
+      const v = url.searchParams.get(k);
+      if (v !== null) params[k] = v;
+    }
+    if (!params.redirect_uri) return new Response("redirect_uri ausente", { status: 400 });
+    if (params.code_challenge_method && params.code_challenge_method !== "S256") {
+      return new Response("code_challenge_method deve ser S256", { status: 400 });
+    }
+    return consentPage(params);
+  }
+
+  if (request.method === "POST") {
+    const form = await request.formData();
+    const params: Record<string, string> = {};
+    for (const k of AUTH_PARAM_KEYS) {
+      const v = form.get(k);
+      if (typeof v === "string") params[k] = v;
+    }
+    const submittedToken = String(form.get("mcp_token") || "");
+    if (!params.redirect_uri) return new Response("redirect_uri ausente", { status: 400 });
+
+    if (!timingSafeEqual(submittedToken, secret)) {
+      return consentPage(params, "Token inválido. Verifique e tente novamente.");
+    }
+
+    const code = await signPayload(secret, {
+      typ: "code",
+      ru: params.redirect_uri,
+      cc: params.code_challenge || "",
+      exp: Math.floor(Date.now() / 1000) + CODE_TTL,
+    });
+
+    const redirect = new URL(params.redirect_uri);
+    redirect.searchParams.set("code", code);
+    if (params.state) redirect.searchParams.set("state", params.state);
+    return new Response(null, { status: 302, headers: { ...corsHeaders, Location: redirect.toString() } });
+  }
+
+  return new Response("Método não suportado", { status: 405 });
+}
+
+async function oauthToken(request: Request, env: Env): Promise<Response> {
+  const secret = env.MCP_ACCESS_TOKEN;
+  if (!secret) return jsonResponse({ error: "server_error" }, 503);
+
+  let data: Record<string, string> = {};
+  const ct = request.headers.get("content-type") || "";
+  try {
+    if (ct.includes("application/json")) {
+      data = (await request.json()) as Record<string, string>;
+    } else {
+      const form = await request.formData();
+      for (const [k, v] of form.entries()) data[k] = String(v);
+    }
+  } catch {
+    return jsonResponse({ error: "invalid_request" }, 400);
+  }
+
+  if (data.grant_type !== "authorization_code") {
+    return jsonResponse({ error: "unsupported_grant_type" }, 400);
+  }
+
+  const code = data.code || "";
+  const payload = await verifyPayload(secret, code);
+  if (!payload || payload.typ !== "code") {
+    return jsonResponse({ error: "invalid_grant", error_description: "Código inválido ou expirado" }, 400);
+  }
+  if (data.redirect_uri && payload.ru && data.redirect_uri !== payload.ru) {
+    return jsonResponse({ error: "invalid_grant", error_description: "redirect_uri não confere" }, 400);
+  }
+
+  // PKCE (required when a challenge was issued)
+  const challenge = String(payload.cc || "");
+  if (challenge) {
+    const verifier = data.code_verifier || "";
+    if (!verifier) return jsonResponse({ error: "invalid_request", error_description: "code_verifier ausente" }, 400);
+    const computed = await sha256b64url(verifier);
+    if (!timingSafeEqual(computed, challenge)) {
+      return jsonResponse({ error: "invalid_grant", error_description: "PKCE inválido" }, 400);
+    }
+  }
+
+  const accessToken = await signPayload(secret, {
+    typ: "at",
+    exp: Math.floor(Date.now() / 1000) + ACCESS_TOKEN_TTL,
+  });
+
+  return jsonResponse({
+    access_token: accessToken,
+    token_type: "Bearer",
+    expires_in: ACCESS_TOKEN_TTL,
+    scope: "mcp",
+  });
+}
+
+// ==================================================================
+// Router (Cloudflare Pages middleware entry point)
+// ==================================================================
+
+export const onRequest = async (context: Ctx): Promise<Response> => {
+  const { request, env } = context;
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const origin = url.origin;
+
+  const isApi =
+    path === "/mcp-server" ||
+    path.startsWith("/oauth/") ||
+    path.startsWith("/.well-known/oauth-");
+
+  if (!isApi) return context.next();
+
+  if (request.method === "OPTIONS") {
+    return new Response(null, { headers: corsHeaders });
+  }
+
+  try {
+    if (path === "/mcp-server") return await handleMcp(request, env);
+
+    if (path === "/.well-known/oauth-protected-resource" || path.startsWith("/.well-known/oauth-protected-resource/")) {
+      return oauthProtectedResource(origin);
+    }
+    if (path === "/.well-known/oauth-authorization-server" || path.startsWith("/.well-known/oauth-authorization-server/")) {
+      return oauthAuthServerMetadata(origin);
+    }
+    if (path === "/oauth/register") return await oauthRegister(request);
+    if (path === "/oauth/authorize") return await oauthAuthorize(request, env);
+    if (path === "/oauth/token") return await oauthToken(request, env);
+
+    return context.next();
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : "Erro interno";
+    return jsonResponse({ error: "server_error", error_description: msg }, 500);
+  }
+};
