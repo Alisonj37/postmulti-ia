@@ -50,9 +50,17 @@ claude mcp add --transport http postmulti \
 Para clientes que não suportam headers, o token também pode ir na URL:
 `.../mcp-server?token=<token>` (menos seguro — a URL pode vazar em logs).
 
-### Deploy da função
+### Deploy das funções
+A integração usa duas Edge Functions que precisam ser publicadas no Supabase
+(via CLI ou pelo editor no painel em **Edge Functions**):
+
 ```sh
 supabase functions deploy mcp-server --no-verify-jwt
+supabase functions deploy mcp-token
 ```
-O token é validado pela própria função (tabela `user_api_keys` ou secret
-`MCP_ACCESS_TOKEN`), por isso o `--no-verify-jwt` é necessário.
+
+- `mcp-server`: o servidor MCP em si. O token é validado pela própria função
+  (tabela `user_api_keys` ou secret `MCP_ACCESS_TOKEN`), por isso o
+  `--no-verify-jwt` (no painel: desative "Enforce JWT verification").
+- `mcp-token`: gera/consulta/revoga o token usado pela tela de Configurações
+  (mantém a verificação de JWT padrão).

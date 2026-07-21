@@ -3,7 +3,7 @@ import { Key, Eye, EyeOff, Save, Trash2, CheckCircle, Loader2, XCircle, Copy, Pl
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
-import { supabase, SUPABASE_URL } from "@/integrations/supabase/client";
+import { supabase, SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY } from "@/integrations/supabase/client";
 import { validateApiKey, invalidateApiKeyCache } from "@/services/apiKeyService";
 import { useAuthContext } from "@/contexts/AuthContext";
 
@@ -101,7 +101,6 @@ const API_KEYS_CONFIG = [
 ];
 
 const USER_KEY_FALLBACK = "default";
-const MCP_TOKEN_KEY = "mcp_access_token";
 const MCP_ENDPOINT = `${SUPABASE_URL}/functions/v1/mcp-server`;
 
 function maskKey(value: string): string {
@@ -109,11 +108,21 @@ function maskKey(value: string): string {
   return "••••••••" + value.slice(-4);
 }
 
-function generateMcpToken(): string {
-  const bytes = new Uint8Array(32);
-  crypto.getRandomValues(bytes);
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-  return `pmia_${hex}`;
+async function mcpTokenRequest(action: "get" | "generate" | "revoke"): Promise<{ token?: string | null; error?: string }> {
+  const res = await fetch(`${SUPABASE_URL}/functions/v1/mcp-token`, {
+    method: "POST",
+    headers: {
+      apikey: SUPABASE_PUBLISHABLE_KEY ?? "",
+      Authorization: `Bearer ${SUPABASE_PUBLISHABLE_KEY ?? ""}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ action }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Erro ${res.status}`);
+  }
+  return data;
 }
 
 export default function Settings() {
@@ -229,9 +238,15 @@ export default function Settings() {
 
   const hasEnvKey = (envKey: string) => !!import.meta.env[envKey];
 
-  const mcpToken = savedKeys[MCP_TOKEN_KEY] || "";
+  const [mcpToken, setMcpToken] = useState("");
   const [mcpVisible, setMcpVisible] = useState(false);
   const [mcpSaving, setMcpSaving] = useState(false);
+
+  useEffect(() => {
+    mcpTokenRequest("get")
+      .then((data) => setMcpToken(data.token || ""))
+      .catch((err) => console.error("Error loading MCP token:", err));
+  }, []);
 
   const copyText = async (text: string, label: string) => {
     try {
@@ -248,25 +263,14 @@ export default function Settings() {
     }
     setMcpSaving(true);
     try {
-      const token = generateMcpToken();
-      const { error } = await supabase
-        .from("user_api_keys")
-        .upsert(
-          {
-            user_key: userId,
-            api_key_name: MCP_TOKEN_KEY,
-            api_key_value: token,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: "user_key,api_key_name" }
-        );
-      if (error) throw error;
-      setSavedKeys((prev) => ({ ...prev, [MCP_TOKEN_KEY]: token }));
+      const data = await mcpTokenRequest("generate");
+      setMcpToken(data.token || "");
       setMcpVisible(true);
       toast.success("Token MCP gerado! Copie e cole na sua ferramenta de IA.");
     } catch (err) {
       console.error("Error generating MCP token:", err);
-      toast.error("Erro ao gerar token MCP");
+      const msg = err instanceof Error ? err.message : "";
+      toast.error(`Erro ao gerar token MCP${msg ? `: ${msg}` : ""}`, { duration: 8000 });
     } finally {
       setMcpSaving(false);
     }
@@ -275,21 +279,13 @@ export default function Settings() {
   const handleRemoveMcpToken = async () => {
     if (!confirm("Remover o token desconecta todas as IAs que usam o MCP. Continuar?")) return;
     try {
-      const { error } = await supabase
-        .from("user_api_keys")
-        .delete()
-        .eq("user_key", userId)
-        .eq("api_key_name", MCP_TOKEN_KEY);
-      if (error) throw error;
-      setSavedKeys((prev) => {
-        const next = { ...prev };
-        delete next[MCP_TOKEN_KEY];
-        return next;
-      });
+      await mcpTokenRequest("revoke");
+      setMcpToken("");
       toast.success("Token MCP removido — acesso das IAs revogado");
     } catch (err) {
       console.error("Error removing MCP token:", err);
-      toast.error("Erro ao remover token MCP");
+      const msg = err instanceof Error ? err.message : "";
+      toast.error(`Erro ao remover token MCP${msg ? `: ${msg}` : ""}`, { duration: 8000 });
     }
   };
 
