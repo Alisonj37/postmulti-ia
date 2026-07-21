@@ -129,19 +129,17 @@ export default function AppLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const navigate = useNavigate();
-  const { user, signOut } = useAuthContext();
+  const { signOut, required } = useAuthContext();
 
-  const displayName =
-    (user?.user_metadata as any)?.full_name ||
-    user?.email?.split("@")[0] ||
-    "Usuário";
-  const initial = (displayName?.[0] || user?.email?.[0] || "U").toUpperCase();
+  const displayName = "Você";
+  const initial = "V";
 
   const handleSignOut = async () => {
     setUserMenuOpen(false);
     try {
       await signOut();
       toast.success("Você saiu da sua conta");
+      navigate("/login");
     } catch {
       toast.error("Erro ao sair");
     }
@@ -211,7 +209,7 @@ export default function AppLayout() {
                 >
                   <div className="px-4 py-3 border-b" style={{ borderColor: "var(--border-subtle)" }}>
                     <p className="text-sm font-semibold text-[var(--text-primary)] truncate">{displayName}</p>
-                    <p className="text-xs text-[var(--text-secondary)] truncate">{user?.email || ""}</p>
+                    <p className="text-xs text-[var(--text-secondary)] truncate">PostMulti IA</p>
                   </div>
                   <button
                     onClick={() => {
@@ -231,13 +229,15 @@ export default function AppLayout() {
                   >
                     Configurações
                   </button>
-                  <button
-                    onClick={handleSignOut}
-                    className="w-full text-left px-4 py-2.5 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition border-t"
-                    style={{ borderColor: "var(--border-subtle)" }}
-                  >
-                    Sair
-                  </button>
+                  {required && (
+                    <button
+                      onClick={handleSignOut}
+                      className="w-full text-left px-4 py-2.5 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition border-t"
+                      style={{ borderColor: "var(--border-subtle)" }}
+                    >
+                      Sair
+                    </button>
+                  )}
                 </div>
               </>
             )}

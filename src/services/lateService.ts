@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { apiFetch } from "@/lib/apiClient";
 
 // Backend now runs on Cloudflare (same origin), not Supabase.
 const API_BASE = "/api";
@@ -12,7 +13,7 @@ async function lateProxy(path: string, method: "GET" | "POST" = "GET", body?: un
     headers: { "Content-Type": "application/json" },
   };
   if (body) options.body = JSON.stringify(body);
-  const res = await fetch(url, options);
+  const res = await apiFetch(url, options);
   if (!res.ok) {
     console.error(`[API ERROR] late-proxy path=${path} | Status: ${res.status}`);
   }
@@ -218,7 +219,7 @@ export async function publishInstagramCarousel(params: PublishCarouselParams) {
       detail: `Etapa 1/3 — Criando itens de mídia`,
     });
 
-    const res = await fetch(
+    const res = await apiFetch(
       `${API_BASE}/instagram-carousel`,
       {
         method: "POST",

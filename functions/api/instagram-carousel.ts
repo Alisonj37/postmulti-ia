@@ -3,9 +3,11 @@
 // the Zernio account. Route: /api/instagram-carousel
 
 import { ZERNIO_BASE } from "../../cf-shared/zernio";
+import { requireSession } from "../../cf-shared/session";
 
 interface Env {
   ZERNIO_API_KEY?: string;
+  APP_PASSWORD?: string;
 }
 
 const IG_GRAPH = "https://graph.instagram.com/v21.0";
@@ -63,6 +65,7 @@ async function graphPost(igUserId: string, endpoint: string, body: Record<string
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
+  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
   if (!env.ZERNIO_API_KEY) return json({ error: "ZERNIO_API_KEY não configurada no Cloudflare" }, 500);
 
   try {

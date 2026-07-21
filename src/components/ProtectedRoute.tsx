@@ -3,7 +3,7 @@ import { useAuthContext } from "@/contexts/AuthContext";
 import { Loader2 } from "lucide-react";
 
 export default function ProtectedRoute() {
-  const { user, loading } = useAuthContext();
+  const { loading, authed } = useAuthContext();
 
   if (loading) {
     return (
@@ -17,9 +17,7 @@ export default function ProtectedRoute() {
     );
   }
 
-  if (!user) {
-    return <Navigate to="/login" replace />;
-  }
+  if (!authed) return <Navigate to="/login" replace />;
 
   return <Outlet />;
 }

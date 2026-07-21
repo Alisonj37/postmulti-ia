@@ -4,9 +4,11 @@
 // Supabase analytics_cache table).
 
 import { fetchAnalytics } from "../../cf-shared/analytics";
+import { requireSession } from "../../cf-shared/session";
 
 interface Env {
   ZERNIO_API_KEY?: string;
+  APP_PASSWORD?: string;
 }
 
 const cors: Record<string, string> = {
@@ -21,6 +23,12 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
 
+  if (!(await requireSession(request, env))) {
+    return new Response(JSON.stringify({ noAccounts: false, error: "Não autorizado — faça login" }), {
+      status: 401,
+      headers: { ...cors, "Content-Type": "application/json" },
+    });
+  }
   if (!env.ZERNIO_API_KEY) {
     return new Response(JSON.stringify({ noAccounts: true, reason: "ZERNIO_API_KEY não configurada" }), {
       status: 200,
