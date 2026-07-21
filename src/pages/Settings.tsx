@@ -1,9 +1,9 @@
 import { useState, useEffect } from "react";
-import { Key, Eye, EyeOff, Save, Trash2, CheckCircle, Loader2, XCircle } from "lucide-react";
+import { Key, Eye, EyeOff, Save, Trash2, CheckCircle, Loader2, XCircle, Copy, Plug, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
+import { supabase, SUPABASE_URL } from "@/integrations/supabase/client";
 import { validateApiKey, invalidateApiKeyCache } from "@/services/apiKeyService";
 import { useAuthContext } from "@/contexts/AuthContext";
 
@@ -101,10 +101,19 @@ const API_KEYS_CONFIG = [
 ];
 
 const USER_KEY_FALLBACK = "default";
+const MCP_TOKEN_KEY = "mcp_access_token";
+const MCP_ENDPOINT = `${SUPABASE_URL}/functions/v1/mcp-server`;
 
 function maskKey(value: string): string {
   if (!value || value.length <= 4) return "••••";
   return "••••••••" + value.slice(-4);
+}
+
+function generateMcpToken(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `pmia_${hex}`;
 }
 
 export default function Settings() {
@@ -219,6 +228,72 @@ export default function Settings() {
   };
 
   const hasEnvKey = (envKey: string) => !!import.meta.env[envKey];
+
+  const mcpToken = savedKeys[MCP_TOKEN_KEY] || "";
+  const [mcpVisible, setMcpVisible] = useState(false);
+  const [mcpSaving, setMcpSaving] = useState(false);
+
+  const copyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(`${label} copiado!`);
+    } catch {
+      toast.error("Não foi possível copiar");
+    }
+  };
+
+  const handleGenerateMcpToken = async () => {
+    if (mcpToken && !confirm("Gerar um novo token invalida o anterior. As IAs conectadas com o token antigo perderão acesso. Continuar?")) {
+      return;
+    }
+    setMcpSaving(true);
+    try {
+      const token = generateMcpToken();
+      const { error } = await supabase
+        .from("user_api_keys")
+        .upsert(
+          {
+            user_key: userId,
+            api_key_name: MCP_TOKEN_KEY,
+            api_key_value: token,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "user_key,api_key_name" }
+        );
+      if (error) throw error;
+      setSavedKeys((prev) => ({ ...prev, [MCP_TOKEN_KEY]: token }));
+      setMcpVisible(true);
+      toast.success("Token MCP gerado! Copie e cole na sua ferramenta de IA.");
+    } catch (err) {
+      console.error("Error generating MCP token:", err);
+      toast.error("Erro ao gerar token MCP");
+    } finally {
+      setMcpSaving(false);
+    }
+  };
+
+  const handleRemoveMcpToken = async () => {
+    if (!confirm("Remover o token desconecta todas as IAs que usam o MCP. Continuar?")) return;
+    try {
+      const { error } = await supabase
+        .from("user_api_keys")
+        .delete()
+        .eq("user_key", userId)
+        .eq("api_key_name", MCP_TOKEN_KEY);
+      if (error) throw error;
+      setSavedKeys((prev) => {
+        const next = { ...prev };
+        delete next[MCP_TOKEN_KEY];
+        return next;
+      });
+      toast.success("Token MCP removido — acesso das IAs revogado");
+    } catch (err) {
+      console.error("Error removing MCP token:", err);
+      toast.error("Erro ao remover token MCP");
+    }
+  };
+
+  const claudeCodeCommand = `claude mcp add --transport http postmulti ${MCP_ENDPOINT} --header "Authorization: Bearer ${mcpToken || "SEU_TOKEN"}"`;
 
   if (loading) {
     return (
@@ -342,6 +417,95 @@ export default function Settings() {
             </div>
           );
         })}
+      </div>
+
+      <div className="glass rounded-xl p-5 space-y-4">
+        <div className="flex items-center gap-3">
+          <Plug className="w-6 h-6 text-primary" />
+          <div>
+            <h3 className="font-semibold text-foreground">Integração MCP — conectar IAs</h3>
+            <p className="text-xs text-muted-foreground">
+              Permita que Claude Code, Claude.ai, ChatGPT/Codex e outras IAs criem, agendem e publiquem posts sem abrir o app
+            </p>
+          </div>
+        </div>
+
+        {mcpToken ? (
+          <div className="space-y-3">
+            <div className="text-sm text-muted-foreground font-mono bg-accent/20 rounded-lg px-3 py-2 break-all">
+              {mcpVisible ? mcpToken : maskKey(mcpToken)}
+              <button
+                onClick={() => setMcpVisible((v) => !v)}
+                className="ml-2 text-muted-foreground hover:text-foreground inline-flex align-middle"
+              >
+                {mcpVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+              </button>
+              <button
+                onClick={() => copyText(mcpToken, "Token")}
+                className="ml-2 text-muted-foreground hover:text-foreground inline-flex align-middle"
+              >
+                <Copy className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-muted-foreground">URL do servidor MCP:</p>
+              <div className="flex items-center gap-2 text-xs font-mono bg-accent/20 rounded-lg px-3 py-2 break-all">
+                <span className="flex-1">{MCP_ENDPOINT}</span>
+                <button onClick={() => copyText(MCP_ENDPOINT, "URL")} className="text-muted-foreground hover:text-foreground shrink-0">
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <p className="text-xs font-medium text-muted-foreground">Comando para Claude Code:</p>
+              <div className="flex items-center gap-2 text-xs font-mono bg-accent/20 rounded-lg px-3 py-2 break-all">
+                <span className="flex-1">{claudeCodeCommand}</span>
+                <button onClick={() => copyText(claudeCodeCommand, "Comando")} className="text-muted-foreground hover:text-foreground shrink-0">
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <p className="text-xs text-muted-foreground">
+                Em outras ferramentas (ChatGPT, Codex, Cursor…), adicione um servidor MCP do tipo
+                “HTTP” com a URL acima e o header <span className="font-mono">Authorization: Bearer &lt;token&gt;</span>.
+                Ferramentas do servidor: criar/agendar post, listar contas, pesquisar posts e analytics.
+              </p>
+            </div>
+
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleGenerateMcpToken}
+                disabled={mcpSaving}
+                className="gap-2"
+              >
+                {mcpSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+                Gerar novo token
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleRemoveMcpToken}
+                className="text-destructive hover:bg-destructive/10 gap-2"
+              >
+                <Trash2 className="w-4 h-4" />
+                Revogar acesso
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            <p className="text-sm text-muted-foreground">
+              Gere um token de acesso e cole na sua ferramenta de IA favorita. Qualquer IA com o token
+              poderá publicar nas suas redes conectadas — trate-o como uma senha.
+            </p>
+            <Button onClick={handleGenerateMcpToken} disabled={mcpSaving} className="gap-2">
+              {mcpSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plug className="w-4 h-4" />}
+              Gerar token de acesso MCP
+            </Button>
+          </div>
+        )}
       </div>
 
       <div className="glass rounded-xl p-5">

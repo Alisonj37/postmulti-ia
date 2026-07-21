@@ -6,3 +6,8 @@ additional_redirect_urls = [
   "https://multipost.aiconteudo.com.br",
   "https://multipost.aiconteudo.com.br/**"
 ]
+
+# MCP clients (Claude Code, ChatGPT, etc.) authenticate with their own token,
+# not a Supabase JWT — the function validates it internally.
+[functions.mcp-server]
+verify_jwt = false

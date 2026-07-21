@@ -16,7 +16,7 @@ if (RAW_SUPABASE_URL && !RAW_SUPABASE_URL.startsWith("https://")) {
   console.error("VITE_SUPABASE_URL must start with https://", RAW_SUPABASE_URL);
 }
 
-const SUPABASE_URL = RAW_SUPABASE_URL?.replace(/\/$/, "") ?? "";
+export const SUPABASE_URL = RAW_SUPABASE_URL?.replace(/\/$/, "") ?? "";
 
 // Import the supabase client like this:
 // import { supabase } from "@/integrations/supabase/client";
