@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Key, Eye, EyeOff, Save, Trash2, CheckCircle, Loader2, XCircle } from "lucide-react";
+import { Key, Eye, EyeOff, Save, Trash2, CheckCircle, Loader2, XCircle, Copy, Plug, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
@@ -101,10 +101,22 @@ const API_KEYS_CONFIG = [
 ];
 
 const USER_KEY_FALLBACK = "default";
+// The MCP server runs as a Cloudflare Pages Function on this same site.
+const MCP_ENDPOINT =
+  typeof window !== "undefined"
+    ? `${window.location.origin}/mcp-server`
+    : "/mcp-server";
 
 function maskKey(value: string): string {
   if (!value || value.length <= 4) return "••••";
   return "••••••••" + value.slice(-4);
+}
+
+function generateMcpToken(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `pmia_${hex}`;
 }
 
 export default function Settings() {
@@ -219,6 +231,29 @@ export default function Settings() {
   };
 
   const hasEnvKey = (envKey: string) => !!import.meta.env[envKey];
+
+  // The MCP token is stored as a Cloudflare env var (MCP_ACCESS_TOKEN), not in
+  // the app's database. This page only helps generate/copy a suggested token —
+  // the user pastes it into Cloudflare and into their AI tools.
+  const [mcpToken, setMcpToken] = useState("");
+  const [mcpVisible, setMcpVisible] = useState(true);
+
+  const copyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(`${label} copiado!`);
+    } catch {
+      toast.error("Não foi possível copiar");
+    }
+  };
+
+  const handleGenerateMcpToken = () => {
+    setMcpToken(generateMcpToken());
+    setMcpVisible(true);
+    toast.success("Token gerado! Cole nas variáveis do Cloudflare e nas suas IAs.");
+  };
+
+  const claudeCodeCommand = `claude mcp add --transport http postmulti ${MCP_ENDPOINT} --header "Authorization: Bearer ${mcpToken || "SEU_TOKEN"}"`;
 
   if (loading) {
     return (
@@ -342,6 +377,82 @@ export default function Settings() {
             </div>
           );
         })}
+      </div>
+
+      <div className="glass rounded-xl p-5 space-y-4">
+        <div className="flex items-center gap-3">
+          <Plug className="w-6 h-6 text-primary" />
+          <div>
+            <h3 className="font-semibold text-foreground">Integração MCP — conectar IAs</h3>
+            <p className="text-xs text-muted-foreground">
+              Permita que Claude Code, Claude.ai, ChatGPT/Codex e outras IAs criem, agendem e publiquem posts sem abrir o app
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <p className="text-xs font-medium text-muted-foreground">URL do servidor MCP:</p>
+          <div className="flex items-center gap-2 text-xs font-mono bg-accent/20 rounded-lg px-3 py-2 break-all">
+            <span className="flex-1">{MCP_ENDPOINT}</span>
+            <button onClick={() => copyText(MCP_ENDPOINT, "URL")} className="text-muted-foreground hover:text-foreground shrink-0">
+              <Copy className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            1. Gere um token abaixo. 2. Cole ele nas variáveis de ambiente do Cloudflare
+            (chave <span className="font-mono">MCP_ACCESS_TOKEN</span>). 3. Use o mesmo token nas suas IAs.
+            Qualquer IA com o token poderá publicar nas suas redes — trate-o como uma senha.
+          </p>
+
+          {mcpToken ? (
+            <>
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-muted-foreground">Seu token:</p>
+                <div className="flex items-center gap-2 text-sm font-mono bg-accent/20 rounded-lg px-3 py-2 break-all">
+                  <span className="flex-1">{mcpVisible ? mcpToken : maskKey(mcpToken)}</span>
+                  <button onClick={() => setMcpVisible((v) => !v)} className="text-muted-foreground hover:text-foreground shrink-0">
+                    {mcpVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                  </button>
+                  <button onClick={() => copyText(mcpToken, "Token")} className="text-muted-foreground hover:text-foreground shrink-0">
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-muted-foreground">Comando para Claude Code:</p>
+                <div className="flex items-center gap-2 text-xs font-mono bg-accent/20 rounded-lg px-3 py-2 break-all">
+                  <span className="flex-1">{claudeCodeCommand}</span>
+                  <button onClick={() => copyText(claudeCodeCommand, "Comando")} className="text-muted-foreground hover:text-foreground shrink-0">
+                    <Copy className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Em outras ferramentas (ChatGPT, Codex, Cursor…), adicione um servidor MCP do tipo
+                  “HTTP” com a URL acima e o header <span className="font-mono">Authorization: Bearer &lt;token&gt;</span>.
+                </p>
+              </div>
+
+              <Button variant="outline" size="sm" onClick={handleGenerateMcpToken} className="gap-2">
+                <RefreshCw className="w-4 h-4" />
+                Gerar outro token
+              </Button>
+            </>
+          ) : (
+            <Button onClick={handleGenerateMcpToken} className="gap-2">
+              <Plug className="w-4 h-4" />
+              Gerar token de acesso MCP
+            </Button>
+          )}
+        </div>
+
+        <div className="text-xs text-muted-foreground bg-accent/10 rounded-lg p-3 space-y-1">
+          <p className="font-medium text-foreground">Onde colar o token no Cloudflare:</p>
+          <p>Cloudflare → Workers &amp; Pages → seu projeto → Settings → Variables and Secrets → adicione <span className="font-mono">MCP_ACCESS_TOKEN</span> com o valor do token e faça um novo deploy.</p>
+        </div>
       </div>
 
       <div className="glass rounded-xl p-5">
