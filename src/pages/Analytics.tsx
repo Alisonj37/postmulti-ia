@@ -14,8 +14,6 @@ import { toast } from "sonner";
 import PlatformIcon from "@/components/PlatformIcon";
 import EmptyState from "@/components/EmptyState";
 
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
-const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 
 const tooltipStyle = {
   background: "hsl(228, 25%, 9%)",
@@ -149,12 +147,7 @@ export default function Analytics() {
     setLoading(true);
     try {
       const urlParams = forceRefresh ? "?refresh=true" : "";
-      const resp = await fetch(`${SUPABASE_URL}/functions/v1/fetch-analytics${urlParams}`, {
-        headers: {
-          apikey: SUPABASE_KEY,
-          Authorization: `Bearer ${SUPABASE_KEY}`,
-        },
-      });
+      const resp = await fetch(`/api/fetch-analytics${urlParams}`);
       if (!resp.ok) throw new Error(`Erro ${resp.status}`);
       const json: AnalyticsData = await resp.json();
       setData(json);
