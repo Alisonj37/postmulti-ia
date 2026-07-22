@@ -147,6 +147,31 @@ export async function generateCover(
   };
 }
 
+/**
+ * Render a slide HTML into a hosted PNG (public URL) — used by the carousel
+ * builder so each slide can be published (Zernio/Instagram need a public URL).
+ */
+export async function renderHtmlToImageUrl(
+  html: string,
+  width = 1080,
+  height = 1080
+): Promise<string> {
+  const res = await fetch(`${BASE_URL}/image`, {
+    method: "POST",
+    headers: await headers(),
+    body: JSON.stringify({
+      source: { type: "html", data: html },
+      options: { properties: { format: "png", quality: 90, width, height, clip: true } },
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`MarkupGo erro: ${res.status} – ${await res.text()}`);
+  }
+  const task = await res.json();
+  if (!task.url) throw new Error("MarkupGo não retornou a URL da imagem");
+  return task.url;
+}
+
 // ---------- Generate cover from template ----------
 
 async function getTemplateId(): Promise<string | undefined> {
