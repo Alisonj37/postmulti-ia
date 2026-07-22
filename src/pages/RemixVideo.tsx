@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { Repeat2, Upload, Link2, Loader2, Wand2, Send, Clock, Check, FlipHorizontal2, ZoomIn, Gauge, Palette } from "lucide-react";
+import { Repeat2, Upload, Loader2, Wand2, Send, Clock, Check, FlipHorizontal2, ZoomIn, Gauge, Palette, Subtitles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -7,23 +7,54 @@ import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import PlatformIcon from "@/components/PlatformIcon";
 import { fetchAccounts, createPost, type ZernioAccount } from "@/services/lateService";
+import { apiFetch } from "@/lib/apiClient";
+import { invokeEdgeFunction } from "@/services/edgeFunctionDebug";
 import {
   uploadFile,
-  uploadFromUrl,
+  uploadSubtitles,
   buildRemixUrl,
   getCloudinaryConfig,
+  toDirectUrl,
   DEFAULT_REMIX,
   type RemixOptions,
 } from "@/services/cloudinaryService";
 
 const ACCEPTED = ".mp4,.mov,.avi,.webm,.mkv";
 
+interface WhisperSegment {
+  start: number;
+  end: number;
+  text: string;
+}
+
+function srtTime(s: number): string {
+  const h = Math.floor(s / 3600).toString().padStart(2, "0");
+  const m = Math.floor((s % 3600) / 60).toString().padStart(2, "0");
+  const sec = Math.floor(s % 60).toString().padStart(2, "0");
+  const ms = Math.round((s % 1) * 1000).toString().padStart(3, "0");
+  return `${h}:${m}:${sec},${ms}`;
+}
+
+function segmentsToSRT(segments: WhisperSegment[]): string {
+  return segments
+    .map((seg, i) => `${i + 1}\n${srtTime(seg.start)} --> ${srtTime(seg.end)}\n${seg.text.trim()}\n`)
+    .join("\n");
+}
+
+async function fileToBase64(file: File): Promise<string> {
+  const buffer = await file.arrayBuffer();
+  return btoa(new Uint8Array(buffer).reduce((data, byte) => data + String.fromCharCode(byte), ""));
+}
+
 export default function RemixVideo() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [linkUrl, setLinkUrl] = useState("");
+  const [importingLink, setImportingLink] = useState(false);
   const [options, setOptions] = useState<RemixOptions>({ ...DEFAULT_REMIX });
+  const [burnSubtitles, setBurnSubtitles] = useState(false);
   const [remixing, setRemixing] = useState(false);
+  const [remixStep, setRemixStep] = useState("");
   const [remixedUrl, setRemixedUrl] = useState<string | null>(null);
   const [configured, setConfigured] = useState(true);
 
@@ -40,18 +71,61 @@ export default function RemixVideo() {
 
   const toggle = (k: keyof RemixOptions) => setOptions((o) => ({ ...o, [k]: !o[k] }));
 
+  const handleImportLink = async () => {
+    const url = linkUrl.trim();
+    if (!url) {
+      toast.error("Cole o link do vídeo");
+      return;
+    }
+    setImportingLink(true);
+    try {
+      const res = await apiFetch(`/api/fetch-video?url=${encodeURIComponent(toDirectUrl(url))}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: `Erro ${res.status}` }));
+        throw new Error(err.error || `Erro ${res.status}`);
+      }
+      const blob = await res.blob();
+      const name = url.split("/").pop()?.split("?")[0] || "video.mp4";
+      const file = new File([blob], name.includes(".") ? name : `${name}.mp4`, { type: blob.type || "video/mp4" });
+      setVideoFile(file);
+      toast.success("Vídeo importado!");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao importar link", { duration: 9000 });
+    } finally {
+      setImportingLink(false);
+    }
+  };
+
   const handleRemix = async () => {
-    if (!videoFile && !linkUrl.trim()) {
-      toast.error("Escolha um vídeo ou cole um link");
+    if (!videoFile) {
+      toast.error("Importe um vídeo primeiro (upload ou link)");
       return;
     }
     setRemixing(true);
     setRemixedUrl(null);
     try {
-      const uploaded = videoFile ? await uploadFile(videoFile) : await uploadFromUrl(linkUrl.trim());
-      const url = buildRemixUrl(uploaded.cloudName, uploaded.publicId, options);
-      // Warm the transformed URL so it's ready before publishing.
-      toast.message("Processando o vídeo remixado...");
+      setRemixStep("Enviando vídeo para o Cloudinary...");
+      const uploaded = await uploadFile(videoFile);
+
+      let subtitlesPublicId: string | undefined;
+      if (burnSubtitles) {
+        setRemixStep("Transcrevendo o áudio com IA (Whisper)...");
+        const audioBase64 = await fileToBase64(videoFile);
+        const { data, error } = await invokeEdgeFunction<{ segments?: WhisperSegment[]; error?: string }>(
+          "whisper-transcribe",
+          { audioBase64, fileName: videoFile.name }
+        );
+        if (error || !data?.segments?.length) {
+          throw new Error(data?.error || "Não foi possível gerar a legenda automática");
+        }
+        setRemixStep("Enviando legenda para o Cloudinary...");
+        const srt = segmentsToSRT(data.segments);
+        const subs = await uploadSubtitles(srt);
+        subtitlesPublicId = subs.publicId;
+      }
+
+      setRemixStep("Processando o vídeo remixado...");
+      const url = buildRemixUrl(uploaded.cloudName, uploaded.publicId, options, subtitlesPublicId);
       await fetch(url, { method: "GET" }).catch(() => {});
       setRemixedUrl(url);
       toast.success("Vídeo remixado pronto! Revise e publique abaixo. ✨");
@@ -59,6 +133,7 @@ export default function RemixVideo() {
       toast.error(err instanceof Error ? err.message : "Erro ao remixar", { duration: 9000 });
     } finally {
       setRemixing(false);
+      setRemixStep("");
     }
   };
 
@@ -140,12 +215,20 @@ export default function RemixVideo() {
               <div className="flex items-center gap-2">
                 <div className="h-px flex-1 bg-border" /><span className="text-[11px] text-muted-foreground">ou por link</span><div className="h-px flex-1 bg-border" />
               </div>
-              <Input
-                value={linkUrl}
-                onChange={(e) => { setLinkUrl(e.target.value); setVideoFile(null); }}
-                placeholder="Link direto (.mp4) ou do Google Drive"
-                className="text-sm bg-accent/20 border-border"
-              />
+              <div className="flex gap-2">
+                <Input
+                  value={linkUrl}
+                  onChange={(e) => setLinkUrl(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && handleImportLink()}
+                  placeholder="Link direto (.mp4) ou do Google Drive"
+                  className="text-sm bg-accent/20 border-border"
+                />
+                <Button onClick={handleImportLink} disabled={importingLink} variant="outline" className="gap-2 shrink-0">
+                  {importingLink ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                  Importar
+                </Button>
+              </div>
+              {videoFile && <p className="text-xs text-muted-foreground">📁 {videoFile.name}</p>}
             </div>
           </div>
 
@@ -159,9 +242,20 @@ export default function RemixVideo() {
                 <Switch checked={options[key]} onCheckedChange={() => toggle(key)} />
               </div>
             ))}
-            <Button onClick={handleRemix} disabled={remixing || !configured} className="w-full gap-2 mt-2">
+            <div className="flex items-center justify-between border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
+              <span className="flex items-center gap-2 text-sm text-foreground">
+                <Subtitles className="w-4 h-4 text-muted-foreground" /> Gerar e queimar legenda automática
+              </span>
+              <Switch checked={burnSubtitles} onCheckedChange={setBurnSubtitles} />
+            </div>
+            {burnSubtitles && (
+              <p className="text-[11px] text-muted-foreground">
+                Transcreve o áudio com IA (usa sua chave OpenAI) e queima a legenda no vídeo pelo servidor do Cloudinary — funciona em qualquer aparelho.
+              </p>
+            )}
+            <Button onClick={handleRemix} disabled={remixing || !configured || !videoFile} className="w-full gap-2 mt-2">
               {remixing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
-              Remixar vídeo
+              {remixing ? remixStep || "Processando..." : "Remixar vídeo"}
             </Button>
           </div>
         </div>

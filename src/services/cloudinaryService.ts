@@ -22,7 +22,7 @@ export interface RemixOptions {
 export const DEFAULT_REMIX: RemixOptions = { mirror: true, zoom: true, speed: true, color: true };
 
 /** Build the Cloudinary transformation string for the chosen options. */
-export function buildTransform(opts: RemixOptions): string {
+export function buildTransform(opts: RemixOptions, subtitlesPublicId?: string): string {
   const parts: string[] = [];
   if (opts.mirror) parts.push("a_hflip");
   if (opts.zoom) parts.push("c_crop,w_0.92,h_0.92,g_center");
@@ -30,12 +30,30 @@ export function buildTransform(opts: RemixOptions): string {
   if (parts.length) chain.push(parts.join(","));
   if (opts.speed) chain.push("e_accelerate:8");
   if (opts.color) chain.push("e_brightness:6,e_saturation:12");
+  // Burn subtitles server-side (Cloudinary renders it — reliable on any device,
+  // unlike browser ffmpeg). The .srt file must have been uploaded as "raw".
+  if (subtitlesPublicId) chain.push(`l_subtitles:${subtitlesPublicId}.srt,fl_layer_apply`);
   chain.push("q_auto"); // re-encode
   return chain.join("/");
 }
 
-export function buildRemixUrl(cloudName: string, publicId: string, opts: RemixOptions): string {
-  return `https://res.cloudinary.com/${cloudName}/video/upload/${buildTransform(opts)}/${publicId}.mp4`;
+export function buildRemixUrl(cloudName: string, publicId: string, opts: RemixOptions, subtitlesPublicId?: string): string {
+  return `https://res.cloudinary.com/${cloudName}/video/upload/${buildTransform(opts, subtitlesPublicId)}/${publicId}.mp4`;
+}
+
+/** Upload subtitle text (SRT) as a Cloudinary "raw" asset, for burning via l_subtitles. */
+export async function uploadSubtitles(srtContent: string): Promise<{ publicId: string }> {
+  const cfg = await getCloudinaryConfig();
+  if (!cfg) throw new Error("Configure o Cloudinary (Cloud name + Upload preset) em Configurações.");
+  const publicId = `pmia_subs_${Date.now()}`;
+  const form = new FormData();
+  form.append("file", new Blob([srtContent], { type: "text/plain" }), `${publicId}.srt`);
+  form.append("upload_preset", cfg.preset);
+  form.append("public_id", publicId);
+  const res = await fetch(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/raw/upload`, { method: "POST", body: form });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error?.message || `Cloudinary erro (legenda) ${res.status}`);
+  return { publicId };
 }
 
 interface UploadResult {
