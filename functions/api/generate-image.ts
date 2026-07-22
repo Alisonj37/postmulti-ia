@@ -14,12 +14,16 @@ const cors: Record<string, string> = {
   "Access-Control-Allow-Headers": "authorization, content-type",
 };
 
+// gpt-image-1 supported sizes (DALL-E 3's 1792 sizes are not valid here).
 const ASPECT_TO_SIZE: Record<string, string> = {
   "1:1": "1024x1024",
-  "9:16": "1024x1792",
-  "16:9": "1792x1024",
-  "1.91:1": "1792x1024",
+  "9:16": "1024x1536",
+  "16:9": "1536x1024",
+  "1.91:1": "1536x1024",
 };
+
+const OPENAI_IMAGE_MODEL = "gpt-image-1";
+const VALID_QUALITY = ["low", "medium", "high", "auto"];
 
 function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -65,19 +69,21 @@ async function generateImage(prompt: string, provider: string, keys: Keys, aspec
   const size = ASPECT_TO_SIZE[aspectRatio || "1:1"] || "1024x1024";
   if (provider === "openai") {
     if (!keys.openai) throw new Error("Chave OpenAI não configurada. Adicione em Configurações.");
-    const body: Record<string, unknown> = { model: "dall-e-3", prompt, n: 1, size };
-    if (quality) body.quality = quality;
-    if (imageStyle) body.style = imageStyle;
+    // gpt-image-1: returns base64 (no url), no "style" param, quality is low/medium/high/auto.
+    const body: Record<string, unknown> = { model: OPENAI_IMAGE_MODEL, prompt, n: 1, size };
+    if (quality && VALID_QUALITY.includes(quality)) body.quality = quality;
+    void imageStyle; // not supported by gpt-image-1
     const res = await fetch("https://api.openai.com/v1/images/generations", {
       method: "POST",
       headers: { Authorization: `Bearer ${keys.openai}`, "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
-    if (!res.ok) throw new Error(`DALL-E falhou: ${res.status} - ${await res.text()}`);
+    if (!res.ok) throw new Error(`Geração de imagem (OpenAI) falhou: ${res.status} - ${await res.text()}`);
     const data = await res.json();
-    const url = data.data?.[0]?.url;
-    if (!url) throw new Error("Nenhuma imagem retornada pelo DALL-E");
-    return url;
+    const item = data.data?.[0];
+    if (item?.b64_json) return `data:image/png;base64,${item.b64_json}`;
+    if (item?.url) return item.url;
+    throw new Error("Nenhuma imagem retornada pela OpenAI");
   }
   if (!keys.gemini) throw new Error("Chave Gemini não configurada. Adicione em Configurações.");
   const res = await fetch(
