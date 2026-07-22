@@ -47,18 +47,15 @@ export default function MaxFloatingChat() {
 
     try {
       const apiMessages = allMsgs.map(m => ({ role: m.role, content: m.content }));
+      const { apiFetch } = await import("@/lib/apiClient");
+      const { getApiKey } = await import("@/services/apiKeyService");
+      const openaiApiKey = await getApiKey("openai", "VITE_OPENAI_API_KEY");
 
-      const resp = await fetch(
-        `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/max-chat`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
-          },
-          body: JSON.stringify({ messages: apiMessages, userKey: "default" }),
-        }
-      );
+      const resp = await apiFetch("/api/max-chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messages: apiMessages, openaiApiKey }),
+      });
 
       if (!resp.ok) {
         const err = await resp.json().catch(() => ({ error: "Erro" }));

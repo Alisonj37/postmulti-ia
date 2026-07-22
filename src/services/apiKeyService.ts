@@ -1,51 +1,44 @@
-import { supabase } from "@/integrations/supabase/client";
+// API keys for the AI providers are managed in Settings and stored locally in
+// the browser (the app is owner-login-gated). Client-side AI calls read them
+// here; edge-function calls pass them in the request body. No Supabase.
 
-const cache: Record<string, { value: string; ts: number }> = {};
-const CACHE_TTL = 60_000;
+const STORE_KEY = "pmia_api_keys";
 
-async function getCurrentUserId(): Promise<string | null> {
-  const { data: { user } } = await supabase.auth.getUser();
-  return user?.id ?? null;
+function readStore(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
+  } catch {
+    return {};
+  }
+}
+function writeStore(map: Record<string, string>) {
+  localStorage.setItem(STORE_KEY, JSON.stringify(map));
 }
 
+export function getAllApiKeys(): Record<string, string> {
+  return readStore();
+}
+export function setApiKeyLocal(keyName: string, value: string) {
+  const map = readStore();
+  map[keyName] = value;
+  writeStore(map);
+}
+export function removeApiKeyLocal(keyName: string) {
+  const map = readStore();
+  delete map[keyName];
+  writeStore(map);
+}
+
+/** Resolve a key: build-time env var wins, otherwise the value saved in Settings. */
 export async function getApiKey(keyName: string, envVar?: string): Promise<string | null> {
   if (envVar && import.meta.env[envVar]) return import.meta.env[envVar] as string;
-
-  const cached = cache[keyName];
-  if (cached && Date.now() - cached.ts < CACHE_TTL) return cached.value;
-
-  try {
-    const userId = await getCurrentUserId();
-    if (!userId) return null;
-    const { data, error } = await supabase
-      .from("user_api_keys")
-      .select("api_key_value")
-      .eq("user_key", userId)
-      .eq("api_key_name", keyName)
-      .maybeSingle();
-
-    if (error) {
-      console.error(`Error fetching API key "${keyName}":`, error);
-      return null;
-    }
-
-    if (data?.api_key_value) {
-      cache[keyName] = { value: data.api_key_value, ts: Date.now() };
-      return data.api_key_value;
-    }
-  } catch (err) {
-    console.error(`Error fetching API key "${keyName}":`, err);
-  }
-
-  return null;
+  const map = readStore();
+  return map[keyName] ?? null;
 }
 
-export function invalidateApiKeyCache(keyName?: string) {
-  if (keyName) {
-    delete cache[keyName];
-  } else {
-    Object.keys(cache).forEach((k) => delete cache[k]);
-  }
+/** Kept for compatibility with existing callers (no cache is used anymore). */
+export function invalidateApiKeyCache(_keyName?: string) {
+  void _keyName;
 }
 
 export async function validateApiKey(
