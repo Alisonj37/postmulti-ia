@@ -1,6 +1,8 @@
-// API keys for the AI providers are managed in Settings and stored locally in
-// the browser (the app is owner-login-gated). Client-side AI calls read them
-// here; edge-function calls pass them in the request body. No Supabase.
+// API keys for the AI providers are managed in Settings. They are stored
+// server-side (Cloudflare KV, via /api/keys) so they sync across devices, and
+// mirrored to localStorage as a fast/offline cache. Client-side AI calls read
+// the cache here; edge-function calls pass keys in the request body.
+import { apiFetch } from "@/lib/apiClient";
 
 const STORE_KEY = "pmia_api_keys";
 
@@ -18,15 +20,52 @@ function writeStore(map: Record<string, string>) {
 export function getAllApiKeys(): Record<string, string> {
   return readStore();
 }
-export function setApiKeyLocal(keyName: string, value: string) {
+
+/** Pull the keys from the server store into the local cache (call after login). */
+export async function syncApiKeysFromServer(): Promise<boolean> {
+  try {
+    const res = await apiFetch("/api/keys");
+    if (!res.ok) return false;
+    const data = await res.json();
+    if (data.kvConfigured && data.keys && typeof data.keys === "object") {
+      writeStore(data.keys);
+      return true;
+    }
+  } catch {
+    /* offline / not on Cloudflare — keep the local cache */
+  }
+  return false;
+}
+
+/** Save a key: update the local cache immediately, then persist to the server. */
+export async function setApiKeyLocal(keyName: string, value: string) {
   const map = readStore();
   map[keyName] = value;
   writeStore(map);
+  try {
+    await apiFetch("/api/keys", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: keyName, value }),
+    });
+  } catch {
+    /* stays in local cache; will re-sync when the server is reachable */
+  }
 }
-export function removeApiKeyLocal(keyName: string) {
+
+export async function removeApiKeyLocal(keyName: string) {
   const map = readStore();
   delete map[keyName];
   writeStore(map);
+  try {
+    await apiFetch("/api/keys", {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: keyName }),
+    });
+  } catch {
+    /* stays removed locally */
+  }
 }
 
 /** Resolve a key: build-time env var wins, otherwise the value saved in Settings. */

@@ -9,6 +9,7 @@ import {
   getAllApiKeys,
   setApiKeyLocal,
   removeApiKeyLocal,
+  syncApiKeysFromServer,
 } from "@/services/apiKeyService";
 
 const API_KEYS_CONFIG = [
@@ -131,8 +132,12 @@ export default function Settings() {
   const [validation, setValidation] = useState<Record<string, { valid: boolean; message: string } | null>>({});
 
   useEffect(() => {
-    setSavedKeys(getAllApiKeys());
-    setLoading(false);
+    (async () => {
+      setSavedKeys(getAllApiKeys()); // show cached immediately
+      await syncApiKeysFromServer(); // then pull the synced keys
+      setSavedKeys(getAllApiKeys());
+      setLoading(false);
+    })();
   }, []);
 
   const toggleVisibility = (id: string) =>
@@ -157,7 +162,7 @@ export default function Settings() {
         return;
       }
 
-      setApiKeyLocal(cfg.apiKeyName, value);
+      await setApiKeyLocal(cfg.apiKeyName, value);
       invalidateApiKeyCache(cfg.apiKeyName);
       setSavedKeys((prev) => ({ ...prev, [cfg.apiKeyName]: value }));
       setInputValues((prev) => ({ ...prev, [id]: "" }));
@@ -173,7 +178,7 @@ export default function Settings() {
   const handleRemove = async (id: string) => {
     const cfg = API_KEYS_CONFIG.find((c) => c.id === id)!;
     try {
-      removeApiKeyLocal(cfg.apiKeyName);
+      await removeApiKeyLocal(cfg.apiKeyName);
       setSavedKeys((prev) => {
         const next = { ...prev };
         delete next[cfg.apiKeyName];

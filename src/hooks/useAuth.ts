@@ -4,6 +4,7 @@ import {
   login as apiLogin,
   clearSessionToken,
 } from "@/lib/apiClient";
+import { syncApiKeysFromServer } from "@/services/apiKeyService";
 
 export interface AuthState {
   loading: boolean;
@@ -18,7 +19,10 @@ export function useAuth() {
 
   const refresh = useCallback(async () => {
     const status = await fetchAuthStatus();
-    setState({ loading: false, required: status.required, authed: status.authed || !status.required });
+    const authed = status.authed || !status.required;
+    setState({ loading: false, required: status.required, authed });
+    // Once the owner is in, pull their API keys from the server (cross-device).
+    if (authed) syncApiKeysFromServer().catch(() => {});
   }, []);
 
   useEffect(() => {
