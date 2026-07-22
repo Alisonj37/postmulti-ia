@@ -3,7 +3,6 @@ import { Bot, Send, Trash2, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import ReactMarkdown from "react-markdown";
 
@@ -35,26 +34,22 @@ export default function MaxAgent() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  // Load history
+  // Load history from localStorage
   useEffect(() => {
-    (async () => {
-      const { data } = await supabase
-        .from("max_conversations" as any)
-        .select("*")
-        .eq("user_key", "default")
-        .order("created_at", { ascending: true })
-        .limit(100);
-
-      if (data && (data as any[]).length > 0) {
-        const history: Message[] = (data as any[]).map((m: any) => ({
-          id: m.id,
-          role: m.role as "user" | "assistant",
-          content: m.content,
-        }));
-        setMessages([WELCOME_MSG, ...history]);
-      }
-    })();
+    try {
+      const raw = localStorage.getItem("pmia_max_history");
+      const history: Message[] = raw ? JSON.parse(raw) : [];
+      if (history.length > 0) setMessages([WELCOME_MSG, ...history]);
+    } catch { /* ignore */ }
   }, []);
+
+  // Persist history (excluding the welcome message)
+  useEffect(() => {
+    try {
+      const toSave = messages.filter((m) => m.id !== "welcome");
+      localStorage.setItem("pmia_max_history", JSON.stringify(toSave.slice(-100)));
+    } catch { /* ignore */ }
+  }, [messages]);
 
   // Auto scroll
   useEffect(() => {
@@ -81,16 +76,15 @@ export default function MaxAgent() {
 
     try {
       const apiMessages = allMsgs.map(m => ({ role: m.role, content: m.content }));
+      const { apiFetch } = await import("@/lib/apiClient");
+      const { getApiKey } = await import("@/services/apiKeyService");
+      const openaiApiKey = await getApiKey("openai", "VITE_OPENAI_API_KEY");
 
-      const resp = await fetch(
-        `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/max-chat`,
+      const resp = await apiFetch("/api/max-chat",
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY}`,
-          },
-          body: JSON.stringify({ messages: apiMessages, userKey: "default" }),
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ messages: apiMessages, openaiApiKey }),
         }
       );
 
@@ -181,7 +175,7 @@ export default function MaxAgent() {
   }, [input, isLoading, messages]);
 
   const clearHistory = async () => {
-    await supabase.from("max_conversations" as any).delete().eq("user_key", "default");
+    localStorage.removeItem("pmia_max_history");
     setMessages([WELCOME_MSG]);
     toast({ title: "Histórico limpo" });
   };

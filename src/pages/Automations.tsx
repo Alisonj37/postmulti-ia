@@ -1,8 +1,13 @@
 import { useState, useEffect } from "react";
 import { Zap, Clock, MoreVertical, Loader2, Plus } from "lucide-react";
 import EmptyState from "@/components/EmptyState";
-import { supabase } from "@/integrations/supabase/client";
 import { toast } from "sonner";
+import {
+  loadAutomations,
+  setAutomationActive,
+  addAutomation,
+  type Automation,
+} from "@/services/automationsStore";
 import {
   Dialog,
   DialogContent,
@@ -21,16 +26,6 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
-
-interface Automation {
-  id: string;
-  name: string;
-  description: string | null;
-  type: string;
-  is_active: boolean;
-  runs: number;
-  last_run: string | null;
-}
 
 const TRIGGERS = [
   { value: "new_post", label: "Novo post publicado" },
@@ -72,41 +67,15 @@ export default function Automations() {
   const [activateNow, setActivateNow] = useState(false);
 
   useEffect(() => {
-    async function load() {
-      const { data, error } = await supabase
-        .from("automations")
-        .select("id, name, description, type, is_active, runs, last_run")
-        .order("created_at", { ascending: true });
-
-      if (error) {
-        console.error("Failed to load automations:", error);
-        toast.error("Erro ao carregar automações");
-      } else {
-        setFlows((data as Automation[]) ?? []);
-      }
-      setLoading(false);
-    }
-    load();
+    setFlows(loadAutomations());
+    setLoading(false);
   }, []);
 
   const toggleActive = async (automation: Automation) => {
     setToggling(automation.id);
     const newActive = !automation.is_active;
-
-    const { error } = await supabase
-      .from("automations")
-      .update({ is_active: newActive, updated_at: new Date().toISOString() })
-      .eq("id", automation.id);
-
-    if (error) {
-      toast.error("Erro ao atualizar automação");
-      console.error(error);
-    } else {
-      setFlows((prev) =>
-        prev.map((f) => (f.id === automation.id ? { ...f, is_active: newActive } : f))
-      );
-      toast.success(newActive ? `${automation.name} ativada` : `${automation.name} pausada`);
-    }
+    setFlows(setAutomationActive(automation.id, newActive));
+    toast.success(newActive ? `${automation.name} ativada` : `${automation.name} pausada`);
     setToggling(null);
   };
 
@@ -127,27 +96,16 @@ export default function Automations() {
     const triggerLabel = TRIGGERS.find((t) => t.value === newTrigger)?.label ?? newTrigger;
     const actionLabel = ACTIONS.find((a) => a.value === newAction)?.label ?? newAction;
 
-    const { data, error } = await supabase
-      .from("automations")
-      .insert({
-        name: newName.trim(),
-        description: `${triggerLabel} → ${actionLabel}`,
-        type: newAction,
-        is_active: activateNow,
-        config: { trigger: newTrigger, action: newAction },
-      })
-      .select("id, name, description, type, is_active, runs, last_run")
-      .single();
-
-    if (error) {
-      toast.error("Erro ao criar fluxo");
-      console.error(error);
-    } else if (data) {
-      setFlows((prev) => [...prev, data as Automation]);
-      toast.success(`Fluxo "${newName.trim()}" criado!`);
-      setModalOpen(false);
-      resetForm();
-    }
+    const item = addAutomation({
+      name: newName.trim(),
+      description: `${triggerLabel} → ${actionLabel}`,
+      type: newAction,
+      is_active: activateNow,
+    });
+    setFlows((prev) => [...prev, item]);
+    toast.success(`Fluxo "${newName.trim()}" criado!`);
+    setModalOpen(false);
+    resetForm();
     setCreating(false);
   };
 

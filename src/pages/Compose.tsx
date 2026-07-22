@@ -16,7 +16,6 @@ import { fetchAccounts, createPost, isLateConfigured, isCarouselPost, type Zerni
 import { getApiKey } from "@/services/apiKeyService";
 import { Progress } from "@/components/ui/progress";
 import { generateCoverFromTemplate, isMarkupGoConfigured } from "@/services/markupgoService";
-import { supabase } from "@/integrations/supabase/client";
 import { invokeEdgeFunction } from "@/services/edgeFunctionDebug";
 import AccountSelector from "@/components/AccountSelector";
 import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit } from "@/components/PostTypeSelector";
@@ -75,15 +74,11 @@ export default function Compose() {
       return;
     }
     hashtagTimeout.current = setTimeout(async () => {
-      // Check if hashtag automation is active
+      // Check if the hashtag automation is active (from local automations).
       try {
-        const { data: automation } = await supabase
-          .from("automations")
-          .select("is_active")
-          .eq("type", "hashtags")
-          .maybeSingle();
-
-        if (automation && !automation.is_active) {
+        const { loadAutomations } = await import("@/services/automationsStore");
+        const hashtagAuto = loadAutomations().find((a) => a.type === "hashtags");
+        if (hashtagAuto && !hashtagAuto.is_active) {
           setHashtags([]);
           return;
         }

@@ -3,9 +3,13 @@ import { Key, Eye, EyeOff, Save, Trash2, CheckCircle, Loader2, XCircle, Copy, Pl
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
-import { validateApiKey, invalidateApiKeyCache } from "@/services/apiKeyService";
-import { useAuthContext } from "@/contexts/AuthContext";
+import {
+  validateApiKey,
+  invalidateApiKeyCache,
+  getAllApiKeys,
+  setApiKeyLocal,
+  removeApiKeyLocal,
+} from "@/services/apiKeyService";
 
 const API_KEYS_CONFIG = [
   {
@@ -100,7 +104,6 @@ const API_KEYS_CONFIG = [
   },
 ];
 
-const USER_KEY_FALLBACK = "default";
 // The MCP server runs as a Cloudflare Pages Function on this same site.
 const MCP_ENDPOINT =
   typeof window !== "undefined"
@@ -120,8 +123,6 @@ function generateMcpToken(): string {
 }
 
 export default function Settings() {
-  const { user } = useAuthContext();
-  const userId = user?.id ?? USER_KEY_FALLBACK;
   const [visible, setVisible] = useState<Record<string, boolean>>({});
   const [inputValues, setInputValues] = useState<Record<string, string>>({});
   const [savedKeys, setSavedKeys] = useState<Record<string, string>>({});
@@ -130,31 +131,9 @@ export default function Settings() {
   const [validation, setValidation] = useState<Record<string, { valid: boolean; message: string } | null>>({});
 
   useEffect(() => {
-    loadKeys();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId]);
-
-  const loadKeys = async () => {
-    setLoading(true);
-    try {
-      const { data, error } = await supabase
-        .from("user_api_keys")
-        .select("api_key_name, api_key_value")
-        .eq("user_key", userId);
-
-      if (error) throw error;
-
-      const keys: Record<string, string> = {};
-      data?.forEach((row) => {
-        keys[row.api_key_name] = row.api_key_value;
-      });
-      setSavedKeys(keys);
-    } catch (err) {
-      console.error("Error loading keys:", err);
-    } finally {
-      setLoading(false);
-    }
-  };
+    setSavedKeys(getAllApiKeys());
+    setLoading(false);
+  }, []);
 
   const toggleVisibility = (id: string) =>
     setVisible((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -178,20 +157,7 @@ export default function Settings() {
         return;
       }
 
-      const { error } = await supabase
-        .from("user_api_keys")
-        .upsert(
-          {
-            user_key: userId,
-            api_key_name: cfg.apiKeyName,
-            api_key_value: value,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: "user_key,api_key_name" }
-        );
-
-      if (error) throw error;
-
+      setApiKeyLocal(cfg.apiKeyName, value);
       invalidateApiKeyCache(cfg.apiKeyName);
       setSavedKeys((prev) => ({ ...prev, [cfg.apiKeyName]: value }));
       setInputValues((prev) => ({ ...prev, [id]: "" }));
@@ -207,14 +173,7 @@ export default function Settings() {
   const handleRemove = async (id: string) => {
     const cfg = API_KEYS_CONFIG.find((c) => c.id === id)!;
     try {
-      const { error } = await supabase
-        .from("user_api_keys")
-        .delete()
-        .eq("user_key", userId)
-        .eq("api_key_name", cfg.apiKeyName);
-
-      if (error) throw error;
-
+      removeApiKeyLocal(cfg.apiKeyName);
       setSavedKeys((prev) => {
         const next = { ...prev };
         delete next[cfg.apiKeyName];

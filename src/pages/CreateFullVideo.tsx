@@ -90,7 +90,7 @@ export default function CreateFullVideo() {
       setGeneratingStep("Enviando para InVideo AI...");
       setProgress(10);
 
-      const { data, error } = await invokeEdgeFunction("invideo-generate", {
+      const { data, error } = await invokeEdgeFunction<{ jobId?: string; error?: string }>("invideo-generate", {
           topic: topic.trim(),
           style,
           format,
@@ -99,11 +99,39 @@ export default function CreateFullVideo() {
           invideoApiKey: invideoKey,
       });
 
-      if (error || !data?.videoUrl) {
-        throw new Error(data?.error || "Falha ao gerar vídeo");
+      if (error || !data?.jobId) {
+        throw new Error(data?.error || "Falha ao iniciar o vídeo");
       }
 
-      setVideoUrl(data.videoUrl);
+      // Poll the status endpoint (each poll is a short, separate request).
+      setGeneratingStep("Processando vídeo... isso pode levar alguns minutos");
+      const { apiFetch } = await import("@/lib/apiClient");
+      const jobId = data.jobId;
+      let finalUrl: string | null = null;
+      const maxAttempts = 100; // ~5 min at 3s
+      for (let i = 0; i < maxAttempts; i++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        setProgress(Math.min(10 + Math.round((i / maxAttempts) * 85), 95));
+        const statusRes = await apiFetch("/api/invideo-status", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ jobId, invideoApiKey: invideoKey }),
+        });
+        const statusData = await statusRes.json().catch(() => ({}));
+        if (statusData.status === "done" && statusData.videoUrl) {
+          finalUrl = statusData.videoUrl;
+          break;
+        }
+        if (statusData.status === "failed") {
+          throw new Error(statusData.error || "InVideo falhou ao processar o vídeo");
+        }
+      }
+
+      if (!finalUrl) {
+        throw new Error("Tempo esgotado: o vídeo ainda está sendo processado. Tente novamente em alguns minutos.");
+      }
+
+      setVideoUrl(finalUrl);
       setProgress(100);
       toast.success("Vídeo gerado com sucesso!");
     } catch (err: any) {

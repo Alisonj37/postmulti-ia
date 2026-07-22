@@ -1,96 +1,70 @@
-/**
- * DEBUG TEMPORÁRIO — Logs detalhados para Edge Functions
- * Remover quando o debug estiver concluído.
- */
-import { supabase } from "@/integrations/supabase/client";
+// Calls the app's Cloudflare AI functions (/api/*), attaching the owner session
+// and the API keys saved in Settings. Replaces the old Supabase edge invoker.
 import { toast } from "sonner";
+import { apiFetch } from "@/lib/apiClient";
+import { getAllApiKeys } from "./apiKeyService";
 
-interface InvokeResult<T = any> {
+interface InvokeResult<T = unknown> {
   data: T | null;
-  error: any;
+  error: unknown;
 }
 
-/**
- * Wrapper around supabase.functions.invoke that shows detailed
- * error toasts including function name, status, and full message.
- */
-export async function invokeEdgeFunction<T = any>(
+// Map the stored key names to the body fields the functions expect.
+function keysForBody(): Record<string, string> {
+  const k = getAllApiKeys();
+  const out: Record<string, string> = {};
+  if (k.openai) out.openaiApiKey = k.openai;
+  if (k.gemini) out.geminiApiKey = k.gemini;
+  if (k.groq) out.groqApiKey = k.groq;
+  if (k.invideo) out.invideoApiKey = k.invideo;
+  if (k.did) out.didApiKey = k.did;
+  if (k.kieai) out.kieaiApiKey = k.kieai;
+  if (k.markupgo) out.markupgoApiKey = k.markupgo;
+  return out;
+}
+
+export async function invokeEdgeFunction<T = unknown>(
   functionName: string,
   body: Record<string, unknown>
 ): Promise<InvokeResult<T>> {
-  console.log(`[EdgeFn] Chamando "${functionName}"`, body);
+  console.log(`[API] Chamando "/api/${functionName}"`, body);
 
   try {
-    const { data, error } = await supabase.functions.invoke(functionName, { body });
+    const res = await apiFetch(`/api/${functionName}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...keysForBody(), ...body }),
+    });
 
-    if (error) {
-      const statusCode = (error as any)?.status || (error as any)?.code || "N/A";
-      const errorMsg = typeof error === "object" && "message" in error
-        ? (error as any).message
-        : JSON.stringify(error);
+    const data = await res.json().catch(() => null);
 
-      console.error(`[EdgeFn ERROR] Função: ${functionName} | Status: ${statusCode} | Erro: ${errorMsg}`, error);
-      toast.error(`🔴 EdgeFn "${functionName}" falhou\nStatus: ${statusCode}\n${errorMsg}`, {
-        duration: 12000,
-      });
-
-      return { data: null, error };
+    if (!res.ok) {
+      const errorMsg = (data && (data.error as string)) || `Status ${res.status}`;
+      console.error(`[API ERROR] "${functionName}" | ${res.status} | ${errorMsg}`);
+      toast.error(`🔴 "${functionName}" falhou\n${errorMsg}`, { duration: 12000 });
+      return { data: null, error: errorMsg };
     }
 
-    // Check for application-level errors in the response body
-    if (data && typeof data === "object" && "error" in data && (data as any).error) {
-      const appError = (data as any).error;
-      console.error(`[EdgeFn APP ERROR] Função: ${functionName} | Erro: ${appError}`, data);
-      toast.error(`🟠 EdgeFn "${functionName}" retornou erro\n${appError}`, {
-        duration: 12000,
-      });
-    } else {
-      console.log(`[EdgeFn OK] "${functionName}" respondeu com sucesso`, data);
+    if (data && typeof data === "object" && "error" in data && data.error) {
+      console.error(`[API APP ERROR] "${functionName}"`, data.error);
+      toast.error(`🟠 "${functionName}": ${data.error}`, { duration: 12000 });
     }
 
-    return { data, error: null };
+    return { data: data as T, error: null };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error(`[EdgeFn CATCH] Função: ${functionName} | Exception: ${msg}`, err);
-    toast.error(`🔴 EdgeFn "${functionName}" exception\n${msg}`, {
-      duration: 12000,
-    });
+    console.error(`[API CATCH] "${functionName}": ${msg}`);
+    toast.error(`🔴 "${functionName}" erro\n${msg}`, { duration: 12000 });
     return { data: null, error: err };
   }
 }
 
-/**
- * Fetch API keys from user_api_keys table for use in edge function calls.
- */
+/** API keys for edge-function calls, now sourced from Settings (localStorage). */
 export async function fetchApiKeysForEdge(): Promise<{
   openaiApiKey?: string;
   geminiApiKey?: string;
   groqApiKey?: string;
 }> {
-  try {
-    const { data, error } = await supabase
-      .from("user_api_keys")
-      .select("api_key_name, api_key_value")
-      .eq("user_key", "default")
-      .in("api_key_name", ["openai", "gemini", "groq"]);
-
-    if (error) {
-      console.warn("[fetchApiKeysForEdge] Erro ao buscar chaves:", error);
-      return {};
-    }
-
-    const keys: Record<string, string> = {};
-    for (const row of data || []) {
-      keys[row.api_key_name] = row.api_key_value;
-    }
-
-    return {
-      openaiApiKey: keys["openai"],
-      geminiApiKey: keys["gemini"],
-      groqApiKey: keys["groq"],
-    };
-  } catch (err) {
-    console.warn("[fetchApiKeysForEdge] Exception:", err);
-    return {};
-  }
+  const k = getAllApiKeys();
+  return { openaiApiKey: k.openai, geminiApiKey: k.gemini, groqApiKey: k.groq };
 }
