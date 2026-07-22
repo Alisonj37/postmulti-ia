@@ -103,6 +103,26 @@ const API_KEYS_CONFIG = [
     placeholder: "kie_...",
     docsUrl: "https://kie.ai",
   },
+  {
+    id: "cloudinary_cloud",
+    label: "Cloudinary — Cloud name",
+    apiKeyName: "cloudinary_cloud",
+    envKey: "VITE_CLOUDINARY_CLOUD",
+    icon: "🎞️",
+    description: "Nome da sua conta Cloudinary (para remixar/republicar vídeos)",
+    placeholder: "meu-cloud",
+    docsUrl: "https://cloudinary.com/console",
+  },
+  {
+    id: "cloudinary_preset",
+    label: "Cloudinary — Upload preset",
+    apiKeyName: "cloudinary_preset",
+    envKey: "VITE_CLOUDINARY_PRESET",
+    icon: "⬆️",
+    description: "Nome do upload preset UNSIGNED do Cloudinary",
+    placeholder: "unsigned_preset",
+    docsUrl: "https://cloudinary.com/documentation/upload_presets",
+  },
 ];
 
 // The MCP server runs as a Cloudflare Pages Function on this same site.
