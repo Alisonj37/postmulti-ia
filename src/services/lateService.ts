@@ -1,4 +1,3 @@
-import { supabase } from "@/integrations/supabase/client";
 import { apiFetch } from "@/lib/apiClient";
 
 // Backend now runs on Cloudflare (same origin), not Supabase.

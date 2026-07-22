@@ -20,7 +20,6 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { toast } from "sonner";
-import { supabase } from "@/integrations/supabase/client";
 import { invokeEdgeFunction } from "@/services/edgeFunctionDebug";
 import { Textarea } from "@/components/ui/textarea";
 import ViralTemplatesDialog, { type ViralTemplate } from "@/components/ViralTemplatesDialog";
