@@ -1,5 +1,5 @@
 import html2canvas from "html2canvas";
-import { supabase } from "@/integrations/supabase/client";
+import { isMarkupGoConfigured, renderHtmlToImageUrl } from "./markupgoService";
 
 /**
  * Render a full HTML string (a 100%×100% slide) into a PNG data URL using
@@ -54,9 +54,10 @@ export function dataUrlToBlobUrl(dataUrl: string): string {
 }
 
 /**
- * Render a slide AND upload it to the public `carousel-slides` bucket so the
- * publishing flow (Zernio/Late → Instagram/Facebook) can fetch it via HTTPS.
- * Falls back to the raw dataURL when the user isn't authenticated.
+ * Render a slide into a hosted public image URL so the publishing flow
+ * (Zernio → Instagram/Facebook) can fetch it via HTTPS. Uses MarkupGo to
+ * render + host the slide. Falls back to a local dataURL (usable for
+ * preview/download, but not for publishing) when MarkupGo isn't configured.
  */
 export async function renderAndUploadSlide(
   html: string,
@@ -64,24 +65,16 @@ export async function renderAndUploadSlide(
   width = 1080,
   height = 1080,
 ): Promise<string> {
-  const dataUrl = await renderSlideHtmlToDataUrl(html, width, height);
-  const blob = dataUrlToBlob(dataUrl);
-
-  const { data: userData } = await supabase.auth.getUser();
-  const userId = userData?.user?.id;
-  if (!userId) return dataUrl;
-
-  const path = `${userId}/${Date.now()}-${index}.png`;
-  const { error } = await supabase.storage
-    .from("carousel-slides")
-    .upload(path, blob, { contentType: "image/png", upsert: true });
-
-  if (error) {
-    console.error("[slideRenderer] upload failed, using dataURL", error);
-    return dataUrl;
+  void index;
+  if (await isMarkupGoConfigured()) {
+    try {
+      return await renderHtmlToImageUrl(html, width, height);
+    } catch (e) {
+      console.error("[slideRenderer] MarkupGo falhou, usando render local", e);
+    }
   }
-
-  const { data } = supabase.storage.from("carousel-slides").getPublicUrl(path);
-  return data.publicUrl;
+  // Fallback: local render (data URL) — funciona para baixar/pré-visualizar,
+  // mas não pode ser publicado (redes precisam de uma URL pública).
+  return await renderSlideHtmlToDataUrl(html, width, height);
 }
 
