@@ -92,6 +92,7 @@ interface CreatePostParams {
   selectedAccountIds?: string[];
   mediaFile?: File | null;
   mediaUrl?: string;
+  mediaType?: "image" | "video";
   coverUrl?: string;
   scheduledAt?: string;
   publishNow?: boolean;
@@ -102,7 +103,7 @@ interface CreatePostParams {
 }
 
 export async function createPost(params: CreatePostParams) {
-  const { content, platforms, accounts, selectedAccountIds, mediaFile, mediaUrl, coverUrl, scheduledAt, publishNow, carouselImageUrls, postType } = params;
+  const { content, platforms, accounts, selectedAccountIds, mediaFile, mediaUrl, mediaType, coverUrl, scheduledAt, publishNow, carouselImageUrls, postType } = params;
 
   let platformEntries: { platform: string; accountId: string }[];
 
@@ -144,7 +145,7 @@ export async function createPost(params: CreatePostParams) {
     const type = mediaFile.type.startsWith("video/") ? "video" : "image";
     mediaItems = [{ url: publicUrl, type }];
   } else if (mediaUrl) {
-    mediaItems = [{ url: mediaUrl, type: "image" }];
+    mediaItems = [{ url: mediaUrl, type: mediaType || "image" }];
   }
 
   const body: Record<string, unknown> = {
