@@ -41,11 +41,6 @@ function segmentsToSRT(segments: WhisperSegment[]): string {
     .join("\n");
 }
 
-async function fileToBase64(file: File): Promise<string> {
-  const buffer = await file.arrayBuffer();
-  return btoa(new Uint8Array(buffer).reduce((data, byte) => data + String.fromCharCode(byte), ""));
-}
-
 export default function RemixVideo() {
   const inputRef = useRef<HTMLInputElement>(null);
   const [videoFile, setVideoFile] = useState<File | null>(null);
@@ -109,11 +104,18 @@ export default function RemixVideo() {
 
       let subtitlesPublicId: string | undefined;
       if (burnSubtitles) {
+        // Extract just the audio track via Cloudinary (requesting the video
+        // asset with a .mp3 extension) instead of converting the whole video
+        // to base64 in the browser — that was slow/unreliable on mobile and
+        // could send an unsupported container to Whisper. The server fetches
+        // this URL directly.
+        setRemixStep("Extraindo áudio para transcrição...");
+        const audioUrl = `https://res.cloudinary.com/${uploaded.cloudName}/video/upload/${uploaded.publicId}.mp3`;
+
         setRemixStep("Transcrevendo o áudio com IA (Whisper)...");
-        const audioBase64 = await fileToBase64(videoFile);
         const { data, error } = await invokeEdgeFunction<{ segments?: WhisperSegment[]; error?: string }>(
           "whisper-transcribe",
-          { audioBase64, fileName: videoFile.name }
+          { audioUrl }
         );
         if (error || !data?.segments?.length) {
           throw new Error(data?.error || "Não foi possível gerar a legenda automática");

@@ -1,9 +1,15 @@
 // Cloudflare replacement for the Supabase "whisper-transcribe" edge function.
-// Transcribes a video/audio file to timestamped subtitles via OpenAI Whisper,
-// using the key sent in the body (managed in Settings). Route: /api/whisper-transcribe
+// Transcribes audio/video to timestamped subtitles via OpenAI Whisper, using
+// the key sent in the body (managed in Settings). Route: /api/whisper-transcribe
 //
-// Note: OpenAI Whisper accepts files up to ~25 MB, and Cloudflare Workers cap
-// the request body (~100 MB). Large videos must be trimmed/compressed first.
+// Two input modes:
+//   - audioUrl: fetched server-side (e.g. a Cloudinary-extracted .mp3 URL) —
+//     preferred, since it avoids sending huge base64 payloads from mobile
+//     browsers (which was flaky/slow) and always yields a Whisper-supported
+//     format regardless of the original video's container.
+//   - audioBase64: legacy path, still accepted for direct uploads.
+//
+// Note: OpenAI Whisper accepts files up to ~25 MB.
 
 import { requireSession } from "../../cf-shared/session";
 
@@ -21,24 +27,50 @@ function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
 }
 
+// OpenAI only accepts these containers; anything else (e.g. .mov) is rejected
+// even if the audio codec inside would decode fine.
+const WHISPER_EXT = new Set(["mp3", "mp4", "mpeg", "mpga", "m4a", "wav", "webm"]);
+
+function guessNameAndType(fileName: string | undefined): { name: string; type: string } {
+  const ext = (fileName || "").split(".").pop()?.toLowerCase() || "";
+  if (WHISPER_EXT.has(ext)) {
+    const types: Record<string, string> = { mp3: "audio/mpeg", mp4: "audio/mp4", mpeg: "audio/mpeg", mpga: "audio/mpeg", m4a: "audio/mp4", wav: "audio/wav", webm: "audio/webm" };
+    return { name: fileName!, type: types[ext] };
+  }
+  // Unknown/unsupported extension (e.g. .mov) — relabel as mp4 and hope the
+  // container is compatible; callers should prefer audioUrl for reliability.
+  return { name: "audio.mp4", type: "audio/mp4" };
+}
+
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
   if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
 
   try {
-    const { audioBase64, fileName, openaiApiKey } = await request.json();
+    const { audioUrl, audioBase64, fileName, openaiApiKey } = await request.json();
     const key = (openaiApiKey || "").trim();
     if (!key) return json({ error: "Chave OpenAI não configurada. Adicione em Configurações." }, 400);
-    if (!audioBase64) return json({ error: "Arquivo de áudio/vídeo é obrigatório" }, 400);
-
-    // Decode base64 → bytes
-    const binary = atob(audioBase64);
-    const bytes = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    if (!audioUrl && !audioBase64) return json({ error: "Arquivo ou URL de áudio/vídeo é obrigatório" }, 400);
 
     const form = new FormData();
-    form.append("file", new Blob([bytes], { type: "audio/mp4" }), fileName || "audio.mp4");
+
+    if (audioUrl) {
+      const upstream = await fetch(audioUrl);
+      if (!upstream.ok) return json({ error: `Não foi possível baixar o áudio para transcrever (${upstream.status})` }, 502);
+      const buf = await upstream.arrayBuffer();
+      if (buf.byteLength > 25 * 1024 * 1024) {
+        return json({ error: "Áudio muito grande para transcrever (limite ~25 MB)." }, 413);
+      }
+      form.append("file", new Blob([buf], { type: "audio/mpeg" }), "audio.mp3");
+    } else {
+      const binary = atob(audioBase64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const { name, type } = guessNameAndType(fileName);
+      form.append("file", new Blob([bytes], { type }), name);
+    }
+
     form.append("model", "whisper-1");
     form.append("response_format", "verbose_json");
     form.append("timestamp_granularities[]", "segment");
