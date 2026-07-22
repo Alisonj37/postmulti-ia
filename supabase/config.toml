@@ -1,8 +1,0 @@
-project_id = "jtvegdcgafzujgzyktps"
-
-[auth]
-site_url = "https://multipost.aiconteudo.com.br"
-additional_redirect_urls = [
-  "https://multipost.aiconteudo.com.br",
-  "https://multipost.aiconteudo.com.br/**"
-]
