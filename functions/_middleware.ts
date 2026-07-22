@@ -20,9 +20,26 @@
 import { zernioProxy } from "../cf-shared/zernio";
 import { fetchAnalytics } from "../cf-shared/analytics";
 
+interface KVNamespace {
+  get(key: string): Promise<string | null>;
+}
 interface Env {
   MCP_ACCESS_TOKEN?: string;
   ZERNIO_API_KEY?: string;
+  PMIA_KV?: KVNamespace;
+}
+
+// Read a key the app saved in Settings (Cloudflare KV "api_keys" blob).
+async function getStoredKey(env: Env, name: string): Promise<string | null> {
+  if (!env.PMIA_KV) return null;
+  try {
+    const blob = await env.PMIA_KV.get("api_keys");
+    if (!blob) return null;
+    const map = JSON.parse(blob) as Record<string, string>;
+    return map[name] || null;
+  } catch {
+    return null;
+  }
 }
 
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
@@ -273,6 +290,70 @@ async function toolGetAnalytics(env: Env): Promise<unknown> {
   return fetchAnalytics(zernioKey(env));
 }
 
+// ---- Cloudinary remix + republish ----
+
+function buildRemixTransform(o: { mirror: boolean; zoom: boolean; speed: boolean; color: boolean }): string {
+  const geo: string[] = [];
+  if (o.mirror) geo.push("a_hflip");
+  if (o.zoom) geo.push("c_crop,w_0.92,h_0.92,g_center");
+  const chain: string[] = [];
+  if (geo.length) chain.push(geo.join(","));
+  if (o.speed) chain.push("e_accelerate:8");
+  if (o.color) chain.push("e_brightness:6,e_saturation:12");
+  chain.push("q_auto");
+  return chain.join("/");
+}
+
+function toDirectUrl(url: string): string {
+  const m = url.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?id=)([\w-]+)/) || url.match(/[?&]id=([\w-]+)/);
+  if (m && url.includes("drive.google.com")) return `https://drive.google.com/uc?export=download&id=${m[1]}`;
+  return url;
+}
+
+async function toolRemixPublish(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const videoUrl = String(args.video_url ?? "").trim();
+  if (!videoUrl) throw new Error("O campo 'video_url' é obrigatório (link do vídeo).");
+
+  const cloud = await getStoredKey(env, "cloudinary_cloud");
+  const preset = await getStoredKey(env, "cloudinary_preset");
+  if (!cloud || !preset) {
+    throw new Error("Cloudinary não configurado. Defina Cloud name + Upload preset em Configurações no app.");
+  }
+
+  const opts = {
+    mirror: args.mirror !== undefined ? Boolean(args.mirror) : true,
+    zoom: args.zoom !== undefined ? Boolean(args.zoom) : true,
+    speed: args.speed !== undefined ? Boolean(args.speed) : true,
+    color: args.color !== undefined ? Boolean(args.color) : true,
+  };
+
+  // Upload the source video to Cloudinary (unsigned).
+  const form = new FormData();
+  form.append("file", toDirectUrl(videoUrl));
+  form.append("upload_preset", preset);
+  const upRes = await fetch(`https://api.cloudinary.com/v1_1/${cloud}/video/upload`, { method: "POST", body: form });
+  const upData = await upRes.json();
+  if (!upRes.ok) throw new Error(`Cloudinary: ${upData.error?.message || upRes.status}`);
+  const publicId = upData.public_id as string;
+
+  const remixUrl = `https://res.cloudinary.com/${cloud}/video/upload/${buildRemixTransform(opts)}/${publicId}.mp4`;
+  // Warm the derived asset so it's ready before publishing.
+  await fetch(remixUrl).catch(() => {});
+
+  // Publish via the existing create_post path (media_urls → video).
+  const result = await toolCreatePost(env, {
+    content: args.caption ?? "",
+    platforms: args.platforms,
+    account_ids: args.account_ids,
+    media_urls: [remixUrl],
+    scheduled_at: args.scheduled_at,
+    timezone: args.timezone,
+    publish_now: args.publish_now,
+  });
+
+  return { remixed_video_url: remixUrl, publish: result };
+}
+
 const TOOLS = [
   {
     name: "list_accounts",
@@ -338,6 +419,28 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "remix_and_publish_video",
+    description:
+      "Reaproveita um vídeo pronto (por link) aplicando pequenas mudanças para reduzir a detecção de conteúdo duplicado, e publica/agenda nas redes. Requer o link do vídeo (URL direta ou Google Drive) e o Cloudinary configurado nas Configurações do app.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        video_url: { type: "string", description: "Link do vídeo a reaproveitar (URL direta .mp4 ou link do Google Drive)." },
+        caption: { type: "string", description: "Legenda/descrição do post." },
+        platforms: { type: "array", items: { type: "string" }, description: "Plataformas alvo (instagram, tiktok, ...). Omitir = todas as conectadas." },
+        account_ids: { type: "array", items: { type: "string" }, description: "IDs de contas específicas (via list_accounts)." },
+        scheduled_at: { type: "string", description: "Data/hora ISO 8601 para agendar. Omitir = publicar agora." },
+        timezone: { type: "string", description: "Fuso IANA do agendamento (padrão America/Sao_Paulo)." },
+        mirror: { type: "boolean", description: "Espelhar horizontalmente (padrão true)." },
+        zoom: { type: "boolean", description: "Zoom/corte leve (padrão true)." },
+        speed: { type: "boolean", description: "Acelerar levemente (padrão true)." },
+        color: { type: "boolean", description: "Ajustar brilho/cor (padrão true)." },
+      },
+      required: ["video_url"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 async function callTool(env: Env, name: string, args: Record<string, unknown>): Promise<unknown> {
@@ -350,6 +453,8 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>): 
       return toolListPosts(env, args);
     case "get_analytics":
       return toolGetAnalytics(env);
+    case "remix_and_publish_video":
+      return toolRemixPublish(env, args);
     default:
       throw new Error(`Ferramenta desconhecida: ${name}`);
   }
