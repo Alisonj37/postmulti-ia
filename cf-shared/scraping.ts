@@ -26,27 +26,40 @@ export interface SearchResultItem {
 export const PROVIDERS = ["jina", "firecrawl", "tavily", "exa"] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
-function requireKey(keys: ScrapeKeys, provider: Exclude<Provider, "jina">, label: string): string {
+function requireKey(keys: ScrapeKeys, provider: Provider, label: string): string {
   const key = keys[provider];
   if (!key) throw new Error(`Configure a chave do ${label} em Configurações`);
   return key;
 }
 
-// ---- Jina AI (r.jina.ai / s.jina.ai) — works without a key (rate-limited free tier) ----
+// ---- Jina AI ----
+// r.jina.ai (Reader/extract): works without a key, just rate-limited harder
+// (~20 requests/min per IP vs 500 with a free key).
+// s.jina.ai (Search): unlike Reader, Jina's Search endpoint always requires
+// an API key (even the free tier) — there is no keyless path for search.
 
 async function extractJina(url: string, key?: string): Promise<ScrapeResult> {
   const res = await fetch(`https://r.jina.ai/${url}`, {
     headers: { Accept: "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) },
   });
   const data = (await res.json()) as { code?: number; data?: { title?: string; url?: string; content?: string }; message?: string };
-  if (!res.ok || (data.code && data.code >= 400)) throw new Error(data.message || `Jina AI erro ${res.status}`);
+  if (!res.ok || (data.code && data.code >= 400)) {
+    if (res.status === 429) {
+      throw new Error(
+        key
+          ? "Limite de uso do Jina AI atingido. Tente novamente em instantes."
+          : "Limite gratuito do Jina AI atingido (sem chave, o limite é baixo — ~20 req/min). Adicione uma chave gratuita do Jina em Configurações para um limite bem maior, ou tente de novo em instantes."
+      );
+    }
+    throw new Error(data.message || `Jina AI erro ${res.status}`);
+  }
   const d = data.data || {};
   return { provider: "jina", title: d.title, url: d.url || url, content: d.content || "" };
 }
 
-async function searchJina(query: string, key?: string): Promise<SearchResultItem[]> {
+async function searchJina(query: string, key: string): Promise<SearchResultItem[]> {
   const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, {
-    headers: { Accept: "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+    headers: { Accept: "application/json", Authorization: `Bearer ${key}` },
   });
   const data = (await res.json()) as { data?: { title?: string; url: string; content?: string; description?: string }[]; message?: string };
   if (!res.ok) throw new Error(data.message || `Jina AI erro ${res.status}`);
@@ -147,7 +160,8 @@ export async function extractUrl(provider: Provider, url: string, keys: ScrapeKe
 export async function searchQuery(provider: Provider, query: string, keys: ScrapeKeys): Promise<SearchResultItem[]> {
   switch (provider) {
     case "jina":
-      return searchJina(query, keys.jina);
+      // Unlike Jina's Reader (extract), Search always requires a key.
+      return searchJina(query, requireKey(keys, "jina", "Jina AI (a pesquisa exige chave, diferente da extração de URL)"));
     case "firecrawl":
       return searchFirecrawl(query, requireKey(keys, "firecrawl", "Firecrawl"));
     case "tavily":
@@ -174,12 +188,15 @@ export async function extractAuto(url: string, keys: ScrapeKeys): Promise<Scrape
 export async function searchAuto(query: string, keys: ScrapeKeys): Promise<SearchResultItem[]> {
   let lastErr: unknown;
   for (const p of PROVIDERS) {
-    if (p !== "jina" && !keys[p]) continue;
+    // Unlike extract, Jina's Search endpoint always requires a key too — skip it here instead of a doomed request.
+    if (!keys[p]) continue;
     try {
       return await searchQuery(p, query, keys);
     } catch (e) {
       lastErr = e;
     }
   }
-  throw lastErr instanceof Error ? lastErr : new Error("Nenhum provedor de busca disponível");
+  throw lastErr instanceof Error
+    ? lastErr
+    : new Error("Nenhum provedor de busca configurado. Adicione ao menos uma chave (Jina, Firecrawl, Tavily ou Exa) em Configurações — a pesquisa exige chave em todos eles.");
 }

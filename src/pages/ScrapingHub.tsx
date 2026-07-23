@@ -41,7 +41,7 @@ export default function ScrapingHub() {
   const navigate = useNavigate();
   const [mode, setMode] = useState<"extract" | "search">("extract");
   const [provider, setProvider] = useState<ScrapeProvider>("auto");
-  const [configured, setConfigured] = useState<Record<string, boolean>>({ jina: true });
+  const [configured, setConfigured] = useState<Record<string, boolean>>({});
   const [target, setTarget] = useState("");
   const [loading, setLoading] = useState(false);
   const [extractResult, setExtractResult] = useState<ScrapeResult | null>(null);
@@ -57,6 +57,23 @@ export default function ScrapingHub() {
   useEffect(() => {
     configuredProviders().then(setConfigured).catch(() => {});
   }, []);
+
+  // Jina AI's extract (Reader) works without a key, but its search endpoint
+  // always requires one — unlike the other three providers, which need a key
+  // for both modes.
+  const isProviderDisabled = (p: ScrapeProvider) => {
+    if (p === "auto") return false;
+    if (p === "jina" && mode === "extract") return false;
+    return configured[p] === false;
+  };
+
+  // If the mode switch makes the currently selected provider invalid
+  // (e.g. Jina AI selected, then switching to "Pesquisar" without a key),
+  // fall back to Automático instead of leaving a dead selection.
+  useEffect(() => {
+    if (isProviderDisabled(provider)) setProvider("auto");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, configured]);
 
   const handleRun = async () => {
     const value = target.trim();
@@ -166,7 +183,7 @@ export default function ScrapingHub() {
           <p className="text-xs text-muted-foreground mb-1.5">Provedor</p>
           <div className="flex flex-wrap gap-2">
             {providerOptions.map((p) => {
-              const disabled = p !== "auto" && p !== "jina" && configured[p] === false;
+              const disabled = isProviderDisabled(p);
               return (
                 <button
                   key={p}
@@ -182,6 +199,11 @@ export default function ScrapingHub() {
               );
             })}
           </div>
+          {mode === "search" && !configured.jina && (
+            <p className="text-[11px] text-muted-foreground mt-1.5">
+              Jina AI: a extração de URL funciona sem chave, mas a pesquisa na web exige uma chave (mesmo grátis) — por isso está desabilitado aqui.
+            </p>
+          )}
         </div>
 
         <div className="flex gap-2">

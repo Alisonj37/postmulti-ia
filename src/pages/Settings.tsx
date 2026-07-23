@@ -129,7 +129,7 @@ const API_KEYS_CONFIG = [
     apiKeyName: "jina",
     envKey: "VITE_JINA_API_KEY",
     icon: "🔍",
-    description: "Central de Scraping — extração de conteúdo (funciona sem chave, com limite)",
+    description: "Central de Scraping — extrair uma URL funciona sem chave (limite baixo); pesquisar na web exige chave",
     placeholder: "jina_...",
     docsUrl: "https://jina.ai/reader",
   },
