@@ -70,7 +70,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "1.3.0" };
+const SERVER_INFO = { name: "postmulti-ia", version: "1.3.1" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
@@ -284,6 +284,29 @@ async function toolCreatePost(env: Env, args: Record<string, unknown>): Promise<
   };
 }
 
+interface ZernioPlatformEntry {
+  platform?: string;
+  accountId?: { displayName?: string; username?: string };
+  status?: string;
+  platformPostUrl?: string;
+  publishedAt?: string;
+  scheduledFor?: string;
+  error?: string;
+  errorMessage?: string;
+  failureReason?: string;
+}
+
+interface PostRow {
+  id: string;
+  content: string;
+  platform: string;
+  account: string;
+  status: string;
+  published_at: string | null;
+  url: string | null;
+  error: string | null;
+}
+
 async function toolListPosts(env: Env, args: Record<string, unknown>): Promise<unknown> {
   const query = args.query ? String(args.query).toLowerCase() : "";
   const status = args.status ? String(args.status).toLowerCase() : "";
@@ -296,16 +319,48 @@ async function toolListPosts(env: Env, args: Record<string, unknown>): Promise<u
   const data = (await lateProxy(env, `posts?${params.toString()}`)) as Record<string, unknown>;
   const rawPosts = (Array.isArray(data) ? data : data.posts || data.data || []) as Record<string, unknown>[];
 
-  const posts = rawPosts
-    .map((p) => ({
-      id: p._id || p.id || "",
-      content: String(p.content || p.caption || p.message || ""),
-      platform: p.platform || "",
-      status: String(p.status || ""),
-      published_at: p.publishedAt || p.scheduledFor || p.created_time || null,
-    }))
-    .filter((p) => !query || p.content.toLowerCase().includes(query))
-    .filter((p) => !status || p.status.toLowerCase() === status)
+  // Each post can span several networks (e.g. a carousel published to Facebook
+  // + Instagram + LinkedIn at once); Zernio nests that per-network detail —
+  // status (published/processing/failed), the live URL, the error — under a
+  // "platforms" array. Flatten to one row per network so a caller can actually
+  // tell whether, say, the Instagram leg of a post finished processing.
+  const rows: PostRow[] = [];
+  for (const p of rawPosts) {
+    const id = String(p._id || p.id || "");
+    const content = String(p.content || p.caption || p.message || "");
+    const platformEntries = Array.isArray(p.platforms) ? (p.platforms as ZernioPlatformEntry[]) : [];
+
+    if (platformEntries.length === 0) {
+      rows.push({
+        id,
+        content,
+        platform: String(p.platform || ""),
+        account: "",
+        status: String(p.status || ""),
+        published_at: (p.publishedAt || p.scheduledFor || p.created_time || null) as string | null,
+        url: null,
+        error: null,
+      });
+      continue;
+    }
+
+    for (const entry of platformEntries) {
+      rows.push({
+        id,
+        content,
+        platform: String(entry.platform || ""),
+        account: entry.accountId?.displayName || entry.accountId?.username || "",
+        status: String(entry.status || ""),
+        published_at: (entry.publishedAt || entry.scheduledFor || null) as string | null,
+        url: entry.platformPostUrl || null,
+        error: entry.error || entry.errorMessage || entry.failureReason || null,
+      });
+    }
+  }
+
+  const posts = rows
+    .filter((r) => !query || r.content.toLowerCase().includes(query))
+    .filter((r) => !status || r.status.toLowerCase() === status)
     .slice(0, limit);
 
   return { total: posts.length, posts };
@@ -649,12 +704,13 @@ const TOOLS = [
   },
   {
     name: "list_posts",
-    description: "Lista e pesquisa publicações já criadas (publicadas ou agendadas), por texto, status e datas.",
+    description:
+      "Lista e pesquisa publicações já criadas (publicadas ou agendadas), por texto, status e datas. Um post com várias redes vira uma linha por rede, com o status real de cada uma (ex: published, processing, failed), link direto e o motivo do erro quando falhou — útil para conferir se um carrossel do Instagram terminou de processar, por exemplo.",
     inputSchema: {
       type: "object",
       properties: {
         query: { type: "string", description: "Texto a pesquisar no conteúdo" },
-        status: { type: "string", description: "Filtrar por status (published, scheduled, failed…)" },
+        status: { type: "string", description: "Filtrar por status de uma rede específica (published, processing, scheduled, failed…)" },
         from_date: { type: "string", description: "Data inicial YYYY-MM-DD" },
         to_date: { type: "string", description: "Data final YYYY-MM-DD" },
         limit: { type: "number", description: "Máx de resultados (padrão 20, máx 100)" },
