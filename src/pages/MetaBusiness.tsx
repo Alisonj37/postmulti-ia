@@ -50,6 +50,20 @@ export default function MetaBusiness() {
 
   const selectedAccount = accounts.find((a) => a.id === selectedId);
 
+  // If the newly selected account has no Instagram ID, drop "instagram" from
+  // targets — otherwise the toggle button becomes disabled while still stuck
+  // in the "on" state, with no way to turn it off.
+  useEffect(() => {
+    if (!selectedAccount?.igUserId) {
+      setTargets((prev) => {
+        if (!prev.has("instagram")) return prev;
+        const next = new Set(prev);
+        next.delete("instagram");
+        return next;
+      });
+    }
+  }, [selectedAccount]);
+
   const handleSaveAccount = async () => {
     if (!form.label || !form.pageId || !form.pageAccessToken) {
       toast.error("Preencha nome, ID da Página e o Token de Acesso");

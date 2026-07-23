@@ -60,8 +60,13 @@ async function callScrape<T>(mode: "extract" | "search", provider: ScrapeProvide
   return data;
 }
 
+/** Prepend https:// when the user pastes a bare domain (e.g. "example.com/post"). */
+function normalizeUrl(url: string): string {
+  return /^https?:\/\//i.test(url) ? url : `https://${url}`;
+}
+
 export async function extractFromUrl(url: string, provider: ScrapeProvider = "auto"): Promise<ScrapeResult> {
-  const data = await callScrape<{ result: ScrapeResult }>("extract", provider, url);
+  const data = await callScrape<{ result: ScrapeResult }>("extract", provider, normalizeUrl(url));
   return data.result;
 }
 
