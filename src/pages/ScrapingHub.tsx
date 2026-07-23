@@ -1,15 +1,16 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ScanSearch, Loader2, Search, Link2, Copy, FileText, Check, Send, Sparkles, Pencil } from "lucide-react";
+import { ScanSearch, Loader2, Search, Link2, Copy, FileText, Check, Send, Sparkles, Pencil, Images } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import ModelSelector, { getStoredModel } from "@/components/ModelSelector";
 import { generatePostFromSource } from "@/services/aiService";
+import ImageGeneratorPanel from "@/components/ImageGeneratorPanel";
+import CarouselBuilder, { type CarouselSlide } from "@/components/CarouselBuilder";
 import {
   extractFromUrl,
   searchWeb,
@@ -49,10 +50,15 @@ export default function ScrapingHub() {
   const [selectedResults, setSelectedResults] = useState<Set<number>>(new Set());
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  const [platform, setPlatform] = useState("Instagram");
+  const [platforms, setPlatforms] = useState<Set<string>>(new Set(["Instagram"]));
   const [modelId, setModelId] = useState(getStoredModel);
   const [generating, setGenerating] = useState(false);
   const [generatedPost, setGeneratedPost] = useState<{ content: string; model_used: string } | null>(null);
+  const [images, setImages] = useState<string[]>([]);
+  const [imageFile, setImageFile] = useState<File | null>(null);
+  const [wantCarousel, setWantCarousel] = useState(false);
+  const [carouselSlides, setCarouselSlides] = useState<CarouselSlide[]>([]);
+  const [carouselImageUrls, setCarouselImageUrls] = useState<string[]>([]);
 
   useEffect(() => {
     configuredProviders().then(setConfigured).catch(() => {});
@@ -117,8 +123,19 @@ export default function ScrapingHub() {
     setTimeout(() => setCopiedKey((k) => (k === key ? null : k)), 1500);
   };
 
-  const sendToCompose = (content: string) => {
-    navigate("/compose", { state: { scrapedContent: content } });
+  const sendToCompose = (content: string, withMedia = false) => {
+    navigate("/compose", {
+      state: {
+        scrapedContent: content,
+        ...(withMedia
+          ? {
+              scrapedImages: images,
+              scrapedCarouselSlides: carouselSlides,
+              scrapedCarouselImageUrls: carouselImageUrls,
+            }
+          : {}),
+      },
+    });
   };
 
   const toggleResult = (i: number) =>
@@ -126,6 +143,14 @@ export default function ScrapingHub() {
       const next = new Set(prev);
       if (next.has(i)) next.delete(i);
       else next.add(i);
+      return next;
+    });
+
+  const togglePlatform = (p: string) =>
+    setPlatforms((prev) => {
+      const next = new Set(prev);
+      if (next.has(p)) next.delete(p);
+      else next.add(p);
       return next;
     });
 
@@ -143,10 +168,14 @@ export default function ScrapingHub() {
       toast.error("Selecione ao menos um resultado para gerar o post");
       return;
     }
+    if (platforms.size === 0) {
+      toast.error("Selecione ao menos uma plataforma");
+      return;
+    }
     setGenerating(true);
     setGeneratedPost(null);
     try {
-      const result = await generatePostFromSource(source, platform, modelId);
+      const result = await generatePostFromSource(source, [...platforms], modelId);
       setGeneratedPost(result);
       toast.success("Post gerado! Revise antes de usar.");
     } catch (err) {
@@ -281,24 +310,25 @@ export default function ScrapingHub() {
           <p className="text-xs text-muted-foreground -mt-2">
             A IA reescreve o material pesquisado com suas próprias palavras (não copia trechos literais), já otimizado para a plataforma escolhida.
           </p>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div>
-              <p className="text-xs text-muted-foreground mb-1">Plataforma</p>
-              <Select value={platform} onValueChange={setPlatform}>
-                <SelectTrigger className="bg-accent/20 border-border">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {PLATFORM_OPTIONS.map((p) => (
-                    <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+          <div>
+            <p className="text-xs text-muted-foreground mb-1.5">Plataformas (selecione uma ou várias)</p>
+            <div className="flex flex-wrap gap-2">
+              {PLATFORM_OPTIONS.map((p) => (
+                <button
+                  key={p.value}
+                  onClick={() => togglePlatform(p.value)}
+                  className={`px-2.5 py-1.5 rounded-lg border text-xs transition ${
+                    platforms.has(p.value) ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground"
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
             </div>
-            <div>
-              <p className="text-xs text-muted-foreground mb-1">Modelo de IA</p>
-              <ModelSelector value={modelId} onChange={setModelId} />
-            </div>
+          </div>
+          <div>
+            <p className="text-xs text-muted-foreground mb-1">Modelo de IA</p>
+            <ModelSelector value={modelId} onChange={setModelId} />
           </div>
           <Button onClick={handleGeneratePost} disabled={generating || !canGenerate} className="w-full gap-2">
             {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
@@ -306,23 +336,54 @@ export default function ScrapingHub() {
           </Button>
 
           {generatedPost && (
-            <div className="space-y-2 border-t pt-4" style={{ borderColor: "var(--border-subtle)" }}>
-              <div className="flex items-center justify-between">
-                <p className="text-xs text-muted-foreground flex items-center gap-1.5"><Pencil className="w-3.5 h-3.5" /> Gerado por {generatedPost.model_used} — pode editar antes de usar</p>
+            <div className="space-y-4 border-t pt-4" style={{ borderColor: "var(--border-subtle)" }}>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs text-muted-foreground flex items-center gap-1.5"><Pencil className="w-3.5 h-3.5" /> Gerado por {generatedPost.model_used} — pode editar antes de usar</p>
+                </div>
+                <Textarea
+                  value={generatedPost.content}
+                  onChange={(e) => setGeneratedPost({ ...generatedPost, content: e.target.value })}
+                  className="min-h-[180px] text-sm bg-accent/20 border-border"
+                />
+                <div className="flex gap-2">
+                  <Button size="sm" variant="outline" className="gap-1.5" onClick={() => copy("generated", generatedPost.content)}>
+                    {copiedKey === "generated" ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />} Copiar
+                  </Button>
+                  <Button size="sm" className="gap-1.5 flex-1" onClick={() => sendToCompose(generatedPost.content, true)}>
+                    <Send className="w-3.5 h-3.5" /> Usar no Criar Post
+                  </Button>
+                </div>
               </div>
-              <Textarea
-                value={generatedPost.content}
-                onChange={(e) => setGeneratedPost({ ...generatedPost, content: e.target.value })}
-                className="min-h-[180px] text-sm bg-accent/20 border-border"
+
+              <ImageGeneratorPanel
+                content={generatedPost.content}
+                modelId={modelId}
+                postTypes={{}}
+                activePlatformKeys={[]}
+                images={images}
+                onImagesChange={setImages}
+                imageFile={imageFile}
+                onImageFileChange={setImageFile}
               />
-              <div className="flex gap-2">
-                <Button size="sm" variant="outline" className="gap-1.5" onClick={() => copy("generated", generatedPost.content)}>
-                  {copiedKey === "generated" ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />} Copiar
-                </Button>
-                <Button size="sm" className="gap-1.5 flex-1" onClick={() => sendToCompose(generatedPost.content)}>
-                  <Send className="w-3.5 h-3.5" /> Usar no Criar Post
-                </Button>
+
+              <div className="flex items-center gap-2">
+                <Checkbox checked={wantCarousel} onCheckedChange={(v) => setWantCarousel(Boolean(v))} />
+                <p className="text-sm text-foreground flex items-center gap-1.5"><Images className="w-3.5 h-3.5" /> Gerar carrossel de slides (MarkupGo)</p>
               </div>
+
+              {wantCarousel && (
+                <div className="glass rounded-xl p-5 space-y-3">
+                  <h3 className="font-semibold text-foreground">🎠 Carrossel — Design Consistente</h3>
+                  <CarouselBuilder
+                    content={generatedPost.content}
+                    modelId={modelId}
+                    onSlidesReady={setCarouselSlides}
+                    onImageUrlsChange={setCarouselImageUrls}
+                    uploadedImages={images}
+                  />
+                </div>
+              )}
             </div>
           )}
         </div>
