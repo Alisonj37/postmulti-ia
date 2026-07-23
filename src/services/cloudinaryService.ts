@@ -88,6 +88,19 @@ export async function uploadFromUrl(url: string): Promise<UploadResult> {
   return { publicId: data.public_id, cloudName: cfg.cloudName, originalUrl: data.secure_url };
 }
 
+/** Upload any local file (image or video) via Cloudinary's auto-detect endpoint. */
+export async function uploadMedia(file: File): Promise<UploadResult & { resourceType: string }> {
+  const cfg = await getCloudinaryConfig();
+  if (!cfg) throw new Error("Configure o Cloudinary (Cloud name + Upload preset) em Configurações.");
+  const form = new FormData();
+  form.append("file", file);
+  form.append("upload_preset", cfg.preset);
+  const res = await fetch(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/auto/upload`, { method: "POST", body: form });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error?.message || `Cloudinary erro ${res.status}`);
+  return { publicId: data.public_id, cloudName: cfg.cloudName, originalUrl: data.secure_url, resourceType: data.resource_type };
+}
+
 /** Convert a Google Drive share link into a direct-download URL. */
 export function toDirectUrl(url: string): string {
   const m = url.match(/drive\.google\.com\/(?:file\/d\/|open\?id=|uc\?id=)([\w-]+)/) || url.match(/[?&]id=([\w-]+)/);

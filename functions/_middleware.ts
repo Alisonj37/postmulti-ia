@@ -19,9 +19,19 @@
 
 import { zernioProxy } from "../cf-shared/zernio";
 import { fetchAnalytics } from "../cf-shared/analytics";
+import { publishToMetaTargets } from "../cf-shared/metaGraph";
 
 interface KVNamespace {
   get(key: string): Promise<string | null>;
+}
+
+interface StoredMetaAccount {
+  id: string;
+  label: string;
+  pageId: string;
+  pageAccessToken: string;
+  igUserId?: string;
+  appId?: string;
 }
 interface Env {
   MCP_ACCESS_TOKEN?: string;
@@ -354,6 +364,69 @@ async function toolRemixPublish(env: Env, args: Record<string, unknown>): Promis
   return { remixed_video_url: remixUrl, publish: result };
 }
 
+// ---- Direct Meta (Facebook/Instagram) Business Manager — separate from Zernio ----
+
+function maskToken(token: string): string {
+  if (!token || token.length <= 6) return "••••";
+  return "••••••••" + token.slice(-4);
+}
+
+async function getMetaAccounts(env: Env): Promise<StoredMetaAccount[]> {
+  if (!env.PMIA_KV) return [];
+  try {
+    const blob = await env.PMIA_KV.get("meta_accounts");
+    if (!blob) return [];
+    return JSON.parse(blob) as StoredMetaAccount[];
+  } catch {
+    return [];
+  }
+}
+
+async function toolListMetaAccounts(env: Env): Promise<unknown> {
+  const accounts = await getMetaAccounts(env);
+  return {
+    total: accounts.length,
+    accounts: accounts.map((a) => ({
+      id: a.id,
+      label: a.label,
+      pageId: a.pageId,
+      igUserId: a.igUserId || null,
+      pageAccessToken: maskToken(a.pageAccessToken),
+    })),
+  };
+}
+
+async function toolPublishMeta(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const accountId = String(args.account_id ?? "").trim();
+  if (!accountId) throw new Error("O campo 'account_id' é obrigatório (use list_meta_accounts para ver as contas).");
+
+  const accounts = await getMetaAccounts(env);
+  const account = accounts.find((a) => a.id === accountId);
+  if (!account) throw new Error("Conta Meta não encontrada. Use list_meta_accounts para ver as contas disponíveis.");
+
+  const targetsArg = Array.isArray(args.targets) ? args.targets.map(String) : ["facebook"];
+  const targets = targetsArg.filter((t): t is "facebook" | "instagram" => t === "facebook" || t === "instagram");
+  if (targets.length === 0) throw new Error("O campo 'targets' deve conter 'facebook' e/ou 'instagram'.");
+
+  const mediaUrl = args.media_url ? String(args.media_url) : undefined;
+  const mediaType = mediaUrl ? (detectMediaType(mediaUrl) as "image" | "video") : undefined;
+
+  const { results, errors } = await publishToMetaTargets(
+    {
+      pageId: account.pageId,
+      pageAccessToken: account.pageAccessToken,
+      igUserId: account.igUserId,
+      message: args.message ? String(args.message) : undefined,
+      mediaUrl,
+      mediaType,
+      scheduledAt: args.scheduled_at ? String(args.scheduled_at) : undefined,
+    },
+    targets
+  );
+
+  return { account: account.label, results, errors: Object.keys(errors).length > 0 ? errors : undefined };
+}
+
 const TOOLS = [
   {
     name: "list_accounts",
@@ -441,6 +514,33 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "list_meta_accounts",
+    description:
+      "Lista as contas do Meta Business Manager (Facebook/Instagram) cadastradas diretamente no app — separadas do Zernio. Para clientes que já têm seu próprio App ID, Página e conta comercial do Instagram.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "publish_to_meta",
+    description:
+      "Publica/agenda diretamente via Graph API do Meta, usando uma conta cadastrada em list_meta_accounts (token de página próprio do cliente) — não usa o Zernio. Facebook suporta agendamento nativo; Instagram não suporta agendamento pela API (só publica na hora) e exige mídia (imagem ou vídeo).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        account_id: { type: "string", description: "ID da conta Meta (via list_meta_accounts)." },
+        message: { type: "string", description: "Texto/legenda da publicação." },
+        media_url: { type: "string", description: "URL pública de imagem ou vídeo (tipo detectado pela extensão)." },
+        targets: {
+          type: "array",
+          items: { type: "string", enum: ["facebook", "instagram"] },
+          description: "Destinos: facebook e/ou instagram (padrão: facebook).",
+        },
+        scheduled_at: { type: "string", description: "Data/hora ISO 8601 para agendar (somente Facebook). Omitir = publicar agora." },
+      },
+      required: ["account_id"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 async function callTool(env: Env, name: string, args: Record<string, unknown>): Promise<unknown> {
@@ -455,6 +555,10 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>): 
       return toolGetAnalytics(env);
     case "remix_and_publish_video":
       return toolRemixPublish(env, args);
+    case "list_meta_accounts":
+      return toolListMetaAccounts(env);
+    case "publish_to_meta":
+      return toolPublishMeta(env, args);
     default:
       throw new Error(`Ferramenta desconhecida: ${name}`);
   }
