@@ -70,3 +70,23 @@ export async function publishToMeta(params: MetaPublishParams): Promise<MetaPubl
   }
   return data;
 }
+
+export interface MetaHistoryEntry {
+  id: string;
+  accountId?: string;
+  accountLabel: string;
+  message: string;
+  targets: ("facebook" | "instagram")[];
+  mediaType?: "image" | "video";
+  scheduledAt?: string;
+  success: Record<string, boolean>;
+  errors?: Record<string, string>;
+  createdAt: string;
+}
+
+export async function fetchMetaHistory(): Promise<MetaHistoryEntry[]> {
+  const res = await apiFetch("/api/meta-history");
+  if (!res.ok) throw new Error(`Erro ao buscar histórico: ${res.status}`);
+  const data = await res.json();
+  return data.history || [];
+}
