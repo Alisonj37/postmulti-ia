@@ -151,3 +151,21 @@ export async function generateArticlePost(
   const fullPrompt = `${GEO_SEO_INSTRUCTIONS}\n\nPlataforma: ${platform}. ${platformHint}\n\nPalavra-chave ou título: "${keywordOrTitle}"\n\nEscreva o post completo agora.`;
   return generateFromPrompt(fullPrompt, modelId);
 }
+
+// Keep the prompt affordable — a full scraped article/page can be huge.
+const SOURCE_MAX_CHARS = 9000;
+
+/** Generate a platform-ready post using scraped/researched content (from the Central de Scraping) as source material — rewritten, not copied verbatim. */
+export async function generatePostFromSource(
+  sourceContent: string,
+  platform: string,
+  modelId: string
+): Promise<{ content: string; model_used: string }> {
+  const platformHint = PLATFORM_HINTS[platform.toLowerCase()] ?? "";
+  const trimmed =
+    sourceContent.length > SOURCE_MAX_CHARS
+      ? `${sourceContent.slice(0, SOURCE_MAX_CHARS)}\n[...conteúdo truncado...]`
+      : sourceContent;
+  const fullPrompt = `${GEO_SEO_INSTRUCTIONS}\n\nPlataforma: ${platform}. ${platformHint}\n\nVocê recebeu abaixo um material de pesquisa (extraído de uma página ou de uma busca na web). Use-o como base factual, mas reescreva tudo com suas próprias palavras — não copie frases literais, links, menus de navegação ou anúncios que possam ter vindo junto. Produza um post original e completo para a plataforma indicada.\n\n--- MATERIAL DE PESQUISA ---\n${trimmed}\n--- FIM DO MATERIAL ---\n\nEscreva o post completo agora.`;
+  return generateFromPrompt(fullPrompt, modelId);
+}

@@ -72,16 +72,23 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   try {
     if (request.method === "POST") {
       const body = (await request.json()) as Partial<MetaAccount>;
-      if (!body.label || !body.pageId || !body.pageAccessToken) {
-        return json({ error: "label, pageId e pageAccessToken são obrigatórios" }, 400);
+      if (!body.label || !body.pageId) {
+        return json({ error: "label e pageId são obrigatórios" }, 400);
       }
       const accounts = await readAll(env);
+      const existing = body.id ? accounts.find((a) => a.id === body.id) : undefined;
+      // Editing: keep the existing token when the field is left blank (the
+      // client never receives the real token back, only a masked version).
+      const pageAccessToken = body.pageAccessToken || existing?.pageAccessToken;
+      if (!pageAccessToken) {
+        return json({ error: "pageAccessToken é obrigatório" }, 400);
+      }
       const id = body.id || `meta-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const account: MetaAccount = {
         id,
         label: body.label,
         pageId: body.pageId,
-        pageAccessToken: body.pageAccessToken,
+        pageAccessToken,
         igUserId: body.igUserId || undefined,
         appId: body.appId || undefined,
       };

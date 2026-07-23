@@ -1,10 +1,15 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ScanSearch, Loader2, Search, Link2, Copy, FileText, Check, Send } from "lucide-react";
+import { ScanSearch, Loader2, Search, Link2, Copy, FileText, Check, Send, Sparkles, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
+import ModelSelector, { getStoredModel } from "@/components/ModelSelector";
+import { generatePostFromSource } from "@/services/aiService";
 import {
   extractFromUrl,
   searchWeb,
@@ -22,6 +27,16 @@ const PROVIDER_LABELS: Record<ScrapeProvider, string> = {
   exa: "Exa",
 };
 
+const PLATFORM_OPTIONS = [
+  { value: "Instagram", label: "Instagram" },
+  { value: "Facebook", label: "Facebook" },
+  { value: "TikTok", label: "TikTok" },
+  { value: "LinkedIn", label: "LinkedIn" },
+  { value: "YouTube", label: "YouTube" },
+  { value: "X", label: "X (Twitter)" },
+  { value: "Pinterest", label: "Pinterest" },
+];
+
 export default function ScrapingHub() {
   const navigate = useNavigate();
   const [mode, setMode] = useState<"extract" | "search">("extract");
@@ -31,7 +46,13 @@ export default function ScrapingHub() {
   const [loading, setLoading] = useState(false);
   const [extractResult, setExtractResult] = useState<ScrapeResult | null>(null);
   const [searchResults, setSearchResults] = useState<SearchResultItem[]>([]);
+  const [selectedResults, setSelectedResults] = useState<Set<number>>(new Set());
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const [platform, setPlatform] = useState("Instagram");
+  const [modelId, setModelId] = useState(getStoredModel);
+  const [generating, setGenerating] = useState(false);
+  const [generatedPost, setGeneratedPost] = useState<{ content: string; model_used: string } | null>(null);
 
   useEffect(() => {
     configuredProviders().then(setConfigured).catch(() => {});
@@ -46,6 +67,8 @@ export default function ScrapingHub() {
     setLoading(true);
     setExtractResult(null);
     setSearchResults([]);
+    setSelectedResults(new Set());
+    setGeneratedPost(null);
     try {
       if (mode === "extract") {
         const result = await extractFromUrl(value, provider);
@@ -56,8 +79,12 @@ export default function ScrapingHub() {
         }
       } else {
         const results = await searchWeb(value, provider);
-        if (results.length === 0) toast.error("Nenhum resultado encontrado");
-        setSearchResults(results);
+        if (results.length === 0) {
+          toast.error("Nenhum resultado encontrado");
+        } else {
+          setSearchResults(results);
+          setSelectedResults(new Set(results.map((_, i) => i)));
+        }
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao processar", { duration: 9000 });
@@ -77,7 +104,43 @@ export default function ScrapingHub() {
     navigate("/compose", { state: { scrapedContent: content } });
   };
 
+  const toggleResult = (i: number) =>
+    setSelectedResults((prev) => {
+      const next = new Set(prev);
+      if (next.has(i)) next.delete(i);
+      else next.add(i);
+      return next;
+    });
+
+  const buildCombinedSource = (): string => {
+    if (extractResult) return extractResult.content;
+    const chosen = searchResults.filter((_, i) => selectedResults.has(i));
+    return chosen
+      .map((r) => `Fonte: ${r.title || r.url} (${r.url})\n${r.content}`)
+      .join("\n\n---\n\n");
+  };
+
+  const handleGeneratePost = async () => {
+    const source = buildCombinedSource();
+    if (!source.trim()) {
+      toast.error("Selecione ao menos um resultado para gerar o post");
+      return;
+    }
+    setGenerating(true);
+    setGeneratedPost(null);
+    try {
+      const result = await generatePostFromSource(source, platform, modelId);
+      setGeneratedPost(result);
+      toast.success("Post gerado! Revise antes de usar.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao gerar post", { duration: 9000 });
+    } finally {
+      setGenerating(false);
+    }
+  };
+
   const providerOptions: ScrapeProvider[] = ["auto", "jina", "firecrawl", "tavily", "exa"];
+  const canGenerate = extractResult ? true : selectedResults.size > 0;
 
   return (
     <div className="p-6 space-y-6 max-w-4xl">
@@ -87,7 +150,7 @@ export default function ScrapingHub() {
           Central de Scraping
         </h1>
         <p className="text-muted-foreground text-sm">
-          Extraia conteúdo de qualquer página, ou pesquise na web, usando Jina AI, Firecrawl, Tavily ou Exa — depois use o resultado como base para um post.
+          Extraia conteúdo de qualquer página, ou pesquise na web, usando Jina AI, Firecrawl, Tavily ou Exa — depois gere um post original com IA a partir do resultado.
         </p>
       </div>
 
@@ -147,8 +210,8 @@ export default function ScrapingHub() {
               <Button size="sm" variant="outline" className="gap-1.5" onClick={() => copy("extract", extractResult.content)}>
                 {copiedKey === "extract" ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />} Copiar
               </Button>
-              <Button size="sm" className="gap-1.5" onClick={() => sendToCompose(extractResult.content)}>
-                <Send className="w-3.5 h-3.5" /> Usar no Criar Post
+              <Button size="sm" variant="outline" className="gap-1.5" onClick={() => sendToCompose(extractResult.content)}>
+                <Send className="w-3.5 h-3.5" /> Usar texto bruto
               </Button>
             </div>
           </div>
@@ -160,25 +223,86 @@ export default function ScrapingHub() {
 
       {searchResults.length > 0 && (
         <div className="space-y-3">
+          <p className="text-xs text-muted-foreground">Marque os resultados que quer usar como base do post (todos vêm marcados por padrão).</p>
           {searchResults.map((r, i) => (
             <div key={i} className="glass rounded-xl p-4 space-y-2">
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-foreground truncate">{r.title || r.url}</p>
-                  <p className="text-[11px] text-muted-foreground truncate">{r.url}</p>
-                </div>
-                <div className="flex gap-2 shrink-0">
-                  <Button size="sm" variant="outline" className="gap-1.5" onClick={() => copy(`s${i}`, r.content)}>
-                    {copiedKey === `s${i}` ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  </Button>
-                  <Button size="sm" className="gap-1.5" onClick={() => sendToCompose(r.content)}>
-                    <FileText className="w-3.5 h-3.5" /> Usar
-                  </Button>
+              <div className="flex items-start gap-3">
+                <Checkbox checked={selectedResults.has(i)} onCheckedChange={() => toggleResult(i)} className="mt-1 shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-foreground truncate">{r.title || r.url}</p>
+                      <p className="text-[11px] text-muted-foreground truncate">{r.url}</p>
+                    </div>
+                    <div className="flex gap-2 shrink-0">
+                      <Button size="sm" variant="outline" className="gap-1.5" onClick={() => copy(`s${i}`, r.content)}>
+                        {copiedKey === `s${i}` ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      </Button>
+                      <Button size="sm" variant="outline" className="gap-1.5" onClick={() => sendToCompose(r.content)}>
+                        <FileText className="w-3.5 h-3.5" /> Texto bruto
+                      </Button>
+                    </div>
+                  </div>
+                  <p className="text-xs text-muted-foreground line-clamp-4 mt-1">{r.content}</p>
                 </div>
               </div>
-              <p className="text-xs text-muted-foreground line-clamp-4">{r.content}</p>
             </div>
           ))}
+        </div>
+      )}
+
+      {(extractResult || searchResults.length > 0) && (
+        <div className="glass rounded-xl p-5 space-y-4">
+          <h3 className="text-lg font-semibold text-foreground flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-primary" /> Gerar post com IA
+          </h3>
+          <p className="text-xs text-muted-foreground -mt-2">
+            A IA reescreve o material pesquisado com suas próprias palavras (não copia trechos literais), já otimizado para a plataforma escolhida.
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <p className="text-xs text-muted-foreground mb-1">Plataforma</p>
+              <Select value={platform} onValueChange={setPlatform}>
+                <SelectTrigger className="bg-accent/20 border-border">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {PLATFORM_OPTIONS.map((p) => (
+                    <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground mb-1">Modelo de IA</p>
+              <ModelSelector value={modelId} onChange={setModelId} />
+            </div>
+          </div>
+          <Button onClick={handleGeneratePost} disabled={generating || !canGenerate} className="w-full gap-2">
+            {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+            {generating ? "Gerando post..." : "Gerar post com IA"}
+          </Button>
+
+          {generatedPost && (
+            <div className="space-y-2 border-t pt-4" style={{ borderColor: "var(--border-subtle)" }}>
+              <div className="flex items-center justify-between">
+                <p className="text-xs text-muted-foreground flex items-center gap-1.5"><Pencil className="w-3.5 h-3.5" /> Gerado por {generatedPost.model_used} — pode editar antes de usar</p>
+              </div>
+              <Textarea
+                value={generatedPost.content}
+                onChange={(e) => setGeneratedPost({ ...generatedPost, content: e.target.value })}
+                className="min-h-[180px] text-sm bg-accent/20 border-border"
+              />
+              <div className="flex gap-2">
+                <Button size="sm" variant="outline" className="gap-1.5" onClick={() => copy("generated", generatedPost.content)}>
+                  {copiedKey === "generated" ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />} Copiar
+                </Button>
+                <Button size="sm" className="gap-1.5 flex-1" onClick={() => sendToCompose(generatedPost.content)}>
+                  <Send className="w-3.5 h-3.5" /> Usar no Criar Post
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

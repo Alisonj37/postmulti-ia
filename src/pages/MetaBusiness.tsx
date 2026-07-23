@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from "react";
-import { Facebook, Instagram, Plus, Trash2, Loader2, Send, Clock, Upload, Info, X } from "lucide-react";
+import { Facebook, Instagram, Plus, Trash2, Pencil, Loader2, Send, Clock, Upload, Link2, Info, X, History, CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -10,11 +10,14 @@ import {
   saveMetaAccount,
   deleteMetaAccount,
   publishToMeta,
+  fetchMetaHistory,
   type MetaAccount,
+  type MetaHistoryEntry,
 } from "@/services/metaService";
-import { uploadMedia, getCloudinaryConfig } from "@/services/cloudinaryService";
+import { uploadMedia, getCloudinaryConfig, toDirectUrl } from "@/services/cloudinaryService";
+import { apiFetch } from "@/lib/apiClient";
 
-const emptyForm = { label: "", pageId: "", pageAccessToken: "", igUserId: "", appId: "" };
+const emptyForm = { id: "", label: "", pageId: "", pageAccessToken: "", igUserId: "", appId: "" };
 
 export default function MetaBusiness() {
   const [accounts, setAccounts] = useState<MetaAccount[]>([]);
@@ -30,9 +33,14 @@ export default function MetaBusiness() {
   const [mediaUrl, setMediaUrl] = useState<string | null>(null);
   const [mediaType, setMediaType] = useState<"image" | "video" | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [linkUrl, setLinkUrl] = useState("");
+  const [importingLink, setImportingLink] = useState(false);
   const [scheduleAt, setScheduleAt] = useState("");
   const [publishing, setPublishing] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const [history, setHistory] = useState<MetaHistoryEntry[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
 
   const load = () => {
     setLoading(true);
@@ -46,7 +54,16 @@ export default function MetaBusiness() {
       .finally(() => setLoading(false));
   };
 
+  const loadHistory = () => {
+    setHistoryLoading(true);
+    fetchMetaHistory()
+      .then(setHistory)
+      .catch(() => {})
+      .finally(() => setHistoryLoading(false));
+  };
+
   useEffect(load, []);
+  useEffect(loadHistory, []);
 
   const selectedAccount = accounts.find((a) => a.id === selectedId);
 
@@ -64,21 +81,36 @@ export default function MetaBusiness() {
     }
   }, [selectedAccount]);
 
+  const openNewAccountForm = () => {
+    setForm(emptyForm);
+    setShowForm(true);
+  };
+
+  const openEditAccountForm = (acc: MetaAccount) => {
+    setForm({ id: acc.id, label: acc.label, pageId: acc.pageId, pageAccessToken: "", igUserId: acc.igUserId || "", appId: acc.appId || "" });
+    setShowForm(true);
+  };
+
   const handleSaveAccount = async () => {
-    if (!form.label || !form.pageId || !form.pageAccessToken) {
-      toast.error("Preencha nome, ID da Página e o Token de Acesso");
+    if (!form.label || !form.pageId) {
+      toast.error("Preencha nome e ID da Página");
+      return;
+    }
+    if (!form.id && !form.pageAccessToken) {
+      toast.error("Informe o Token de Acesso da Página");
       return;
     }
     setSaving(true);
     try {
       await saveMetaAccount({
+        id: form.id || undefined,
         label: form.label,
         pageId: form.pageId,
-        pageAccessToken: form.pageAccessToken,
+        pageAccessToken: form.pageAccessToken || undefined,
         igUserId: form.igUserId || undefined,
         appId: form.appId || undefined,
       });
-      toast.success("Conta Meta salva!");
+      toast.success(form.id ? "Conta atualizada!" : "Conta Meta salva!");
       setForm(emptyForm);
       setShowForm(false);
       load();
@@ -116,6 +148,31 @@ export default function MetaBusiness() {
       toast.error(err instanceof Error ? err.message : "Erro ao enviar mídia");
     } finally {
       setUploading(false);
+    }
+  };
+
+  const handleImportLink = async () => {
+    const url = linkUrl.trim();
+    if (!url) {
+      toast.error("Cole o link da imagem ou vídeo");
+      return;
+    }
+    setImportingLink(true);
+    try {
+      const res = await apiFetch(`/api/fetch-video?url=${encodeURIComponent(toDirectUrl(url))}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: `Erro ${res.status}` }));
+        throw new Error(err.error || `Erro ${res.status}`);
+      }
+      const blob = await res.blob();
+      const name = url.split("/").pop()?.split("?")[0] || "media";
+      const file = new File([blob], name, { type: blob.type || "application/octet-stream" });
+      await handleFile(file);
+      setLinkUrl("");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao importar link", { duration: 9000 });
+    } finally {
+      setImportingLink(false);
     }
   };
 
@@ -160,6 +217,7 @@ export default function MetaBusiness() {
         setMediaType(null);
         setScheduleAt("");
       }
+      loadHistory();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao publicar");
     } finally {
@@ -199,13 +257,14 @@ export default function MetaBusiness() {
       <div className="glass rounded-xl p-5 space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="text-lg font-semibold text-foreground">Contas Meta configuradas</h3>
-          <Button size="sm" variant="outline" className="gap-1" onClick={() => setShowForm((v) => !v)}>
+          <Button size="sm" variant="outline" className="gap-1" onClick={() => (showForm ? setShowForm(false) : openNewAccountForm())}>
             <Plus className="w-4 h-4" /> {showForm ? "Cancelar" : "Adicionar conta"}
           </Button>
         </div>
 
         {showForm && (
           <div className="rounded-lg border border-border p-4 space-y-3">
+            {form.id && <p className="text-xs text-primary font-medium">Editando conta existente</p>}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
                 <Label className="text-xs">Nome (para identificar) *</Label>
@@ -216,8 +275,14 @@ export default function MetaBusiness() {
                 <Input value={form.pageId} onChange={(e) => setForm({ ...form, pageId: e.target.value })} placeholder="1234567890" className="text-sm bg-accent/20 border-border" />
               </div>
               <div className="md:col-span-2">
-                <Label className="text-xs">Token de Acesso da Página (long-lived) *</Label>
-                <Input type="password" value={form.pageAccessToken} onChange={(e) => setForm({ ...form, pageAccessToken: e.target.value })} placeholder="EAAG..." className="text-sm bg-accent/20 border-border" />
+                <Label className="text-xs">Token de Acesso da Página (long-lived) {!form.id && "*"}</Label>
+                <Input
+                  type="password"
+                  value={form.pageAccessToken}
+                  onChange={(e) => setForm({ ...form, pageAccessToken: e.target.value })}
+                  placeholder={form.id ? "Deixe em branco para manter o token atual" : "EAAG..."}
+                  className="text-sm bg-accent/20 border-border"
+                />
               </div>
               <div>
                 <Label className="text-xs">ID da conta comercial do Instagram (opcional)</Label>
@@ -230,7 +295,7 @@ export default function MetaBusiness() {
             </div>
             <Button onClick={handleSaveAccount} disabled={saving} className="gap-2">
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-              Salvar conta
+              {form.id ? "Salvar alterações" : "Salvar conta"}
             </Button>
           </div>
         )}
@@ -257,9 +322,14 @@ export default function MetaBusiness() {
                     <p className="text-[11px] text-muted-foreground">Página: {acc.pageId} · Token: {acc.pageAccessToken}</p>
                   </div>
                 </div>
-                <button onClick={(e) => { e.stopPropagation(); handleDelete(acc.id); }} className="p-1.5 rounded-md text-muted-foreground hover:text-red-400 hover:bg-red-500/10">
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <div className="flex gap-1">
+                  <button onClick={(e) => { e.stopPropagation(); openEditAccountForm(acc); }} className="p-1.5 rounded-md text-muted-foreground hover:text-primary hover:bg-primary/10">
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                  <button onClick={(e) => { e.stopPropagation(); handleDelete(acc.id); }} className="p-1.5 rounded-md text-muted-foreground hover:text-red-400 hover:bg-red-500/10">
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
@@ -315,10 +385,28 @@ export default function MetaBusiness() {
                 </button>
               </div>
             ) : (
-              <Button variant="outline" size="sm" className="gap-2" onClick={() => fileRef.current?.click()} disabled={uploading}>
-                {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-                {uploading ? "Enviando..." : "Enviar imagem ou vídeo"}
-              </Button>
+              <div className="space-y-2">
+                <Button variant="outline" size="sm" className="gap-2" onClick={() => fileRef.current?.click()} disabled={uploading}>
+                  {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                  {uploading ? "Enviando..." : "Enviar imagem ou vídeo"}
+                </Button>
+                <div className="flex items-center gap-2 max-w-md">
+                  <div className="h-px flex-1 bg-border" /><span className="text-[11px] text-muted-foreground">ou por link</span><div className="h-px flex-1 bg-border" />
+                </div>
+                <div className="flex gap-2 max-w-md">
+                  <Input
+                    value={linkUrl}
+                    onChange={(e) => setLinkUrl(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && handleImportLink()}
+                    placeholder="Link direto (.jpg, .mp4) ou do Google Drive"
+                    className="text-sm bg-accent/20 border-border"
+                  />
+                  <Button onClick={handleImportLink} disabled={importingLink || uploading} variant="outline" className="gap-2 shrink-0">
+                    {importingLink ? <Loader2 className="w-4 h-4 animate-spin" /> : <Link2 className="w-4 h-4" />}
+                    Importar
+                  </Button>
+                </div>
+              </div>
             )}
             <input ref={fileRef} type="file" accept="image/*,video/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); }} />
           </div>
@@ -337,6 +425,39 @@ export default function MetaBusiness() {
           </Button>
         </div>
       )}
+
+      {/* History */}
+      <div className="glass rounded-xl p-5 space-y-3">
+        <h3 className="text-lg font-semibold text-foreground flex items-center gap-2"><History className="w-4 h-4 text-primary" /> Histórico de publicações</h3>
+        {historyLoading ? (
+          <p className="text-sm text-muted-foreground">Carregando...</p>
+        ) : history.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Nenhuma publicação feita por aqui ainda.</p>
+        ) : (
+          <div className="space-y-2">
+            {history.map((h) => (
+              <div key={h.id} className="flex items-start justify-between gap-3 p-3 rounded-lg border border-border">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-foreground truncate">{h.accountLabel}</p>
+                  {h.message && <p className="text-xs text-muted-foreground truncate">{h.message}</p>}
+                  <p className="text-[11px] text-muted-foreground mt-0.5">
+                    {new Date(h.createdAt).toLocaleString("pt-BR")}
+                    {h.scheduledAt && ` · agendado para ${new Date(h.scheduledAt).toLocaleString("pt-BR")}`}
+                  </p>
+                </div>
+                <div className="flex gap-2 shrink-0">
+                  {h.targets.map((t) => (
+                    <span key={t} className={`flex items-center gap-1 text-[11px] px-2 py-1 rounded-md border ${h.success[t] ? "border-emerald-500/30 text-emerald-400" : "border-red-500/30 text-red-400"}`}>
+                      {t === "facebook" ? <Facebook className="w-3 h-3" /> : <Instagram className="w-3 h-3" />}
+                      {h.success[t] ? <CheckCircle2 className="w-3 h-3" /> : <XCircle className="w-3 h-3" />}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

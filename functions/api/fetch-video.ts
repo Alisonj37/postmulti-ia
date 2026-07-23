@@ -1,8 +1,9 @@
-// Downloads a video from a direct URL (server-side, to avoid browser CORS) so
-// the user can reuse an existing video by pasting its link. Route: /api/fetch-video?url=...
-// Session-guarded. Only fetches a direct media file — social-network *page*
-// links (Instagram/TikTok/YouTube) are not supported (they need a dedicated,
-// paid downloader service and violate those platforms' terms).
+// Downloads a video or image from a direct URL (server-side, to avoid browser
+// CORS) so the user can reuse existing media by pasting its link.
+// Route: /api/fetch-video?url=... — Session-guarded. Only fetches a direct
+// media file — social-network *page* links (Instagram/TikTok/YouTube) are not
+// supported (they need a dedicated, paid downloader service and violate those
+// platforms' terms).
 
 import { requireSession } from "../../cf-shared/session";
 
@@ -61,24 +62,30 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   if (!upstream.ok) return jsonError(`O link retornou ${upstream.status}`, 502);
 
   const contentType = upstream.headers.get("content-type") || "";
-  if (!contentType.startsWith("video/") && !contentType.includes("octet-stream") && !/\.(mp4|mov|webm|mkv|avi|m4v)(\?|$)/i.test(parsed.pathname)) {
-    return jsonError("O link não parece apontar para um arquivo de vídeo.", 415);
+  const looksLikeMedia =
+    contentType.startsWith("video/") ||
+    contentType.startsWith("image/") ||
+    contentType.includes("octet-stream") ||
+    /\.(mp4|mov|webm|mkv|avi|m4v|jpg|jpeg|png|webp|gif)(\?|$)/i.test(parsed.pathname);
+  if (!looksLikeMedia) {
+    return jsonError("O link não parece apontar para um arquivo de vídeo ou imagem.", 415);
   }
 
   const lenHeader = upstream.headers.get("content-length");
   if (lenHeader && Number(lenHeader) > MAX_BYTES) {
-    return jsonError("Vídeo muito grande para importar por link (máx ~95 MB).", 413);
+    return jsonError("Arquivo muito grande para importar por link (máx ~95 MB).", 413);
   }
 
   const buf = await upstream.arrayBuffer();
   if (buf.byteLength > MAX_BYTES) {
-    return jsonError("Vídeo muito grande para importar por link (máx ~95 MB).", 413);
+    return jsonError("Arquivo muito grande para importar por link (máx ~95 MB).", 413);
   }
 
+  const isImage = contentType.startsWith("image/") || /\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(parsed.pathname);
   return new Response(buf, {
     headers: {
       ...cors,
-      "Content-Type": contentType.startsWith("video/") ? contentType : "video/mp4",
+      "Content-Type": contentType.startsWith("video/") || contentType.startsWith("image/") ? contentType : isImage ? "image/jpeg" : "video/mp4",
       "Cache-Control": "no-store",
     },
   });
