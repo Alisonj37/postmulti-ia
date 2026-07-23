@@ -133,9 +133,9 @@ export default function CreateFullVideo() {
       setVideoUrl(finalUrl);
       setProgress(100);
       toast.success("Vídeo gerado com sucesso!");
-    } catch (err: any) {
+    } catch (err) {
       console.error("Error generating video:", err);
-      toast.error(err.message || "Erro ao gerar vídeo");
+      toast.error(err instanceof Error ? err.message : "Erro ao gerar vídeo");
     } finally {
       setGenerating(false);
       setGeneratingStep("");

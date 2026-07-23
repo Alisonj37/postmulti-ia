@@ -6,11 +6,8 @@
 // Route: /api/meta-accounts   GET | POST {account} | DELETE {id}
 
 import { requireSession } from "../../cf-shared/session";
+import { readList, writeList, removeById, maskSecret, resolveSecret, type KVNamespace } from "../../cf-shared/kvStore";
 
-interface KVNamespace {
-  get(key: string): Promise<string | null>;
-  put(key: string, value: string): Promise<void>;
-}
 interface Env {
   APP_PASSWORD?: string;
   PMIA_KV?: KVNamespace;
@@ -37,22 +34,6 @@ function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
 }
 
-async function readAll(env: Env): Promise<MetaAccount[]> {
-  if (!env.PMIA_KV) return [];
-  const blob = await env.PMIA_KV.get(KV_KEY);
-  if (!blob) return [];
-  try {
-    return JSON.parse(blob) as MetaAccount[];
-  } catch {
-    return [];
-  }
-}
-
-function maskToken(token: string): string {
-  if (!token || token.length <= 6) return "••••";
-  return "••••••••" + token.slice(-4);
-}
-
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
@@ -61,9 +42,8 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const kvConfigured = !!env.PMIA_KV;
 
   if (request.method === "GET") {
-    const accounts = await readAll(env);
-    // Mask tokens for listing; the full value only round-trips on edit via POST.
-    const masked = accounts.map((a) => ({ ...a, pageAccessToken: maskToken(a.pageAccessToken) }));
+    const accounts = await readList<MetaAccount>(env.PMIA_KV, KV_KEY);
+    const masked = accounts.map((a) => ({ ...a, pageAccessToken: maskSecret(a.pageAccessToken) }));
     return json({ kvConfigured, accounts: masked });
   }
 
@@ -75,14 +55,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       if (!body.label || !body.pageId) {
         return json({ error: "label e pageId são obrigatórios" }, 400);
       }
-      const accounts = await readAll(env);
+      const accounts = await readList<MetaAccount>(env.PMIA_KV, KV_KEY);
       const existing = body.id ? accounts.find((a) => a.id === body.id) : undefined;
-      // Editing: keep the existing token when the field is left blank (the
-      // client never receives the real token back, only a masked version).
-      const pageAccessToken = body.pageAccessToken || existing?.pageAccessToken;
-      if (!pageAccessToken) {
-        return json({ error: "pageAccessToken é obrigatório" }, 400);
-      }
+      const pageAccessToken = resolveSecret(body.pageAccessToken, existing?.pageAccessToken);
+      if (!pageAccessToken) return json({ error: "pageAccessToken é obrigatório" }, 400);
+
       const id = body.id || `meta-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       const account: MetaAccount = {
         id,
@@ -92,16 +69,13 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
         igUserId: body.igUserId || undefined,
         appId: body.appId || undefined,
       };
-      const next = [...accounts.filter((a) => a.id !== id), account];
-      await env.PMIA_KV!.put(KV_KEY, JSON.stringify(next));
-      return json({ ok: true, account: { ...account, pageAccessToken: maskToken(account.pageAccessToken) } });
+      await writeList(env.PMIA_KV!, KV_KEY, [...accounts.filter((a) => a.id !== id), account]);
+      return json({ ok: true, account: { ...account, pageAccessToken: maskSecret(account.pageAccessToken) } });
     }
 
     if (request.method === "DELETE") {
       const body = (await request.json()) as { id?: string };
-      const accounts = await readAll(env);
-      const next = accounts.filter((a) => a.id !== body.id);
-      await env.PMIA_KV!.put(KV_KEY, JSON.stringify(next));
+      await removeById<MetaAccount>(env.PMIA_KV, KV_KEY, body.id || "");
       return json({ ok: true });
     }
   } catch (e) {

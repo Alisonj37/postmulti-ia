@@ -4,11 +4,9 @@
 
 import { requireSession } from "../../cf-shared/session";
 import { publishToYouTube, type YouTubeAccount as YouTubeApiAccount } from "../../cf-shared/youtubeApi";
+import { readList, type KVNamespace } from "../../cf-shared/kvStore";
+import { recordHistory as appendHistory } from "../../cf-shared/historyStore";
 
-interface KVNamespace {
-  get(key: string): Promise<string | null>;
-  put(key: string, value: string): Promise<void>;
-}
 interface Env {
   APP_PASSWORD?: string;
   PMIA_KV?: KVNamespace;
@@ -24,7 +22,6 @@ interface StoredYouTubeAccount {
 
 const ACCOUNTS_KEY = "youtube_accounts";
 const HISTORY_KEY = "youtube_post_history";
-const HISTORY_LIMIT = 200;
 
 const cors: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -60,23 +57,10 @@ interface HistoryEntry {
 
 async function resolveAccount(env: Env, accountId: string): Promise<StoredYouTubeAccount> {
   if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare");
-  const blob = await env.PMIA_KV.get(ACCOUNTS_KEY);
-  const accounts: StoredYouTubeAccount[] = blob ? JSON.parse(blob) : [];
+  const accounts = await readList<StoredYouTubeAccount>(env.PMIA_KV, ACCOUNTS_KEY);
   const account = accounts.find((a) => a.id === accountId);
   if (!account) throw new Error("Conta do YouTube não encontrada");
   return account;
-}
-
-async function recordHistory(env: Env, entry: HistoryEntry): Promise<void> {
-  if (!env.PMIA_KV) return;
-  try {
-    const blob = await env.PMIA_KV.get(HISTORY_KEY);
-    const list: HistoryEntry[] = blob ? JSON.parse(blob) : [];
-    list.unshift(entry);
-    await env.PMIA_KV.put(HISTORY_KEY, JSON.stringify(list.slice(0, HISTORY_LIMIT)));
-  } catch {
-    /* best-effort */
-  }
 }
 
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
@@ -108,7 +92,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       scheduledAt: body.scheduledAt,
     });
 
-    await recordHistory(env, {
+    await appendHistory(env.PMIA_KV, HISTORY_KEY, {
       id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       accountId: body.accountId,
       accountLabel: account.label,
@@ -122,7 +106,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     return json({ ok: true, videoId: result.videoId, url: result.url });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Erro desconhecido";
-    await recordHistory(env, {
+    await appendHistory(env.PMIA_KV, HISTORY_KEY, {
       id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       accountId: body.accountId,
       accountLabel: account.label,

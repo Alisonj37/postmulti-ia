@@ -140,7 +140,7 @@ export default function MaxAgent() {
 
       // Final flush
       if (buffer.trim()) {
-        for (let raw of buffer.split("\n")) {
+        for (const raw of buffer.split("\n")) {
           if (!raw.startsWith("data: ")) continue;
           const jsonStr = raw.slice(6).trim();
           if (jsonStr === "[DONE]") continue;
@@ -157,12 +157,14 @@ export default function MaxAgent() {
                 )
               );
             }
-          } catch {}
+          } catch {
+            /* ignore a partial/unparseable SSE chunk — the stream self-corrects on the next line */
+          }
         }
       }
-    } catch (e: any) {
+    } catch (e) {
       console.error("MAX error:", e);
-      toast({ title: "Erro", description: e.message, variant: "destructive" });
+      toast({ title: "Erro", description: e instanceof Error ? e.message : "Erro desconhecido", variant: "destructive" });
       if (!assistantContent) {
         setMessages(prev => [
           ...prev,

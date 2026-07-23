@@ -9,11 +9,9 @@
 
 import { requireSession } from "../../cf-shared/session";
 import { publishToMetaTargets, type MetaPublishBody } from "../../cf-shared/metaGraph";
+import { readList, type KVNamespace } from "../../cf-shared/kvStore";
+import { recordHistory as appendHistory } from "../../cf-shared/historyStore";
 
-interface KVNamespace {
-  get(key: string): Promise<string | null>;
-  put(key: string, value: string): Promise<void>;
-}
 interface Env {
   APP_PASSWORD?: string;
   PMIA_KV?: KVNamespace;
@@ -30,7 +28,6 @@ interface StoredMetaAccount {
 
 const KV_KEY = "meta_accounts";
 const HISTORY_KEY = "meta_post_history";
-const HISTORY_LIMIT = 200;
 
 interface HistoryEntry {
   id: string;
@@ -62,24 +59,10 @@ interface PublishBody extends MetaPublishBody {
 
 async function resolveAccount(env: Env, accountId: string): Promise<StoredMetaAccount> {
   if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare");
-  const blob = await env.PMIA_KV.get(KV_KEY);
-  const accounts: StoredMetaAccount[] = blob ? JSON.parse(blob) : [];
+  const accounts = await readList<StoredMetaAccount>(env.PMIA_KV, KV_KEY);
   const account = accounts.find((a) => a.id === accountId);
   if (!account) throw new Error("Conta Meta não encontrada");
   return account;
-}
-
-// Best-effort: a history write failure should never break the publish response.
-async function recordHistory(env: Env, entry: HistoryEntry): Promise<void> {
-  if (!env.PMIA_KV) return;
-  try {
-    const blob = await env.PMIA_KV.get(HISTORY_KEY);
-    const list: HistoryEntry[] = blob ? JSON.parse(blob) : [];
-    list.unshift(entry);
-    await env.PMIA_KV.put(HISTORY_KEY, JSON.stringify(list.slice(0, HISTORY_LIMIT)));
-  } catch {
-    /* history is a nice-to-have, never block the publish */
-  }
 }
 
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
@@ -107,7 +90,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const hasResults = Object.keys(results).length > 0;
     const hasErrors = Object.keys(errors).length > 0;
 
-    await recordHistory(env, {
+    await appendHistory(env.PMIA_KV, HISTORY_KEY, {
       id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       accountId: body.accountId,
       accountLabel,

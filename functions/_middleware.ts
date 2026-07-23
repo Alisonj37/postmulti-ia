@@ -23,10 +23,7 @@ import { publishToMetaTargets } from "../cf-shared/metaGraph";
 import { extractAuto, searchAuto, extractUrl, searchQuery, PROVIDERS, type Provider, type ScrapeKeys } from "../cf-shared/scraping";
 import { publishToYouTube, type YouTubeAccount as YouTubeApiAccount } from "../cf-shared/youtubeApi";
 import { publishToLinkedIn } from "../cf-shared/linkedinApi";
-
-interface KVNamespace {
-  get(key: string): Promise<string | null>;
-}
+import { readList, type KVNamespace } from "../cf-shared/kvStore";
 
 interface StoredMetaAccount {
   id: string;
@@ -388,14 +385,7 @@ function maskToken(token: string): string {
 }
 
 async function getMetaAccounts(env: Env): Promise<StoredMetaAccount[]> {
-  if (!env.PMIA_KV) return [];
-  try {
-    const blob = await env.PMIA_KV.get("meta_accounts");
-    if (!blob) return [];
-    return JSON.parse(blob) as StoredMetaAccount[];
-  } catch {
-    return [];
-  }
+  return readList<StoredMetaAccount>(env.PMIA_KV, "meta_accounts");
 }
 
 async function toolListMetaAccounts(env: Env): Promise<unknown> {
@@ -446,14 +436,7 @@ async function toolPublishMeta(env: Env, args: Record<string, unknown>): Promise
 // ---- Direct YouTube — separate from Zernio ----
 
 async function getYouTubeAccounts(env: Env): Promise<StoredYouTubeAccount[]> {
-  if (!env.PMIA_KV) return [];
-  try {
-    const blob = await env.PMIA_KV.get("youtube_accounts");
-    if (!blob) return [];
-    return JSON.parse(blob) as StoredYouTubeAccount[];
-  } catch {
-    return [];
-  }
+  return readList<StoredYouTubeAccount>(env.PMIA_KV, "youtube_accounts");
 }
 
 async function toolListYouTubeAccounts(env: Env): Promise<unknown> {
@@ -492,14 +475,7 @@ async function toolPublishYouTube(env: Env, args: Record<string, unknown>): Prom
 // ---- Direct LinkedIn — separate from Zernio ----
 
 async function getLinkedInAccounts(env: Env): Promise<StoredLinkedInAccount[]> {
-  if (!env.PMIA_KV) return [];
-  try {
-    const blob = await env.PMIA_KV.get("linkedin_accounts");
-    if (!blob) return [];
-    return JSON.parse(blob) as StoredLinkedInAccount[];
-  } catch {
-    return [];
-  }
+  return readList<StoredLinkedInAccount>(env.PMIA_KV, "linkedin_accounts");
 }
 
 async function toolListLinkedInAccounts(env: Env): Promise<unknown> {

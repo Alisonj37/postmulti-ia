@@ -50,7 +50,7 @@ export default function StepSubtitles({ videoFile, subtitles, onSubtitlesChange,
         throw new Error(data?.error || "Falha na transcrição");
       }
 
-      const subs: SubtitleEntry[] = data.segments.map((seg: any, i: number) => ({
+      const subs: SubtitleEntry[] = (data.segments as { start: number; end: number; text: string }[]).map((seg, i) => ({
         id: `sub-${i}`,
         start: seg.start,
         end: seg.end,
@@ -60,9 +60,9 @@ export default function StepSubtitles({ videoFile, subtitles, onSubtitlesChange,
       onSubtitlesChange(subs);
       if (data.language) onDetectedLanguage(data.language);
       toast.success(`${subs.length} legendas geradas!`);
-    } catch (err: any) {
+    } catch (err) {
       console.error("Whisper error:", err);
-      toast.error(err.message || "Erro ao gerar legendas");
+      toast.error(err instanceof Error ? err.message : "Erro ao gerar legendas");
     } finally {
       setGenerating(false);
     }

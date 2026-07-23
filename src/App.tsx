@@ -1,32 +1,47 @@
+import { lazy, Suspense } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { Toaster } from "sonner";
+import { Loader2 } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider } from "@/contexts/AuthContext";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import AppLayout from "@/components/AppLayout";
+
+// Every page is loaded on demand — with 20+ pages sharing one bundle, the
+// initial load was shipping ~1.5MB of JS the visitor's current route never
+// touches. Auth stays eager since it's the very first thing a fresh visitor
+// needs.
 import Auth from "@/pages/Auth";
-import Dashboard from "@/pages/Dashboard";
-import Compose from "@/pages/Compose";
-import Analytics from "@/pages/Analytics";
-import Accounts from "@/pages/Accounts";
-import Automations from "@/pages/Automations";
-import Settings from "@/pages/Settings";
-import TalkingObjects from "@/pages/TalkingObjects";
-import CreateFullVideo from "@/pages/CreateFullVideo";
-import ImportSubtitleVideo from "@/pages/ImportSubtitleVideo";
-import RemixVideo from "@/pages/RemixVideo";
-import MetaBusiness from "@/pages/MetaBusiness";
-import YouTubeDirect from "@/pages/YouTubeDirect";
-import LinkedInDirect from "@/pages/LinkedInDirect";
-import DirectCompose from "@/pages/DirectCompose";
-import ScrapingHub from "@/pages/ScrapingHub";
-import MaxAgent from "@/pages/MaxAgent";
-import DesignTools from "@/pages/DesignTools";
-import Plans from "@/pages/Plans";
-import NotFound from "@/pages/NotFound";
+const Dashboard = lazy(() => import("@/pages/Dashboard"));
+const Compose = lazy(() => import("@/pages/Compose"));
+const Analytics = lazy(() => import("@/pages/Analytics"));
+const Accounts = lazy(() => import("@/pages/Accounts"));
+const Automations = lazy(() => import("@/pages/Automations"));
+const Settings = lazy(() => import("@/pages/Settings"));
+const TalkingObjects = lazy(() => import("@/pages/TalkingObjects"));
+const CreateFullVideo = lazy(() => import("@/pages/CreateFullVideo"));
+const ImportSubtitleVideo = lazy(() => import("@/pages/ImportSubtitleVideo"));
+const RemixVideo = lazy(() => import("@/pages/RemixVideo"));
+const MetaBusiness = lazy(() => import("@/pages/MetaBusiness"));
+const YouTubeDirect = lazy(() => import("@/pages/YouTubeDirect"));
+const LinkedInDirect = lazy(() => import("@/pages/LinkedInDirect"));
+const DirectCompose = lazy(() => import("@/pages/DirectCompose"));
+const ScrapingHub = lazy(() => import("@/pages/ScrapingHub"));
+const MaxAgent = lazy(() => import("@/pages/MaxAgent"));
+const DesignTools = lazy(() => import("@/pages/DesignTools"));
+const Plans = lazy(() => import("@/pages/Plans"));
+const NotFound = lazy(() => import("@/pages/NotFound"));
 
 const queryClient = new QueryClient();
+
+function PageFallback() {
+  return (
+    <div className="flex items-center justify-center min-h-[60vh]">
+      <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+    </div>
+  );
+}
 
 export default function App() {
   return (
@@ -47,32 +62,34 @@ export default function App() {
             }}
           />
           <BrowserRouter>
-            <Routes>
-              <Route path="/login" element={<Auth />} />
-              <Route element={<ProtectedRoute />}>
-              <Route element={<AppLayout />}>
-                <Route path="/" element={<Dashboard />} />
-                <Route path="/compose" element={<Compose />} />
-                <Route path="/max" element={<MaxAgent />} />
-                <Route path="/analytics" element={<Analytics />} />
-                <Route path="/accounts" element={<Accounts />} />
-                <Route path="/talking-objects" element={<TalkingObjects />} />
-                <Route path="/create-video" element={<CreateFullVideo />} />
-                <Route path="/import-subtitle" element={<ImportSubtitleVideo />} />
-                <Route path="/remix" element={<RemixVideo />} />
-                <Route path="/publicar-direto" element={<DirectCompose />} />
-                <Route path="/meta-business" element={<MetaBusiness />} />
-                <Route path="/youtube-direto" element={<YouTubeDirect />} />
-                <Route path="/linkedin-direto" element={<LinkedInDirect />} />
-                <Route path="/scraping" element={<ScrapingHub />} />
-                <Route path="/automations" element={<Automations />} />
-                <Route path="/design-tools" element={<DesignTools />} />
-                <Route path="/settings" element={<Settings />} />
-                <Route path="/planos" element={<Plans />} />
-              </Route>
-              </Route>
-              <Route path="*" element={<NotFound />} />
-            </Routes>
+            <Suspense fallback={<PageFallback />}>
+              <Routes>
+                <Route path="/login" element={<Auth />} />
+                <Route element={<ProtectedRoute />}>
+                <Route element={<AppLayout />}>
+                  <Route path="/" element={<Dashboard />} />
+                  <Route path="/compose" element={<Compose />} />
+                  <Route path="/max" element={<MaxAgent />} />
+                  <Route path="/analytics" element={<Analytics />} />
+                  <Route path="/accounts" element={<Accounts />} />
+                  <Route path="/talking-objects" element={<TalkingObjects />} />
+                  <Route path="/create-video" element={<CreateFullVideo />} />
+                  <Route path="/import-subtitle" element={<ImportSubtitleVideo />} />
+                  <Route path="/remix" element={<RemixVideo />} />
+                  <Route path="/publicar-direto" element={<DirectCompose />} />
+                  <Route path="/meta-business" element={<MetaBusiness />} />
+                  <Route path="/youtube-direto" element={<YouTubeDirect />} />
+                  <Route path="/linkedin-direto" element={<LinkedInDirect />} />
+                  <Route path="/scraping" element={<ScrapingHub />} />
+                  <Route path="/automations" element={<Automations />} />
+                  <Route path="/design-tools" element={<DesignTools />} />
+                  <Route path="/settings" element={<Settings />} />
+                  <Route path="/planos" element={<Plans />} />
+                </Route>
+                </Route>
+                <Route path="*" element={<NotFound />} />
+              </Routes>
+            </Suspense>
           </BrowserRouter>
         </TooltipProvider>
       </AuthProvider>
