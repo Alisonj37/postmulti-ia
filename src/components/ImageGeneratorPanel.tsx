@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { invokeEdgeFunction, fetchApiKeysForEdge } from "@/services/edgeFunctionDebug";
 import { AI_MODELS } from "@/services/aiService";
+import { uploadMedia } from "@/services/lateService";
 import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
 
 const QUANTITY_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 10];
@@ -65,6 +66,7 @@ export default function ImageGeneratorPanel({
   const [generating, setGenerating] = useState(false);
   const [regeneratingIdx, setRegeneratingIdx] = useState<number | null>(null);
   const [carouselIdx, setCarouselIdx] = useState(0);
+  const [uploadingMulti, setUploadingMulti] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   // Auto-detect carousel mode
@@ -156,28 +158,31 @@ export default function ImageGeneratorPanel({
     }
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    if (isCarousel && files.length > 1) {
-      // Multi-file upload for carousel
+    if (files.length > 1) {
+      // Multiple files: upload each to get a hosted public URL (needed to
+      // publish — a data URL isn't reachable by the social platforms).
       const fileArray = Array.from(files).slice(0, 10);
-      const newImages: string[] = [];
-      let loaded = 0;
-      fileArray.forEach((file) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          newImages.push(reader.result as string);
-          loaded++;
-          if (loaded === fileArray.length) {
-            onImagesChange([...images, ...newImages]);
-            setCarouselIdx(0);
-          }
-        };
-        reader.readAsDataURL(file);
-      });
-      onImageFileChange(null); // carousel uses image URLs directly
+      setUploadingMulti(true);
+      onImageFileChange(null);
+      try {
+        const uploaded: string[] = [];
+        for (const file of fileArray) {
+          const url = await uploadMedia(file);
+          uploaded.push(url);
+        }
+        onImagesChange([...images, ...uploaded]);
+        setCarouselIdx(images.length);
+        toast.success(`${uploaded.length} imagens enviadas!`);
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Erro ao enviar imagens");
+      } finally {
+        setUploadingMulti(false);
+        if (fileRef.current) fileRef.current.value = "";
+      }
     } else {
       const file = files[0];
       onImageFileChange(file);
@@ -223,7 +228,7 @@ export default function ImageGeneratorPanel({
         accept="image/*,video/*"
         className="hidden"
         onChange={handleFileUpload}
-        multiple={isCarousel}
+        multiple
       />
 
       {/* Controls */}
@@ -365,15 +370,28 @@ export default function ImageGeneratorPanel({
               {carouselIdx + 1} de {images.length} imagens
             </p>
           )}
+
+          {/* Add more */}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => fileRef.current?.click()}
+            disabled={uploadingMulti}
+            className="w-full gap-2"
+          >
+            {uploadingMulti ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+            {uploadingMulti ? "Enviando..." : "Adicionar mais imagens"}
+          </Button>
         </div>
       ) : (
         <div className="space-y-3">
           <button
             onClick={() => fileRef.current?.click()}
-            className="w-full py-10 border-2 border-dashed border-border rounded-lg flex flex-col items-center gap-2 text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors"
+            disabled={uploadingMulti}
+            className="w-full py-10 border-2 border-dashed border-border rounded-lg flex flex-col items-center gap-2 text-muted-foreground hover:border-primary/40 hover:text-foreground transition-colors disabled:opacity-60"
           >
-            <Upload className="w-8 h-8" />
-            <span className="text-sm">Clique para enviar uma imagem ou vídeo</span>
+            {uploadingMulti ? <Loader2 className="w-8 h-8 animate-spin" /> : <Upload className="w-8 h-8" />}
+            <span className="text-sm">{uploadingMulti ? "Enviando imagens..." : "Clique para enviar uma ou várias imagens/vídeo"}</span>
           </button>
         </div>
       )}

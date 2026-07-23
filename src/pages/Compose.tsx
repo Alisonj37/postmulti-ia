@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { Sparkles, Send, Clock, CalendarIcon, Loader2, AlertTriangle } from "lucide-react";
+import { Sparkles, Send, Clock, CalendarIcon, Loader2, AlertTriangle, FileText, Link2 } from "lucide-react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -9,13 +9,12 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import ModelSelector, { getStoredModel } from "@/components/ModelSelector";
-import { generateContent, AI_MODELS } from "@/services/aiService";
+import { generateContent, generateArticlePost, AI_MODELS } from "@/services/aiService";
 import { useAiHistory } from "@/hooks/useAiHistory";
 import AiHistoryPanel from "@/components/AiHistoryPanel";
 import { fetchAccounts, createPost, isLateConfigured, isCarouselPost, type ZernioAccount, type CarouselProgress } from "@/services/lateService";
 import { getApiKey } from "@/services/apiKeyService";
 import { Progress } from "@/components/ui/progress";
-import { generateCoverFromTemplate, isMarkupGoConfigured } from "@/services/markupgoService";
 import { invokeEdgeFunction } from "@/services/edgeFunctionDebug";
 import AccountSelector from "@/components/AccountSelector";
 import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit } from "@/components/PostTypeSelector";
@@ -45,6 +44,10 @@ export default function Compose() {
   const [publishStatus, setPublishStatus] = useState("");
   const [modelId, setModelId] = useState(getStoredModel);
   const [lastModel, setLastModel] = useState<string | null>(null);
+  const [keyword, setKeyword] = useState("");
+  const [generatingArticle, setGeneratingArticle] = useState(false);
+  const [ctaLabel, setCtaLabel] = useState("");
+  const [ctaUrl, setCtaUrl] = useState("");
   const [images, setImages] = useState<string[]>([]);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [carouselSlides, setCarouselSlides] = useState<CarouselSlide[]>([]);
@@ -157,7 +160,38 @@ export default function Compose() {
     }
   };
 
+  const handleGenerateArticle = async () => {
+    if (!keyword.trim()) {
+      toast.error("Digite uma palavra-chave ou título");
+      return;
+    }
+    if (selectedAccountIds.length === 0 && selectedPlatformNames.length === 0) {
+      toast.error("Selecione pelo menos uma plataforma");
+      return;
+    }
+
+    setGeneratingArticle(true);
+    setLastModel(null);
+
+    const mainPlatform = selectedPlatformNames[0] || "Instagram";
+
+    try {
+      const result = await generateArticlePost(keyword.trim(), mainPlatform, modelId);
+      setContent(result.content);
+      setLastModel(result.model_used);
+      addEntry(result.content, result.model_used, mainPlatform);
+      toast.success(`Artigo gerado com ${result.model_used} ✨`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Erro desconhecido";
+      toast.error(msg);
+    } finally {
+      setGeneratingArticle(false);
+    }
+  };
+
   const imagePreview = images[0] || null;
+
+  const ctaLine = ctaUrl.trim() ? `${ctaLabel.trim() || "🔗 Saiba mais"}: ${ctaUrl.trim()}` : "";
 
   const handlePublish = async (schedule: boolean) => {
     if (!content.trim()) {
@@ -220,31 +254,26 @@ export default function Compose() {
         setPublishStatus(`Enviando carrossel (${publishCarouselUrls.length} slides)...`);
       }
 
-      // Standard flow (also handles carousel and story now via Zernio)
-      let coverUrl: string | undefined;
-      if (!isCarousel && imagePreview && await isMarkupGoConfigured()) {
-        setPublishStatus("Gerando capa...");
-        const title = content.split("\n")[0]?.slice(0, 80) || "Post";
-        const subtitle = content.split("\n").slice(1).join(" ").slice(0, 120) || "";
-        try {
-          coverUrl = await generateCoverFromTemplate(title, subtitle);
-        } catch (err) {
-          console.warn("MarkupGo cover generation failed, using original image:", err);
-        }
-      }
+      // Non-carousel, multiple hosted images (gallery post) — uploaded by the
+      // user without AI generation.
+      const isMultiImage = !isCarousel && !imageFile && images.length > 1;
 
       setPublishStatus(isCarousel ? "Publicando carrossel..." : isStory ? "Publicando story..." : "Publicando...");
       const freshAccounts = await fetchAccounts();
       setAccounts(freshAccounts);
 
+      const finalContent = [content, ctaLine, hashtags.length > 0 ? hashtags.join(" ") : ""]
+        .filter(Boolean)
+        .join("\n\n");
+
       await createPost({
-        content: hashtags.length > 0 ? `${content}\n\n${hashtags.join(" ")}` : content,
+        content: finalContent,
         platforms: selectedPlatformNames,
         accounts: freshAccounts,
         selectedAccountIds,
-        mediaFile: coverUrl || isCarousel ? null : imageFile,
-        mediaUrl: !coverUrl && !isCarousel && !imageFile && images.length > 0 ? images[0] : undefined,
-        coverUrl: isCarousel ? undefined : coverUrl,
+        mediaFile: isCarousel || isMultiImage ? null : imageFile,
+        mediaUrl: !isCarousel && !isMultiImage && !imageFile && images.length > 0 ? images[0] : undefined,
+        mediaUrls: isMultiImage ? images : undefined,
         scheduledAt,
         publishNow: !schedule,
         carouselImageUrls: publishCarouselUrls,
@@ -337,20 +366,43 @@ export default function Compose() {
               <h2 className="font-semibold text-foreground">Conteúdo</h2>
             </div>
 
-            {/* Model selector + generate button */}
+            {/* Model selector + quick generate button */}
             <div className="flex gap-2 mb-3">
               <div className="flex-1">
                 <ModelSelector value={modelId} onChange={setModelId} />
               </div>
               <Button
                 onClick={handleAiGenerate}
-                disabled={generating}
+                disabled={generating || generatingArticle}
                 className="bg-primary text-primary-foreground hover:bg-primary/90 shrink-0"
               >
                 <Sparkles className="w-4 h-4 mr-1" />
                 {generating ? `Gerando (${currentModelLabel})...` : "Gerar com IA"}
               </Button>
             </div>
+
+            {/* Full article/post generation from a keyword or title (SEO/GEO) */}
+            <div className="flex gap-2 mb-3">
+              <Input
+                value={keyword}
+                onChange={(e) => setKeyword(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleGenerateArticle()}
+                placeholder="Palavra-chave ou título (ex: marketing digital para pequenas empresas)"
+                className="flex-1 bg-accent/30 border-border text-sm"
+              />
+              <Button
+                onClick={handleGenerateArticle}
+                disabled={generating || generatingArticle || !keyword.trim()}
+                variant="outline"
+                className="border-primary/40 text-primary hover:bg-primary/10 shrink-0 gap-1.5"
+              >
+                {generatingArticle ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
+                {generatingArticle ? "Gerando artigo..." : "Gerar Artigo (SEO/GEO)"}
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground mb-3 -mt-2">
+              Gera um post completo e estruturado a partir de uma palavra-chave ou título, otimizado para buscadores (SEO) e para IAs de resposta (GEO).
+            </p>
 
             {lastModel && (
               <p className="text-xs text-muted-foreground mb-2">
@@ -413,6 +465,28 @@ export default function Compose() {
                 ))}
               </div>
             )}
+
+            {/* CTA opcional */}
+            <div className="mt-4 pt-4 border-t" style={{ borderColor: "var(--border-subtle)" }}>
+              <p className="text-xs font-medium text-foreground mb-2 flex items-center gap-1.5">
+                <Link2 className="w-3.5 h-3.5 text-muted-foreground" /> CTA / Link (opcional)
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <Input
+                  value={ctaLabel}
+                  onChange={(e) => setCtaLabel(e.target.value)}
+                  placeholder="Texto (ex: 🔗 Saiba mais)"
+                  className="sm:w-[220px] bg-accent/30 border-border text-sm"
+                />
+                <Input
+                  value={ctaUrl}
+                  onChange={(e) => setCtaUrl(e.target.value)}
+                  placeholder="Link do produto, site, etc."
+                  className="flex-1 bg-accent/30 border-border text-sm"
+                />
+              </div>
+              {ctaLine && <p className="text-xs text-muted-foreground mt-1.5">Será adicionado ao final do post: "{ctaLine}"</p>}
+            </div>
           </div>
 
           {/* KIE.AI generation section */}
@@ -447,6 +521,7 @@ export default function Compose() {
                 modelId={modelId}
                 onSlidesReady={setCarouselSlides}
                 onImageUrlsChange={setCarouselImageUrls}
+                uploadedImages={images}
               />
             </div>
           )}

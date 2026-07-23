@@ -87,16 +87,11 @@ async function callModel(modelId: string, provider: Provider, prompt: string): P
   return data.choices?.[0]?.message?.content?.trim() ?? "";
 }
 
-export async function generateContent(
-  prompt: string,
-  platform: string,
+async function generateFromPrompt(
+  fullPrompt: string,
   modelId: string
 ): Promise<{ content: string; model_used: string }> {
   const model = AI_MODELS.find((m) => m.id === modelId) ?? AI_MODELS[0];
-  const platformHint = PLATFORM_HINTS[platform.toLowerCase()] ?? "";
-  const fullPrompt = platformHint
-    ? `You are a social media content creator. Platform: ${platform}. ${platformHint}\n\nUser request: ${prompt}`
-    : prompt;
 
   // Try requested model first
   try {
@@ -120,4 +115,39 @@ export async function generateContent(
   }
 
   throw new Error("Todos os modelos de IA falharam. Verifique suas API Keys em Configurações.");
+}
+
+export async function generateContent(
+  prompt: string,
+  platform: string,
+  modelId: string
+): Promise<{ content: string; model_used: string }> {
+  const platformHint = PLATFORM_HINTS[platform.toLowerCase()] ?? "";
+  const fullPrompt = platformHint
+    ? `You are a social media content creator. Platform: ${platform}. ${platformHint}\n\nUser request: ${prompt}`
+    : prompt;
+  return generateFromPrompt(fullPrompt, modelId);
+}
+
+const GEO_SEO_INSTRUCTIONS = `You are an expert content strategist who writes social media posts optimized simultaneously for:
+- Traditional SEO (discoverable by search engines when the post is indexed/shared).
+- GEO — Generative Engine Optimization (structured and factual enough to be cited/summarized correctly by AI answer engines like ChatGPT, Gemini and Perplexity).
+
+Rules:
+- Write in the same language as the keyword/title given below.
+- Structure: a strong hook/headline, a short intro explaining what and why it matters, 3-6 well-organized points (short paragraphs or bullets) that genuinely answer the topic in depth, and a natural closing.
+- Naturally weave in the main keyword plus 2-4 closely related semantic terms — never keyword-stuff.
+- Prefer clear, factual, scannable writing (short paragraphs, concrete points) — this is what gets extracted and quoted by AI answer engines.
+- Match the tone, length and formatting conventions of the target platform below.
+- Do not add generic disclaimers, meta-commentary about the post, or markdown code fences. Output only the finished post.`;
+
+/** Generate a full, GEO/SEO-optimized post/article from a keyword or title. */
+export async function generateArticlePost(
+  keywordOrTitle: string,
+  platform: string,
+  modelId: string
+): Promise<{ content: string; model_used: string }> {
+  const platformHint = PLATFORM_HINTS[platform.toLowerCase()] ?? "";
+  const fullPrompt = `${GEO_SEO_INSTRUCTIONS}\n\nPlataforma: ${platform}. ${platformHint}\n\nPalavra-chave ou título: "${keywordOrTitle}"\n\nEscreva o post completo agora.`;
+  return generateFromPrompt(fullPrompt, modelId);
 }

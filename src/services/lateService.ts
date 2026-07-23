@@ -93,6 +93,8 @@ interface CreatePostParams {
   mediaFile?: File | null;
   mediaUrl?: string;
   mediaType?: "image" | "video";
+  /** Multiple already-hosted image URLs for a non-carousel multi-image post (e.g. a gallery). */
+  mediaUrls?: string[];
   coverUrl?: string;
   scheduledAt?: string;
   publishNow?: boolean;
@@ -103,7 +105,7 @@ interface CreatePostParams {
 }
 
 export async function createPost(params: CreatePostParams) {
-  const { content, platforms, accounts, selectedAccountIds, mediaFile, mediaUrl, mediaType, coverUrl, scheduledAt, publishNow, carouselImageUrls, postType } = params;
+  const { content, platforms, accounts, selectedAccountIds, mediaFile, mediaUrl, mediaType, mediaUrls, coverUrl, scheduledAt, publishNow, carouselImageUrls, postType } = params;
 
   let platformEntries: { platform: string; accountId: string }[];
 
@@ -144,6 +146,8 @@ export async function createPost(params: CreatePostParams) {
     const publicUrl = await uploadMedia(mediaFile);
     const type = mediaFile.type.startsWith("video/") ? "video" : "image";
     mediaItems = [{ url: publicUrl, type }];
+  } else if (mediaUrls && mediaUrls.length > 0) {
+    mediaItems = mediaUrls.map((url) => ({ url, type: "image" }));
   } else if (mediaUrl) {
     mediaItems = [{ url: mediaUrl, type: mediaType || "image" }];
   }
