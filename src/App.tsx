@@ -19,6 +19,7 @@ import RemixVideo from "@/pages/RemixVideo";
 import MetaBusiness from "@/pages/MetaBusiness";
 import YouTubeDirect from "@/pages/YouTubeDirect";
 import LinkedInDirect from "@/pages/LinkedInDirect";
+import DirectCompose from "@/pages/DirectCompose";
 import ScrapingHub from "@/pages/ScrapingHub";
 import MaxAgent from "@/pages/MaxAgent";
 import DesignTools from "@/pages/DesignTools";
@@ -59,6 +60,7 @@ export default function App() {
                 <Route path="/create-video" element={<CreateFullVideo />} />
                 <Route path="/import-subtitle" element={<ImportSubtitleVideo />} />
                 <Route path="/remix" element={<RemixVideo />} />
+                <Route path="/publicar-direto" element={<DirectCompose />} />
                 <Route path="/meta-business" element={<MetaBusiness />} />
                 <Route path="/youtube-direto" element={<YouTubeDirect />} />
                 <Route path="/linkedin-direto" element={<LinkedInDirect />} />

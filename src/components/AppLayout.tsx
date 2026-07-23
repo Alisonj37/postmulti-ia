@@ -19,6 +19,7 @@ import {
   Youtube,
   Linkedin,
   ScanSearch,
+  Layers,
 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -37,6 +38,7 @@ const navItems = [
   { to: "/create-video", icon: Film, label: "Vídeo com IA" },
   { to: "/import-subtitle", icon: Subtitles, label: "Legendar Vídeo" },
   { to: "/remix", icon: Repeat2, label: "Republicar Vídeo" },
+  { to: "/publicar-direto", icon: Layers, label: "Publicar Direto (várias contas)" },
   { to: "/meta-business", icon: Facebook, label: "Meta Business Direto" },
   { to: "/youtube-direto", icon: Youtube, label: "YouTube Direto" },
   { to: "/linkedin-direto", icon: Linkedin, label: "LinkedIn Direto" },
