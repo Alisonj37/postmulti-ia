@@ -20,6 +20,7 @@
 import { zernioProxy } from "../cf-shared/zernio";
 import { fetchAnalytics } from "../cf-shared/analytics";
 import { publishToMetaTargets } from "../cf-shared/metaGraph";
+import { extractAuto, searchAuto, extractUrl, searchQuery, PROVIDERS, type Provider, type ScrapeKeys } from "../cf-shared/scraping";
 
 interface KVNamespace {
   get(key: string): Promise<string | null>;
@@ -427,6 +428,45 @@ async function toolPublishMeta(env: Env, args: Record<string, unknown>): Promise
   return { account: account.label, results, errors: Object.keys(errors).length > 0 ? errors : undefined };
 }
 
+// ---- Central de Scraping (Jina AI, Firecrawl, Tavily, Exa) ----
+
+async function getScrapeKeys(env: Env): Promise<ScrapeKeys> {
+  const [jina, firecrawl, tavily, exa] = await Promise.all([
+    getStoredKey(env, "jina"),
+    getStoredKey(env, "firecrawl"),
+    getStoredKey(env, "tavily"),
+    getStoredKey(env, "exa"),
+  ]);
+  return {
+    jina: jina || undefined,
+    firecrawl: firecrawl || undefined,
+    tavily: tavily || undefined,
+    exa: exa || undefined,
+  };
+}
+
+function asProvider(value: unknown): Provider | undefined {
+  return typeof value === "string" && (PROVIDERS as readonly string[]).includes(value) ? (value as Provider) : undefined;
+}
+
+async function toolScrapeUrl(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const url = String(args.url ?? "").trim();
+  if (!url) throw new Error("O campo 'url' é obrigatório.");
+  const keys = await getScrapeKeys(env);
+  const provider = asProvider(args.provider);
+  const result = provider ? await extractUrl(provider, url, keys) : await extractAuto(url, keys);
+  return result;
+}
+
+async function toolSearchWeb(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const query = String(args.query ?? "").trim();
+  if (!query) throw new Error("O campo 'query' é obrigatório.");
+  const keys = await getScrapeKeys(env);
+  const provider = asProvider(args.provider);
+  const results = provider ? await searchQuery(provider, query, keys) : await searchAuto(query, keys);
+  return { total: results.length, results };
+}
+
 const TOOLS = [
   {
     name: "list_accounts",
@@ -541,6 +581,34 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "scrape_url",
+    description:
+      "Extrai o conteúdo limpo (título + texto) de uma página da web, via Jina AI, Firecrawl, Tavily ou Exa — a Central de Scraping do app. Útil para trazer o conteúdo de um artigo/página para usar como base de um post.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        url: { type: "string", description: "URL da página a extrair." },
+        provider: { type: "string", enum: [...PROVIDERS], description: "Provedor específico. Omitir para escolha automática (com fallback)." },
+      },
+      required: ["url"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "search_web",
+    description:
+      "Pesquisa na web (não uma URL específica) via Jina AI, Firecrawl, Tavily ou Exa, retornando título, link e um trecho de conteúdo de cada resultado.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Palavra-chave ou pergunta a pesquisar." },
+        provider: { type: "string", enum: [...PROVIDERS], description: "Provedor específico. Omitir para escolha automática (com fallback)." },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 async function callTool(env: Env, name: string, args: Record<string, unknown>): Promise<unknown> {
@@ -559,6 +627,10 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>): 
       return toolListMetaAccounts(env);
     case "publish_to_meta":
       return toolPublishMeta(env, args);
+    case "scrape_url":
+      return toolScrapeUrl(env, args);
+    case "search_web":
+      return toolSearchWeb(env, args);
     default:
       throw new Error(`Ferramenta desconhecida: ${name}`);
   }
