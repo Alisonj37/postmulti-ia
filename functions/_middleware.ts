@@ -21,6 +21,8 @@ import { zernioProxy } from "../cf-shared/zernio";
 import { fetchAnalytics } from "../cf-shared/analytics";
 import { publishToMetaTargets } from "../cf-shared/metaGraph";
 import { extractAuto, searchAuto, extractUrl, searchQuery, PROVIDERS, type Provider, type ScrapeKeys } from "../cf-shared/scraping";
+import { publishToYouTube, type YouTubeAccount as YouTubeApiAccount } from "../cf-shared/youtubeApi";
+import { publishToLinkedIn } from "../cf-shared/linkedinApi";
 
 interface KVNamespace {
   get(key: string): Promise<string | null>;
@@ -33,6 +35,19 @@ interface StoredMetaAccount {
   pageAccessToken: string;
   igUserId?: string;
   appId?: string;
+}
+interface StoredYouTubeAccount {
+  id: string;
+  label: string;
+  clientId: string;
+  clientSecret: string;
+  refreshToken: string;
+}
+interface StoredLinkedInAccount {
+  id: string;
+  label: string;
+  accessToken: string;
+  authorUrn: string;
 }
 interface Env {
   MCP_ACCESS_TOKEN?: string;
@@ -428,6 +443,93 @@ async function toolPublishMeta(env: Env, args: Record<string, unknown>): Promise
   return { account: account.label, results, errors: Object.keys(errors).length > 0 ? errors : undefined };
 }
 
+// ---- Direct YouTube — separate from Zernio ----
+
+async function getYouTubeAccounts(env: Env): Promise<StoredYouTubeAccount[]> {
+  if (!env.PMIA_KV) return [];
+  try {
+    const blob = await env.PMIA_KV.get("youtube_accounts");
+    if (!blob) return [];
+    return JSON.parse(blob) as StoredYouTubeAccount[];
+  } catch {
+    return [];
+  }
+}
+
+async function toolListYouTubeAccounts(env: Env): Promise<unknown> {
+  const accounts = await getYouTubeAccounts(env);
+  return {
+    total: accounts.length,
+    accounts: accounts.map((a) => ({ id: a.id, label: a.label, clientId: a.clientId })),
+  };
+}
+
+async function toolPublishYouTube(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const accountId = String(args.account_id ?? "").trim();
+  if (!accountId) throw new Error("O campo 'account_id' é obrigatório (use list_youtube_accounts para ver as contas).");
+  const videoUrl = String(args.video_url ?? "").trim();
+  if (!videoUrl) throw new Error("O campo 'video_url' é obrigatório.");
+  const title = String(args.title ?? "").trim();
+  if (!title) throw new Error("O campo 'title' é obrigatório.");
+
+  const accounts = await getYouTubeAccounts(env);
+  const account = accounts.find((a) => a.id === accountId);
+  if (!account) throw new Error("Conta do YouTube não encontrada. Use list_youtube_accounts para ver as contas disponíveis.");
+
+  const apiAccount: YouTubeApiAccount = { clientId: account.clientId, clientSecret: account.clientSecret, refreshToken: account.refreshToken };
+  const result = await publishToYouTube(apiAccount, {
+    videoUrl,
+    title,
+    description: args.description ? String(args.description) : undefined,
+    tags: Array.isArray(args.tags) ? args.tags.map(String) : undefined,
+    privacyStatus: args.privacy_status === "unlisted" || args.privacy_status === "private" ? args.privacy_status : "public",
+    scheduledAt: args.scheduled_at ? String(args.scheduled_at) : undefined,
+  });
+
+  return { account: account.label, videoId: result.videoId, url: result.url };
+}
+
+// ---- Direct LinkedIn — separate from Zernio ----
+
+async function getLinkedInAccounts(env: Env): Promise<StoredLinkedInAccount[]> {
+  if (!env.PMIA_KV) return [];
+  try {
+    const blob = await env.PMIA_KV.get("linkedin_accounts");
+    if (!blob) return [];
+    return JSON.parse(blob) as StoredLinkedInAccount[];
+  } catch {
+    return [];
+  }
+}
+
+async function toolListLinkedInAccounts(env: Env): Promise<unknown> {
+  const accounts = await getLinkedInAccounts(env);
+  return {
+    total: accounts.length,
+    accounts: accounts.map((a) => ({ id: a.id, label: a.label, authorUrn: a.authorUrn })),
+  };
+}
+
+async function toolPublishLinkedIn(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const accountId = String(args.account_id ?? "").trim();
+  if (!accountId) throw new Error("O campo 'account_id' é obrigatório (use list_linkedin_accounts para ver as contas).");
+
+  const accounts = await getLinkedInAccounts(env);
+  const account = accounts.find((a) => a.id === accountId);
+  if (!account) throw new Error("Conta do LinkedIn não encontrada. Use list_linkedin_accounts para ver as contas disponíveis.");
+
+  const mediaUrl = args.media_url ? String(args.media_url) : undefined;
+  const result = await publishToLinkedIn({
+    accessToken: account.accessToken,
+    authorUrn: account.authorUrn,
+    message: args.message ? String(args.message) : "",
+    mediaUrl,
+    mediaType: mediaUrl ? "image" : undefined,
+  });
+
+  return { account: account.label, postId: result.id };
+}
+
 // ---- Central de Scraping (Jina AI, Firecrawl, Tavily, Exa) ----
 
 async function getScrapeKeys(env: Env): Promise<ScrapeKeys> {
@@ -582,6 +684,52 @@ const TOOLS = [
     },
   },
   {
+    name: "list_youtube_accounts",
+    description:
+      "Lista as contas do YouTube cadastradas diretamente no app — separadas do Zernio. Para clientes que já têm seu próprio Client ID/Secret e Refresh Token do Google Cloud.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "publish_to_youtube",
+    description:
+      "Publica/agenda um vídeo diretamente no YouTube via Data API v3, usando uma conta cadastrada em list_youtube_accounts (credenciais OAuth próprias do cliente) — não usa o Zernio. Suporta agendamento nativo (o vídeo fica privado até a data escolhida, quando o YouTube o publica automaticamente).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        account_id: { type: "string", description: "ID da conta do YouTube (via list_youtube_accounts)." },
+        video_url: { type: "string", description: "URL pública do vídeo a publicar." },
+        title: { type: "string", description: "Título do vídeo." },
+        description: { type: "string", description: "Descrição do vídeo (opcional)." },
+        tags: { type: "array", items: { type: "string" }, description: "Tags do vídeo (opcional)." },
+        privacy_status: { type: "string", enum: ["public", "unlisted", "private"], description: "Privacidade (padrão: public)." },
+        scheduled_at: { type: "string", description: "Data/hora ISO 8601 para agendar. Omitir = publicar agora." },
+      },
+      required: ["account_id", "video_url", "title"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_linkedin_accounts",
+    description:
+      "Lista as contas do LinkedIn cadastradas diretamente no app — separadas do Zernio. Para clientes que já têm seu próprio app do LinkedIn conectado (perfil pessoal ou Página da empresa).",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "publish_to_linkedin",
+    description:
+      "Publica diretamente no LinkedIn (perfil pessoal ou Página), usando uma conta cadastrada em list_linkedin_accounts — não usa o Zernio. Sem agendamento nativo (a API do LinkedIn só publica na hora). Suporta texto e uma imagem opcional (vídeo ainda não é suportado nesta integração).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        account_id: { type: "string", description: "ID da conta do LinkedIn (via list_linkedin_accounts)." },
+        message: { type: "string", description: "Texto da publicação." },
+        media_url: { type: "string", description: "URL pública de uma imagem (opcional)." },
+      },
+      required: ["account_id"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "scrape_url",
     description:
       "Extrai o conteúdo limpo (título + texto) de uma página da web, via Jina AI, Firecrawl, Tavily ou Exa — a Central de Scraping do app. Útil para trazer o conteúdo de um artigo/página para usar como base de um post.",
@@ -627,6 +775,14 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>): 
       return toolListMetaAccounts(env);
     case "publish_to_meta":
       return toolPublishMeta(env, args);
+    case "list_youtube_accounts":
+      return toolListYouTubeAccounts(env);
+    case "publish_to_youtube":
+      return toolPublishYouTube(env, args);
+    case "list_linkedin_accounts":
+      return toolListLinkedInAccounts(env);
+    case "publish_to_linkedin":
+      return toolPublishLinkedIn(env, args);
     case "scrape_url":
       return toolScrapeUrl(env, args);
     case "search_web":

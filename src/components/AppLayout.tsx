@@ -16,6 +16,8 @@ import {
   Repeat2,
   ChevronDown,
   Facebook,
+  Youtube,
+  Linkedin,
   ScanSearch,
 } from "lucide-react";
 import { useState } from "react";
@@ -36,6 +38,8 @@ const navItems = [
   { to: "/import-subtitle", icon: Subtitles, label: "Legendar Vídeo" },
   { to: "/remix", icon: Repeat2, label: "Republicar Vídeo" },
   { to: "/meta-business", icon: Facebook, label: "Meta Business Direto" },
+  { to: "/youtube-direto", icon: Youtube, label: "YouTube Direto" },
+  { to: "/linkedin-direto", icon: Linkedin, label: "LinkedIn Direto" },
   { to: "/scraping", icon: ScanSearch, label: "Central de Scraping" },
   { to: "/automations", icon: Zap, label: "Automações" },
   { to: "/design-tools", icon: Palette, label: "Design Tools" },
