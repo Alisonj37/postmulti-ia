@@ -15,6 +15,7 @@ import {
   Palette,
   Repeat2,
   ChevronDown,
+  Facebook,
 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -33,6 +34,7 @@ const navItems = [
   { to: "/create-video", icon: Film, label: "Vídeo com IA" },
   { to: "/import-subtitle", icon: Subtitles, label: "Legendar Vídeo" },
   { to: "/remix", icon: Repeat2, label: "Republicar Vídeo" },
+  { to: "/meta-business", icon: Facebook, label: "Meta Business Direto" },
   { to: "/automations", icon: Zap, label: "Automações" },
   { to: "/design-tools", icon: Palette, label: "Design Tools" },
   { to: "/settings", icon: Settings, label: "Configurações" },

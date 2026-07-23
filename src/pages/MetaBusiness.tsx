@@ -1,0 +1,328 @@
+import { useEffect, useState, useRef } from "react";
+import { Facebook, Instagram, Plus, Trash2, Loader2, Send, Clock, Upload, Info, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import { toast } from "sonner";
+import {
+  fetchMetaAccounts,
+  saveMetaAccount,
+  deleteMetaAccount,
+  publishToMeta,
+  type MetaAccount,
+} from "@/services/metaService";
+import { uploadMedia, getCloudinaryConfig } from "@/services/cloudinaryService";
+
+const emptyForm = { label: "", pageId: "", pageAccessToken: "", igUserId: "", appId: "" };
+
+export default function MetaBusiness() {
+  const [accounts, setAccounts] = useState<MetaAccount[]>([]);
+  const [kvConfigured, setKvConfigured] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState(emptyForm);
+  const [saving, setSaving] = useState(false);
+
+  const [selectedId, setSelectedId] = useState<string>("");
+  const [targets, setTargets] = useState<Set<"facebook" | "instagram">>(new Set(["facebook"]));
+  const [message, setMessage] = useState("");
+  const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+  const [mediaType, setMediaType] = useState<"image" | "video" | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [scheduleAt, setScheduleAt] = useState("");
+  const [publishing, setPublishing] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const load = () => {
+    setLoading(true);
+    fetchMetaAccounts()
+      .then((data) => {
+        setAccounts(data.accounts);
+        setKvConfigured(data.kvConfigured);
+        if (data.accounts.length > 0 && !selectedId) setSelectedId(data.accounts[0].id);
+      })
+      .catch(() => toast.error("Erro ao carregar contas Meta"))
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(load, []);
+
+  const selectedAccount = accounts.find((a) => a.id === selectedId);
+
+  const handleSaveAccount = async () => {
+    if (!form.label || !form.pageId || !form.pageAccessToken) {
+      toast.error("Preencha nome, ID da Página e o Token de Acesso");
+      return;
+    }
+    setSaving(true);
+    try {
+      await saveMetaAccount({
+        label: form.label,
+        pageId: form.pageId,
+        pageAccessToken: form.pageAccessToken,
+        igUserId: form.igUserId || undefined,
+        appId: form.appId || undefined,
+      });
+      toast.success("Conta Meta salva!");
+      setForm(emptyForm);
+      setShowForm(false);
+      load();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao salvar conta");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    try {
+      await deleteMetaAccount(id);
+      toast.success("Conta removida");
+      if (selectedId === id) setSelectedId("");
+      load();
+    } catch {
+      toast.error("Erro ao remover conta");
+    }
+  };
+
+  const handleFile = async (file: File) => {
+    const cfg = await getCloudinaryConfig();
+    if (!cfg) {
+      toast.error("Configure o Cloudinary (Cloud name + Upload preset) em Configurações para enviar mídia.");
+      return;
+    }
+    setUploading(true);
+    try {
+      const uploaded = await uploadMedia(file);
+      setMediaUrl(uploaded.originalUrl);
+      setMediaType(uploaded.resourceType === "video" ? "video" : "image");
+      toast.success("Mídia enviada!");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao enviar mídia");
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const toggleTarget = (t: "facebook" | "instagram") =>
+    setTargets((prev) => {
+      const next = new Set(prev);
+      if (next.has(t)) next.delete(t);
+      else next.add(t);
+      return next;
+    });
+
+  const handlePublish = async () => {
+    if (!selectedAccount) {
+      toast.error("Selecione uma conta Meta");
+      return;
+    }
+    if (targets.size === 0) {
+      toast.error("Selecione ao menos um destino (Facebook e/ou Instagram)");
+      return;
+    }
+    if (targets.has("instagram") && !mediaUrl) {
+      toast.error("O Instagram exige uma imagem ou vídeo");
+      return;
+    }
+    setPublishing(true);
+    try {
+      const result = await publishToMeta({
+        accountId: selectedAccount.id,
+        message,
+        mediaUrl: mediaUrl || undefined,
+        mediaType: mediaType || undefined,
+        targets: [...targets],
+        scheduledAt: scheduleAt || undefined,
+      });
+      if (result.errors && Object.keys(result.errors).length > 0) {
+        Object.entries(result.errors).forEach(([k, v]) => toast.error(`${k}: ${v}`, { duration: 9000 }));
+      }
+      if (result.results && Object.keys(result.results).length > 0) {
+        toast.success(scheduleAt ? "Publicação agendada! 🗓️" : "Publicado com sucesso! 🚀");
+        setMessage("");
+        setMediaUrl(null);
+        setMediaType(null);
+        setScheduleAt("");
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao publicar");
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  return (
+    <div className="p-6 space-y-6 max-w-5xl">
+      <div>
+        <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
+          <Facebook className="w-6 h-6 text-primary" />
+          Meta Business Direto
+        </h1>
+        <p className="text-muted-foreground text-sm">
+          Publique direto no Facebook e Instagram usando o seu próprio Meta Business Manager — sem depender do Zernio. Ideal para clientes que já têm App ID, Página e conta comercial do Instagram configurados.
+        </p>
+      </div>
+
+      {!kvConfigured && (
+        <div className="glass rounded-xl p-4 border border-amber-500/30">
+          <p className="text-sm text-amber-400">⚠️ Armazenamento (KV) não configurado no Cloudflare. Configure o binding <code>PMIA_KV</code> para salvar contas.</p>
+        </div>
+      )}
+
+      <div className="glass rounded-xl p-4 border border-blue-500/20 flex gap-3">
+        <Info className="w-5 h-5 text-blue-400 shrink-0 mt-0.5" />
+        <div className="text-xs text-muted-foreground space-y-1">
+          <p><strong className="text-foreground">Como conseguir o Token de Acesso da Página:</strong></p>
+          <p>1. Acesse o <strong>Meta Business Suite</strong> → Configurações → Contas → Páginas.</p>
+          <p>2. Ou use o <strong>Graph API Explorer</strong> (developers.facebook.com/tools/explorer), selecione seu App, gere um token de usuário com as permissões <code>pages_manage_posts</code>, <code>pages_read_engagement</code> e <code>instagram_content_publish</code>, depois troque por um <strong>token de página de longa duração</strong>.</p>
+          <p>3. O ID da Página fica em Configurações da Página → Sobre. O ID da conta comercial do Instagram aparece ao vincular a página ao Instagram no Business Manager.</p>
+        </div>
+      </div>
+
+      {/* Accounts */}
+      <div className="glass rounded-xl p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-lg font-semibold text-foreground">Contas Meta configuradas</h3>
+          <Button size="sm" variant="outline" className="gap-1" onClick={() => setShowForm((v) => !v)}>
+            <Plus className="w-4 h-4" /> {showForm ? "Cancelar" : "Adicionar conta"}
+          </Button>
+        </div>
+
+        {showForm && (
+          <div className="rounded-lg border border-border p-4 space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <Label className="text-xs">Nome (para identificar) *</Label>
+                <Input value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder="Ex: Cliente XPTO" className="text-sm bg-accent/20 border-border" />
+              </div>
+              <div>
+                <Label className="text-xs">ID da Página do Facebook *</Label>
+                <Input value={form.pageId} onChange={(e) => setForm({ ...form, pageId: e.target.value })} placeholder="1234567890" className="text-sm bg-accent/20 border-border" />
+              </div>
+              <div className="md:col-span-2">
+                <Label className="text-xs">Token de Acesso da Página (long-lived) *</Label>
+                <Input type="password" value={form.pageAccessToken} onChange={(e) => setForm({ ...form, pageAccessToken: e.target.value })} placeholder="EAAG..." className="text-sm bg-accent/20 border-border" />
+              </div>
+              <div>
+                <Label className="text-xs">ID da conta comercial do Instagram (opcional)</Label>
+                <Input value={form.igUserId} onChange={(e) => setForm({ ...form, igUserId: e.target.value })} placeholder="1789..." className="text-sm bg-accent/20 border-border" />
+              </div>
+              <div>
+                <Label className="text-xs">App ID (opcional, referência)</Label>
+                <Input value={form.appId} onChange={(e) => setForm({ ...form, appId: e.target.value })} placeholder="9876..." className="text-sm bg-accent/20 border-border" />
+              </div>
+            </div>
+            <Button onClick={handleSaveAccount} disabled={saving} className="gap-2">
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+              Salvar conta
+            </Button>
+          </div>
+        )}
+
+        {loading ? (
+          <p className="text-sm text-muted-foreground">Carregando...</p>
+        ) : accounts.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Nenhuma conta Meta cadastrada ainda.</p>
+        ) : (
+          <div className="space-y-2">
+            {accounts.map((acc) => (
+              <div
+                key={acc.id}
+                onClick={() => setSelectedId(acc.id)}
+                className={`flex items-center justify-between p-3 rounded-lg border cursor-pointer transition ${selectedId === acc.id ? "border-primary bg-primary/10" : "border-border"}`}
+              >
+                <div className="flex items-center gap-3">
+                  <div className="flex gap-1">
+                    <Facebook className="w-4 h-4 text-blue-400" />
+                    {acc.igUserId && <Instagram className="w-4 h-4 text-pink-400" />}
+                  </div>
+                  <div>
+                    <p className="text-sm font-medium text-foreground">{acc.label}</p>
+                    <p className="text-[11px] text-muted-foreground">Página: {acc.pageId} · Token: {acc.pageAccessToken}</p>
+                  </div>
+                </div>
+                <button onClick={(e) => { e.stopPropagation(); handleDelete(acc.id); }} className="p-1.5 rounded-md text-muted-foreground hover:text-red-400 hover:bg-red-500/10">
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Compose / publish */}
+      {accounts.length > 0 && (
+        <div className="glass rounded-xl p-5 space-y-4">
+          <h3 className="text-lg font-semibold text-foreground flex items-center gap-2"><Send className="w-4 h-4 text-primary" /> Publicar</h3>
+
+          <div>
+            <Label className="text-xs mb-1 block">Conta</Label>
+            <div className="flex flex-wrap gap-2">
+              {accounts.map((acc) => (
+                <button key={acc.id} onClick={() => setSelectedId(acc.id)}
+                  className={`px-2.5 py-1.5 rounded-lg border text-xs transition ${selectedId === acc.id ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground"}`}>
+                  {acc.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <Label className="text-xs mb-1 block">Destino</Label>
+            <div className="flex gap-2">
+              <button onClick={() => toggleTarget("facebook")}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs transition ${targets.has("facebook") ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground"}`}>
+                <Facebook className="w-3.5 h-3.5" /> Facebook
+              </button>
+              <button
+                onClick={() => selectedAccount?.igUserId && toggleTarget("instagram")}
+                disabled={!selectedAccount?.igUserId}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs transition disabled:opacity-40 ${targets.has("instagram") ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground"}`}>
+                <Instagram className="w-3.5 h-3.5" /> Instagram {!selectedAccount?.igUserId && "(sem ID configurado)"}
+              </button>
+            </div>
+          </div>
+
+          <Textarea value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Texto da publicação..." className="min-h-[90px] text-sm bg-accent/20 border-border" />
+
+          <div>
+            <Label className="text-xs mb-1 block">Mídia (obrigatória para Instagram)</Label>
+            {mediaUrl ? (
+              <div className="relative inline-block">
+                {mediaType === "video" ? (
+                  <video src={mediaUrl} className="h-32 rounded-lg border border-border" controls />
+                ) : (
+                  <img src={mediaUrl} className="h-32 rounded-lg border border-border object-cover" />
+                )}
+                <button onClick={() => { setMediaUrl(null); setMediaType(null); }} className="absolute -top-2 -right-2 p-1 rounded-full bg-background border border-border">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <Button variant="outline" size="sm" className="gap-2" onClick={() => fileRef.current?.click()} disabled={uploading}>
+                {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                {uploading ? "Enviando..." : "Enviar imagem ou vídeo"}
+              </Button>
+            )}
+            <input ref={fileRef} type="file" accept="image/*,video/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); }} />
+          </div>
+
+          <div>
+            <Label className="text-xs mb-1 flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> Agendar (opcional — apenas Facebook)</Label>
+            <Input type="datetime-local" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)} className="text-sm bg-accent/20 border-border max-w-xs" />
+            {scheduleAt && targets.has("instagram") && (
+              <p className="text-[11px] text-amber-400 mt-1">O Instagram não suporta agendamento pela API — só o Facebook será agendado.</p>
+            )}
+          </div>
+
+          <Button onClick={handlePublish} disabled={publishing || !selectedAccount} className="w-full gap-2">
+            {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : scheduleAt ? <Clock className="w-4 h-4" /> : <Send className="w-4 h-4" />}
+            {scheduleAt ? "Agendar" : "Publicar agora"}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
