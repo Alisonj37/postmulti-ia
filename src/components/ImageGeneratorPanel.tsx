@@ -162,29 +162,13 @@ export default function ImageGeneratorPanel({
     const files = e.target.files;
     if (!files || files.length === 0) return;
 
-    if (files.length > 1) {
-      // Multiple files: upload each to get a hosted public URL (needed to
-      // publish — a data URL isn't reachable by the social platforms).
-      const fileArray = Array.from(files).slice(0, 10);
-      setUploadingMulti(true);
-      onImageFileChange(null);
-      try {
-        const uploaded: string[] = [];
-        for (const file of fileArray) {
-          const url = await uploadMedia(file);
-          uploaded.push(url);
-        }
-        onImagesChange([...images, ...uploaded]);
-        setCarouselIdx(images.length);
-        toast.success(`${uploaded.length} imagens enviadas!`);
-      } catch (err) {
-        toast.error(err instanceof Error ? err.message : "Erro ao enviar imagens");
-      } finally {
-        setUploadingMulti(false);
-        if (fileRef.current) fileRef.current.value = "";
-      }
-    } else {
-      const file = files[0];
+    const fileArray = Array.from(files).slice(0, 10);
+    const firstIsVideo = fileArray[0]?.type.startsWith("video/");
+
+    if (fileArray.length === 1 && firstIsVideo) {
+      // A single video: keep the raw File (uploaded directly at publish
+      // time) and preview it locally — a post has only one video.
+      const file = fileArray[0];
       onImageFileChange(file);
       const reader = new FileReader();
       reader.onloadend = () => {
@@ -192,6 +176,29 @@ export default function ImageGeneratorPanel({
         setCarouselIdx(0);
       };
       reader.readAsDataURL(file);
+      return;
+    }
+
+    // One or more images: upload each to get a hosted public URL (a data URL
+    // isn't reachable by the social platforms), always ADDING to whatever is
+    // already there — never replacing previously added images.
+    setUploadingMulti(true);
+    onImageFileChange(null);
+    try {
+      const uploaded: string[] = [];
+      for (const file of fileArray) {
+        const url = await uploadMedia(file);
+        uploaded.push(url);
+      }
+      const startIdx = images.length;
+      onImagesChange([...images, ...uploaded]);
+      setCarouselIdx(startIdx);
+      toast.success(uploaded.length > 1 ? `${uploaded.length} imagens enviadas!` : "Imagem enviada!");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao enviar imagem(ns)");
+    } finally {
+      setUploadingMulti(false);
+      if (fileRef.current) fileRef.current.value = "";
     }
   };
 
