@@ -24,6 +24,8 @@ import { extractAuto, searchAuto, extractUrl, searchQuery, PROVIDERS, type Provi
 import { publishToYouTube, type YouTubeAccount as YouTubeApiAccount } from "../cf-shared/youtubeApi";
 import { publishToLinkedIn } from "../cf-shared/linkedinApi";
 import { readList, type KVNamespace } from "../cf-shared/kvStore";
+import { renderHtmlToImageUrl as renderMarkupGoImage } from "../cf-shared/markupgo";
+import { CAROUSEL_TEMPLATES, getCarouselTemplate, type SlideRenderOptions } from "../cf-shared/carouselTemplates";
 
 interface StoredMetaAccount {
   id: string;
@@ -68,7 +70,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "1.2.0" };
+const SERVER_INFO = { name: "postmulti-ia", version: "1.3.0" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
@@ -506,6 +508,66 @@ async function toolPublishLinkedIn(env: Env, args: Record<string, unknown>): Pro
   return { account: account.label, postId: result.id };
 }
 
+// ---- Carousel generation (MarkupGo) — same template system as the app's Criar Post page ----
+
+interface CarouselSlideArg {
+  title?: unknown;
+  body?: unknown;
+  type?: unknown;
+}
+
+async function toolGenerateCarousel(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const markupgoKey = await getStoredKey(env, "markupgo");
+  if (!markupgoKey) throw new Error("MarkupGo não configurado. Defina a chave em Configurações no app.");
+
+  const rawSlides = Array.isArray(args.slides) ? (args.slides as CarouselSlideArg[]) : [];
+  if (rawSlides.length === 0) throw new Error("O campo 'slides' é obrigatório: uma lista de { title, body? } (mínimo 1 item).");
+
+  const templateId = typeof args.template === "string" ? args.template : "modern";
+  const template = getCarouselTemplate(templateId);
+  if (!template) {
+    throw new Error(`Template desconhecido: "${templateId}". Opções: ${CAROUSEL_TEMPLATES.map((t) => t.id).join(", ")}`);
+  }
+
+  const accentColor = typeof args.accent_color === "string" ? args.accent_color : "#00c8ff";
+  const logoUrl = typeof args.logo_url === "string" ? args.logo_url : undefined;
+  const ctaText = typeof args.cta_text === "string" ? args.cta_text : undefined;
+  const width = Number(args.width) || 1080;
+  const height = Number(args.height) || 1080;
+  const total = rawSlides.length;
+
+  const slideUrls: string[] = [];
+  for (let i = 0; i < rawSlides.length; i++) {
+    const raw = rawSlides[i];
+    const title = String(raw?.title ?? "").trim();
+    if (!title) throw new Error(`O slide ${i + 1} precisa de um 'title'.`);
+    const body = raw?.body ? String(raw.body) : undefined;
+    const explicitType = raw?.type === "cover" || raw?.type === "cta" || raw?.type === "content" ? raw.type : undefined;
+    const type = explicitType || (i === 0 ? "cover" : i === total - 1 && total > 1 ? "cta" : "content");
+
+    const options: SlideRenderOptions = {
+      type,
+      title,
+      body,
+      slideNumber: i + 1,
+      totalSlides: total,
+      accentColor,
+      logoUrl,
+      ctaText,
+    };
+    const html = template.buildSlideHtml(options);
+    const url = await renderMarkupGoImage(markupgoKey, html, width, height);
+    slideUrls.push(url);
+  }
+
+  return {
+    template: template.id,
+    totalSlides: slideUrls.length,
+    slideUrls,
+    note: "Use create_post com media_urls=slideUrls para publicar como carrossel (Instagram/Facebook).",
+  };
+}
+
 // ---- Central de Scraping (Jina AI, Firecrawl, Tavily, Exa) ----
 
 async function getScrapeKeys(env: Env): Promise<ScrapeKeys> {
@@ -706,6 +768,41 @@ const TOOLS = [
     },
   },
   {
+    name: "generate_carousel",
+    description:
+      "Gera as imagens de um carrossel usando o MarkupGo (mesmo sistema de templates da página Criar Post do app). Recebe o texto de cada slide e devolve as URLs das imagens já hospedadas — publique com create_post usando media_urls com essas URLs, na ordem retornada.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        slides: {
+          type: "array",
+          description: "Conteúdo de cada slide, na ordem. Mínimo 1 item.",
+          items: {
+            type: "object",
+            properties: {
+              title: { type: "string", description: "Título/texto principal do slide." },
+              body: { type: "string", description: "Texto secundário do slide (opcional)." },
+              type: { type: "string", enum: ["cover", "content", "cta"], description: "Papel do slide. Omitir para inferir (1º = cover, último = cta, meio = content)." },
+            },
+            required: ["title"],
+          },
+        },
+        template: {
+          type: "string",
+          enum: CAROUSEL_TEMPLATES.map((t) => t.id),
+          description: "Estilo visual do carrossel (padrão: modern).",
+        },
+        accent_color: { type: "string", description: "Cor de destaque em hex, ex: #00c8ff (padrão)." },
+        logo_url: { type: "string", description: "URL de um logo a exibir no canto dos slides (opcional)." },
+        cta_text: { type: "string", description: "Texto do slide final de call-to-action (opcional, usa o title se omitido)." },
+        width: { type: "number", description: "Largura em px (padrão 1080)." },
+        height: { type: "number", description: "Altura em px (padrão 1080 — quadrado para feed)." },
+      },
+      required: ["slides"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "scrape_url",
     description:
       "Extrai o conteúdo limpo (título + texto) de uma página da web, via Jina AI, Firecrawl, Tavily ou Exa — a Central de Scraping do app. Útil para trazer o conteúdo de um artigo/página para usar como base de um post.",
@@ -759,6 +856,8 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>): 
       return toolListLinkedInAccounts(env);
     case "publish_to_linkedin":
       return toolPublishLinkedIn(env, args);
+    case "generate_carousel":
+      return toolGenerateCarousel(env, args);
     case "scrape_url":
       return toolScrapeUrl(env, args);
     case "search_web":
@@ -812,6 +911,7 @@ async function handleRpc(env: Env, message: JsonRpcRequest): Promise<Response> {
           instructions:
             "Servidor MCP do PostMulti IA. Zernio: list_accounts, create_post (publicar/agendar), list_posts (pesquisa), get_analytics, remix_and_publish_video. " +
             "Direto (sem Zernio): list_meta_accounts/publish_to_meta (Facebook/Instagram), list_youtube_accounts/publish_to_youtube, list_linkedin_accounts/publish_to_linkedin. " +
+            "Carrossel: generate_carousel gera as imagens dos slides (MarkupGo) — publique o resultado com create_post usando media_urls. " +
             "Central de Scraping: scrape_url, search_web.",
         })
       );
