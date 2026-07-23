@@ -49,7 +49,14 @@ async function getPresignedUrl(
   fileName: string,
   fileType: string
 ): Promise<{ uploadUrl: string; publicUrl: string }> {
-  const res = await lateProxy("media/presign", "POST", { fileName, fileType });
+  // Zernio expects "filename" (lowercase); send both casings plus common
+  // content-type aliases so this doesn't silently break on a schema quirk.
+  const res = await lateProxy("media/presign", "POST", {
+    filename: fileName,
+    fileName,
+    fileType,
+    contentType: fileType,
+  });
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`Erro presign: ${res.status} – ${text}`);
