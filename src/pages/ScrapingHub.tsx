@@ -367,8 +367,11 @@ export default function ScrapingHub() {
                 onImageFileChange={setImageFile}
               />
 
-              <div className="flex items-center gap-2">
-                <Checkbox checked={wantCarousel} onCheckedChange={(v) => setWantCarousel(Boolean(v))} />
+              <div
+                className="flex items-center gap-2 cursor-pointer select-none"
+                onClick={() => setWantCarousel((v) => !v)}
+              >
+                <Checkbox checked={wantCarousel} onCheckedChange={(v) => setWantCarousel(Boolean(v))} onClick={(e) => e.stopPropagation()} />
                 <p className="text-sm text-foreground flex items-center gap-1.5"><Images className="w-3.5 h-3.5" /> Gerar carrossel de slides (MarkupGo)</p>
               </div>
 
