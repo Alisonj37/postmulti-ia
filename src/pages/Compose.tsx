@@ -62,11 +62,20 @@ export default function Compose() {
   const hashtagTimeout = useRef<ReturnType<typeof setTimeout>>();
   const { history, addEntry, removeEntry, clearHistory } = useAiHistory();
 
-  // Prefill with content brought over from the Central de Scraping page
+  // Prefill with content (and optionally images/carousel) brought over from the Central de Scraping page
   useEffect(() => {
-    const scraped = (location.state as { scrapedContent?: string } | null)?.scrapedContent;
+    const state = location.state as {
+      scrapedContent?: string;
+      scrapedImages?: string[];
+      scrapedCarouselSlides?: CarouselSlide[];
+      scrapedCarouselImageUrls?: string[];
+    } | null;
+    const scraped = state?.scrapedContent;
     if (scraped) {
       setContent(scraped);
+      if (state?.scrapedImages?.length) setImages(state.scrapedImages);
+      if (state?.scrapedCarouselSlides?.length) setCarouselSlides(state.scrapedCarouselSlides);
+      if (state?.scrapedCarouselImageUrls?.length) setCarouselImageUrls(state.scrapedCarouselImageUrls);
       window.history.replaceState({}, "");
       toast.info("Conteúdo importado da Central de Scraping — edite antes de publicar.");
     }

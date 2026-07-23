@@ -139,6 +139,7 @@ Rules:
 - Naturally weave in the main keyword plus 2-4 closely related semantic terms — never keyword-stuff.
 - Prefer clear, factual, scannable writing (short paragraphs, concrete points) — this is what gets extracted and quoted by AI answer engines.
 - Match the tone, length and formatting conventions of the target platform below.
+- Always end the post with 3 to 8 relevant hashtags (in the same language as the post), regardless of platform.
 - Do not add generic disclaimers, meta-commentary about the post, or markdown code fences. Output only the finished post.`;
 
 /** Generate a full, GEO/SEO-optimized post/article from a keyword or title. */
@@ -155,17 +156,24 @@ export async function generateArticlePost(
 // Keep the prompt affordable — a full scraped article/page can be huge.
 const SOURCE_MAX_CHARS = 9000;
 
-/** Generate a platform-ready post using scraped/researched content (from the Central de Scraping) as source material — rewritten, not copied verbatim. */
+/** Generate a platform-ready post using scraped/researched content (from the Central de Scraping) as source material — rewritten, not copied verbatim. Accepts one or several target platforms at once. */
 export async function generatePostFromSource(
   sourceContent: string,
-  platform: string,
+  platforms: string[],
   modelId: string
 ): Promise<{ content: string; model_used: string }> {
-  const platformHint = PLATFORM_HINTS[platform.toLowerCase()] ?? "";
+  const list = platforms.length > 0 ? platforms : ["Instagram"];
+  const platformSection = list
+    .map((p) => `${p}${PLATFORM_HINTS[p.toLowerCase()] ? ` — ${PLATFORM_HINTS[p.toLowerCase()]}` : ""}`)
+    .join("\n");
+  const multiNote =
+    list.length > 1
+      ? `Este post será publicado em várias redes ao mesmo tempo (${list.join(", ")}). Escreva um único texto que funcione bem em todas elas — se os limites de tamanho divergirem, respeite o mais curto entre as redes escolhidas.`
+      : `Plataforma: ${list[0]}.`;
   const trimmed =
     sourceContent.length > SOURCE_MAX_CHARS
       ? `${sourceContent.slice(0, SOURCE_MAX_CHARS)}\n[...conteúdo truncado...]`
       : sourceContent;
-  const fullPrompt = `${GEO_SEO_INSTRUCTIONS}\n\nPlataforma: ${platform}. ${platformHint}\n\nVocê recebeu abaixo um material de pesquisa (extraído de uma página ou de uma busca na web). Use-o como base factual, mas reescreva tudo com suas próprias palavras — não copie frases literais, links, menus de navegação ou anúncios que possam ter vindo junto. Produza um post original e completo para a plataforma indicada.\n\n--- MATERIAL DE PESQUISA ---\n${trimmed}\n--- FIM DO MATERIAL ---\n\nEscreva o post completo agora.`;
+  const fullPrompt = `${GEO_SEO_INSTRUCTIONS}\n\n${multiNote}\n${platformSection}\n\nVocê recebeu abaixo um material de pesquisa (extraído de uma página ou de uma busca na web). Use-o como base factual, mas reescreva tudo com suas próprias palavras — não copie frases literais, links, menus de navegação ou anúncios que possam ter vindo junto. Produza um post original e completo para a(s) plataforma(s) indicada(s).\n\n--- MATERIAL DE PESQUISA ---\n${trimmed}\n--- FIM DO MATERIAL ---\n\nEscreva o post completo agora.`;
   return generateFromPrompt(fullPrompt, modelId);
 }
