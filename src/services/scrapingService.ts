@@ -67,7 +67,7 @@ async function callScrape<T>(mode: "extract" | "search", provider: ScrapeProvide
 }
 
 /** Prepend https:// when the user pastes a bare domain (e.g. "example.com/post"). */
-function normalizeUrl(url: string): string {
+export function normalizeUrl(url: string): string {
   return /^https?:\/\//i.test(url) ? url : `https://${url}`;
 }
 

@@ -5,11 +5,8 @@
 // Session-protected. Route: /api/linkedin-accounts   GET | POST {account} | DELETE {id}
 
 import { requireSession } from "../../cf-shared/session";
+import { readList, writeList, removeById, maskSecret, resolveSecret, type KVNamespace } from "../../cf-shared/kvStore";
 
-interface KVNamespace {
-  get(key: string): Promise<string | null>;
-  put(key: string, value: string): Promise<void>;
-}
 interface Env {
   APP_PASSWORD?: string;
   PMIA_KV?: KVNamespace;
@@ -35,22 +32,6 @@ function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
 }
 
-async function readAll(env: Env): Promise<LinkedInAccount[]> {
-  if (!env.PMIA_KV) return [];
-  const blob = await env.PMIA_KV.get(KV_KEY);
-  if (!blob) return [];
-  try {
-    return JSON.parse(blob) as LinkedInAccount[];
-  } catch {
-    return [];
-  }
-}
-
-function mask(value: string): string {
-  if (!value || value.length <= 6) return "••••";
-  return "••••••••" + value.slice(-4);
-}
-
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
@@ -59,8 +40,8 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const kvConfigured = !!env.PMIA_KV;
 
   if (request.method === "GET") {
-    const accounts = await readAll(env);
-    const masked = accounts.map((a) => ({ ...a, accessToken: mask(a.accessToken) }));
+    const accounts = await readList<LinkedInAccount>(env.PMIA_KV, KV_KEY);
+    const masked = accounts.map((a) => ({ ...a, accessToken: maskSecret(a.accessToken) }));
     return json({ kvConfigured, accounts: masked });
   }
 
@@ -72,24 +53,22 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       if (!body.label || !body.authorUrn) {
         return json({ error: "label e authorUrn são obrigatórios" }, 400);
       }
-      const accounts = await readAll(env);
+      const accounts = await readList<LinkedInAccount>(env.PMIA_KV, KV_KEY);
       const existing = body.id ? accounts.find((a) => a.id === body.id) : undefined;
-      const accessToken = body.accessToken || existing?.accessToken;
+      const accessToken = resolveSecret(body.accessToken, existing?.accessToken);
       if (!accessToken) return json({ error: "accessToken é obrigatório" }, 400);
+
       const id = body.id || `li-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       // Refresh obtainedAt whenever a new token is actually provided (skip on a pure metadata edit).
       const obtainedAt = body.accessToken ? new Date().toISOString() : existing?.obtainedAt || new Date().toISOString();
       const account: LinkedInAccount = { id, label: body.label, accessToken, authorUrn: body.authorUrn, obtainedAt };
-      const next = [...accounts.filter((a) => a.id !== id), account];
-      await env.PMIA_KV!.put(KV_KEY, JSON.stringify(next));
-      return json({ ok: true, account: { ...account, accessToken: mask(account.accessToken) } });
+      await writeList(env.PMIA_KV!, KV_KEY, [...accounts.filter((a) => a.id !== id), account]);
+      return json({ ok: true, account: { ...account, accessToken: maskSecret(account.accessToken) } });
     }
 
     if (request.method === "DELETE") {
       const body = (await request.json()) as { id?: string };
-      const accounts = await readAll(env);
-      const next = accounts.filter((a) => a.id !== body.id);
-      await env.PMIA_KV!.put(KV_KEY, JSON.stringify(next));
+      await removeById<LinkedInAccount>(env.PMIA_KV, KV_KEY, body.id || "");
       return json({ ok: true });
     }
   } catch (e) {

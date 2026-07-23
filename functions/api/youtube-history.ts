@@ -2,10 +2,8 @@
 // youtube-publish.ts, read here. Session-protected. Route: /api/youtube-history
 
 import { requireSession } from "../../cf-shared/session";
+import { readHistory, type KVNamespace } from "../../cf-shared/historyStore";
 
-interface KVNamespace {
-  get(key: string): Promise<string | null>;
-}
 interface Env {
   APP_PASSWORD?: string;
   PMIA_KV?: KVNamespace;
@@ -28,13 +26,6 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
   if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
 
-  if (!env.PMIA_KV) return json({ history: [] });
-  const blob = await env.PMIA_KV.get(HISTORY_KEY);
-  let history: unknown[] = [];
-  try {
-    history = blob ? JSON.parse(blob) : [];
-  } catch {
-    history = [];
-  }
+  const history = await readHistory(env.PMIA_KV, HISTORY_KEY);
   return json({ history });
 };

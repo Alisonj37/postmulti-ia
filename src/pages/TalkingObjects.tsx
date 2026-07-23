@@ -120,8 +120,8 @@ export default function TalkingObjects() {
       );
 
       if (imgError) {
-        const errorMsg = typeof imgError === "object" && "message" in imgError
-          ? (imgError as any).message
+        const errorMsg = typeof imgError === "object" && imgError !== null && "message" in imgError
+          ? (imgError as { message: string }).message
           : "Falha ao gerar imagem. Verifique se as API Keys de IA estão configuradas em Configurações.";
         throw new Error(errorMsg);
       }
@@ -151,9 +151,9 @@ export default function TalkingObjects() {
 
       setVideoUrl(vidData.videoUrl);
       toast.success("Vídeo gerado com sucesso!");
-    } catch (err: any) {
+    } catch (err) {
       console.error("Error generating talking object:", err);
-      const msg = err.message || "Erro ao gerar vídeo";
+      const msg = err instanceof Error ? err.message : "Erro ao gerar vídeo";
       if (msg.toLowerCase().includes("not configured") || msg.toLowerCase().includes("api_key")) {
         toast.error("Configure sua API Key de imagem em Configurações antes de gerar.");
       } else {

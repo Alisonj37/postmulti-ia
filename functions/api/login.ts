@@ -1,10 +1,18 @@
 // Owner login. POST { password } → { token } when it matches APP_PASSWORD.
-// Route: /api/login
+// Rate-limited per IP (KV-backed) since this single password gates publish
+// access to every connected client account. Route: /api/login
 
 import { signSession, timingSafeEqual } from "../../cf-shared/session";
+import { clientIp, isRateLimited, recordFailedAttempt, clearAttempts, MAX_ATTEMPTS } from "../../cf-shared/rateLimit";
 
+interface KVNamespace {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+  delete(key: string): Promise<void>;
+}
 interface Env {
   APP_PASSWORD?: string;
+  PMIA_KV?: KVNamespace;
 }
 
 const cors: Record<string, string> = {
@@ -29,6 +37,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     return json({ error: "APP_PASSWORD não configurado", loginRequired: false }, 400);
   }
 
+  const rateLimitKey = `login_attempts:${clientIp(request)}`;
+  if (await isRateLimited(env.PMIA_KV, rateLimitKey)) {
+    return json({ error: `Muitas tentativas incorretas (limite: ${MAX_ATTEMPTS}). Aguarde alguns minutos antes de tentar de novo.` }, 429);
+  }
+
   let body: { password?: string };
   try {
     body = await request.json();
@@ -38,9 +51,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   const password = String(body.password || "");
   if (!password || !timingSafeEqual(password, env.APP_PASSWORD)) {
+    await recordFailedAttempt(env.PMIA_KV, rateLimitKey);
     return json({ error: "Senha incorreta" }, 401);
   }
 
+  await clearAttempts(env.PMIA_KV, rateLimitKey);
   const token = await signSession(env.APP_PASSWORD, SESSION_TTL);
   return json({ token, expiresIn: SESSION_TTL });
 };
