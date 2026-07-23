@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useLocation } from "react-router-dom";
 import { Sparkles, Send, Clock, CalendarIcon, Loader2, AlertTriangle, FileText, Link2 } from "lucide-react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
@@ -34,6 +35,7 @@ const PLATFORM_MAP: Record<string, string> = {
 };
 
 export default function Compose() {
+  const location = useLocation();
   const [content, setContent] = useState("");
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [postTypes, setPostTypes] = useState<Record<string, string>>({});
@@ -59,6 +61,17 @@ export default function Compose() {
   const [loadingHashtags, setLoadingHashtags] = useState(false);
   const hashtagTimeout = useRef<ReturnType<typeof setTimeout>>();
   const { history, addEntry, removeEntry, clearHistory } = useAiHistory();
+
+  // Prefill with content brought over from the Central de Scraping page
+  useEffect(() => {
+    const scraped = (location.state as { scrapedContent?: string } | null)?.scrapedContent;
+    if (scraped) {
+      setContent(scraped);
+      window.history.replaceState({}, "");
+      toast.info("Conteúdo importado da Central de Scraping — edite antes de publicar.");
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Fetch accounts on mount
   useEffect(() => {

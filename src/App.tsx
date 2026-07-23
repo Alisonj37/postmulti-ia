@@ -17,6 +17,7 @@ import CreateFullVideo from "@/pages/CreateFullVideo";
 import ImportSubtitleVideo from "@/pages/ImportSubtitleVideo";
 import RemixVideo from "@/pages/RemixVideo";
 import MetaBusiness from "@/pages/MetaBusiness";
+import ScrapingHub from "@/pages/ScrapingHub";
 import MaxAgent from "@/pages/MaxAgent";
 import DesignTools from "@/pages/DesignTools";
 import Plans from "@/pages/Plans";
@@ -57,6 +58,7 @@ export default function App() {
                 <Route path="/import-subtitle" element={<ImportSubtitleVideo />} />
                 <Route path="/remix" element={<RemixVideo />} />
                 <Route path="/meta-business" element={<MetaBusiness />} />
+                <Route path="/scraping" element={<ScrapingHub />} />
                 <Route path="/automations" element={<Automations />} />
                 <Route path="/design-tools" element={<DesignTools />} />
                 <Route path="/settings" element={<Settings />} />

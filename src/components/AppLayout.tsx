@@ -16,6 +16,7 @@ import {
   Repeat2,
   ChevronDown,
   Facebook,
+  ScanSearch,
 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -35,6 +36,7 @@ const navItems = [
   { to: "/import-subtitle", icon: Subtitles, label: "Legendar Vídeo" },
   { to: "/remix", icon: Repeat2, label: "Republicar Vídeo" },
   { to: "/meta-business", icon: Facebook, label: "Meta Business Direto" },
+  { to: "/scraping", icon: ScanSearch, label: "Central de Scraping" },
   { to: "/automations", icon: Zap, label: "Automações" },
   { to: "/design-tools", icon: Palette, label: "Design Tools" },
   { to: "/settings", icon: Settings, label: "Configurações" },

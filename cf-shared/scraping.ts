@@ -1,0 +1,185 @@
+// Shared "Central de Scraping" logic — extract clean content from a URL, or
+// search the web — via Jina AI, Firecrawl, Tavily or Exa. Used by both
+// functions/api/scrape.ts (keys passed from the client) and the MCP tools in
+// _middleware.ts (keys read from the server-side KV store).
+
+export interface ScrapeKeys {
+  jina?: string;
+  tavily?: string;
+  firecrawl?: string;
+  exa?: string;
+}
+
+export interface ScrapeResult {
+  provider: string;
+  title?: string;
+  url: string;
+  content: string;
+}
+
+export interface SearchResultItem {
+  title?: string;
+  url: string;
+  content: string;
+}
+
+export const PROVIDERS = ["jina", "firecrawl", "tavily", "exa"] as const;
+export type Provider = (typeof PROVIDERS)[number];
+
+function requireKey(keys: ScrapeKeys, provider: Exclude<Provider, "jina">, label: string): string {
+  const key = keys[provider];
+  if (!key) throw new Error(`Configure a chave do ${label} em Configurações`);
+  return key;
+}
+
+// ---- Jina AI (r.jina.ai / s.jina.ai) — works without a key (rate-limited free tier) ----
+
+async function extractJina(url: string, key?: string): Promise<ScrapeResult> {
+  const res = await fetch(`https://r.jina.ai/${url}`, {
+    headers: { Accept: "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+  });
+  const data = (await res.json()) as { code?: number; data?: { title?: string; url?: string; content?: string }; message?: string };
+  if (!res.ok || (data.code && data.code >= 400)) throw new Error(data.message || `Jina AI erro ${res.status}`);
+  const d = data.data || {};
+  return { provider: "jina", title: d.title, url: d.url || url, content: d.content || "" };
+}
+
+async function searchJina(query: string, key?: string): Promise<SearchResultItem[]> {
+  const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, {
+    headers: { Accept: "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+  });
+  const data = (await res.json()) as { data?: { title?: string; url: string; content?: string; description?: string }[]; message?: string };
+  if (!res.ok) throw new Error(data.message || `Jina AI erro ${res.status}`);
+  return (data.data || []).map((it) => ({ title: it.title, url: it.url, content: it.content || it.description || "" }));
+}
+
+// ---- Firecrawl ----
+
+async function extractFirecrawl(url: string, key: string): Promise<ScrapeResult> {
+  const res = await fetch("https://api.firecrawl.dev/v1/scrape", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ url, formats: ["markdown"] }),
+  });
+  const data = (await res.json()) as { success?: boolean; error?: string; data?: { markdown?: string; metadata?: { title?: string } } };
+  if (!res.ok || !data.success) throw new Error(data.error || `Firecrawl erro ${res.status}`);
+  return { provider: "firecrawl", title: data.data?.metadata?.title, url, content: data.data?.markdown || "" };
+}
+
+async function searchFirecrawl(query: string, key: string): Promise<SearchResultItem[]> {
+  const res = await fetch("https://api.firecrawl.dev/v1/search", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ query, scrapeOptions: { formats: ["markdown"] } }),
+  });
+  const data = (await res.json()) as { success?: boolean; error?: string; data?: { title?: string; url: string; markdown?: string; description?: string }[] };
+  if (!res.ok || !data.success) throw new Error(data.error || `Firecrawl erro ${res.status}`);
+  return (data.data || []).map((it) => ({ title: it.title, url: it.url, content: it.markdown || it.description || "" }));
+}
+
+// ---- Tavily ----
+
+async function extractTavily(url: string, key: string): Promise<ScrapeResult> {
+  const res = await fetch("https://api.tavily.com/extract", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ api_key: key, urls: [url] }),
+  });
+  const data = (await res.json()) as { error?: string; results?: { url: string; raw_content?: string }[] };
+  if (!res.ok) throw new Error(data.error || `Tavily erro ${res.status}`);
+  const result = (data.results || [])[0];
+  if (!result) throw new Error("Tavily não conseguiu extrair essa URL");
+  return { provider: "tavily", url, content: result.raw_content || "" };
+}
+
+async function searchTavily(query: string, key: string): Promise<SearchResultItem[]> {
+  const res = await fetch("https://api.tavily.com/search", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ api_key: key, query }),
+  });
+  const data = (await res.json()) as { error?: string; results?: { title?: string; url: string; content?: string }[] };
+  if (!res.ok) throw new Error(data.error || `Tavily erro ${res.status}`);
+  return (data.results || []).map((it) => ({ title: it.title, url: it.url, content: it.content || "" }));
+}
+
+// ---- Exa ----
+
+async function extractExa(url: string, key: string): Promise<ScrapeResult> {
+  const res = await fetch("https://api.exa.ai/contents", {
+    method: "POST",
+    headers: { "x-api-key": key, "Content-Type": "application/json" },
+    body: JSON.stringify({ urls: [url], text: true }),
+  });
+  const data = (await res.json()) as { error?: string; results?: { title?: string; url: string; text?: string }[] };
+  if (!res.ok) throw new Error(data.error || `Exa erro ${res.status}`);
+  const result = (data.results || [])[0];
+  if (!result) throw new Error("Exa não conseguiu extrair essa URL");
+  return { provider: "exa", title: result.title, url, content: result.text || "" };
+}
+
+async function searchExa(query: string, key: string): Promise<SearchResultItem[]> {
+  const res = await fetch("https://api.exa.ai/search", {
+    method: "POST",
+    headers: { "x-api-key": key, "Content-Type": "application/json" },
+    body: JSON.stringify({ query, contents: { text: true } }),
+  });
+  const data = (await res.json()) as { error?: string; results?: { title?: string; url: string; text?: string }[] };
+  if (!res.ok) throw new Error(data.error || `Exa erro ${res.status}`);
+  return (data.results || []).map((it) => ({ title: it.title, url: it.url, content: it.text || "" }));
+}
+
+// ---- Dispatch ----
+
+export async function extractUrl(provider: Provider, url: string, keys: ScrapeKeys): Promise<ScrapeResult> {
+  switch (provider) {
+    case "jina":
+      return extractJina(url, keys.jina);
+    case "firecrawl":
+      return extractFirecrawl(url, requireKey(keys, "firecrawl", "Firecrawl"));
+    case "tavily":
+      return extractTavily(url, requireKey(keys, "tavily", "Tavily"));
+    case "exa":
+      return extractExa(url, requireKey(keys, "exa", "Exa"));
+  }
+}
+
+export async function searchQuery(provider: Provider, query: string, keys: ScrapeKeys): Promise<SearchResultItem[]> {
+  switch (provider) {
+    case "jina":
+      return searchJina(query, keys.jina);
+    case "firecrawl":
+      return searchFirecrawl(query, requireKey(keys, "firecrawl", "Firecrawl"));
+    case "tavily":
+      return searchTavily(query, requireKey(keys, "tavily", "Tavily"));
+    case "exa":
+      return searchExa(query, requireKey(keys, "exa", "Exa"));
+  }
+}
+
+/** Try providers in order (skipping ones without a configured key) until one succeeds. Jina always has a turn since it works keyless. */
+export async function extractAuto(url: string, keys: ScrapeKeys): Promise<ScrapeResult> {
+  let lastErr: unknown;
+  for (const p of PROVIDERS) {
+    if (p !== "jina" && !keys[p]) continue;
+    try {
+      return await extractUrl(p, url, keys);
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error("Nenhum provedor de scraping disponível");
+}
+
+export async function searchAuto(query: string, keys: ScrapeKeys): Promise<SearchResultItem[]> {
+  let lastErr: unknown;
+  for (const p of PROVIDERS) {
+    if (p !== "jina" && !keys[p]) continue;
+    try {
+      return await searchQuery(p, query, keys);
+    } catch (e) {
+      lastErr = e;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error("Nenhum provedor de busca disponível");
+}

@@ -1,0 +1,71 @@
+// Frontend client for the Central de Scraping (/api/scrape) — extracts clean
+// content from a URL, or searches the web, via Jina AI, Firecrawl, Tavily or
+// Exa. Keys are read from Settings (synced via apiKeyService) and sent to the
+// server per-call, same pattern used by image/video generation.
+import { apiFetch } from "@/lib/apiClient";
+import { getApiKey } from "./apiKeyService";
+
+export type ScrapeProvider = "auto" | "jina" | "firecrawl" | "tavily" | "exa";
+
+export interface ScrapeResult {
+  provider: string;
+  title?: string;
+  url: string;
+  content: string;
+}
+
+export interface SearchResultItem {
+  title?: string;
+  url: string;
+  content: string;
+}
+
+interface ScrapeKeys {
+  jina?: string;
+  tavily?: string;
+  firecrawl?: string;
+  exa?: string;
+}
+
+async function gatherKeys(): Promise<ScrapeKeys> {
+  const [jina, tavily, firecrawl, exa] = await Promise.all([
+    getApiKey("jina", "VITE_JINA_API_KEY"),
+    getApiKey("tavily", "VITE_TAVILY_API_KEY"),
+    getApiKey("firecrawl", "VITE_FIRECRAWL_API_KEY"),
+    getApiKey("exa", "VITE_EXA_API_KEY"),
+  ]);
+  return {
+    jina: jina || undefined,
+    tavily: tavily || undefined,
+    firecrawl: firecrawl || undefined,
+    exa: exa || undefined,
+  };
+}
+
+/** Which providers currently have a key configured (Jina works keyless too, but is nicer with one). */
+export async function configuredProviders(): Promise<Record<Exclude<ScrapeProvider, "auto">, boolean>> {
+  const keys = await gatherKeys();
+  return { jina: true, firecrawl: !!keys.firecrawl, tavily: !!keys.tavily, exa: !!keys.exa };
+}
+
+async function callScrape<T>(mode: "extract" | "search", provider: ScrapeProvider, target: string): Promise<T> {
+  const keys = await gatherKeys();
+  const res = await apiFetch("/api/scrape", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mode, provider: provider === "auto" ? undefined : provider, target, keys }),
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
+  return data;
+}
+
+export async function extractFromUrl(url: string, provider: ScrapeProvider = "auto"): Promise<ScrapeResult> {
+  const data = await callScrape<{ result: ScrapeResult }>("extract", provider, url);
+  return data.result;
+}
+
+export async function searchWeb(query: string, provider: ScrapeProvider = "auto"): Promise<SearchResultItem[]> {
+  const data = await callScrape<{ results: SearchResultItem[] }>("search", provider, query);
+  return data.results;
+}
