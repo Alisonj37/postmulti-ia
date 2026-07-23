@@ -42,10 +42,16 @@ async function gatherKeys(): Promise<ScrapeKeys> {
   };
 }
 
-/** Which providers currently have a key configured (Jina works keyless too, but is nicer with one). */
+/**
+ * Which providers currently have a key configured. Note: Jina AI's *extract*
+ * (Reader) works without a key — just rate-limited harder — but its
+ * *search* endpoint always requires one, unlike the others which need a key
+ * for both modes. Callers should treat "jina" as always-usable for extract
+ * regardless of this flag.
+ */
 export async function configuredProviders(): Promise<Record<Exclude<ScrapeProvider, "auto">, boolean>> {
   const keys = await gatherKeys();
-  return { jina: true, firecrawl: !!keys.firecrawl, tavily: !!keys.tavily, exa: !!keys.exa };
+  return { jina: !!keys.jina, firecrawl: !!keys.firecrawl, tavily: !!keys.tavily, exa: !!keys.exa };
 }
 
 async function callScrape<T>(mode: "extract" | "search", provider: ScrapeProvider, target: string): Promise<T> {
