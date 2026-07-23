@@ -1,7 +1,7 @@
 import { useState, useCallback } from "react";
 import {
   Loader2, RefreshCw, Palette, Type, Hash, ImagePlus, Wand2,
-  ChevronLeft, ChevronRight, GripVertical, Trash2, Plus, X
+  ChevronLeft, ChevronRight, GripVertical, Trash2, Plus, X, Images, Sparkles
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,6 +18,7 @@ import {
 } from "@/services/carouselTemplates";
 import { renderAndUploadSlide } from "@/services/slideRenderer";
 import { generateContent } from "@/services/aiService";
+import { COVER_TEMPLATES, generateCover, isMarkupGoConfigured, type CoverTemplate } from "@/services/markupgoService";
 
 export interface CarouselSlide {
   type: "cover" | "content" | "cta";
@@ -33,18 +34,24 @@ interface CarouselBuilderProps {
   onSlidesReady: (slides: CarouselSlide[]) => void;
   /** Expose generated image URLs for publishing */
   onImageUrlsChange: (urls: string[]) => void;
+  /** Photos already uploaded in the Mídia section (for "minhas fotos" mode) */
+  uploadedImages?: string[];
 }
 
 const SLIDE_COUNTS = [3, 4, 5, 6, 7, 8, 9, 10];
 const DEFAULT_ACCENT = "#00c8ff";
 const SLIDE_SIZE = { width: 1080, height: 1080 };
+const COVER_FEED_FORMAT = { id: "feed", label: "Feed", width: 1080, height: 1080, icon: "📸" };
 
 export default function CarouselBuilder({
   content,
   modelId,
   onSlidesReady,
   onImageUrlsChange,
+  uploadedImages = [],
 }: CarouselBuilderProps) {
+  const [mode, setMode] = useState<"ai" | "photos">("ai");
+
   // Config
   const [templateId, setTemplateId] = useState("modern");
   const [slideCount, setSlideCount] = useState(5);
@@ -61,7 +68,60 @@ export default function CarouselBuilder({
   const [editingIdx, setEditingIdx] = useState<number | null>(null);
   const [regeneratingIdx, setRegeneratingIdx] = useState<number | null>(null);
 
+  // ─── "Minhas fotos" mode state ───
+  const [coverPosition, setCoverPosition] = useState<"start" | "end">("start");
+  const [coverTemplate, setCoverTemplate] = useState<CoverTemplate>(COVER_TEMPLATES[0]);
+  const [generatingCover, setGeneratingCover] = useState(false);
+  const [photoSlides, setPhotoSlides] = useState<CarouselSlide[]>([]);
+
   const template = getCarouselTemplate(templateId);
+
+  // ─── Photos mode: build carousel from uploaded photos + 1 AI cover ───
+  const handleGeneratePhotoCarousel = useCallback(async () => {
+    if (uploadedImages.length === 0) {
+      toast.error("Envie suas fotos na seção Mídia primeiro");
+      return;
+    }
+    const baseContent = content.trim() || topic.trim();
+    if (!baseContent) {
+      toast.error("Escreva o conteúdo do post ou o tema primeiro (a capa é gerada de acordo com ele)");
+      return;
+    }
+    if (!(await isMarkupGoConfigured())) {
+      toast.error("Configure sua MarkupGo API key em Configurações para gerar a capa");
+      return;
+    }
+
+    setGeneratingCover(true);
+    try {
+      const title = baseContent.split("\n")[0]?.slice(0, 80) || "Confira!";
+      const subtitle = coverPosition === "start"
+        ? (baseContent.split("\n").slice(1).join(" ").slice(0, 100) || "")
+        : (ctaText || "Arraste para ver mais →");
+      const html = coverTemplate.buildHtml(title, subtitle);
+      const cover = await generateCover(html, COVER_FEED_FORMAT);
+
+      const photoEntries: CarouselSlide[] = uploadedImages.map((url) => ({
+        type: "content",
+        title: "",
+        imageUrl: url,
+      }));
+      const coverEntry: CarouselSlide = { type: coverPosition === "start" ? "cover" : "cta", title, imageUrl: cover.url };
+
+      const finalSlides = coverPosition === "start"
+        ? [coverEntry, ...photoEntries]
+        : [...photoEntries, coverEntry];
+
+      setPhotoSlides(finalSlides);
+      onSlidesReady(finalSlides);
+      onImageUrlsChange(finalSlides.map((s) => s.imageUrl || "").filter(Boolean));
+      toast.success(`Carrossel de ${finalSlides.length} slides pronto! 🎠`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao gerar a capa");
+    } finally {
+      setGeneratingCover(false);
+    }
+  }, [uploadedImages, content, topic, coverPosition, coverTemplate, ctaText, onSlidesReady, onImageUrlsChange]);
 
   // ─── AI Content Splitting ───
   const splitContentWithAI = useCallback(async (totalSlides: number): Promise<{ title: string; body?: string }[]> => {
@@ -253,6 +313,159 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
 
   return (
     <div className="space-y-5">
+      {/* ─── Mode toggle ─── */}
+      <div className="flex gap-1 bg-accent/30 rounded-lg p-1">
+        <button
+          onClick={() => setMode("ai")}
+          className={cn(
+            "flex-1 flex items-center justify-center gap-1.5 py-2 rounded-md text-xs font-medium transition-all",
+            mode === "ai" ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          <Sparkles className="w-3.5 h-3.5" /> Gerar com IA (texto)
+        </button>
+        <button
+          onClick={() => setMode("photos")}
+          className={cn(
+            "flex-1 flex items-center justify-center gap-1.5 py-2 rounded-md text-xs font-medium transition-all",
+            mode === "photos" ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"
+          )}
+        >
+          <Images className="w-3.5 h-3.5" /> Minhas Fotos + Capa
+        </button>
+      </div>
+
+      {mode === "photos" ? (
+        <div className="space-y-4">
+          <p className="text-xs text-muted-foreground">
+            Use suas próprias fotos (enviadas na seção Mídia acima) como slides do carrossel, e gere só a capa com IA — de acordo com o conteúdo do post.
+          </p>
+
+          {uploadedImages.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
+              Nenhuma foto enviada ainda. Envie suas fotos na seção <strong>Mídia</strong>, acima, para usá-las aqui.
+            </div>
+          ) : (
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {uploadedImages.map((url, i) => (
+                <div key={i} className="w-16 h-16 rounded-lg overflow-hidden border border-border shrink-0">
+                  <img src={url} alt={`Foto ${i + 1}`} className="w-full h-full object-cover" />
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div>
+            <label className="text-xs text-muted-foreground mb-2 block">Estilo da capa</label>
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+              {COVER_TEMPLATES.map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setCoverTemplate(t)}
+                  className={cn(
+                    "flex flex-col items-center gap-1 p-2.5 rounded-lg border transition-all text-center",
+                    coverTemplate.id === t.id ? "bg-primary/10 border-primary/50" : "bg-accent/30 border-border hover:border-primary/20"
+                  )}
+                >
+                  <span className="text-xl">{t.preview}</span>
+                  <span className="text-[9px] text-muted-foreground leading-tight">{t.name}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="text-xs text-muted-foreground mb-1 block">Posição da capa gerada</label>
+            <Select value={coverPosition} onValueChange={(v) => setCoverPosition(v as "start" | "end")}>
+              <SelectTrigger className="bg-accent/30 border-border">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="start">No início — Destaque (capa do carrossel)</SelectItem>
+                <SelectItem value="end">No final — Chamada de atenção (CTA)</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {coverPosition === "end" && (
+            <div>
+              <label className="text-xs text-muted-foreground mb-1 block">Texto da chamada final</label>
+              <Input
+                value={ctaText}
+                onChange={(e) => setCtaText(e.target.value)}
+                placeholder="Ex: Arraste para ver mais →"
+                className="bg-accent/30 border-border"
+              />
+            </div>
+          )}
+
+          <Button
+            onClick={handleGeneratePhotoCarousel}
+            disabled={generatingCover || uploadedImages.length === 0 || (!content.trim() && !topic.trim())}
+            className="w-full bg-gradient-to-r from-primary to-secondary text-primary-foreground font-semibold"
+            size="lg"
+          >
+            {generatingCover ? (
+              <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Gerando capa...</>
+            ) : (
+              <><Wand2 className="w-4 h-4 mr-2" /> Gerar Capa e Montar Carrossel ({uploadedImages.length + 1} slides)</>
+            )}
+          </Button>
+
+          {photoSlides.length > 0 && (
+            <div className="space-y-3">
+              <div className="relative aspect-square rounded-xl overflow-hidden border-2 border-border bg-accent/10">
+                {photoSlides[previewIdx]?.imageUrl && (
+                  <img src={photoSlides[previewIdx].imageUrl} alt={`Slide ${previewIdx + 1}`} className="w-full h-full object-cover" />
+                )}
+                {photoSlides.length > 1 && (
+                  <>
+                    <button
+                      onClick={() => setPreviewIdx(Math.max(0, previewIdx - 1))}
+                      disabled={previewIdx === 0}
+                      className="absolute left-2 top-1/2 -translate-y-1/2 p-2 rounded-full bg-background/80 hover:bg-background disabled:opacity-30"
+                    >
+                      <ChevronLeft className="w-5 h-5" />
+                    </button>
+                    <button
+                      onClick={() => setPreviewIdx(Math.min(photoSlides.length - 1, previewIdx + 1))}
+                      disabled={previewIdx === photoSlides.length - 1}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-2 rounded-full bg-background/80 hover:bg-background disabled:opacity-30"
+                    >
+                      <ChevronRight className="w-5 h-5" />
+                    </button>
+                  </>
+                )}
+                <div className="absolute top-2 left-2">
+                  <span className="px-2 py-1 rounded-md bg-background/80 text-xs font-semibold">
+                    {photoSlides[previewIdx]?.type === "cover" ? "CAPA" : photoSlides[previewIdx]?.type === "cta" ? "CTA" : `Foto ${previewIdx + 1}`}
+                  </span>
+                </div>
+                <div className="absolute bottom-2 left-1/2 -translate-x-1/2">
+                  <span className="px-3 py-1 rounded-full bg-background/80 text-xs font-semibold">
+                    {previewIdx + 1} / {photoSlides.length}
+                  </span>
+                </div>
+              </div>
+              <div className="flex gap-2 overflow-x-auto pb-1">
+                {photoSlides.map((s, i) => (
+                  <button
+                    key={i}
+                    onClick={() => setPreviewIdx(i)}
+                    className={cn(
+                      "relative w-16 h-16 rounded-lg border-2 overflow-hidden shrink-0",
+                      previewIdx === i ? "border-primary" : "border-border opacity-70 hover:opacity-100"
+                    )}
+                  >
+                    {s.imageUrl && <img src={s.imageUrl} alt={`Thumb ${i + 1}`} className="w-full h-full object-cover" />}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+      <>
       {/* ─── STEP 1: Template selector ─── */}
       <div>
         <h3 className="text-sm font-semibold text-foreground mb-3 flex items-center gap-2">
@@ -598,6 +811,8 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
             ))}
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );
