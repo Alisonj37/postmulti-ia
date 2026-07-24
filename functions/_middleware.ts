@@ -39,9 +39,9 @@ import {
   generateKieImage,
   generateKieVideo,
   generateKieTalkingVideo,
-  type KieImageModel,
+  KIE_IMAGE_MODELS,
+  KIE_VIDEO_MODELS,
   type KieAspectRatio,
-  type KieVideoModel,
   type KieVideoAspectRatio,
 } from "../cf-shared/kieai";
 
@@ -88,7 +88,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "1.7.0" };
+const SERVER_INFO = { name: "postmulti-ia", version: "1.8.0" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
@@ -751,19 +751,20 @@ async function toolGenerateCarousel(env: Env, args: Record<string, unknown>): Pr
 // app's "Vídeo com IA", "Gerar Imagem com IA" and "Talking Objects" pages, so
 // an MCP client can create the same media without going through the UI. ----
 
-const KIE_IMAGE_MODELS: readonly KieImageModel[] = ["4o-image", "flux-kontext", "nano-banana"];
-const KIE_VIDEO_MODELS: readonly KieVideoModel[] = ["veo3", "veo3_fast", "veo3_lite"];
-
 async function toolGenerateImage(env: Env, args: Record<string, unknown>): Promise<unknown> {
   const kieaiKey = await getStoredKey(env, "kieai");
   if (!kieaiKey) throw new Error("Kie.ai não configurado. Defina a chave em Configurações no app.");
   const prompt = String(args.prompt ?? "").trim();
   if (!prompt) throw new Error("O campo 'prompt' é obrigatório.");
-  const model = KIE_IMAGE_MODELS.includes(args.model as KieImageModel) ? (args.model as KieImageModel) : "4o-image";
   const aspectRatio = typeof args.aspect_ratio === "string" ? (args.aspect_ratio as KieAspectRatio) : "1:1";
   const inputImage = typeof args.input_image === "string" ? args.input_image : undefined;
 
-  const imageUrl = await generateKieImage(kieaiKey, { prompt, model, aspectRatio, inputImage });
+  const imageUrl = await generateKieImage(kieaiKey, {
+    prompt,
+    model: typeof args.model === "string" ? args.model : undefined,
+    aspectRatio,
+    inputImage,
+  });
   return { imageUrl, note: "Publique com create_post usando media_urls, ou use como input_image aqui / image_url em generate_talking_video." };
 }
 
@@ -772,13 +773,17 @@ async function toolGenerateVideo(env: Env, args: Record<string, unknown>): Promi
   if (!kieaiKey) throw new Error("Kie.ai não configurado. Defina a chave em Configurações no app.");
   const prompt = String(args.prompt ?? "").trim();
   if (!prompt) throw new Error("O campo 'prompt' é obrigatório.");
-  const model = KIE_VIDEO_MODELS.includes(args.model as KieVideoModel) ? (args.model as KieVideoModel) : "veo3_fast";
   const aspectRatio = typeof args.aspect_ratio === "string" ? (args.aspect_ratio as KieVideoAspectRatio) : "16:9";
   const imageUrls = Array.isArray(args.image_urls) ? args.image_urls.map((u) => String(u)) : undefined;
   const duration = Number(args.duration) === 10 ? 10 : 5;
-  const generationType = imageUrls && imageUrls.length > 0 ? "REFERENCE_2_VIDEO" : "TEXT_2_VIDEO";
 
-  const videoUrl = await generateKieVideo(kieaiKey, { prompt, model, aspectRatio, imageUrls, duration, generationType });
+  const videoUrl = await generateKieVideo(kieaiKey, {
+    prompt,
+    model: typeof args.model === "string" ? args.model : undefined,
+    aspectRatio,
+    imageUrls,
+    duration,
+  });
   return { videoUrl, note: "Pode levar de 1 a 3 minutos. Publique com create_post usando media_urls, ou use como image_url em generate_talking_video." };
 }
 
@@ -1102,9 +1107,13 @@ const TOOLS = [
       type: "object",
       properties: {
         prompt: { type: "string", description: "Descrição da imagem a gerar (em inglês tende a dar resultado melhor)." },
-        model: { type: "string", enum: ["4o-image", "flux-kontext", "nano-banana"], description: "Modelo (padrão: 4o-image). flux-kontext e nano-banana suportam 'input_image' para edição/consistência de personagem." },
-        aspect_ratio: { type: "string", enum: ["1:1", "16:9", "9:16", "3:2", "2:3"], description: "Proporção (padrão: 1:1)." },
-        input_image: { type: "string", description: "URL de uma imagem de referência (para flux-kontext ou nano-banana)." },
+        model: {
+          type: "string",
+          enum: KIE_IMAGE_MODELS.map((m) => m.id),
+          description: `Modelo (padrão: GPT Image 2). Opções: ${KIE_IMAGE_MODELS.map((m) => `${m.id} = ${m.label}`).join("; ")}.`,
+        },
+        aspect_ratio: { type: "string", enum: ["1:1", "16:9", "9:16", "3:2", "2:3", "4:3", "3:4", "4:5", "5:4", "auto"], description: "Proporção (padrão: 1:1)." },
+        input_image: { type: "string", description: "URL de uma imagem de referência — usa a variante image-to-image do modelo quando ele tiver uma." },
       },
       required: ["prompt"],
       additionalProperties: false,
@@ -1118,7 +1127,11 @@ const TOOLS = [
       type: "object",
       properties: {
         prompt: { type: "string", description: "Descrição do vídeo a gerar." },
-        model: { type: "string", enum: ["veo3", "veo3_fast", "veo3_lite"], description: "veo3 = mais qualidade; veo3_fast = rápido e econômico (padrão); veo3_lite = mais leve e barato." },
+        model: {
+          type: "string",
+          enum: KIE_VIDEO_MODELS.map((m) => m.id),
+          description: `Modelo (padrão: veo3_fast). Opções: ${KIE_VIDEO_MODELS.map((m) => `${m.id} = ${m.label}`).join("; ")}.`,
+        },
         aspect_ratio: { type: "string", enum: ["16:9", "9:16", "auto"], description: "Proporção (padrão: 16:9)." },
         image_urls: { type: "array", items: { type: "string" }, description: "URL(s) de imagem de referência — presente = gera a partir da imagem (image-to-video); ausente = texto-para-vídeo." },
         duration: { type: "number", enum: [5, 10], description: "Duração em segundos (padrão: 5)." },

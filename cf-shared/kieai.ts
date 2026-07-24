@@ -1,83 +1,263 @@
-// Server-side Kie.ai client (Cloudflare Functions) — shared by
-// functions/api/generate-image.ts and the MCP tools in functions/_middleware.ts,
-// so both use the exact same create+poll shape as the browser client in
-// src/services/kieai.ts instead of drifting apart.
+// Server-side Kie.ai client (Cloudflare Functions) — the single place that
+// speaks Kie.ai's HTTP API. Used by functions/api/kie-generate.ts (the app's
+// browser pages), functions/api/generate-image.ts and the MCP tools in
+// functions/_middleware.ts.
+//
+// Kie.ai exposes TWO different API families and the right one depends on the
+// model:
+//
+//   1. "Market"/jobs API — everything except Veo (Seedance, GPT Image,
+//      Nano Banana, InfiniteTalk):
+//        POST /api/v1/jobs/createTask   { model, input, callBackUrl? }
+//                                       -> { code, msg, data: { taskId } }
+//        GET  /api/v1/jobs/recordInfo?taskId=...
+//                                       -> { code, msg, data: { state, resultJson, failMsg } }
+//      `resultJson` is a JSON *string* holding { "resultUrls": [ "..." ] }.
+//      States seen: waiting | queuing | generating | success | fail.
+//
+//   2. Dedicated Veo API — only for Veo 3.1:
+//        POST /api/v1/veo/generate      -> { code, msg, data: { taskId } }
+//        GET  /api/v1/veo/record-info?taskId=...
+//
+// Both wrap their payload in { code, msg, data } and use HTTP 200 even for
+// application-level errors, so `code` must be checked separately from
+// res.ok. Kie.ai's own message is always propagated verbatim — a wrong model
+// id is by far the most likely failure here, and its error text names the
+// offending model, so swallowing it would make the problem invisible.
 
 const KIE_BASE = "https://api.kie.ai/api/v1";
 
-export type KieImageModel = "4o-image" | "flux-kontext" | "nano-banana";
-export type KieAspectRatio = "1:1" | "16:9" | "9:16" | "3:2" | "2:3";
-export type KieVideoModel = "veo3" | "veo3_fast" | "veo3_lite";
-export type KieVideoAspectRatio = "16:9" | "9:16" | "auto";
-export type KieGenerationType = "TEXT_2_VIDEO" | "REFERENCE_2_VIDEO";
-type KieTaskType = "image" | "veo" | "talking";
+/** Which API family a model has to be sent to. */
+export type KieFamily = "jobs" | "veo";
 
-async function kieCreateTask(endpoint: string, apiKey: string, body: Record<string, unknown>): Promise<string> {
-  const res = await fetch(`${KIE_BASE}${endpoint}`, {
+export interface KieModelDef {
+  id: string;
+  label: string;
+  family: KieFamily;
+  /** Market id to use when an input image is supplied (image models with a separate edit endpoint). */
+  editId?: string;
+}
+
+// NOTE: these ids come from Kie.ai's published docs. If Kie.ai renames one,
+// the API replies with an explicit "model not found"-style message that this
+// client surfaces as-is — fix the id here and nothing else changes.
+export const KIE_IMAGE_MODELS: readonly KieModelDef[] = [
+  { id: "gpt-image-2-text-to-image", label: "GPT Image 2", family: "jobs", editId: "gpt-image-2-image-to-image" },
+  { id: "google/nano-banana", label: "Nano Banana", family: "jobs", editId: "google/nano-banana-edit" },
+  { id: "nano-banana-pro", label: "Nano Banana Pro", family: "jobs" },
+  { id: "nano-banana-2", label: "Nano Banana 2", family: "jobs" },
+];
+
+export const KIE_VIDEO_MODELS: readonly KieModelDef[] = [
+  { id: "veo3", label: "Veo 3.1", family: "veo" },
+  { id: "veo3_fast", label: "Veo 3.1 Fast", family: "veo" },
+  { id: "veo3_lite", label: "Veo 3.1 Lite", family: "veo" },
+  { id: "bytedance/seedance-2", label: "Seedance 2.0", family: "jobs" },
+  { id: "bytedance/seedance-2-fast", label: "Seedance 2.0 Fast", family: "jobs" },
+];
+
+/** InfiniteTalk (image + audio -> lip-synced video), behind the Talking Objects page. */
+export const KIE_TALKING_MODEL = "infinitalk";
+
+export const DEFAULT_KIE_IMAGE_MODEL = "gpt-image-2-text-to-image";
+export const DEFAULT_KIE_VIDEO_MODEL = "veo3_fast";
+
+export type KieAspectRatio = "1:1" | "16:9" | "9:16" | "3:2" | "2:3" | "4:3" | "3:4" | "4:5" | "5:4" | "auto";
+export type KieVideoAspectRatio = "16:9" | "9:16" | "auto";
+
+export function findImageModel(id: string | undefined): KieModelDef {
+  return KIE_IMAGE_MODELS.find((m) => m.id === id) ?? KIE_IMAGE_MODELS[0];
+}
+export function findVideoModel(id: string | undefined): KieModelDef {
+  return KIE_VIDEO_MODELS.find((m) => m.id === id) ?? KIE_VIDEO_MODELS.find((m) => m.id === DEFAULT_KIE_VIDEO_MODEL)!;
+}
+
+interface KieEnvelope<T> {
+  code?: number;
+  msg?: string;
+  message?: string;
+  data?: T;
+}
+
+/** Kie.ai answers 200 with an error `code` for app-level failures, so both layers are checked. */
+async function kiePost<T>(path: string, apiKey: string, body: Record<string, unknown>): Promise<T> {
+  const res = await fetch(`${KIE_BASE}${path}`, {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`Kie.ai falhou ao criar tarefa (${endpoint}): ${res.status} - ${await res.text()}`);
-  const data = await res.json();
-  const taskId = data.taskId || data.data?.taskId;
-  if (!taskId) throw new Error(`Kie.ai não retornou um taskId (${endpoint})`);
-  return taskId;
+  const text = await res.text();
+  let payload: KieEnvelope<T>;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    throw new Error(`Kie.ai respondeu algo inesperado (${res.status}): ${text.slice(0, 300)}`);
+  }
+  if (!res.ok || (payload.code !== undefined && payload.code !== 200)) {
+    const detail = payload.msg || payload.message || text.slice(0, 300);
+    throw new Error(`Kie.ai recusou a solicitação (${payload.code ?? res.status}): ${detail}`);
+  }
+  if (!payload.data) throw new Error("Kie.ai não retornou dados na resposta.");
+  return payload.data;
 }
 
-async function kiePollTask(type: KieTaskType, taskId: string, apiKey: string, maxAttempts: number, intervalMs: number): Promise<string> {
-  for (let i = 0; i < maxAttempts; i++) {
-    const res = await fetch(`${KIE_BASE}/task/${type}/${taskId}`, {
-      headers: { Authorization: `Bearer ${apiKey}` },
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (data.status === "completed" && data.resultUrl) return data.resultUrl;
-      if (data.status === "failed") throw new Error(`Kie.ai falhou ao gerar (${type}).`);
-    }
-    await new Promise((r) => setTimeout(r, intervalMs));
+async function kieGet<T>(path: string, apiKey: string): Promise<T | null> {
+  const res = await fetch(`${KIE_BASE}${path}`, { headers: { Authorization: `Bearer ${apiKey}` } });
+  if (!res.ok) return null;
+  const text = await res.text();
+  try {
+    const payload = JSON.parse(text) as KieEnvelope<T>;
+    return payload.data ?? null;
+  } catch {
+    return null;
   }
-  throw new Error(`Tempo esgotado aguardando o resultado do Kie.ai (${type}). Tente novamente.`);
 }
+
+/** `resultJson` arrives as a JSON string, not an object. */
+function parseResultUrls(resultJson: unknown): string[] {
+  if (!resultJson) return [];
+  let parsed: unknown = resultJson;
+  if (typeof resultJson === "string") {
+    try {
+      parsed = JSON.parse(resultJson);
+    } catch {
+      return [];
+    }
+  }
+  const urls = (parsed as { resultUrls?: unknown })?.resultUrls;
+  return Array.isArray(urls) ? urls.map((u) => String(u)) : [];
+}
+
+// ---- Market / jobs family ----
+
+interface JobsRecord {
+  state?: string;
+  resultJson?: string;
+  failMsg?: string;
+  failCode?: string | number;
+}
+
+async function jobsCreate(apiKey: string, model: string, input: Record<string, unknown>): Promise<string> {
+  const data = await kiePost<{ taskId?: string }>("/jobs/createTask", apiKey, { model, input });
+  if (!data.taskId) throw new Error(`Kie.ai não retornou taskId para o modelo "${model}".`);
+  return data.taskId;
+}
+
+async function jobsPoll(apiKey: string, taskId: string, maxAttempts: number, intervalMs: number): Promise<string[]> {
+  for (let i = 0; i < maxAttempts; i++) {
+    await new Promise((r) => setTimeout(r, intervalMs));
+    const data = await kieGet<JobsRecord>(`/jobs/recordInfo?taskId=${encodeURIComponent(taskId)}`, apiKey);
+    if (!data) continue;
+    if (data.state === "fail") {
+      throw new Error(`Kie.ai falhou ao gerar: ${data.failMsg || data.failCode || "motivo não informado"}`);
+    }
+    if (data.state === "success") {
+      const urls = parseResultUrls(data.resultJson);
+      if (urls.length > 0) return urls;
+      throw new Error("Kie.ai concluiu a tarefa mas não retornou nenhuma URL de resultado.");
+    }
+    // waiting | queuing | generating -> keep polling
+  }
+  throw new Error("Tempo esgotado aguardando o Kie.ai concluir a geração. Tente novamente.");
+}
+
+// ---- Dedicated Veo family ----
+
+interface VeoRecord {
+  successFlag?: number;
+  response?: { resultUrls?: unknown };
+  resultUrls?: unknown;
+  errorMessage?: string;
+}
+
+async function veoCreate(apiKey: string, body: Record<string, unknown>): Promise<string> {
+  const data = await kiePost<{ taskId?: string }>("/veo/generate", apiKey, body);
+  if (!data.taskId) throw new Error("Kie.ai não retornou taskId para a geração de vídeo (Veo).");
+  return data.taskId;
+}
+
+async function veoPoll(apiKey: string, taskId: string, maxAttempts: number, intervalMs: number): Promise<string[]> {
+  for (let i = 0; i < maxAttempts; i++) {
+    await new Promise((r) => setTimeout(r, intervalMs));
+    const data = await kieGet<VeoRecord>(`/veo/record-info?taskId=${encodeURIComponent(taskId)}`, apiKey);
+    if (!data) continue;
+    // Presence of a URL is the success signal, and an error message the
+    // failure one — more robust than relying on successFlag's exact numeric
+    // convention, which isn't consistently documented.
+    const urls = Array.isArray(data.response?.resultUrls)
+      ? (data.response!.resultUrls as unknown[]).map((u) => String(u))
+      : Array.isArray(data.resultUrls)
+        ? (data.resultUrls as unknown[]).map((u) => String(u))
+        : [];
+    if (urls.length > 0) return urls;
+    if (data.errorMessage) throw new Error(`Kie.ai falhou ao gerar o vídeo: ${data.errorMessage}`);
+  }
+  throw new Error("Tempo esgotado aguardando o Kie.ai concluir o vídeo. Tente novamente.");
+}
+
+// ---- Public helpers ----
 
 export interface GenerateKieImageParams {
   prompt: string;
   aspectRatio?: KieAspectRatio;
-  model?: KieImageModel;
+  model?: string;
+  /** Reference image — switches to the model's image-to-image variant when it has one. */
   inputImage?: string;
 }
 
-/** ~72s budget — image generation is the fastest of the three Kie.ai media types. */
+/** ~2min budget: image generation is the fastest of the three media types. */
 export async function generateKieImage(apiKey: string, params: GenerateKieImageParams): Promise<string> {
-  const taskId = await kieCreateTask("/image/generate", apiKey, {
-    model: params.model || "4o-image",
+  const def = findImageModel(params.model);
+  const useEdit = !!params.inputImage && !!def.editId;
+  const model = useEdit ? def.editId! : def.id;
+
+  const input: Record<string, unknown> = {
     prompt: params.prompt,
     aspect_ratio: params.aspectRatio || "1:1",
-    input_image: params.inputImage || undefined,
-  });
-  return kiePollTask("image", taskId, apiKey, 24, 3000);
+  };
+  if (params.inputImage) input.image_urls = [params.inputImage];
+
+  const taskId = await jobsCreate(apiKey, model, input);
+  const urls = await jobsPoll(apiKey, taskId, 40, 3000);
+  return urls[0];
 }
 
 export interface GenerateKieVideoParams {
   prompt: string;
-  model?: KieVideoModel;
+  model?: string;
   aspectRatio?: KieVideoAspectRatio;
   imageUrls?: string[];
   duration?: 5 | 10;
-  generationType?: KieGenerationType;
 }
 
-/** ~5min budget — Veo video generation routinely takes 1-3 minutes. */
+/** ~5min budget: Veo/Seedance routinely take 1-3 minutes. */
 export async function generateKieVideo(apiKey: string, params: GenerateKieVideoParams): Promise<string> {
-  const taskId = await kieCreateTask("/video/generate", apiKey, {
+  const def = findVideoModel(params.model);
+  const imageUrls = params.imageUrls?.filter(Boolean) ?? [];
+  const aspectRatio = params.aspectRatio || "16:9";
+  const duration = params.duration || 5;
+
+  if (def.family === "veo") {
+    const taskId = await veoCreate(apiKey, {
+      prompt: params.prompt,
+      model: def.id,
+      aspectRatio,
+      ...(imageUrls.length > 0 ? { imageUrls } : {}),
+    });
+    const urls = await veoPoll(apiKey, taskId, 60, 5000);
+    return urls[0];
+  }
+
+  const input: Record<string, unknown> = {
     prompt: params.prompt,
-    model: params.model || "veo3_fast",
-    aspect_ratio: params.aspectRatio || "16:9",
-    image_urls: params.imageUrls || [],
-    duration: params.duration || 5,
-    generation_type: params.generationType || "TEXT_2_VIDEO",
-  });
-  return kiePollTask("veo", taskId, apiKey, 60, 5000);
+    aspect_ratio: aspectRatio,
+    duration: String(duration),
+  };
+  if (imageUrls.length > 0) input.input_urls = imageUrls;
+
+  const taskId = await jobsCreate(apiKey, def.id, input);
+  const urls = await jobsPoll(apiKey, taskId, 60, 5000);
+  return urls[0];
 }
 
 export interface GenerateKieTalkingVideoParams {
@@ -86,12 +266,15 @@ export interface GenerateKieTalkingVideoParams {
   prompt?: string;
 }
 
-/** ~5min budget — same order of magnitude as video generation. */
+/** ~5min budget: InfiniteTalk is on the same order as video generation. */
 export async function generateKieTalkingVideo(apiKey: string, params: GenerateKieTalkingVideoParams): Promise<string> {
-  const taskId = await kieCreateTask("/talking/generate", apiKey, {
+  const input: Record<string, unknown> = {
     image_url: params.imageUrl,
     audio_url: params.audioUrl,
-    prompt: params.prompt || undefined,
-  });
-  return kiePollTask("talking", taskId, apiKey, 60, 5000);
+  };
+  if (params.prompt) input.prompt = params.prompt;
+
+  const taskId = await jobsCreate(apiKey, KIE_TALKING_MODEL, input);
+  const urls = await jobsPoll(apiKey, taskId, 60, 5000);
+  return urls[0];
 }

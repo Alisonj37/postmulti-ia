@@ -1,10 +1,9 @@
 // Cloudflare replacement for the Supabase "generate-image" edge function.
-// Image RENDERING always goes through Kie.ai (same /image/generate + poll
-// pattern as src/services/kieai.ts's generateAIImage/getTaskStatus — kept in
-// sync with that client rather than inventing a second Kie.ai integration).
-// Writing the (optional) enriched prompt from the raw post text still uses a
-// text LLM — OpenAI if configured, else OpenRouter, else the raw post text is
-// used as the prompt directly. Route: /api/generate-image
+// Image RENDERING goes through Kie.ai via the shared client in
+// cf-shared/kieai.ts. Writing the (optional) enriched prompt from the raw
+// post text still uses a text LLM — OpenAI if configured, else OpenRouter,
+// else the raw post text is used as the prompt directly.
+// Route: /api/generate-image
 
 import { requireSession } from "../../cf-shared/session";
 import { generateKieImage, type KieAspectRatio } from "../../cf-shared/kieai";

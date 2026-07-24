@@ -1,145 +1,115 @@
-// KIE.AI API Service
-// Base URL: https://api.kie.ai/api/v1
-// API Key: stored in user_api_keys table or VITE_KIE_API_KEY env var
+// Kie.ai client for the app's pages (Criar Post, Vídeo com IA, Talking
+// Objects). Everything goes through /api/kie-generate — the browser never
+// talks to api.kie.ai directly, so the API key stays server-side and the
+// request shape lives in one place (cf-shared/kieai.ts).
+//
+// The Cloudflare function blocks until the media is ready and returns the
+// final URL, so there is no task id / polling loop on this side anymore.
 
-import { getApiKey } from "@/services/apiKeyService";
+import { apiFetch } from "@/lib/apiClient";
 
-const BASE_URL = "https://api.kie.ai/api/v1";
+export type ImageAspectRatio = "1:1" | "16:9" | "9:16" | "3:2" | "2:3" | "4:5" | "auto";
+export type VideoAspectRatio = "16:9" | "9:16" | "auto";
+export type GenerationType = "TEXT_2_VIDEO" | "REFERENCE_2_VIDEO";
 
-async function getKieApiKey(): Promise<string | null> {
-  // Try env var first, then stored key
-  const envKey = import.meta.env.VITE_KIE_API_KEY;
-  if (envKey) return envKey;
-  return getApiKey("kieai", "VITE_KIE_API_KEY");
+export interface KieModelOption {
+  value: string;
+  label: string;
+  desc: string;
 }
 
-// Synchronous check for UI guards (checks env var only, use isKieConfigured for full check)
-export function getKieApiKeySync(): string {
-  return import.meta.env.VITE_KIE_API_KEY || '';
-}
+export const IMAGE_MODELS: KieModelOption[] = [
+  { value: "gpt-image-2-text-to-image", label: "GPT Image 2", desc: "Fotorrealismo e texto nítido" },
+  { value: "google/nano-banana", label: "Nano Banana", desc: "Consistência de personagem" },
+  { value: "nano-banana-pro", label: "Nano Banana Pro", desc: "Gemini 3 Pro Image" },
+  { value: "nano-banana-2", label: "Nano Banana 2", desc: "Gemini 3.1 Flash Image" },
+];
 
-async function kieRequest<T>(endpoint: string, body: Record<string, unknown>): Promise<T> {
-  const apiKey = await getKieApiKey();
-  if (!apiKey) {
-    throw new Error("Chave da API Kie.ai não configurada. Acesse as configurações.");
-  }
+export const VIDEO_MODELS: KieModelOption[] = [
+  { value: "veo3", label: "Veo 3.1", desc: "Alta qualidade, áudio sincronizado" },
+  { value: "veo3_fast", label: "Veo 3.1 Fast", desc: "Rápido e econômico" },
+  { value: "veo3_lite", label: "Veo 3.1 Lite", desc: "Mais leve e barato" },
+  { value: "bytedance/seedance-2", label: "Seedance 2.0", desc: "ByteDance — qualidade" },
+  { value: "bytedance/seedance-2-fast", label: "Seedance 2.0 Fast", desc: "ByteDance — econômico" },
+];
 
-  const res = await fetch(`${BASE_URL}${endpoint}`, {
+export const DEFAULT_IMAGE_MODEL = IMAGE_MODELS[0].value;
+export const DEFAULT_VIDEO_MODEL = "veo3_fast";
+
+async function kieGenerate(body: Record<string, unknown>): Promise<string> {
+  const res = await apiFetch("/api/kie-generate", {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-
-  if (!res.ok) {
-    const errorText = await res.text().catch(() => "");
-    console.error(`Kie.ai API error [${res.status}]:`, errorText);
-    throw new Error(`Erro na API Kie.ai (${res.status}). Verifique sua chave e tente novamente.`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.error) {
+    throw new Error(data.error || `Erro ${res.status} ao falar com o Kie.ai`);
   }
-
-  return res.json() as Promise<T>;
+  if (!data.url) throw new Error("O Kie.ai não retornou nenhuma mídia.");
+  return data.url as string;
 }
 
-async function kieGet<T>(endpoint: string): Promise<T> {
-  const apiKey = await getKieApiKey();
-  if (!apiKey) {
-    throw new Error("Chave da API Kie.ai não configurada. Acesse as configurações.");
-  }
+export interface AIImagePayload {
+  prompt: string;
+  model?: string;
+  aspectRatio?: ImageAspectRatio;
+  inputImage?: string;
+}
 
-  const res = await fetch(`${BASE_URL}${endpoint}`, {
-    method: "GET",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-    },
+/** Generates an image and resolves with its hosted URL (may take up to ~2 min). */
+export async function generateAIImage(payload: AIImagePayload): Promise<string> {
+  return kieGenerate({
+    kind: "image",
+    prompt: payload.prompt,
+    model: payload.model,
+    aspectRatio: payload.aspectRatio,
+    inputImage: payload.inputImage,
   });
-
-  if (!res.ok) {
-    const errorText = await res.text().catch(() => "");
-    console.error(`Kie.ai API error [${res.status}]:`, errorText);
-    throw new Error(`Erro na API Kie.ai (${res.status}).`);
-  }
-
-  return res.json() as Promise<T>;
 }
 
-// 1. Talking Video (InfiniteTalk)
+export interface AIVideoPayload {
+  prompt: string;
+  model?: string;
+  aspectRatio?: VideoAspectRatio;
+  imageUrls?: string[];
+  duration?: 5 | 10;
+}
+
+/** Generates a video and resolves with its hosted URL (may take 1-3 min). */
+export async function generateAIVideo(payload: AIVideoPayload): Promise<string> {
+  return kieGenerate({
+    kind: "video",
+    prompt: payload.prompt,
+    model: payload.model,
+    aspectRatio: payload.aspectRatio,
+    imageUrls: payload.imageUrls,
+    duration: payload.duration,
+  });
+}
+
 export interface TalkingVideoPayload {
   imageUrl: string;
   audioUrl: string;
   prompt?: string;
 }
 
-export async function generateTalkingVideo(payload: TalkingVideoPayload): Promise<{ taskId: string }> {
-  return kieRequest<{ taskId: string }>("/talking/generate", {
-    image_url: payload.imageUrl,
-    audio_url: payload.audioUrl,
-    prompt: payload.prompt || undefined,
-  });
-}
-
-// 2. AI Video Generation (Veo 3.1: Quality / Fast / Lite)
-export type VideoModel = "veo3" | "veo3_fast" | "veo3_lite";
-export type VideoAspectRatio = "16:9" | "9:16" | "auto";
-export type GenerationType = "TEXT_2_VIDEO" | "REFERENCE_2_VIDEO";
-
-export interface AIVideoPayload {
-  prompt: string;
-  model: VideoModel;
-  aspectRatio: VideoAspectRatio;
-  imageUrls?: string[];
-  duration?: 5 | 10;
-  generationType: GenerationType;
-}
-
-export async function generateAIVideo(payload: AIVideoPayload): Promise<{ taskId: string }> {
-  return kieRequest<{ taskId: string }>("/video/generate", {
+/** Combines a portrait + audio into a lip-synced video (may take 1-3 min). */
+export async function generateTalkingVideo(payload: TalkingVideoPayload): Promise<string> {
+  return kieGenerate({
+    kind: "talking",
+    imageUrl: payload.imageUrl,
+    audioUrl: payload.audioUrl,
     prompt: payload.prompt,
-    model: payload.model,
-    aspect_ratio: payload.aspectRatio,
-    image_urls: payload.imageUrls || [],
-    duration: payload.duration || 5,
-    generation_type: payload.generationType,
   });
 }
 
-// 3. AI Image Generation (multi-model)
-export type ImageModel = "4o-image" | "flux-kontext" | "nano-banana";
-export type ImageAspectRatio = "1:1" | "16:9" | "9:16" | "3:2" | "2:3";
-
-export interface AIImagePayload {
-  model: ImageModel;
-  prompt: string;
-  aspectRatio?: ImageAspectRatio;
-  inputImage?: string;
-}
-
-export async function generateAIImage(payload: AIImagePayload): Promise<{ taskId: string }> {
-  return kieRequest<{ taskId: string }>("/image/generate", {
-    model: payload.model,
-    prompt: payload.prompt,
-    aspect_ratio: payload.aspectRatio || "1:1",
-    input_image: payload.inputImage || undefined,
-  });
-}
-
-// 4. Poll task status
-export type TaskType = "veo" | "image" | "talking";
-export type TaskStatus = "pending" | "processing" | "completed" | "failed";
-
-export interface TaskStatusResponse {
-  status: TaskStatus;
-  resultUrl?: string;
-  progress?: number;
-}
-
-export async function getTaskStatus(taskId: string, type: TaskType): Promise<TaskStatusResponse> {
-  return kieGet<TaskStatusResponse>(`/task/${type}/${taskId}`);
-}
-
-// Check if API key is available
+/** True when a Kie.ai key is saved in Settings (the server holds the real value). */
 export async function isKieConfigured(): Promise<boolean> {
-  const key = await getKieApiKey();
-  return !!key;
+  try {
+    const { getApiKey } = await import("@/services/apiKeyService");
+    return !!(await getApiKey("kieai", "VITE_KIE_API_KEY"));
+  } catch {
+    return false;
+  }
 }

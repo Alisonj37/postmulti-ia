@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { Film, Loader2, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,21 +8,14 @@ import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
 import {
   generateAIVideo,
-  getTaskStatus,
   isKieConfigured,
-  type VideoModel,
+  VIDEO_MODELS as MODELS,
+  DEFAULT_VIDEO_MODEL,
   type VideoAspectRatio,
   type GenerationType,
-  type TaskStatus,
 } from "@/services/kieai";
 import VideoActions from "@/components/VideoActions";
 import { Link } from "react-router-dom";
-
-const MODELS: { value: VideoModel; label: string; desc: string }[] = [
-  { value: "veo3", label: "Veo 3.1", desc: "Alta qualidade, áudio sincronizado" },
-  { value: "veo3_fast", label: "Veo 3.1 Fast", desc: "Geração rápida e econômica" },
-  { value: "veo3_lite", label: "Veo 3.1 Lite", desc: "Mais leve e barato" },
-];
 
 const ASPECT_RATIOS: { value: VideoAspectRatio; label: string }[] = [
   { value: "16:9", label: "16:9 (Landscape)" },
@@ -37,29 +30,18 @@ const DURATIONS: { value: 5 | 10; label: string }[] = [
 
 export default function KieAiVideoSection() {
   const [mode, setMode] = useState<GenerationType>("TEXT_2_VIDEO");
-  const [model, setModel] = useState<VideoModel>("veo3");
+  const [model, setModel] = useState<string>(DEFAULT_VIDEO_MODEL);
   const [prompt, setPrompt] = useState("");
   const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>("16:9");
   const [duration, setDuration] = useState<5 | 10>(5);
   const [imageUrl, setImageUrl] = useState("");
   const [generating, setGenerating] = useState(false);
-  const [status, setStatus] = useState<TaskStatus | null>(null);
-  const [progress, setProgress] = useState(0);
   const [resultUrl, setResultUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [configured, setConfigured] = useState<boolean | null>(null);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const clearPolling = () => {
-    if (pollRef.current) {
-      clearInterval(pollRef.current);
-      pollRef.current = null;
-    }
-  };
 
   useEffect(() => {
     isKieConfigured().then(setConfigured);
-    return () => clearPolling();
   }, []);
 
   const handleGenerate = async () => {
@@ -75,51 +57,25 @@ export default function KieAiVideoSection() {
     setGenerating(true);
     setResultUrl(null);
     setError(null);
-    setProgress(0);
-    setStatus("pending");
 
     try {
-      const result = await generateAIVideo({
+      // The server waits for the whole generation and returns the final URL.
+      const url = await generateAIVideo({
         prompt: prompt.trim(),
         model,
         aspectRatio,
         duration,
-        generationType: mode,
         imageUrls: mode === "REFERENCE_2_VIDEO" && imageUrl.trim() ? [imageUrl.trim()] : undefined,
       });
-
-      startPolling(result.taskId);
+      setResultUrl(url);
+      toast.success("Vídeo gerado com sucesso!");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Erro ao gerar vídeo";
       setError(msg);
       toast.error(msg);
+    } finally {
       setGenerating(false);
-      setStatus(null);
     }
-  };
-
-  const startPolling = (id: string) => {
-    clearPolling();
-    pollRef.current = setInterval(async () => {
-      try {
-        const task = await getTaskStatus(id, "veo");
-        setStatus(task.status);
-        setProgress(task.progress ?? 0);
-
-        if (task.status === "completed" && task.resultUrl) {
-          setResultUrl(task.resultUrl);
-          setGenerating(false);
-          clearPolling();
-          toast.success("Vídeo gerado com sucesso!");
-        } else if (task.status === "failed") {
-          setError("Falha ao gerar o vídeo. Tente novamente.");
-          setGenerating(false);
-          clearPolling();
-        }
-      } catch {
-        // continue polling
-      }
-    }, 5000);
   };
 
   return (
@@ -262,16 +218,15 @@ export default function KieAiVideoSection() {
         )}
       </Button>
 
-      {/* Progress */}
-      {generating && status && (
+      {/* Progress — Kie.ai doesn't report a percentage, so this is an
+          indeterminate "still working" indicator rather than a fake bar. */}
+      {generating && (
         <div className="glass rounded-xl p-4 space-y-2">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>
-              {status === "pending" ? "Na fila..." : status === "processing" ? "Processando..." : ""}
-            </span>
-            <span>{Math.round(progress)}%</span>
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            <span>Gerando o vídeo… isso costuma levar de 1 a 3 minutos. Mantenha esta aba aberta.</span>
           </div>
-          <Progress value={progress} className="h-2" />
+          <Progress value={undefined} className="h-2" />
         </div>
       )}
 

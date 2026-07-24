@@ -1,169 +1,243 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { generateKieImage, generateKieVideo, generateKieTalkingVideo } from "../../cf-shared/kieai";
+import {
+  generateKieImage,
+  generateKieVideo,
+  generateKieTalkingVideo,
+  KIE_IMAGE_MODELS,
+  KIE_VIDEO_MODELS,
+} from "../../cf-shared/kieai";
 
 const fetchMock = vi.fn();
 
 beforeEach(() => {
   fetchMock.mockReset();
   vi.stubGlobal("fetch", fetchMock);
+  // The poll sleeps between attempts, so every test drives the clock itself
+  // instead of waiting out real 3-5s intervals.
+  vi.useFakeTimers();
 });
+
+/** Starts the call, lets every scheduled poll fire, then settles. */
+async function run<T>(promise: Promise<T>): Promise<T> {
+  const settled = promise.then(
+    (value) => () => value,
+    (err) => () => { throw err; }
+  );
+  await vi.runAllTimersAsync();
+  return (await settled)();
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 
-function okJson(body: unknown) {
-  return { ok: true, json: async () => body, text: async () => JSON.stringify(body) };
+/** Kie.ai wraps everything in { code, msg, data } and answers HTTP 200 even for app-level errors. */
+function envelope(data: unknown, code = 200, msg = "success") {
+  const body = JSON.stringify({ code, msg, data });
+  return { ok: true, status: 200, text: async () => body, json: async () => JSON.parse(body) };
 }
-function errRes(status: number, text = "boom") {
-  return { ok: false, status, text: async () => text };
+function httpError(status: number, body = "boom") {
+  return { ok: false, status, text: async () => body, json: async () => ({}) };
 }
+/** A jobs/recordInfo record — resultJson is a JSON *string*, not an object. */
+function jobsRecord(state: string, resultUrls?: string[], failMsg?: string) {
+  return envelope({
+    state,
+    ...(resultUrls ? { resultJson: JSON.stringify({ resultUrls }) } : {}),
+    ...(failMsg ? { failMsg } : {}),
+  });
+}
+
+function lastBody(callIndex: number) {
+  return JSON.parse(fetchMock.mock.calls[callIndex][1].body);
+}
+
+describe("model catalogs", () => {
+  it("routes Veo models to the dedicated veo family and the rest to jobs", () => {
+    expect(KIE_VIDEO_MODELS.find((m) => m.id === "veo3")?.family).toBe("veo");
+    expect(KIE_VIDEO_MODELS.find((m) => m.id === "bytedance/seedance-2")?.family).toBe("jobs");
+    expect(KIE_IMAGE_MODELS.every((m) => m.family === "jobs")).toBe(true);
+  });
+
+  it("offers the models the user asked for", () => {
+    const videoIds = KIE_VIDEO_MODELS.map((m) => m.id);
+    expect(videoIds).toContain("bytedance/seedance-2");
+    expect(videoIds).toContain("bytedance/seedance-2-fast");
+    const imageIds = KIE_IMAGE_MODELS.map((m) => m.id);
+    expect(imageIds).toContain("gpt-image-2-text-to-image");
+    expect(imageIds).toContain("nano-banana-pro");
+    expect(imageIds).toContain("nano-banana-2");
+  });
+});
 
 describe("generateKieImage", () => {
-  it("creates a task then returns the URL once the poll reports completed", async () => {
+  it("creates a jobs task and returns the URL parsed out of resultJson", async () => {
     fetchMock
-      .mockResolvedValueOnce(okJson({ taskId: "img-1" }))
-      .mockResolvedValueOnce(okJson({ status: "completed", resultUrl: "https://kie.ai/img-1.png" }));
+      .mockResolvedValueOnce(envelope({ taskId: "img-1" }))
+      .mockResolvedValueOnce(jobsRecord("success", ["https://kie.ai/img-1.png"]));
 
-    const url = await generateKieImage("key", { prompt: "a cat" });
+    const url = await run(generateKieImage("key", { prompt: "a cat" }));
 
     expect(url).toBe("https://kie.ai/img-1.png");
-    expect(fetchMock).toHaveBeenNthCalledWith(
-      1,
-      "https://api.kie.ai/api/v1/image/generate",
-      expect.objectContaining({ method: "POST" })
-    );
-    const createBody = JSON.parse(fetchMock.mock.calls[0][1].body);
-    expect(createBody).toMatchObject({ model: "4o-image", prompt: "a cat", aspect_ratio: "1:1" });
-    expect(fetchMock).toHaveBeenNthCalledWith(2, "https://api.kie.ai/api/v1/task/image/img-1", expect.any(Object));
+    expect(fetchMock.mock.calls[0][0]).toBe("https://api.kie.ai/api/v1/jobs/createTask");
+    expect(lastBody(0)).toMatchObject({
+      model: "gpt-image-2-text-to-image",
+      input: { prompt: "a cat", aspect_ratio: "1:1" },
+    });
+    expect(fetchMock.mock.calls[1][0]).toBe("https://api.kie.ai/api/v1/jobs/recordInfo?taskId=img-1");
   });
 
-  it("passes through a custom model/aspect ratio/input image", async () => {
+  it("switches to the image-to-image variant when a reference image is given", async () => {
     fetchMock
-      .mockResolvedValueOnce(okJson({ taskId: "img-2" }))
-      .mockResolvedValueOnce(okJson({ status: "completed", resultUrl: "https://kie.ai/img-2.png" }));
+      .mockResolvedValueOnce(envelope({ taskId: "img-2" }))
+      .mockResolvedValueOnce(jobsRecord("success", ["https://kie.ai/img-2.png"]));
 
-    await generateKieImage("key", { prompt: "edit", model: "flux-kontext", aspectRatio: "9:16", inputImage: "https://x/in.png" });
+    await run(generateKieImage("key", { prompt: "edit", inputImage: "https://x/in.png" }));
 
-    const createBody = JSON.parse(fetchMock.mock.calls[0][1].body);
-    expect(createBody).toMatchObject({ model: "flux-kontext", aspect_ratio: "9:16", input_image: "https://x/in.png" });
+    expect(lastBody(0)).toMatchObject({
+      model: "gpt-image-2-image-to-image",
+      input: { image_urls: ["https://x/in.png"] },
+    });
   });
 
-  it("throws when the create call fails", async () => {
-    fetchMock.mockResolvedValueOnce(errRes(401, "invalid key"));
-
-    await expect(generateKieImage("key", { prompt: "x" })).rejects.toThrow(/401/);
-  });
-
-  it("throws when the create response has no taskId", async () => {
-    fetchMock.mockResolvedValueOnce(okJson({}));
-
-    await expect(generateKieImage("key", { prompt: "x" })).rejects.toThrow(/taskId/);
-  });
-
-  it("throws when the poll reports failed", async () => {
+  it("keeps polling through waiting/queuing/generating before succeeding", async () => {
     fetchMock
-      .mockResolvedValueOnce(okJson({ taskId: "img-3" }))
-      .mockResolvedValueOnce(okJson({ status: "failed" }));
+      .mockResolvedValueOnce(envelope({ taskId: "img-3" }))
+      .mockResolvedValueOnce(jobsRecord("waiting"))
+      .mockResolvedValueOnce(jobsRecord("queuing"))
+      .mockResolvedValueOnce(jobsRecord("generating"))
+      .mockResolvedValueOnce(jobsRecord("success", ["https://kie.ai/img-3.png"]));
 
-    await expect(generateKieImage("key", { prompt: "x" })).rejects.toThrow(/falhou/);
+    await expect(run(generateKieImage("key", { prompt: "x" }))).resolves.toBe("https://kie.ai/img-3.png");
+  });
+
+  it("surfaces Kie.ai's own message when the request is refused (wrong model id)", async () => {
+    fetchMock.mockResolvedValueOnce(envelope(null, 422, "model not found: bogus"));
+
+    await expect(run(generateKieImage("key", { prompt: "x", model: "bogus" }))).rejects.toThrow(/model not found: bogus/);
+  });
+
+  it("surfaces failMsg when the task itself fails", async () => {
+    fetchMock
+      .mockResolvedValueOnce(envelope({ taskId: "img-4" }))
+      .mockResolvedValueOnce(jobsRecord("fail", undefined, "conteúdo bloqueado"));
+
+    await expect(run(generateKieImage("key", { prompt: "x" }))).rejects.toThrow(/conteúdo bloqueado/);
+  });
+
+  it("throws on an HTTP-level failure", async () => {
+    fetchMock.mockResolvedValueOnce(httpError(401, "unauthorized"));
+
+    await expect(run(generateKieImage("key", { prompt: "x" }))).rejects.toThrow(/401/);
+  });
+
+  it("throws when the task succeeds but carries no URL", async () => {
+    fetchMock
+      .mockResolvedValueOnce(envelope({ taskId: "img-5" }))
+      .mockResolvedValueOnce(jobsRecord("success", []));
+
+    await expect(run(generateKieImage("key", { prompt: "x" }))).rejects.toThrow(/não retornou nenhuma URL/);
   });
 
   it("times out after exhausting the poll budget", async () => {
-    vi.useFakeTimers();
-    fetchMock
-      .mockResolvedValueOnce(okJson({ taskId: "img-4" }))
-      .mockResolvedValue(okJson({ status: "processing" }));
+    fetchMock.mockResolvedValueOnce(envelope({ taskId: "img-6" })).mockResolvedValue(jobsRecord("generating"));
 
-    const promise = generateKieImage("key", { prompt: "x" });
-    const assertion = expect(promise).rejects.toThrow(/Tempo esgotado/);
-    await vi.runAllTimersAsync();
-    await assertion;
+    await expect(run(generateKieImage("key", { prompt: "x" }))).rejects.toThrow(/Tempo esgotado/);
   });
 });
 
 describe("generateKieVideo", () => {
-  it("creates a task with defaults (veo3_fast, 16:9, TEXT_2_VIDEO) and polls the veo endpoint", async () => {
+  it("uses the dedicated Veo endpoints for Veo models", async () => {
     fetchMock
-      .mockResolvedValueOnce(okJson({ taskId: "vid-1" }))
-      .mockResolvedValueOnce(okJson({ status: "completed", resultUrl: "https://kie.ai/vid-1.mp4" }));
+      .mockResolvedValueOnce(envelope({ taskId: "vid-1" }))
+      .mockResolvedValueOnce(envelope({ response: { resultUrls: ["https://kie.ai/vid-1.mp4"] } }));
 
-    const url = await generateKieVideo("key", { prompt: "a sunset" });
+    const url = await run(generateKieVideo("key", { prompt: "a sunset", model: "veo3_fast" }));
 
     expect(url).toBe("https://kie.ai/vid-1.mp4");
-    const createBody = JSON.parse(fetchMock.mock.calls[0][1].body);
-    expect(createBody).toMatchObject({
-      prompt: "a sunset",
-      model: "veo3_fast",
-      aspect_ratio: "16:9",
-      image_urls: [],
-      duration: 5,
-      generation_type: "TEXT_2_VIDEO",
-    });
-    expect(fetchMock).toHaveBeenNthCalledWith(2, "https://api.kie.ai/api/v1/task/veo/vid-1", expect.any(Object));
+    expect(fetchMock.mock.calls[0][0]).toBe("https://api.kie.ai/api/v1/veo/generate");
+    expect(lastBody(0)).toMatchObject({ prompt: "a sunset", model: "veo3_fast", aspectRatio: "16:9" });
+    expect(fetchMock.mock.calls[1][0]).toBe("https://api.kie.ai/api/v1/veo/record-info?taskId=vid-1");
   });
 
-  it("passes through image_urls/model/duration/generationType", async () => {
+  it("uses the jobs endpoints for Seedance", async () => {
     fetchMock
-      .mockResolvedValueOnce(okJson({ taskId: "vid-2" }))
-      .mockResolvedValueOnce(okJson({ status: "completed", resultUrl: "https://kie.ai/vid-2.mp4" }));
+      .mockResolvedValueOnce(envelope({ taskId: "vid-2" }))
+      .mockResolvedValueOnce(jobsRecord("success", ["https://kie.ai/vid-2.mp4"]));
 
-    await generateKieVideo("key", {
-      prompt: "animate",
-      model: "veo3",
+    const url = await run(generateKieVideo("key", {
+      prompt: "dance",
+      model: "bytedance/seedance-2",
       aspectRatio: "9:16",
-      imageUrls: ["https://x/ref.png"],
       duration: 10,
-      generationType: "REFERENCE_2_VIDEO",
-    });
+    }));
 
-    const createBody = JSON.parse(fetchMock.mock.calls[0][1].body);
-    expect(createBody).toMatchObject({
-      model: "veo3",
-      aspect_ratio: "9:16",
-      image_urls: ["https://x/ref.png"],
-      duration: 10,
-      generation_type: "REFERENCE_2_VIDEO",
+    expect(url).toBe("https://kie.ai/vid-2.mp4");
+    expect(fetchMock.mock.calls[0][0]).toBe("https://api.kie.ai/api/v1/jobs/createTask");
+    expect(lastBody(0)).toMatchObject({
+      model: "bytedance/seedance-2",
+      input: { prompt: "dance", aspect_ratio: "9:16", duration: "10" },
     });
   });
 
-  it("throws when the poll reports failed", async () => {
+  it("passes reference images as input_urls on the jobs family", async () => {
     fetchMock
-      .mockResolvedValueOnce(okJson({ taskId: "vid-3" }))
-      .mockResolvedValueOnce(okJson({ status: "failed" }));
+      .mockResolvedValueOnce(envelope({ taskId: "vid-3" }))
+      .mockResolvedValueOnce(jobsRecord("success", ["https://kie.ai/vid-3.mp4"]));
 
-    await expect(generateKieVideo("key", { prompt: "x" })).rejects.toThrow(/falhou/);
+    await run(generateKieVideo("key", {
+      prompt: "animate",
+      model: "bytedance/seedance-2-fast",
+      imageUrls: ["https://x/ref.png"],
+    }));
+
+    expect(lastBody(0).input.input_urls).toEqual(["https://x/ref.png"]);
+  });
+
+  it("falls back to the default model when given an unknown id", async () => {
+    fetchMock
+      .mockResolvedValueOnce(envelope({ taskId: "vid-4" }))
+      .mockResolvedValueOnce(envelope({ response: { resultUrls: ["https://kie.ai/vid-4.mp4"] } }));
+
+    await run(generateKieVideo("key", { prompt: "x", model: "does-not-exist" }));
+
+    expect(lastBody(0).model).toBe("veo3_fast");
+  });
+
+  it("surfaces the Veo error message", async () => {
+    fetchMock
+      .mockResolvedValueOnce(envelope({ taskId: "vid-5" }))
+      .mockResolvedValueOnce(envelope({ errorMessage: "prompt rejeitado" }));
+
+    await expect(run(generateKieVideo("key", { prompt: "x", model: "veo3" }))).rejects.toThrow(/prompt rejeitado/);
   });
 });
 
 describe("generateKieTalkingVideo", () => {
-  it("creates a talking task and polls the talking endpoint", async () => {
+  it("creates an InfiniteTalk job with the image and audio URLs", async () => {
     fetchMock
-      .mockResolvedValueOnce(okJson({ taskId: "talk-1" }))
-      .mockResolvedValueOnce(okJson({ status: "completed", resultUrl: "https://kie.ai/talk-1.mp4" }));
+      .mockResolvedValueOnce(envelope({ taskId: "talk-1" }))
+      .mockResolvedValueOnce(jobsRecord("success", ["https://kie.ai/talk-1.mp4"]));
 
-    const url = await generateKieTalkingVideo("key", {
+    const url = await run(generateKieTalkingVideo("key", {
       imageUrl: "https://x/face.png",
       audioUrl: "https://x/speech.mp3",
       prompt: "nod while talking",
-    });
+    }));
 
     expect(url).toBe("https://kie.ai/talk-1.mp4");
-    const createBody = JSON.parse(fetchMock.mock.calls[0][1].body);
-    expect(createBody).toMatchObject({
-      image_url: "https://x/face.png",
-      audio_url: "https://x/speech.mp3",
-      prompt: "nod while talking",
+    expect(lastBody(0)).toMatchObject({
+      model: "infinitalk",
+      input: { image_url: "https://x/face.png", audio_url: "https://x/speech.mp3", prompt: "nod while talking" },
     });
-    expect(fetchMock).toHaveBeenNthCalledWith(2, "https://api.kie.ai/api/v1/task/talking/talk-1", expect.any(Object));
   });
 
-  it("throws when the create call fails", async () => {
-    fetchMock.mockResolvedValueOnce(errRes(500));
+  it("propagates a refusal from Kie.ai", async () => {
+    fetchMock.mockResolvedValueOnce(envelope(null, 500, "internal"));
 
     await expect(
-      generateKieTalkingVideo("key", { imageUrl: "https://x/face.png", audioUrl: "https://x/speech.mp3" })
-    ).rejects.toThrow(/500/);
+      run(generateKieTalkingVideo("key", { imageUrl: "https://x/face.png", audioUrl: "https://x/speech.mp3" }))
+    ).rejects.toThrow(/internal/);
   });
 });
