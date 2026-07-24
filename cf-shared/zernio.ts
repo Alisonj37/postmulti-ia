@@ -49,7 +49,7 @@ export async function getProfileId(apiKey: string): Promise<string> {
 export async function zernioProxy(
   apiKey: string,
   path: string,
-  method: "GET" | "POST" | "PUT" = "GET",
+  method: "GET" | "POST" | "PUT" | "DELETE" = "GET",
   body?: string
 ): Promise<{ status: number; body: string }> {
   await getProfileId(apiKey);
@@ -103,4 +103,26 @@ export async function listPostsRaw(apiKey: string, query: string): Promise<Recor
   if (status < 200 || status >= 300) throw new Error(`Erro ao listar posts: ${status} – ${body}`);
   const data = JSON.parse(body);
   return Array.isArray(data) ? data : data.posts || data.data || [];
+}
+
+/** Removes a post that's already LIVE on the platform(s) it was published to. Scheduled/draft posts aren't "unpublished" — use deletePostRaw for those instead. */
+export async function unpublishPostRaw(apiKey: string, postId: string): Promise<unknown> {
+  const { status, body } = await zernioProxy(apiKey, `posts/${postId}/unpublish`, "POST");
+  if (status < 200 || status >= 300) throw new Error(`Erro ao despublicar post: ${status} – ${body}`);
+  try {
+    return JSON.parse(body);
+  } catch {
+    return { raw: body };
+  }
+}
+
+/** Cancels a scheduled/draft post that hasn't gone live yet. Already-published posts must be removed via unpublishPostRaw instead. */
+export async function deletePostRaw(apiKey: string, postId: string): Promise<unknown> {
+  const { status, body } = await zernioProxy(apiKey, `posts/${postId}`, "DELETE");
+  if (status < 200 || status >= 300) throw new Error(`Erro ao excluir post: ${status} – ${body}`);
+  try {
+    return JSON.parse(body);
+  } catch {
+    return { raw: body };
+  }
 }

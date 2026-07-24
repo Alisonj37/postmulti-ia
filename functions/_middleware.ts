@@ -17,7 +17,7 @@
 // The MCP tools call the Zernio API directly (shared with the /api functions),
 // reading ZERNIO_API_KEY from a Cloudflare environment variable.
 
-import { zernioProxy } from "../cf-shared/zernio";
+import { zernioProxy, unpublishPostRaw, deletePostRaw } from "../cf-shared/zernio";
 import { fetchAnalytics } from "../cf-shared/analytics";
 import { publishToMetaTargets } from "../cf-shared/metaGraph";
 import { extractAuto, searchAuto, extractUrl, searchQuery, PROVIDERS, type Provider, type ScrapeKeys } from "../cf-shared/scraping";
@@ -79,7 +79,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "1.5.0" };
+const SERVER_INFO = { name: "postmulti-ia", version: "1.6.0" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
@@ -445,6 +445,35 @@ async function toolListPosts(env: Env, args: Record<string, unknown>): Promise<u
   return { total: posts.length, posts };
 }
 
+/**
+ * Zernio splits "remove a post" into two different operations depending on
+ * its state: DELETE /posts/{id} only cancels a scheduled/draft post that
+ * hasn't gone live yet, while POST /posts/{id}/unpublish is what actually
+ * takes an already-published post down from the platform(s) it reached. We
+ * don't ask the caller to know which one applies — try unpublish first
+ * (the common case: removing something that's already live), then fall back
+ * to delete for posts that were only scheduled.
+ */
+async function toolDeletePost(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const postId = String(args.post_id ?? "").trim();
+  if (!postId) throw new Error("O campo 'post_id' é obrigatório");
+
+  const key = zernioKey(env);
+  try {
+    await unpublishPostRaw(key, postId);
+    return { status: "despublicado", post_id: postId, method: "unpublish" };
+  } catch (unpublishErr) {
+    try {
+      await deletePostRaw(key, postId);
+      return { status: "excluído", post_id: postId, method: "delete" };
+    } catch (deleteErr) {
+      const unpublishMsg = unpublishErr instanceof Error ? unpublishErr.message : String(unpublishErr);
+      const deleteMsg = deleteErr instanceof Error ? deleteErr.message : String(deleteErr);
+      throw new Error(`Não foi possível remover o post ${postId}. Unpublish: ${unpublishMsg} | Delete: ${deleteMsg}`);
+    }
+  }
+}
+
 async function toolGetAnalytics(env: Env): Promise<unknown> {
   return fetchAnalytics(zernioKey(env));
 }
@@ -798,6 +827,19 @@ const TOOLS = [
     },
   },
   {
+    name: "delete_post",
+    description:
+      "Remove uma publicação (todas as redes/contas em que ela saiu, de uma vez — use o 'id' de list_posts, que já é o mesmo para todas as linhas daquele post). Se já estiver publicada, despublica de verdade na(s) rede(s); se ainda for um agendamento/rascunho, cancela antes de sair do ar. A ferramenta tenta o caminho certo automaticamente — não precisa informar qual dos dois é.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        post_id: { type: "string", description: "ID do post (via list_posts ou o retorno de create_post)." },
+      },
+      required: ["post_id"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "get_analytics",
     description:
       "Métricas dos últimos 30 dias: alcance, impressões, engajamento, seguidores, top posts e comparação com o período anterior.",
@@ -1036,6 +1078,8 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>): 
       return toolCreatePost(env, args);
     case "list_posts":
       return toolListPosts(env, args);
+    case "delete_post":
+      return toolDeletePost(env, args);
     case "get_analytics":
       return toolGetAnalytics(env);
     case "remix_and_publish_video":
@@ -1113,9 +1157,10 @@ async function handleRpc(env: Env, message: JsonRpcRequest): Promise<Response> {
           capabilities: { tools: {} },
           serverInfo: SERVER_INFO,
           instructions:
-            "Servidor MCP do PostMulti IA. Zernio: list_accounts, create_post (publicar/agendar), list_posts (pesquisa), get_analytics, remix_and_publish_video. " +
+            "Servidor MCP do PostMulti IA. Zernio: list_accounts, create_post (publicar/agendar), list_posts (pesquisa), delete_post (despublicar/cancelar), get_analytics, remix_and_publish_video. " +
             "Direto (sem Zernio): list_meta_accounts/publish_to_meta (Facebook/Instagram), list_youtube_accounts/publish_to_youtube, list_linkedin_accounts/publish_to_linkedin. " +
             "Carrossel: generate_carousel gera as imagens dos slides (MarkupGo) — publique o resultado com create_post usando media_urls. " +
+            "Automações: list_automations/create_automation/set_automation_active/delete_automation — repost nativo ou webhook n8n disparado ao publicar. " +
             "Central de Scraping: scrape_url, search_web.",
         })
       );
