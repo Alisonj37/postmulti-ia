@@ -300,7 +300,7 @@ async function toolCreatePost(env: Env, args: Record<string, unknown>): Promise<
   const publishNow = args.publish_now !== undefined ? Boolean(args.publish_now) : !scheduledAt;
 
   const accounts = await fetchAccounts(env);
-  let entries: { platform: string; accountId: string }[] = [];
+  let entries: { platform: string; accountId: string; platformSpecificData?: { contentType: string } }[] = [];
 
   if (accountIdsArg.length > 0) {
     entries = accountIdsArg
@@ -329,6 +329,13 @@ async function toolCreatePost(env: Env, args: Record<string, unknown>): Promise<
     throw new Error(
       "Nenhuma conta conectada encontrada para as plataformas pedidas. Use list_accounts para ver as contas disponíveis."
     );
+  }
+
+  // Zernio expects the content type (e.g. "story") per platform entry, not as
+  // a top-level field — otherwise it renders as a normal feed post and, for
+  // Instagram, can even reject a 9:16 image as an invalid feed aspect ratio.
+  if (postType) {
+    entries = entries.map((e) => ({ ...e, platformSpecificData: { contentType: postType } }));
   }
 
   const body: Record<string, unknown> = { content, platforms: entries };
