@@ -109,6 +109,7 @@ export default function KieAiTalkingSection() {
       const apiKeys = await fetchApiKeysForEdge();
       const { data, error: err } = await invokeEdgeFunction("generate-image", {
         prompt: getStylePrompt(objectDesc, style, emotion),
+        rawPrompt: true,
         quantity: 1,
         aspectRatio: "1:1",
         ...apiKeys,

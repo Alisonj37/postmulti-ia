@@ -61,6 +61,7 @@ export default function CarouselSlotsPanel({
 
       const { data, error } = await invokeEdgeFunction("generate-image", {
           prompt,
+          rawPrompt: true,
           quantity: 1,
           aspectRatio: "1:1",
           ...(await fetchApiKeysForEdge()),
