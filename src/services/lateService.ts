@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/apiClient";
+import { triggerAutomations } from "@/services/automationsStore";
 
 // Backend now runs on Cloudflare (same origin), not Supabase.
 const API_BASE = "/api";
@@ -183,6 +184,12 @@ export async function createPost(params: CreatePostParams) {
     toast.error(`🔴 Zernio "posts" falhou\nStatus: ${res.status}\n${text}`, { duration: 12000 });
     throw new Error(`Erro ao criar post: ${res.status} – ${text}`);
   }
+
+  triggerAutomations(scheduledAt ? "post_scheduled" : "post_published", {
+    content,
+    platforms: platformEntries.map((p) => p.platform),
+    scheduledFor: scheduledAt,
+  }).catch(() => {});
 
   return res.json();
 }

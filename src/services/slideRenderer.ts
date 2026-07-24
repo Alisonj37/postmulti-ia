@@ -1,6 +1,8 @@
 import html2canvas from "html2canvas";
 import { isMarkupGoConfigured, renderHtmlToImageUrl } from "./markupgoService";
 
+export { dataUrlToBlob, dataUrlToBlobUrl } from "@/lib/dataUrl";
+
 /**
  * Render a full HTML string (a 100%×100% slide) into a PNG data URL using
  * an offscreen, fixed-size container. Pure browser — no external API.
@@ -37,20 +39,6 @@ export async function renderSlideHtmlToDataUrl(
   } finally {
     host.remove();
   }
-}
-
-/** Convert a dataURL to a Blob (used for upload + downloads). */
-export function dataUrlToBlob(dataUrl: string): Blob {
-  const [meta, b64] = dataUrl.split(",");
-  const mime = /data:(.*?);base64/.exec(meta)?.[1] ?? "image/png";
-  const bin = atob(b64);
-  const arr = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-  return new Blob([arr], { type: mime });
-}
-
-export function dataUrlToBlobUrl(dataUrl: string): string {
-  return URL.createObjectURL(dataUrlToBlob(dataUrl));
 }
 
 /**
