@@ -1,15 +1,10 @@
 import { getApiKey } from "./apiKeyService";
 
 const PROVIDERS = {
-  groq: {
-    baseUrl: "https://api.groq.com/openai/v1/chat/completions",
-    keyName: "groq",
-    envVar: "VITE_GROQ_API_KEY",
-  },
-  gemini: {
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-    keyName: "gemini",
-    envVar: "VITE_GEMINI_API_KEY",
+  openrouter: {
+    baseUrl: "https://openrouter.ai/api/v1/chat/completions",
+    keyName: "openrouter",
+    envVar: "VITE_OPENROUTER_API_KEY",
   },
   openai: {
     baseUrl: "https://api.openai.com/v1/chat/completions",
@@ -28,11 +23,15 @@ interface ModelDef {
 }
 
 export const AI_MODELS: ModelDef[] = [
-  { id: "meta-llama/llama-4-scout-17b-16e-instruct", provider: "groq", label: "Llama 4 Scout (Groq)", free: true },
-  { id: "meta-llama/llama-4-maverick-17b-128e-instruct", provider: "groq", label: "Llama 4 Maverick (Groq)", free: true },
-  { id: "llama-3.3-70b-versatile", provider: "groq", label: "Llama 3.3 70B (Groq)", free: true },
-  { id: "gemini-2.5-flash", provider: "gemini", label: "Gemini 2.5 Flash", free: true },
-  { id: "gemini-2.5-pro", provider: "gemini", label: "Gemini 2.5 Pro", free: false },
+  // OpenRouter's own meta-router — picks the best underlying model per
+  // request. Kept as the default/fallback because it's the one OpenRouter
+  // model id that's guaranteed not to be deprecated/renamed as their
+  // catalog (300+ models) churns.
+  { id: "openrouter/auto", provider: "openrouter", label: "OpenRouter Auto (escolhe o melhor modelo)", free: false },
+  { id: "anthropic/claude-3.5-sonnet", provider: "openrouter", label: "Claude 3.5 Sonnet (OpenRouter)", free: false },
+  { id: "meta-llama/llama-3.3-70b-instruct", provider: "openrouter", label: "Llama 3.3 70B (OpenRouter)", free: false },
+  { id: "deepseek/deepseek-chat", provider: "openrouter", label: "DeepSeek Chat (OpenRouter)", free: false },
+  { id: "google/gemini-2.0-flash-001", provider: "openrouter", label: "Gemini 2.0 Flash (OpenRouter)", free: false },
   { id: "gpt-4.1", provider: "openai", label: "GPT-4.1", free: false },
   { id: "gpt-4.1-mini", provider: "openai", label: "GPT-4.1 Mini", free: false },
   { id: "gpt-4.1-nano", provider: "openai", label: "GPT-4.1 Nano", free: false },
@@ -40,11 +39,7 @@ export const AI_MODELS: ModelDef[] = [
   { id: "o4-mini", provider: "openai", label: "o4-mini", free: false },
 ];
 
-const FALLBACK_ORDER = [
-  "meta-llama/llama-4-scout-17b-16e-instruct",
-  "meta-llama/llama-4-maverick-17b-128e-instruct",
-  "gemini-2.5-flash",
-];
+const FALLBACK_ORDER = ["openrouter/auto", "gpt-4.1-mini"];
 
 const PLATFORM_HINTS: Record<string, string> = {
   instagram: "Use emojis, hashtags, short punchy sentences. Max ~2200 chars.",
@@ -64,12 +59,19 @@ async function callModel(modelId: string, provider: Provider, prompt: string): P
     throw new Error(`API key não configurada para ${provider}. Vá em Configurações para cadastrar.`);
   }
 
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${apiKey}`,
+  };
+  // OpenRouter uses these to attribute usage to the app on openrouter.ai/rankings — optional, but recommended.
+  if (provider === "openrouter") {
+    headers["HTTP-Referer"] = "https://multipost-ai-suite.pages.dev";
+    headers["X-Title"] = "PostMulti IA";
+  }
+
   const res = await fetch(cfg.baseUrl, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
+    headers,
     body: JSON.stringify({
       model: modelId,
       messages: [{ role: "user", content: prompt }],

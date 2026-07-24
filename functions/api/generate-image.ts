@@ -1,6 +1,10 @@
 // Cloudflare replacement for the Supabase "generate-image" edge function.
-// Generates image(s) from post text via OpenAI DALL-E or Google Imagen, using
-// keys sent in the request body (managed in Settings). Route: /api/generate-image
+// Image RENDERING always goes through Kie.ai (same /image/generate + poll
+// pattern as src/services/kieai.ts's generateAIImage/getTaskStatus — kept in
+// sync with that client rather than inventing a second Kie.ai integration).
+// Writing the (optional) enriched prompt from the raw post text still uses a
+// text LLM — OpenAI if configured, else OpenRouter, else the raw post text is
+// used as the prompt directly. Route: /api/generate-image
 
 import { requireSession } from "../../cf-shared/session";
 
@@ -14,27 +18,28 @@ const cors: Record<string, string> = {
   "Access-Control-Allow-Headers": "authorization, content-type",
 };
 
-// gpt-image-1 supported sizes (DALL-E 3's 1792 sizes are not valid here).
-const ASPECT_TO_SIZE: Record<string, string> = {
-  "1:1": "1024x1024",
-  "9:16": "1024x1536",
-  "16:9": "1536x1024",
-  "1.91:1": "1536x1024",
-};
+const KIE_BASE = "https://api.kie.ai/api/v1";
+type KieImageModel = "4o-image" | "flux-kontext" | "nano-banana";
+type KieAspectRatio = "1:1" | "16:9" | "9:16" | "3:2" | "2:3";
 
-const OPENAI_IMAGE_MODEL = "gpt-image-1";
-const VALID_QUALITY = ["low", "medium", "high", "auto"];
+// Kie.ai doesn't support LinkedIn's 1.91:1 — 16:9 is the closest fit it offers.
+const ASPECT_TO_KIE: Record<string, KieAspectRatio> = {
+  "1:1": "1:1",
+  "9:16": "9:16",
+  "16:9": "16:9",
+  "1.91:1": "16:9",
+};
 
 function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
 }
 
-type Keys = { openai: string | null; gemini: string | null; groq: string | null };
+type Keys = { openai: string | null; openrouter: string | null; kieai: string | null };
 
-async function chat(url: string, key: string, model: string, system: string, user: string): Promise<string> {
+async function chat(url: string, key: string, model: string, system: string, user: string, extraHeaders?: Record<string, string>): Promise<string> {
   const res = await fetch(url, {
     method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...extraHeaders },
     body: JSON.stringify({
       model,
       messages: [{ role: "system", content: system }, { role: "user", content: user }],
@@ -47,58 +52,61 @@ async function chat(url: string, key: string, model: string, system: string, use
   return data.choices?.[0]?.message?.content?.trim() || user;
 }
 
-async function generateImagePrompt(postText: string, provider: string, modelId: string, keys: Keys, ctx?: string): Promise<string> {
+/** Best-effort: turn the raw post text into a richer image prompt. Never throws — falls back to the raw text if no text-model key is configured or the call fails. */
+async function generateImagePrompt(postText: string, keys: Keys, ctx?: string): Promise<string> {
   const base =
     "You are a visual prompt engineer. Given a social media post text, create a single detailed English prompt for an AI image generator describing a visually striking, professional image. Output ONLY the image prompt.";
   const system = ctx ? `${base}\n\nIMPORTANT: part of a carousel set. ${ctx}. Keep a consistent visual style across images.` : base;
   const user = `Create a detailed image generation prompt for this social media post:\n\n${postText}`;
 
-  if (provider === "openai") {
-    if (!keys.openai) throw new Error("Chave OpenAI não configurada. Adicione em Configurações.");
-    return chat("https://api.openai.com/v1/chat/completions", keys.openai, "gpt-4.1-mini", system, user);
+  try {
+    if (keys.openai) {
+      return await chat("https://api.openai.com/v1/chat/completions", keys.openai, "gpt-4.1-mini", system, user);
+    }
+    if (keys.openrouter) {
+      return await chat("https://openrouter.ai/api/v1/chat/completions", keys.openrouter, "openrouter/auto", system, user, {
+        "HTTP-Referer": "https://multipost-ai-suite.pages.dev",
+        "X-Title": "PostMulti IA",
+      });
+    }
+  } catch (err) {
+    console.warn("[generate-image] Prompt enrichment failed, using raw text:", err);
   }
-  if (provider === "groq") {
-    if (!keys.groq) throw new Error("Chave Groq não configurada. Adicione em Configurações.");
-    return chat("https://api.groq.com/openai/v1/chat/completions", keys.groq, modelId, system, user);
-  }
-  if (!keys.gemini) throw new Error("Chave Gemini não configurada. Adicione em Configurações.");
-  return chat("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", keys.gemini, modelId, system, user);
+  return user;
 }
 
-async function generateImage(prompt: string, provider: string, keys: Keys, aspectRatio?: string, quality?: string, imageStyle?: string): Promise<string> {
-  const size = ASPECT_TO_SIZE[aspectRatio || "1:1"] || "1024x1024";
-  if (provider === "openai") {
-    if (!keys.openai) throw new Error("Chave OpenAI não configurada. Adicione em Configurações.");
-    // gpt-image-1: returns base64 (no url), no "style" param, quality is low/medium/high/auto.
-    const body: Record<string, unknown> = { model: OPENAI_IMAGE_MODEL, prompt, n: 1, size };
-    if (quality && VALID_QUALITY.includes(quality)) body.quality = quality;
-    void imageStyle; // not supported by gpt-image-1
-    const res = await fetch("https://api.openai.com/v1/images/generations", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${keys.openai}`, "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) throw new Error(`Geração de imagem (OpenAI) falhou: ${res.status} - ${await res.text()}`);
-    const data = await res.json();
-    const item = data.data?.[0];
-    if (item?.b64_json) return `data:image/png;base64,${item.b64_json}`;
-    if (item?.url) return item.url;
-    throw new Error("Nenhuma imagem retornada pela OpenAI");
-  }
-  if (!keys.gemini) throw new Error("Chave Gemini não configurada. Adicione em Configurações.");
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-001:predict?key=${keys.gemini}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ instances: [{ prompt }], parameters: { sampleCount: 1, aspectRatio: aspectRatio || "1:1" } }),
-    }
-  );
-  if (!res.ok) throw new Error(`Imagen falhou: ${res.status}`);
+async function kieCreateImageTask(prompt: string, aspectRatio: string, apiKey: string, model: KieImageModel = "4o-image"): Promise<string> {
+  const res = await fetch(`${KIE_BASE}/image/generate`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ model, prompt, aspect_ratio: ASPECT_TO_KIE[aspectRatio] || "1:1" }),
+  });
+  if (!res.ok) throw new Error(`Kie.ai (imagem) falhou ao criar tarefa: ${res.status} - ${await res.text()}`);
   const data = await res.json();
-  const b64 = data.predictions?.[0]?.bytesBase64Encoded;
-  if (!b64) throw new Error("Nenhuma imagem retornada pelo Imagen");
-  return `data:image/png;base64,${b64}`;
+  const taskId = data.taskId || data.data?.taskId;
+  if (!taskId) throw new Error("Kie.ai não retornou um taskId para a imagem");
+  return taskId;
+}
+
+async function kiePollImageTask(taskId: string, apiKey: string, maxAttempts = 24, intervalMs = 3000): Promise<string> {
+  for (let i = 0; i < maxAttempts; i++) {
+    const res = await fetch(`${KIE_BASE}/task/image/${taskId}`, {
+      headers: { Authorization: `Bearer ${apiKey}` },
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.status === "completed" && data.resultUrl) return data.resultUrl;
+      if (data.status === "failed") throw new Error("Kie.ai falhou ao gerar a imagem.");
+    }
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  throw new Error("Tempo esgotado aguardando a imagem do Kie.ai. Tente novamente.");
+}
+
+async function generateImage(prompt: string, aspectRatio: string, keys: Keys): Promise<string> {
+  if (!keys.kieai) throw new Error("Chave Kie.ai não configurada. Adicione em Configurações para gerar imagens com IA.");
+  const taskId = await kieCreateImageTask(prompt, aspectRatio, keys.kieai);
+  return kiePollImageTask(taskId, keys.kieai);
 }
 
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
@@ -114,18 +122,17 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     }
     const keys: Keys = {
       openai: (b.openaiApiKey || "").trim() || null,
-      gemini: (b.geminiApiKey || "").trim() || null,
-      groq: (b.groqApiKey || "").trim() || null,
+      openrouter: (b.openrouterApiKey || "").trim() || null,
+      kieai: (b.kieaiApiKey || "").trim() || null,
     };
-    const provider = b.provider || "gemini";
-    const modelId = b.modelId || "gemini-2.5-flash";
+    const aspectRatio = b.aspectRatio || "1:1";
     const count = Math.min(Math.max(b.quantity || 1, 1), 10);
 
     const imageUrls: string[] = [];
     for (let i = 0; i < count; i++) {
       const ctx = count > 1 ? `This is slide ${i + 1} of ${count}. Unique focus per slide, consistent style.` : undefined;
-      const imagePrompt = await generateImagePrompt(prompt.trim(), provider, modelId, keys, ctx);
-      imageUrls.push(await generateImage(imagePrompt, provider, keys, b.aspectRatio, b.quality, b.imageStyle));
+      const imagePrompt = await generateImagePrompt(prompt.trim(), keys, ctx);
+      imageUrls.push(await generateImage(imagePrompt, aspectRatio, keys));
     }
     return json(count === 1 ? { imageUrl: imageUrls[0] } : { imageUrls });
   } catch (e) {

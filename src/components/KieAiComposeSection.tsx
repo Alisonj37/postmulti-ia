@@ -38,9 +38,9 @@ const IMAGE_MODELS: { value: ImageModel; label: string; desc: string }[] = [
 ];
 
 const VIDEO_MODELS: { value: VideoModel; label: string; desc: string }[] = [
-  { value: "veo3", label: "Veo 3.1 Quality", desc: "Alta qualidade" },
+  { value: "veo3", label: "Veo 3.1", desc: "Alta qualidade" },
   { value: "veo3_fast", label: "Veo 3.1 Fast", desc: "Rápido e econômico" },
-  { value: "runway_aleph", label: "Runway Aleph", desc: "Controle de câmera" },
+  { value: "veo3_lite", label: "Veo 3.1 Lite", desc: "Mais leve e barato" },
 ];
 
 function getAspectRatioForPlatform(platforms: string[], postTypes: Record<string, string>): { image: ImageAspectRatio; video: VideoAspectRatio } {

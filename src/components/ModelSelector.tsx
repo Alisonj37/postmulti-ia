@@ -40,22 +40,24 @@ export default function ModelSelector({ value, onChange }: Props) {
         <SelectValue placeholder="Selecionar modelo" />
       </SelectTrigger>
       <SelectContent>
-        <SelectGroup>
-          <SelectLabel className="text-xs text-muted-foreground">🟢 GRÁTIS</SelectLabel>
-          {FREE_MODELS.map((m) => (
-            <SelectItem key={m.id} value={m.id}>
-              <span className="flex items-center gap-2">
-                {m.label}
-                <Badge
-                  variant="secondary"
-                  className="bg-green-500/15 text-green-400 border-green-500/30 text-[10px] px-1.5 py-0"
-                >
-                  GRÁTIS
-                </Badge>
-              </span>
-            </SelectItem>
-          ))}
-        </SelectGroup>
+        {FREE_MODELS.length > 0 && (
+          <SelectGroup>
+            <SelectLabel className="text-xs text-muted-foreground">🟢 GRÁTIS</SelectLabel>
+            {FREE_MODELS.map((m) => (
+              <SelectItem key={m.id} value={m.id}>
+                <span className="flex items-center gap-2">
+                  {m.label}
+                  <Badge
+                    variant="secondary"
+                    className="bg-green-500/15 text-green-400 border-green-500/30 text-[10px] px-1.5 py-0"
+                  >
+                    GRÁTIS
+                  </Badge>
+                </span>
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        )}
         <SelectGroup>
           <SelectLabel className="text-xs text-muted-foreground">💎 PREMIUM</SelectLabel>
           {PREMIUM_MODELS.map((m) => (

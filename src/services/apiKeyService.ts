@@ -94,22 +94,13 @@ export async function validateApiKey(
         if (res.status === 401) return { valid: false, message: "Chave OpenAI inválida" };
         return { valid: false, message: `Erro OpenAI: ${res.status}` };
       }
-      case "groq": {
-        const res = await fetch("https://api.groq.com/openai/v1/models", {
+      case "openrouter": {
+        const res = await fetch("https://openrouter.ai/api/v1/auth/key", {
           headers: { Authorization: `Bearer ${keyValue}` },
         });
-        if (res.ok) return { valid: true, message: "Chave Groq válida" };
-        if (res.status === 401) return { valid: false, message: "Chave Groq inválida" };
-        return { valid: false, message: `Erro Groq: ${res.status}` };
-      }
-      case "gemini": {
-        const res = await fetch(
-          `https://generativelanguage.googleapis.com/v1beta/models?key=${keyValue}`
-        );
-        if (res.ok) return { valid: true, message: "Chave Gemini válida" };
-        if (res.status === 400 || res.status === 403)
-          return { valid: false, message: "Chave Gemini inválida" };
-        return { valid: false, message: `Erro Gemini: ${res.status}` };
+        if (res.ok) return { valid: true, message: "Chave OpenRouter válida" };
+        if (res.status === 401) return { valid: false, message: "Chave OpenRouter inválida" };
+        return { valid: false, message: `Erro OpenRouter: ${res.status}` };
       }
       default:
         if (keyValue.trim().length > 5) {

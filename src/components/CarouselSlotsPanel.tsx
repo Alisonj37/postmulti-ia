@@ -4,7 +4,6 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { invokeEdgeFunction, fetchApiKeysForEdge } from "@/services/edgeFunctionDebug";
-import { AI_MODELS } from "@/services/aiService";
 
 interface CarouselSlotsPanelProps {
   content: string;
@@ -49,8 +48,6 @@ export default function CarouselSlotsPanel({
     setter(true);
 
     try {
-      const currentModel = AI_MODELS.find((m) => m.id === modelId);
-      const provider = currentModel?.provider || "gemini";
       const title = content.split("\n")[0]?.slice(0, 80) || "Post";
 
       let prompt: string;
@@ -64,8 +61,6 @@ export default function CarouselSlotsPanel({
 
       const { data, error } = await invokeEdgeFunction("generate-image", {
           prompt,
-          provider,
-          modelId,
           quantity: 1,
           aspectRatio: "1:1",
           ...(await fetchApiKeysForEdge()),
