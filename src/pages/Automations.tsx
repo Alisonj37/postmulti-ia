@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Zap, Clock, Trash2, Loader2, Plus, Info } from "lucide-react";
+import { Zap, Clock, Trash2, Loader2, Plus, Info, Repeat, Webhook } from "lucide-react";
 import EmptyState from "@/components/EmptyState";
 import { toast } from "sonner";
 import {
@@ -9,6 +9,7 @@ import {
   deleteAutomation,
   type Automation,
   type AutomationTrigger,
+  type AutomationAction,
 } from "@/services/automationsStore";
 import {
   Dialog,
@@ -28,6 +29,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
+import AccountSelector from "@/components/AccountSelector";
 
 const TRIGGERS: { value: AutomationTrigger; label: string }[] = [
   { value: "post_published", label: "Post publicado agora" },
@@ -44,6 +46,14 @@ function webhookHost(url: string): string {
   } catch {
     return url;
   }
+}
+
+function automationSummary(a: Automation): string {
+  if (a.action === "repost") {
+    const n = a.repostAccountIds?.length ?? 0;
+    return `${triggerLabel(a.trigger)} → repostar em ${n} conta${n !== 1 ? "s" : ""}`;
+  }
+  return `${triggerLabel(a.trigger)} → webhook em ${webhookHost(a.webhookUrl || "")}`;
 }
 
 function timeAgo(dateStr: string | null): string {
@@ -67,7 +77,9 @@ export default function Automations() {
   // Form state
   const [newName, setNewName] = useState("");
   const [newTrigger, setNewTrigger] = useState<AutomationTrigger | "">("");
+  const [newAction, setNewAction] = useState<AutomationAction>("webhook");
   const [newWebhookUrl, setNewWebhookUrl] = useState("");
+  const [newRepostAccountIds, setNewRepostAccountIds] = useState<string[]>([]);
   const [activateNow, setActivateNow] = useState(true);
 
   useEffect(() => {
@@ -91,26 +103,44 @@ export default function Automations() {
   const resetForm = () => {
     setNewName("");
     setNewTrigger("");
+    setNewAction("webhook");
     setNewWebhookUrl("");
+    setNewRepostAccountIds([]);
     setActivateNow(true);
   };
 
   const handleCreate = async () => {
-    const url = newWebhookUrl.trim();
-    if (!newName.trim() || !newTrigger || !url) {
-      toast.error("Preencha todos os campos");
+    if (!newName.trim()) {
+      toast.error("Dê um nome ao fluxo");
       return;
     }
-    if (!/^https?:\/\//i.test(url)) {
-      toast.error("A URL do Webhook precisa começar com http:// ou https://");
+    const trigger = newAction === "repost" ? "post_published" : newTrigger;
+    if (!trigger) {
+      toast.error("Selecione o gatilho");
+      return;
+    }
+    if (newAction === "webhook") {
+      const url = newWebhookUrl.trim();
+      if (!url) {
+        toast.error("Cole a URL do Webhook");
+        return;
+      }
+      if (!/^https?:\/\//i.test(url)) {
+        toast.error("A URL do Webhook precisa começar com http:// ou https://");
+        return;
+      }
+    } else if (newRepostAccountIds.length === 0) {
+      toast.error("Selecione ao menos uma conta de destino para o repost");
       return;
     }
 
     setCreating(true);
     const item = addAutomation({
       name: newName.trim(),
-      trigger: newTrigger,
-      webhookUrl: url,
+      trigger,
+      action: newAction,
+      webhookUrl: newAction === "webhook" ? newWebhookUrl.trim() : undefined,
+      repostAccountIds: newAction === "repost" ? newRepostAccountIds : undefined,
       is_active: activateNow,
     });
     setFlows((prev) => [...prev, item]);
@@ -125,7 +155,7 @@ export default function Automations() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-foreground">Automações</h1>
-          <p className="text-muted-foreground text-sm">Dispare fluxos do n8n quando você publicar ou agendar um post</p>
+          <p className="text-muted-foreground text-sm">Repost automático nativo, ou dispare fluxos do n8n ao publicar/agendar</p>
         </div>
         <button
           onClick={() => setModalOpen(true)}
@@ -138,10 +168,10 @@ export default function Automations() {
       <div className="flex items-start gap-2 rounded-lg border border-border bg-accent/20 p-3 text-xs text-muted-foreground">
         <Info className="w-4 h-4 shrink-0 mt-0.5" />
         <p>
-          Cada fluxo dispara um <strong>Webhook do n8n</strong> quando o evento escolhido acontece — o próprio fluxo
-          do n8n decide o que fazer (repostar, mandar email, gerar hashtags, salvar no Drive, etc.). Como não há um
-          servidor rodando isso em segundo plano, o disparo só acontece enquanto a aba do PostMulti IA que publicou
-          o post está aberta.
+          <strong>Repost automático</strong> é 100% nativo — publica de novo em outras contas conectadas, sem
+          precisar de nenhuma ferramenta externa. <strong>Webhook do n8n</strong> entrega o evento para um fluxo
+          externo (n8n, Zapier, Make, etc.) que decide o que fazer. Como não há um servidor rodando isso em segundo
+          plano, os dois só disparam enquanto a aba do PostMulti IA que publicou o post está aberta.
         </p>
       </div>
 
@@ -152,7 +182,7 @@ export default function Automations() {
       ) : flows.length === 0 ? (
         <EmptyState
           title="Nenhuma automação ainda"
-          description="Crie um fluxo, cole a URL do Webhook do n8n e escolha quando ele deve disparar."
+          description="Crie um fluxo de repost automático nativo, ou dispare um Webhook do n8n."
         />
       ) : (
         <div className="space-y-3">
@@ -163,13 +193,11 @@ export default function Automations() {
             >
               <div className="flex items-center gap-4 min-w-0">
                 <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${flow.is_active ? "bg-primary/10 text-primary" : "bg-accent text-muted-foreground"}`}>
-                  <Zap className="w-5 h-5" />
+                  {flow.action === "repost" ? <Repeat className="w-5 h-5" /> : <Webhook className="w-5 h-5" />}
                 </div>
                 <div className="min-w-0">
                   <h3 className="font-semibold text-foreground truncate">{flow.name}</h3>
-                  <p className="text-sm text-muted-foreground truncate">
-                    {triggerLabel(flow.trigger)} → webhook em {webhookHost(flow.webhookUrl)}
-                  </p>
+                  <p className="text-sm text-muted-foreground truncate">{automationSummary(flow)}</p>
                 </div>
               </div>
 
@@ -212,10 +240,10 @@ export default function Automations() {
 
       {/* Modal Criar Novo Fluxo */}
       <Dialog open={modalOpen} onOpenChange={(open) => { setModalOpen(open); if (!open) resetForm(); }}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-md max-h-[85vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Criar Novo Fluxo</DialogTitle>
-            <DialogDescription>Escolha o gatilho e cole a URL do Webhook do n8n que deve ser chamada.</DialogDescription>
+            <DialogDescription>Escolha o que a automação deve fazer.</DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-2">
@@ -223,38 +251,77 @@ export default function Automations() {
               <Label htmlFor="flow-name">Nome do fluxo</Label>
               <Input
                 id="flow-name"
-                placeholder="Ex: Repostar automaticamente"
+                placeholder="Ex: Repostar Instagram no Facebook"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
               />
             </div>
 
             <div className="space-y-2">
-              <Label>Gatilho</Label>
-              <Select value={newTrigger} onValueChange={(v) => setNewTrigger(v as AutomationTrigger)}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecione o gatilho" />
-                </SelectTrigger>
-                <SelectContent>
-                  {TRIGGERS.map((t) => (
-                    <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <Label>Ação</Label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNewAction("repost")}
+                  className={`flex flex-col items-center gap-1.5 p-3 rounded-lg border text-sm transition-all ${
+                    newAction === "repost" ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:border-primary/50"
+                  }`}
+                >
+                  <Repeat className="w-4 h-4" />
+                  Repost nativo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewAction("webhook")}
+                  className={`flex flex-col items-center gap-1.5 p-3 rounded-lg border text-sm transition-all ${
+                    newAction === "webhook" ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:border-primary/50"
+                  }`}
+                >
+                  <Webhook className="w-4 h-4" />
+                  Webhook n8n
+                </button>
+              </div>
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="flow-webhook">Webhook do n8n</Label>
-              <Input
-                id="flow-webhook"
-                placeholder="https://seu-n8n.com/webhook/..."
-                value={newWebhookUrl}
-                onChange={(e) => setNewWebhookUrl(e.target.value)}
-              />
-              <p className="text-[11px] text-muted-foreground">
-                No n8n, adicione um nó "Webhook" ao seu fluxo e cole aqui a URL de produção dele.
-              </p>
-            </div>
+            {newAction === "webhook" && (
+              <div className="space-y-2">
+                <Label>Gatilho</Label>
+                <Select value={newTrigger} onValueChange={(v) => setNewTrigger(v as AutomationTrigger)}>
+                  <SelectTrigger>
+                    <SelectValue placeholder="Selecione o gatilho" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {TRIGGERS.map((t) => (
+                      <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+
+            {newAction === "webhook" ? (
+              <div className="space-y-2">
+                <Label htmlFor="flow-webhook">Webhook do n8n</Label>
+                <Input
+                  id="flow-webhook"
+                  placeholder="https://seu-n8n.com/webhook/..."
+                  value={newWebhookUrl}
+                  onChange={(e) => setNewWebhookUrl(e.target.value)}
+                />
+                <p className="text-[11px] text-muted-foreground">
+                  No n8n, adicione um nó "Webhook" ao seu fluxo e cole aqui a URL de produção dele.
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <Label>Repostar automaticamente para</Label>
+                <p className="text-[11px] text-muted-foreground -mt-1">
+                  Sempre que você publicar um post, ele também será publicado nas contas marcadas abaixo (contas que
+                  já receberam o post original são ignoradas automaticamente).
+                </p>
+                <AccountSelector selectedIds={newRepostAccountIds} onChange={setNewRepostAccountIds} />
+              </div>
+            )}
 
             <div className="flex items-center justify-between rounded-lg border border-border p-3">
               <Label htmlFor="activate-now" className="cursor-pointer">Ativar imediatamente</Label>
