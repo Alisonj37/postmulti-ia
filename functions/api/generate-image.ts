@@ -72,7 +72,10 @@ async function generateImagePrompt(postText: string, keys: Keys, ctx?: string): 
   } catch (err) {
     console.warn("[generate-image] Prompt enrichment failed, using raw text:", err);
   }
-  return user;
+  // Fallback (no key configured, or the enrichment call failed): send the
+  // clean post text — never the instruction wrapper built for the LLM call,
+  // which would otherwise leak into the image prompt itself.
+  return postText;
 }
 
 async function kieCreateImageTask(prompt: string, aspectRatio: string, apiKey: string, model: KieImageModel = "4o-image"): Promise<string> {
@@ -127,13 +130,24 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     };
     const aspectRatio = b.aspectRatio || "1:1";
     const count = Math.min(Math.max(b.quantity || 1, 1), 10);
+    // Some callers (carousel cover/CTA slides, Talking Objects character art)
+    // already send a complete, hand-written image-generation prompt — not
+    // raw post text. Running that through the "turn this post into a prompt"
+    // enrichment step would misinterpret the finished prompt as the post
+    // being described. Those callers set rawPrompt to skip enrichment.
+    const rawPrompt = b.rawPrompt === true;
 
-    const imageUrls: string[] = [];
-    for (let i = 0; i < count; i++) {
-      const ctx = count > 1 ? `This is slide ${i + 1} of ${count}. Unique focus per slide, consistent style.` : undefined;
-      const imagePrompt = await generateImagePrompt(prompt.trim(), keys, ctx);
-      imageUrls.push(await generateImage(imagePrompt, aspectRatio, keys));
-    }
+    // Run every slide's prompt-write + Kie.ai create-and-poll concurrently —
+    // sequentially, up to 10 slides each waiting up to ~72s for Kie.ai would
+    // add up to 12 minutes on one request, which real browsers/proxies can
+    // time out on well before Cloudflare itself would.
+    const imageUrls = await Promise.all(
+      Array.from({ length: count }, async (_, i) => {
+        const ctx = count > 1 ? `This is slide ${i + 1} of ${count}. Unique focus per slide, consistent style.` : undefined;
+        const imagePrompt = rawPrompt ? prompt.trim() : await generateImagePrompt(prompt.trim(), keys, ctx);
+        return generateImage(imagePrompt, aspectRatio, keys);
+      })
+    );
     return json(count === 1 ? { imageUrl: imageUrls[0] } : { imageUrls });
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : "Erro desconhecido" }, 500);

@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { Film, Loader2, Download, AlertTriangle } from "lucide-react";
+import { Film, Loader2, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -9,11 +9,14 @@ import { toast } from "sonner";
 import {
   generateAIVideo,
   getTaskStatus,
+  isKieConfigured,
   type VideoModel,
   type VideoAspectRatio,
   type GenerationType,
   type TaskStatus,
 } from "@/services/kieai";
+import VideoActions from "@/components/VideoActions";
+import { Link } from "react-router-dom";
 
 const MODELS: { value: VideoModel; label: string; desc: string }[] = [
   { value: "veo3", label: "Veo 3.1", desc: "Alta qualidade, áudio sincronizado" },
@@ -44,6 +47,7 @@ export default function KieAiVideoSection() {
   const [progress, setProgress] = useState(0);
   const [resultUrl, setResultUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [configured, setConfigured] = useState<boolean | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const clearPolling = () => {
@@ -53,7 +57,10 @@ export default function KieAiVideoSection() {
     }
   };
 
-  useEffect(() => () => clearPolling(), []);
+  useEffect(() => {
+    isKieConfigured().then(setConfigured);
+    return () => clearPolling();
+  }, []);
 
   const handleGenerate = async () => {
     if (!prompt.trim()) {
@@ -117,6 +124,17 @@ export default function KieAiVideoSection() {
 
   return (
     <div className="space-y-5">
+      {configured === false && (
+        <div className="flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>
+            ⚠️ Configure sua chave Kie.ai em{" "}
+            <Link to="/settings" className="underline text-primary">Configurações</Link>
+            {" "}para gerar vídeos com IA.
+          </span>
+        </div>
+      )}
+
       {/* Mode selector */}
       <div className="glass rounded-xl p-5 space-y-4">
         <Label className="text-foreground font-medium">Modo de Geração</Label>
@@ -229,7 +247,7 @@ export default function KieAiVideoSection() {
       {/* Generate button */}
       <Button
         onClick={handleGenerate}
-        disabled={generating || !prompt.trim()}
+        disabled={generating || !prompt.trim() || configured === false}
         className="w-full h-12 text-base font-semibold bg-primary text-primary-foreground hover:bg-primary/90"
       >
         {generating ? (
@@ -274,12 +292,7 @@ export default function KieAiVideoSection() {
           }`}>
             <video src={resultUrl} controls className="w-full h-full object-contain" />
           </div>
-          <a href={resultUrl} target="_blank" rel="noopener noreferrer" download>
-            <Button variant="outline" className="w-full gap-2">
-              <Download className="w-4 h-4" />
-              Baixar Vídeo
-            </Button>
-          </a>
+          <VideoActions videoUrl={resultUrl} />
         </div>
       )}
     </div>
