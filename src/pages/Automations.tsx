@@ -1,12 +1,14 @@
 import { useState, useEffect } from "react";
-import { Zap, Clock, MoreVertical, Loader2, Plus } from "lucide-react";
+import { Zap, Clock, Trash2, Loader2, Plus, Info } from "lucide-react";
 import EmptyState from "@/components/EmptyState";
 import { toast } from "sonner";
 import {
   loadAutomations,
   setAutomationActive,
   addAutomation,
+  deleteAutomation,
   type Automation,
+  type AutomationTrigger,
 } from "@/services/automationsStore";
 import {
   Dialog,
@@ -27,23 +29,25 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 
-const TRIGGERS = [
-  { value: "new_post", label: "Novo post publicado" },
-  { value: "schedule", label: "Agendamento (escolher dia/hora)" },
-  { value: "new_follower", label: "Novo seguidor" },
-  { value: "mention", label: "Menção recebida" },
+const TRIGGERS: { value: AutomationTrigger; label: string }[] = [
+  { value: "post_published", label: "Post publicado agora" },
+  { value: "post_scheduled", label: "Post agendado" },
 ];
 
-const ACTIONS = [
-  { value: "repost", label: "Repostar em outra rede" },
-  { value: "email_report", label: "Enviar relatório por email" },
-  { value: "hashtags", label: "Gerar hashtags com IA" },
-  { value: "backup_drive", label: "Fazer backup no Google Drive" },
-  { value: "dm_ai", label: "Responder DM com IA" },
-];
+function triggerLabel(trigger: AutomationTrigger): string {
+  return TRIGGERS.find((t) => t.value === trigger)?.label ?? trigger;
+}
+
+function webhookHost(url: string): string {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return url;
+  }
+}
 
 function timeAgo(dateStr: string | null): string {
-  if (!dateStr) return "Nunca";
+  if (!dateStr) return "Nunca disparou";
   const diff = Date.now() - new Date(dateStr).getTime();
   const mins = Math.floor(diff / 60000);
   if (mins < 60) return `Há ${mins}min`;
@@ -62,9 +66,9 @@ export default function Automations() {
 
   // Form state
   const [newName, setNewName] = useState("");
-  const [newTrigger, setNewTrigger] = useState("");
-  const [newAction, setNewAction] = useState("");
-  const [activateNow, setActivateNow] = useState(false);
+  const [newTrigger, setNewTrigger] = useState<AutomationTrigger | "">("");
+  const [newWebhookUrl, setNewWebhookUrl] = useState("");
+  const [activateNow, setActivateNow] = useState(true);
 
   useEffect(() => {
     setFlows(loadAutomations());
@@ -79,27 +83,34 @@ export default function Automations() {
     setToggling(null);
   };
 
+  const handleDelete = (automation: Automation) => {
+    setFlows(deleteAutomation(automation.id));
+    toast.success(`Fluxo "${automation.name}" removido`);
+  };
+
   const resetForm = () => {
     setNewName("");
     setNewTrigger("");
-    setNewAction("");
-    setActivateNow(false);
+    setNewWebhookUrl("");
+    setActivateNow(true);
   };
 
   const handleCreate = async () => {
-    if (!newName.trim() || !newTrigger || !newAction) {
+    const url = newWebhookUrl.trim();
+    if (!newName.trim() || !newTrigger || !url) {
       toast.error("Preencha todos os campos");
+      return;
+    }
+    if (!/^https?:\/\//i.test(url)) {
+      toast.error("A URL do Webhook precisa começar com http:// ou https://");
       return;
     }
 
     setCreating(true);
-    const triggerLabel = TRIGGERS.find((t) => t.value === newTrigger)?.label ?? newTrigger;
-    const actionLabel = ACTIONS.find((a) => a.value === newAction)?.label ?? newAction;
-
     const item = addAutomation({
       name: newName.trim(),
-      description: `${triggerLabel} → ${actionLabel}`,
-      type: newAction,
+      trigger: newTrigger,
+      webhookUrl: url,
       is_active: activateNow,
     });
     setFlows((prev) => [...prev, item]);
@@ -114,7 +125,7 @@ export default function Automations() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-foreground">Automações</h1>
-          <p className="text-muted-foreground text-sm">Fluxos de automação com n8n</p>
+          <p className="text-muted-foreground text-sm">Dispare fluxos do n8n quando você publicar ou agendar um post</p>
         </div>
         <button
           onClick={() => setModalOpen(true)}
@@ -124,6 +135,16 @@ export default function Automations() {
         </button>
       </div>
 
+      <div className="flex items-start gap-2 rounded-lg border border-border bg-accent/20 p-3 text-xs text-muted-foreground">
+        <Info className="w-4 h-4 shrink-0 mt-0.5" />
+        <p>
+          Cada fluxo dispara um <strong>Webhook do n8n</strong> quando o evento escolhido acontece — o próprio fluxo
+          do n8n decide o que fazer (repostar, mandar email, gerar hashtags, salvar no Drive, etc.). Como não há um
+          servidor rodando isso em segundo plano, o disparo só acontece enquanto a aba do PostMulti IA que publicou
+          o post está aberta.
+        </p>
+      </div>
+
       {loading ? (
         <div className="flex justify-center py-20">
           <Loader2 className="w-8 h-8 animate-spin text-primary" />
@@ -131,7 +152,7 @@ export default function Automations() {
       ) : flows.length === 0 ? (
         <EmptyState
           title="Nenhuma automação ainda"
-          description="Crie fluxos de automação para turbinar suas redes sociais com o poder do n8n."
+          description="Crie um fluxo, cole a URL do Webhook do n8n e escolha quando ele deve disparar."
         />
       ) : (
         <div className="space-y-3">
@@ -140,17 +161,19 @@ export default function Automations() {
               key={flow.id}
               className="glass rounded-xl p-5 flex items-center justify-between hover:border-primary/20 transition-all"
             >
-              <div className="flex items-center gap-4">
-                <div className={`w-10 h-10 rounded-lg flex items-center justify-center ${flow.is_active ? "bg-primary/10 text-primary" : "bg-accent text-muted-foreground"}`}>
+              <div className="flex items-center gap-4 min-w-0">
+                <div className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${flow.is_active ? "bg-primary/10 text-primary" : "bg-accent text-muted-foreground"}`}>
                   <Zap className="w-5 h-5" />
                 </div>
-                <div>
-                  <h3 className="font-semibold text-foreground">{flow.name}</h3>
-                  <p className="text-sm text-muted-foreground">{flow.description}</p>
+                <div className="min-w-0">
+                  <h3 className="font-semibold text-foreground truncate">{flow.name}</h3>
+                  <p className="text-sm text-muted-foreground truncate">
+                    {triggerLabel(flow.trigger)} → webhook em {webhookHost(flow.webhookUrl)}
+                  </p>
                 </div>
               </div>
 
-              <div className="flex items-center gap-6">
+              <div className="flex items-center gap-6 shrink-0">
                 <div className="text-right hidden sm:block">
                   <p className="text-sm font-medium text-foreground">{flow.runs} execuções</p>
                   <p className="text-xs text-muted-foreground flex items-center gap-1 justify-end">
@@ -174,8 +197,12 @@ export default function Automations() {
                   )}
                 </button>
 
-                <button className="text-muted-foreground hover:text-foreground transition-colors">
-                  <MoreVertical className="w-4 h-4" />
+                <button
+                  onClick={() => handleDelete(flow)}
+                  className="text-muted-foreground hover:text-destructive transition-colors"
+                  title="Excluir fluxo"
+                >
+                  <Trash2 className="w-4 h-4" />
                 </button>
               </div>
             </div>
@@ -188,7 +215,7 @@ export default function Automations() {
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
             <DialogTitle>Criar Novo Fluxo</DialogTitle>
-            <DialogDescription>Configure o gatilho e a ação da automação.</DialogDescription>
+            <DialogDescription>Escolha o gatilho e cole a URL do Webhook do n8n que deve ser chamada.</DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-2">
@@ -196,7 +223,7 @@ export default function Automations() {
               <Label htmlFor="flow-name">Nome do fluxo</Label>
               <Input
                 id="flow-name"
-                placeholder="Ex: Repost automático no X"
+                placeholder="Ex: Repostar automaticamente"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
               />
@@ -204,7 +231,7 @@ export default function Automations() {
 
             <div className="space-y-2">
               <Label>Gatilho</Label>
-              <Select value={newTrigger} onValueChange={setNewTrigger}>
+              <Select value={newTrigger} onValueChange={(v) => setNewTrigger(v as AutomationTrigger)}>
                 <SelectTrigger>
                   <SelectValue placeholder="Selecione o gatilho" />
                 </SelectTrigger>
@@ -217,17 +244,16 @@ export default function Automations() {
             </div>
 
             <div className="space-y-2">
-              <Label>Ação</Label>
-              <Select value={newAction} onValueChange={setNewAction}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Selecione a ação" />
-                </SelectTrigger>
-                <SelectContent>
-                  {ACTIONS.map((a) => (
-                    <SelectItem key={a.value} value={a.value}>{a.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <Label htmlFor="flow-webhook">Webhook do n8n</Label>
+              <Input
+                id="flow-webhook"
+                placeholder="https://seu-n8n.com/webhook/..."
+                value={newWebhookUrl}
+                onChange={(e) => setNewWebhookUrl(e.target.value)}
+              />
+              <p className="text-[11px] text-muted-foreground">
+                No n8n, adicione um nó "Webhook" ao seu fluxo e cole aqui a URL de produção dele.
+              </p>
             </div>
 
             <div className="flex items-center justify-between rounded-lg border border-border p-3">

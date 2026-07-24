@@ -3,10 +3,10 @@ import {
   Download,
   Send,
   CalendarClock,
-  X,
   Hash,
   Clock,
   CheckCircle2,
+  Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
+import { fetchAccounts, createPost, type ZernioAccount } from "@/services/lateService";
 
 const PLATFORMS = [
   { id: "instagram", label: "Instagram Reels", icon: "🎞️" },
@@ -49,6 +50,8 @@ interface VideoActionsProps {
 export default function VideoActions({ videoUrl }: VideoActionsProps) {
   const [publishOpen, setPublishOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
   // Publish state
   const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([]);
@@ -66,35 +69,86 @@ export default function VideoActions({ videoUrl }: VideoActionsProps) {
   };
 
   const handleDownload = async () => {
+    setDownloading(true);
     try {
+      const res = await fetch(videoUrl);
+      if (!res.ok) throw new Error(`status ${res.status}`);
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
       const a = document.createElement("a");
-      a.href = videoUrl;
+      a.href = objectUrl;
       a.download = `video-${Date.now()}.mp4`;
-      a.target = "_blank";
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
+      URL.revokeObjectURL(objectUrl);
       toast.success("Download iniciado!");
     } catch {
-      toast.error("Erro ao baixar vídeo");
+      // Cross-origin video hosts often block fetch() via CORS — fall back to
+      // just opening the file, which still lets the user save it manually.
+      window.open(videoUrl, "_blank", "noopener,noreferrer");
+      toast.info("Não foi possível baixar direto (bloqueio de CORS do host do vídeo) — abri o vídeo em outra aba, use \"Salvar como\" lá.");
+    } finally {
+      setDownloading(false);
     }
   };
 
-  const handlePublish = () => {
+  /** Connected accounts for each selected platform id — one video post per matching account. */
+  const resolveAccountIds = (accounts: ZernioAccount[]): { accountIds: string[]; missing: string[] } => {
+    const accountIds: string[] = [];
+    const missing: string[] = [];
+    for (const platformId of selectedPlatforms) {
+      const matches = accounts.filter((a) => a.platform === platformId);
+      if (matches.length === 0) {
+        missing.push(PLATFORMS.find((p) => p.id === platformId)?.label ?? platformId);
+      } else {
+        accountIds.push(...matches.map((a) => a._id));
+      }
+    }
+    return { accountIds, missing };
+  };
+
+  const buildContent = () => [caption, hashtags].filter((s) => s.trim()).join("\n\n");
+
+  const handlePublish = async () => {
     if (selectedPlatforms.length === 0) {
       toast.error("Selecione pelo menos uma rede social");
       return;
     }
-    toast.success(
-      `Publicação enviada para ${selectedPlatforms.length} rede(s)!`
-    );
-    setPublishOpen(false);
-    setSelectedPlatforms([]);
-    setCaption("");
-    setHashtags("");
+    setPublishing(true);
+    try {
+      const accounts = await fetchAccounts();
+      const { accountIds, missing } = resolveAccountIds(accounts);
+      if (accountIds.length === 0) {
+        toast.error("Nenhuma conta conectada para as redes selecionadas. Conecte suas contas em Configurações.");
+        return;
+      }
+      await createPost({
+        content: buildContent(),
+        platforms: [],
+        accounts,
+        selectedAccountIds: accountIds,
+        mediaUrl: videoUrl,
+        mediaType: "video",
+        publishNow: true,
+      });
+      if (missing.length > 0) {
+        toast.warning(`Publicado, mas sem conta conectada para: ${missing.join(", ")}`);
+      } else {
+        toast.success(`Vídeo publicado em ${accountIds.length} conta${accountIds.length !== 1 ? "s" : ""}!`);
+      }
+      setPublishOpen(false);
+      setSelectedPlatforms([]);
+      setCaption("");
+      setHashtags("");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao publicar o vídeo");
+    } finally {
+      setPublishing(false);
+    }
   };
 
-  const handleSchedule = () => {
+  const handleSchedule = async () => {
     if (!scheduleDate) {
       toast.error("Selecione uma data");
       return;
@@ -103,11 +157,41 @@ export default function VideoActions({ videoUrl }: VideoActionsProps) {
       toast.error("Selecione pelo menos uma rede social");
       return;
     }
-    const dateStr = scheduleDate.toLocaleDateString("pt-BR");
-    toast.success(`Agendado para ${dateStr} às ${scheduleTime}`);
-    setScheduleOpen(false);
-    setSelectedPlatforms([]);
-    setScheduleDate(undefined);
+    setPublishing(true);
+    try {
+      const accounts = await fetchAccounts();
+      const { accountIds, missing } = resolveAccountIds(accounts);
+      if (accountIds.length === 0) {
+        toast.error("Nenhuma conta conectada para as redes selecionadas. Conecte suas contas em Configurações.");
+        return;
+      }
+      const [hours, minutes] = scheduleTime.split(":").map(Number);
+      const dt = new Date(scheduleDate);
+      dt.setHours(hours, minutes, 0, 0);
+
+      await createPost({
+        content: buildContent(),
+        platforms: [],
+        accounts,
+        selectedAccountIds: accountIds,
+        mediaUrl: videoUrl,
+        mediaType: "video",
+        scheduledAt: dt.toISOString(),
+      });
+      const dateStr = scheduleDate.toLocaleDateString("pt-BR");
+      if (missing.length > 0) {
+        toast.warning(`Agendado, mas sem conta conectada para: ${missing.join(", ")}`);
+      } else {
+        toast.success(`Agendado para ${dateStr} às ${scheduleTime}`);
+      }
+      setScheduleOpen(false);
+      setSelectedPlatforms([]);
+      setScheduleDate(undefined);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao agendar o vídeo");
+    } finally {
+      setPublishing(false);
+    }
   };
 
   return (
@@ -119,13 +203,14 @@ export default function VideoActions({ videoUrl }: VideoActionsProps) {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           <Button
             onClick={handleDownload}
+            disabled={downloading}
             variant="outline"
             className="h-12 flex items-center gap-2 border-primary/40 text-primary hover:bg-primary/10"
           >
-            <Download className="w-5 h-5" />
+            {downloading ? <Loader2 className="w-5 h-5 animate-spin" /> : <Download className="w-5 h-5" />}
             <div className="text-left">
               <p className="text-sm font-medium">Baixar Vídeo</p>
-              <p className="text-[10px] opacity-70">MP4 • HD</p>
+              <p className="text-[10px] opacity-70">MP4</p>
             </div>
           </Button>
 
@@ -188,6 +273,9 @@ export default function VideoActions({ videoUrl }: VideoActionsProps) {
                   </button>
                 ))}
               </div>
+              <p className="text-[11px] text-muted-foreground">
+                Publica em todas as contas conectadas de cada rede selecionada (conecte em Configurações).
+              </p>
             </div>
 
             {/* Caption */}
@@ -217,12 +305,11 @@ export default function VideoActions({ videoUrl }: VideoActionsProps) {
 
             <Button
               onClick={handlePublish}
-              disabled={selectedPlatforms.length === 0}
+              disabled={selectedPlatforms.length === 0 || publishing}
               className="w-full h-12 bg-primary text-primary-foreground hover:bg-primary/90 font-semibold"
             >
-              <CheckCircle2 className="w-5 h-5 mr-2" />
-              Publicar em {selectedPlatforms.length} rede
-              {selectedPlatforms.length !== 1 ? "s" : ""}
+              {publishing ? <Loader2 className="w-5 h-5 mr-2 animate-spin" /> : <CheckCircle2 className="w-5 h-5 mr-2" />}
+              {publishing ? "Publicando..." : `Publicar em ${selectedPlatforms.length} rede${selectedPlatforms.length !== 1 ? "s" : ""}`}
             </Button>
           </div>
         </SheetContent>
@@ -320,11 +407,11 @@ export default function VideoActions({ videoUrl }: VideoActionsProps) {
 
             <Button
               onClick={handleSchedule}
-              disabled={!scheduleDate || selectedPlatforms.length === 0}
+              disabled={!scheduleDate || selectedPlatforms.length === 0 || publishing}
               className="w-full h-12 bg-primary text-primary-foreground hover:bg-primary/90 font-semibold"
             >
-              <CheckCircle2 className="w-5 h-5 mr-2" />
-              Confirmar Agendamento
+              {publishing ? <Loader2 className="w-5 h-5 mr-2 animate-spin" /> : <CheckCircle2 className="w-5 h-5 mr-2" />}
+              {publishing ? "Agendando..." : "Confirmar Agendamento"}
             </Button>
           </div>
         </SheetContent>

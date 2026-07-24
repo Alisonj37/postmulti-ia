@@ -7,6 +7,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import ModelSelector, { getStoredModel } from "@/components/ModelSelector";
@@ -59,6 +61,7 @@ export default function Compose() {
   const [accounts, setAccounts] = useState<ZernioAccount[]>([]);
   const [hashtags, setHashtags] = useState<string[]>([]);
   const [loadingHashtags, setLoadingHashtags] = useState(false);
+  const [autoHashtags, setAutoHashtags] = useState(() => localStorage.getItem("pmia_auto_hashtags") !== "false");
   const hashtagTimeout = useRef<ReturnType<typeof setTimeout>>();
   const { history, addEntry, removeEntry, clearHistory } = useAiHistory();
 
@@ -86,26 +89,14 @@ export default function Compose() {
     }
   }, []);
 
-  // Auto-generate hashtags when content changes (debounced) — only if automation is active
+  // Auto-generate hashtags when content changes (debounced) — only if the user hasn't turned it off
   useEffect(() => {
     if (hashtagTimeout.current) clearTimeout(hashtagTimeout.current);
-    if (content.trim().length < 20) {
+    if (content.trim().length < 20 || !autoHashtags) {
       setHashtags([]);
       return;
     }
     hashtagTimeout.current = setTimeout(async () => {
-      // Check if the hashtag automation is active (from local automations).
-      try {
-        const { loadAutomations } = await import("@/services/automationsStore");
-        const hashtagAuto = loadAutomations().find((a) => a.type === "hashtags");
-        if (hashtagAuto && !hashtagAuto.is_active) {
-          setHashtags([]);
-          return;
-        }
-      } catch {
-        // If check fails, proceed anyway
-      }
-
       setLoadingHashtags(true);
       try {
         const { data, error } = await invokeEdgeFunction("generate-hashtags", { content });
@@ -119,7 +110,7 @@ export default function Compose() {
       }
     }, 1500);
     return () => { if (hashtagTimeout.current) clearTimeout(hashtagTimeout.current); };
-  }, [content]);
+  }, [content, autoHashtags]);
 
   // Derive selected platform names from selected account IDs
   const selectedPlatformNames = Array.from(
@@ -447,6 +438,20 @@ export default function Compose() {
                   <Loader2 className="w-3 h-3 animate-spin" /> Gerando hashtags...
                 </span>
               )}
+            </div>
+
+            <div className="flex items-center justify-between mt-2">
+              <Label htmlFor="auto-hashtags" className="text-xs text-muted-foreground cursor-pointer">
+                Sugerir hashtags automaticamente
+              </Label>
+              <Switch
+                id="auto-hashtags"
+                checked={autoHashtags}
+                onCheckedChange={(v) => {
+                  setAutoHashtags(v);
+                  localStorage.setItem("pmia_auto_hashtags", String(v));
+                }}
+              />
             </div>
 
             {/* Story vertical preview */}
