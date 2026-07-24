@@ -125,15 +125,15 @@ export async function createPost(params: CreatePostParams) {
       })
       .filter(Boolean) as { platform: string; accountId: string }[];
   } else {
-    platformEntries = platforms
-      .map((name) => {
-        const apiPlatform = PLATFORM_MAP[name];
-        if (!apiPlatform) return null;
-        const account = accounts.find((a) => a.platform === apiPlatform);
-        if (!account) return null;
-        return { platform: apiPlatform, accountId: account._id };
-      })
-      .filter(Boolean) as { platform: string; accountId: string }[];
+    // A platform name can match MULTIPLE connected accounts (e.g. two
+    // Instagram profiles) — publish to all of them, not just the first.
+    platformEntries = platforms.flatMap((name) => {
+      const apiPlatform = PLATFORM_MAP[name];
+      if (!apiPlatform) return [];
+      return accounts
+        .filter((a) => a.platform === apiPlatform)
+        .map((account) => ({ platform: apiPlatform, accountId: account._id }));
+    });
   }
 
   if (platformEntries.length === 0) {

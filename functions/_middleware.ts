@@ -310,15 +310,15 @@ async function toolCreatePost(env: Env, args: Record<string, unknown>): Promise<
       })
       .filter((e): e is { platform: string; accountId: string } => !!e);
   } else if (platformsArg.length > 0) {
-    entries = platformsArg
-      .map((name) => {
-        const normalized = PLATFORM_ALIASES[name.toLowerCase()];
-        if (!normalized) return null;
-        const acc = accounts.find((a) => a.platform === normalized);
-        if (!acc) return null;
-        return { platform: normalized, accountId: (acc._id || acc.id)! };
-      })
-      .filter((e): e is { platform: string; accountId: string } => !!e);
+    // A platform name can match MULTIPLE connected accounts (e.g. two
+    // Instagram profiles) — publish to all of them, not just the first.
+    entries = platformsArg.flatMap((name) => {
+      const normalized = PLATFORM_ALIASES[name.toLowerCase()];
+      if (!normalized) return [];
+      return accounts
+        .filter((a) => a.platform === normalized && (a._id || a.id))
+        .map((acc) => ({ platform: normalized, accountId: (acc._id || acc.id)! }));
+    });
   } else {
     entries = accounts
       .filter((a) => a._id || a.id)
