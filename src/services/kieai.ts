@@ -79,8 +79,8 @@ export async function generateTalkingVideo(payload: TalkingVideoPayload): Promis
   });
 }
 
-// 2. AI Video Generation (Veo 3.1 / Runway)
-export type VideoModel = "veo3" | "veo3_fast" | "runway_aleph";
+// 2. AI Video Generation (Veo 3.1: Quality / Fast / Lite)
+export type VideoModel = "veo3" | "veo3_fast" | "veo3_lite";
 export type VideoAspectRatio = "16:9" | "9:16" | "auto";
 export type GenerationType = "TEXT_2_VIDEO" | "REFERENCE_2_VIDEO";
 

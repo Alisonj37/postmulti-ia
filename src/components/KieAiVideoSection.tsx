@@ -16,9 +16,9 @@ import {
 } from "@/services/kieai";
 
 const MODELS: { value: VideoModel; label: string; desc: string }[] = [
-  { value: "veo3", label: "Veo 3.1 Quality", desc: "Alta qualidade, áudio sincronizado" },
+  { value: "veo3", label: "Veo 3.1", desc: "Alta qualidade, áudio sincronizado" },
   { value: "veo3_fast", label: "Veo 3.1 Fast", desc: "Geração rápida e econômica" },
-  { value: "runway_aleph", label: "Runway Aleph", desc: "Controle avançado de câmera" },
+  { value: "veo3_lite", label: "Veo 3.1 Lite", desc: "Mais leve e barato" },
 ];
 
 const ASPECT_RATIOS: { value: VideoAspectRatio; label: string }[] = [
@@ -76,7 +76,7 @@ export default function KieAiVideoSection() {
         prompt: prompt.trim(),
         model,
         aspectRatio,
-        duration: model !== "runway_aleph" ? duration : undefined,
+        duration,
         generationType: mode,
         imageUrls: mode === "REFERENCE_2_VIDEO" && imageUrl.trim() ? [imageUrl.trim()] : undefined,
       });
@@ -114,8 +114,6 @@ export default function KieAiVideoSection() {
       }
     }, 5000);
   };
-
-  const isVeoModel = model === "veo3" || model === "veo3_fast";
 
   return (
     <div className="space-y-5">
@@ -207,26 +205,24 @@ export default function KieAiVideoSection() {
             </div>
           </div>
 
-          {isVeoModel && (
-            <div className="space-y-1.5">
-              <Label className="text-foreground font-medium">Duração</Label>
-              <div className="flex flex-col gap-1.5">
-                {DURATIONS.map((d) => (
-                  <button
-                    key={d.value}
-                    onClick={() => setDuration(d.value)}
-                    className={`px-3 py-2 rounded-lg border text-xs font-medium transition-all ${
-                      duration === d.value
-                        ? "border-primary bg-primary/10 text-primary"
-                        : "border-border bg-accent/20 text-muted-foreground hover:border-primary/50"
-                    }`}
-                  >
-                    {d.label}
-                  </button>
-                ))}
-              </div>
+          <div className="space-y-1.5">
+            <Label className="text-foreground font-medium">Duração</Label>
+            <div className="flex flex-col gap-1.5">
+              {DURATIONS.map((d) => (
+                <button
+                  key={d.value}
+                  onClick={() => setDuration(d.value)}
+                  className={`px-3 py-2 rounded-lg border text-xs font-medium transition-all ${
+                    duration === d.value
+                      ? "border-primary bg-primary/10 text-primary"
+                      : "border-border bg-accent/20 text-muted-foreground hover:border-primary/50"
+                  }`}
+                >
+                  {d.label}
+                </button>
+              ))}
             </div>
-          )}
+          </div>
         </div>
       </div>
 

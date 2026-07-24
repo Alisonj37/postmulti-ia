@@ -107,19 +107,15 @@ export default function KieAiTalkingSection() {
     setAiImageUrl(null);
     try {
       const apiKeys = await fetchApiKeysForEdge();
-      const provider = apiKeys.openaiApiKey ? "openai" : "gemini";
       const { data, error: err } = await invokeEdgeFunction("generate-image", {
         prompt: getStylePrompt(objectDesc, style, emotion),
-        provider,
-        modelId: provider === "openai" ? "gpt-4.1-mini" : "gemini-2.5-flash",
         quantity: 1,
         aspectRatio: "1:1",
-        quality: "hd",
         ...apiKeys,
       });
       if (err) throw new Error(typeof err === "object" && err !== null && "message" in err ? String((err as { message: unknown }).message) : "Falha ao gerar imagem");
       const raw = data?.imageUrl || data?.images?.[0];
-      if (!raw) throw new Error("Nenhuma imagem foi retornada. Configure sua API Key de imagem (OpenAI ou Gemini) em Configurações.");
+      if (!raw) throw new Error("Nenhuma imagem foi retornada. Configure sua API Key do Kie.ai em Configurações.");
       const hosted = await ensureHostedUrl(raw, `talking-object-${Date.now()}.png`);
       setAiImageUrl(hosted);
       toast.success("Imagem do personagem gerada! 🎨");

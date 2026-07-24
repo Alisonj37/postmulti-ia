@@ -14,8 +14,7 @@ function keysForBody(): Record<string, string> {
   const k = getAllApiKeys();
   const out: Record<string, string> = {};
   if (k.openai) out.openaiApiKey = k.openai;
-  if (k.gemini) out.geminiApiKey = k.gemini;
-  if (k.groq) out.groqApiKey = k.groq;
+  if (k.openrouter) out.openrouterApiKey = k.openrouter;
   if (k.invideo) out.invideoApiKey = k.invideo;
   if (k.did) out.didApiKey = k.did;
   if (k.kieai) out.kieaiApiKey = k.kieai;
@@ -62,9 +61,9 @@ export async function invokeEdgeFunction<T = unknown>(
 /** API keys for edge-function calls, now sourced from Settings (localStorage). */
 export async function fetchApiKeysForEdge(): Promise<{
   openaiApiKey?: string;
-  geminiApiKey?: string;
-  groqApiKey?: string;
+  openrouterApiKey?: string;
+  kieaiApiKey?: string;
 }> {
   const k = getAllApiKeys();
-  return { openaiApiKey: k.openai, geminiApiKey: k.gemini, groqApiKey: k.groq };
+  return { openaiApiKey: k.openai, openrouterApiKey: k.openrouter, kieaiApiKey: k.kieai };
 }

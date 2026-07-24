@@ -24,34 +24,24 @@ const API_KEYS_CONFIG = [
     docsUrl: "https://zernio.com",
   },
   {
-    id: "groq",
-    label: "Groq",
-    apiKeyName: "groq",
-    envKey: "VITE_GROQ_API_KEY",
-    icon: "⚡",
-    description: "Modelos Llama 4 gratuitos e ultra-rápidos",
-    placeholder: "gsk_...",
-    docsUrl: "https://console.groq.com/keys",
-  },
-  {
-    id: "gemini",
-    label: "Google Gemini",
-    apiKeyName: "gemini",
-    envKey: "VITE_GEMINI_API_KEY",
-    icon: "✨",
-    description: "Gemini 2.5 Flash (grátis) e Pro",
-    placeholder: "AIza...",
-    docsUrl: "https://aistudio.google.com/apikey",
-  },
-  {
     id: "openai",
     label: "OpenAI",
     apiKeyName: "openai",
     envKey: "VITE_OPENAI_API_KEY",
     icon: "🤖",
-    description: "GPT-4.1, modelos de raciocínio o3/o4, geração de imagem e narração (Talking Objects)",
+    description: "GPT-4.1, modelos de raciocínio o3/o4 e narração (Talking Objects)",
     placeholder: "sk-...",
     docsUrl: "https://platform.openai.com/api-keys",
+  },
+  {
+    id: "openrouter",
+    label: "OpenRouter",
+    apiKeyName: "openrouter",
+    envKey: "VITE_OPENROUTER_API_KEY",
+    icon: "🔀",
+    description: "Acesso a Claude, Llama, DeepSeek, Gemini e +300 modelos com uma única chave",
+    placeholder: "sk-or-...",
+    docsUrl: "https://openrouter.ai/keys",
   },
   {
     id: "markupgo",
@@ -89,7 +79,7 @@ const API_KEYS_CONFIG = [
     apiKeyName: "kieai",
     envKey: "VITE_KIE_API_KEY",
     icon: "🤖",
-    description: "Modelos de vídeo e imagem com IA (Veo 3, Runway) e Talking Objects (InfiniteTalk)",
+    description: "Geração de vídeo (Veo 3.1) e imagem com IA, e Talking Objects (InfiniteTalk)",
     placeholder: "kie_...",
     docsUrl: "https://kie.ai",
   },
@@ -485,7 +475,7 @@ export default function Settings() {
           <li>Chaves são salvas de forma segura no banco de dados</li>
           <li>Variáveis de ambiente (VITE_*) têm prioridade sobre chaves salvas</li>
           <li>Chaves são exibidas mascaradas — apenas os últimos 4 caracteres são visíveis</li>
-          <li>Modelos Groq e Gemini Flash são gratuitos — basta criar a chave</li>
+          <li>OpenRouter cobra por uso (créditos pré-pagos), mas dá acesso a Claude, Llama, DeepSeek, Gemini e outros com uma única chave</li>
         </ul>
       </div>
     </div>

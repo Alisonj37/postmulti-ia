@@ -402,7 +402,7 @@ export default function CreateFullVideo() {
           🎬 Gerar Vídeo com IA (Kie.ai)
         </h2>
         <p className="text-muted-foreground text-sm mb-5">
-          Use modelos avançados como Veo 3.1 e Runway para gerar vídeos com IA
+          Use o Google Veo 3.1 (Quality, Fast ou Lite) para gerar vídeos com IA
         </p>
         <KieAiVideoSection />
       </div>

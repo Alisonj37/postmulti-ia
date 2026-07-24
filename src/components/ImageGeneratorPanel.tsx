@@ -5,7 +5,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { invokeEdgeFunction, fetchApiKeysForEdge } from "@/services/edgeFunctionDebug";
-import { AI_MODELS } from "@/services/aiService";
 import { uploadMedia } from "@/services/lateService";
 import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
 
@@ -91,13 +90,9 @@ export default function ImageGeneratorPanel({
     }
     setGenerating(true);
     try {
-      const currentModel = AI_MODELS.find((m) => m.id === modelId);
-      const provider = currentModel?.provider || "gemini";
       const apiKeys = await fetchApiKeysForEdge();
       const { data, error } = await invokeEdgeFunction("generate-image", {
           prompt: content.trim().slice(0, 500),
-          provider,
-          modelId,
           quantity: effectiveQuantity,
           aspectRatio: effectiveRatio,
           ...apiKeys,
@@ -129,13 +124,9 @@ export default function ImageGeneratorPanel({
     if (!content.trim()) return;
     setRegeneratingIdx(idx);
     try {
-      const currentModel = AI_MODELS.find((m) => m.id === modelId);
-      const provider = currentModel?.provider || "gemini";
       const apiKeys = await fetchApiKeysForEdge();
       const { data, error } = await invokeEdgeFunction("generate-image", {
           prompt: content.trim().slice(0, 500),
-          provider,
-          modelId,
           quantity: 1,
           aspectRatio: effectiveRatio,
           carouselIndex: idx,
