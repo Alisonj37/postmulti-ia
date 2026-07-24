@@ -124,16 +124,15 @@ export default function ScrapingHub() {
   };
 
   const sendToCompose = (content: string, withMedia = false) => {
+    // The Criar Post page's carousel builder only knows how to *generate*
+    // new slides, not display ones made elsewhere — so a finished carousel
+    // is handed over as regular ready-to-publish images instead (same media
+    // payload Zernio ends up receiving either way).
+    const combinedImages = carouselImageUrls.length > 0 ? carouselImageUrls : images;
     navigate("/compose", {
       state: {
         scrapedContent: content,
-        ...(withMedia
-          ? {
-              scrapedImages: images,
-              scrapedCarouselSlides: carouselSlides,
-              scrapedCarouselImageUrls: carouselImageUrls,
-            }
-          : {}),
+        ...(withMedia && combinedImages.length > 0 ? { scrapedImages: combinedImages } : {}),
       },
     });
   };
