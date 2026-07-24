@@ -91,6 +91,23 @@ export async function publishInstagram(body: MetaPublishBody): Promise<Record<st
   return graphPost(`${igUserId}/media_publish`, { access_token: pageAccessToken!, creation_id: creationId });
 }
 
+/** Sends an Instagram DM via the Graph API (Instagram Messaging). Requires the
+ * page's access token to carry the instagram_manage_messages permission —
+ * granted automatically to users with a role on the Meta app while it's in
+ * Development Mode, or after App Review once the app goes live. */
+export async function sendInstagramDirectMessage(
+  igUserId: string,
+  recipientId: string,
+  message: string,
+  pageAccessToken: string
+): Promise<Record<string, unknown>> {
+  return graphPost(`${igUserId}/messages`, {
+    recipient: JSON.stringify({ id: recipientId }),
+    message: JSON.stringify({ text: message }),
+    access_token: pageAccessToken,
+  });
+}
+
 /** Publish to one or more Meta targets, isolating errors per-target. */
 export async function publishToMetaTargets(
   body: MetaPublishBody,

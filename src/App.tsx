@@ -18,6 +18,7 @@ const Compose = lazy(() => import("@/pages/Compose"));
 const Analytics = lazy(() => import("@/pages/Analytics"));
 const Accounts = lazy(() => import("@/pages/Accounts"));
 const Automations = lazy(() => import("@/pages/Automations"));
+const CommentAutomations = lazy(() => import("@/pages/CommentAutomations"));
 const Settings = lazy(() => import("@/pages/Settings"));
 const TalkingObjects = lazy(() => import("@/pages/TalkingObjects"));
 const CreateFullVideo = lazy(() => import("@/pages/CreateFullVideo"));
@@ -82,6 +83,7 @@ export default function App() {
                   <Route path="/linkedin-direto" element={<LinkedInDirect />} />
                   <Route path="/scraping" element={<ScrapingHub />} />
                   <Route path="/automations" element={<Automations />} />
+                  <Route path="/comment-automations" element={<CommentAutomations />} />
                   <Route path="/design-tools" element={<DesignTools />} />
                   <Route path="/settings" element={<Settings />} />
                   <Route path="/planos" element={<Plans />} />

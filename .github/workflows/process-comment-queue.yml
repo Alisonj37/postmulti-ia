@@ -1,0 +1,19 @@
+name: Process comment-automation DM queue
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch: {}
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping /api/process-comment-queue
+        env:
+          APP_BASE_URL: ${{ vars.APP_BASE_URL || 'https://multipost-ai-suite.pages.dev' }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl -sS -X POST "$APP_BASE_URL/api/process-comment-queue" \
+            -H "X-Cron-Secret: $CRON_SECRET" \
+            --fail

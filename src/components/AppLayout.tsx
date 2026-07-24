@@ -20,6 +20,7 @@ import {
   Linkedin,
   ScanSearch,
   Layers,
+  MessageSquareReply,
 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -44,6 +45,7 @@ const navItems = [
   { to: "/linkedin-direto", icon: Linkedin, label: "LinkedIn Direto" },
   { to: "/scraping", icon: ScanSearch, label: "Central de Scraping" },
   { to: "/automations", icon: Zap, label: "Automações" },
+  { to: "/comment-automations", icon: MessageSquareReply, label: "Comentário vira DM" },
   { to: "/design-tools", icon: Palette, label: "Design Tools" },
   { to: "/settings", icon: Settings, label: "Configurações" },
 ];
