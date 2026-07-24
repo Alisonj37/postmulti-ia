@@ -83,21 +83,33 @@ export default function Automations() {
   const [activateNow, setActivateNow] = useState(true);
 
   useEffect(() => {
-    setFlows(loadAutomations());
-    setLoading(false);
+    loadAutomations()
+      .then(setFlows)
+      .catch(() => toast.error("Erro ao carregar automações"))
+      .finally(() => setLoading(false));
   }, []);
 
   const toggleActive = async (automation: Automation) => {
     setToggling(automation.id);
     const newActive = !automation.is_active;
-    setFlows(setAutomationActive(automation.id, newActive));
-    toast.success(newActive ? `${automation.name} ativada` : `${automation.name} pausada`);
-    setToggling(null);
+    try {
+      setFlows(await setAutomationActive(automation.id, newActive));
+      toast.success(newActive ? `${automation.name} ativada` : `${automation.name} pausada`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao atualizar fluxo");
+    } finally {
+      setToggling(null);
+    }
   };
 
-  const handleDelete = (automation: Automation) => {
-    setFlows(deleteAutomation(automation.id));
-    toast.success(`Fluxo "${automation.name}" removido`);
+  const handleDelete = async (automation: Automation) => {
+    try {
+      await deleteAutomation(automation.id);
+      setFlows((prev) => prev.filter((a) => a.id !== automation.id));
+      toast.success(`Fluxo "${automation.name}" removido`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao excluir fluxo");
+    }
   };
 
   const resetForm = () => {
@@ -135,19 +147,24 @@ export default function Automations() {
     }
 
     setCreating(true);
-    const item = addAutomation({
-      name: newName.trim(),
-      trigger,
-      action: newAction,
-      webhookUrl: newAction === "webhook" ? newWebhookUrl.trim() : undefined,
-      repostAccountIds: newAction === "repost" ? newRepostAccountIds : undefined,
-      is_active: activateNow,
-    });
-    setFlows((prev) => [...prev, item]);
-    toast.success(`Fluxo "${newName.trim()}" criado!`);
-    setModalOpen(false);
-    resetForm();
-    setCreating(false);
+    try {
+      const item = await addAutomation({
+        name: newName.trim(),
+        trigger,
+        action: newAction,
+        webhookUrl: newAction === "webhook" ? newWebhookUrl.trim() : undefined,
+        repostAccountIds: newAction === "repost" ? newRepostAccountIds : undefined,
+        is_active: activateNow,
+      });
+      setFlows((prev) => [...prev, item]);
+      toast.success(`Fluxo "${newName.trim()}" criado!`);
+      setModalOpen(false);
+      resetForm();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao criar fluxo");
+    } finally {
+      setCreating(false);
+    }
   };
 
   return (
@@ -170,8 +187,9 @@ export default function Automations() {
         <p>
           <strong>Repost automático</strong> é 100% nativo — publica de novo em outras contas conectadas, sem
           precisar de nenhuma ferramenta externa. <strong>Webhook do n8n</strong> entrega o evento para um fluxo
-          externo (n8n, Zapier, Make, etc.) que decide o que fazer. Como não há um servidor rodando isso em segundo
-          plano, os dois só disparam enquanto a aba do PostMulti IA que publicou o post está aberta.
+          externo (n8n, Zapier, Make, etc.) que decide o que fazer. Os dois rodam no servidor e disparam sempre que um
+          post é publicado — pelo Criar Post, pela Central de Scraping ou por uma IA conectada via MCP (Claude,
+          ChatGPT, etc.) — sem precisar deixar nenhuma aba aberta.
         </p>
       </div>
 
