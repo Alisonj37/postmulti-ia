@@ -52,6 +52,54 @@ export async function saveAutomations(kv: KVNamespace, list: Automation[]): Prom
   await writeList(kv, KV_KEY, list);
 }
 
+export interface NewAutomationInput {
+  name: string;
+  trigger: AutomationTrigger;
+  action: AutomationAction;
+  webhookUrl?: string;
+  repostAccountIds?: string[];
+  is_active?: boolean;
+}
+
+/** Shared create logic — used by both the app's /api/automations endpoint and the MCP create_automation tool, so the two stay in sync. */
+export async function createAutomation(kv: KVNamespace, input: NewAutomationInput): Promise<Automation> {
+  if (input.action === "webhook" && !input.webhookUrl) {
+    throw new Error("webhookUrl é obrigatório para action = webhook");
+  }
+  if (input.action === "repost" && (!input.repostAccountIds || input.repostAccountIds.length === 0)) {
+    throw new Error("repostAccountIds é obrigatório para action = repost");
+  }
+
+  const list = await loadAutomations(kv);
+  const item: Automation = {
+    id: `auto-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    name: input.name,
+    trigger: input.trigger,
+    action: input.action,
+    webhookUrl: input.action === "webhook" ? input.webhookUrl : undefined,
+    repostAccountIds: input.action === "repost" ? input.repostAccountIds : undefined,
+    is_active: input.is_active ?? true,
+    runs: 0,
+    last_run: null,
+  };
+  await saveAutomations(kv, [...list, item]);
+  return item;
+}
+
+export async function setAutomationActive(kv: KVNamespace, id: string, active: boolean): Promise<Automation[]> {
+  const list = await loadAutomations(kv);
+  const updated = list.map((a) => (a.id === id ? { ...a, is_active: active } : a));
+  await saveAutomations(kv, updated);
+  return updated;
+}
+
+export async function deleteAutomation(kv: KVNamespace, id: string): Promise<Automation[]> {
+  const list = await loadAutomations(kv);
+  const updated = list.filter((a) => a.id !== id);
+  await saveAutomations(kv, updated);
+  return updated;
+}
+
 async function recordRun(kv: KVNamespace, id: string): Promise<void> {
   const list = await loadAutomations(kv);
   const updated = list.map((a) =>

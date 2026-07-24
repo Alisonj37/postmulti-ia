@@ -9,7 +9,14 @@ vi.mock("../../cf-shared/zernio", () => ({
   createPostRaw: (...args: unknown[]) => createPostRawMock(...args),
 }));
 
-const { triggerAutomations, loadAutomations, saveAutomations } = await import("../../cf-shared/automations");
+const {
+  triggerAutomations,
+  loadAutomations,
+  saveAutomations,
+  createAutomation,
+  setAutomationActive,
+  deleteAutomation,
+} = await import("../../cf-shared/automations");
 type Automation = Awaited<ReturnType<typeof loadAutomations>>[number];
 
 function fakeKV(initial: Record<string, string> = {}): KVNamespace {
@@ -202,5 +209,72 @@ describe("triggerAutomations — repost action", () => {
     await expect(triggerAutomations(undefined, "zernio-key", "post_published", basePayload)).resolves.toBeUndefined();
     expect(listAccountsMock).not.toHaveBeenCalled();
     expect(createPostRawMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("createAutomation / setAutomationActive / deleteAutomation", () => {
+  it("creates a webhook automation with defaults (id, runs, last_run, is_active)", async () => {
+    const kv = fakeKV();
+    const item = await createAutomation(kv, {
+      name: "Meu fluxo",
+      trigger: "post_published",
+      action: "webhook",
+      webhookUrl: "https://n8n.example.com/webhook/x",
+    });
+
+    expect(item.id).toMatch(/^auto-/);
+    expect(item.is_active).toBe(true);
+    expect(item.runs).toBe(0);
+    expect(item.last_run).toBeNull();
+    expect(await loadAutomations(kv)).toEqual([item]);
+  });
+
+  it("rejects a webhook automation without a webhookUrl", async () => {
+    const kv = fakeKV();
+    await expect(
+      createAutomation(kv, { name: "Sem URL", trigger: "post_published", action: "webhook" })
+    ).rejects.toThrow(/webhookUrl/);
+  });
+
+  it("rejects a repost automation without repostAccountIds", async () => {
+    const kv = fakeKV();
+    await expect(
+      createAutomation(kv, { name: "Sem contas", trigger: "post_published", action: "repost" })
+    ).rejects.toThrow(/repostAccountIds/);
+  });
+
+  it("creates a repost automation and strips webhookUrl (action mismatch)", async () => {
+    const kv = fakeKV();
+    const item = await createAutomation(kv, {
+      name: "Repost",
+      trigger: "post_published",
+      action: "repost",
+      repostAccountIds: ["acc-1"],
+      webhookUrl: "https://ignored.example.com",
+    });
+    expect(item.webhookUrl).toBeUndefined();
+    expect(item.repostAccountIds).toEqual(["acc-1"]);
+  });
+
+  it("setAutomationActive toggles only the matching automation", async () => {
+    const kv = fakeKV();
+    const a = await createAutomation(kv, { name: "A", trigger: "post_published", action: "webhook", webhookUrl: "https://x.example.com" });
+    const b = await createAutomation(kv, { name: "B", trigger: "post_published", action: "webhook", webhookUrl: "https://y.example.com" });
+
+    const updated = await setAutomationActive(kv, a.id, false);
+
+    expect(updated.find((x) => x.id === a.id)?.is_active).toBe(false);
+    expect(updated.find((x) => x.id === b.id)?.is_active).toBe(true);
+  });
+
+  it("deleteAutomation removes only the matching automation", async () => {
+    const kv = fakeKV();
+    const a = await createAutomation(kv, { name: "A", trigger: "post_published", action: "webhook", webhookUrl: "https://x.example.com" });
+    const b = await createAutomation(kv, { name: "B", trigger: "post_published", action: "webhook", webhookUrl: "https://y.example.com" });
+
+    const remaining = await deleteAutomation(kv, a.id);
+
+    expect(remaining.map((x) => x.id)).toEqual([b.id]);
+    expect(await loadAutomations(kv)).toEqual([b]);
   });
 });

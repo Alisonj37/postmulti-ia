@@ -24,7 +24,15 @@ import { extractAuto, searchAuto, extractUrl, searchQuery, PROVIDERS, type Provi
 import { publishToYouTube, type YouTubeAccount as YouTubeApiAccount } from "../cf-shared/youtubeApi";
 import { publishToLinkedIn } from "../cf-shared/linkedinApi";
 import { readList, type KVNamespace } from "../cf-shared/kvStore";
-import { triggerAutomations } from "../cf-shared/automations";
+import {
+  triggerAutomations,
+  loadAutomations,
+  createAutomation,
+  setAutomationActive,
+  deleteAutomation,
+  type AutomationTrigger,
+  type AutomationAction,
+} from "../cf-shared/automations";
 import { renderHtmlToImageUrl as renderMarkupGoImage } from "../cf-shared/markupgo";
 import { CAROUSEL_TEMPLATES, getCarouselTemplate, type SlideRenderOptions } from "../cf-shared/carouselTemplates";
 
@@ -71,7 +79,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "1.4.0" };
+const SERVER_INFO = { name: "postmulti-ia", version: "1.5.0" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
@@ -220,6 +228,63 @@ async function toolListAccounts(env: Env): Promise<unknown> {
       status: a.status,
     })),
   };
+}
+
+async function toolListAutomations(env: Env): Promise<unknown> {
+  return { automations: await loadAutomations(env.PMIA_KV) };
+}
+
+async function toolCreateAutomation(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare");
+
+  const name = String(args.name ?? "").trim();
+  const trigger = String(args.trigger ?? "") as AutomationTrigger;
+  const action = String(args.action ?? "") as AutomationAction;
+  if (!name) throw new Error("O campo 'name' é obrigatório");
+  if (trigger !== "post_published" && trigger !== "post_scheduled") {
+    throw new Error("'trigger' deve ser 'post_published' ou 'post_scheduled'");
+  }
+  if (action !== "webhook" && action !== "repost") {
+    throw new Error("'action' deve ser 'webhook' ou 'repost'");
+  }
+
+  const webhookUrl = args.webhook_url ? String(args.webhook_url) : undefined;
+  const repostAccountIds = Array.isArray(args.repost_account_ids) ? args.repost_account_ids.map(String) : undefined;
+  const isActive = args.is_active !== undefined ? Boolean(args.is_active) : true;
+
+  if (action === "repost" && repostAccountIds && repostAccountIds.length > 0) {
+    const accounts = await fetchAccounts(env);
+    const unknown = repostAccountIds.filter((id) => !accounts.some((a) => (a._id || a.id) === id));
+    if (unknown.length > 0) {
+      throw new Error(`Conta(s) não encontrada(s): ${unknown.join(", ")}. Use list_accounts para ver os IDs válidos.`);
+    }
+  }
+
+  const automation = await createAutomation(env.PMIA_KV, {
+    name,
+    trigger,
+    action,
+    webhookUrl,
+    repostAccountIds,
+    is_active: isActive,
+  });
+  return { automation };
+}
+
+async function toolSetAutomationActive(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare");
+  const id = String(args.id ?? "");
+  if (!id) throw new Error("O campo 'id' é obrigatório");
+  const automations = await setAutomationActive(env.PMIA_KV, id, Boolean(args.is_active));
+  return { automations };
+}
+
+async function toolDeleteAutomation(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare");
+  const id = String(args.id ?? "");
+  if (!id) throw new Error("O campo 'id' é obrigatório");
+  const automations = await deleteAutomation(env.PMIA_KV, id);
+  return { automations };
 }
 
 async function toolCreatePost(env: Env, args: Record<string, unknown>): Promise<unknown> {
@@ -686,7 +751,7 @@ const TOOLS = [
   {
     name: "create_post",
     description:
-      "Cria uma publicação nas redes conectadas. Publica imediatamente (padrão) ou agenda. Sem 'platforms' nem 'account_ids', publica em TODAS as contas conectadas. Se o usuário tiver automações ativas na página Automações do app (repost nativo ou webhook n8n), elas disparam automaticamente após a publicação.",
+      "Cria uma publicação nas redes conectadas. Publica imediatamente (padrão) ou agenda. Sem 'platforms' nem 'account_ids', publica em TODAS as contas conectadas. Automações ativas (veja list_automations/create_automation) disparam automaticamente após a publicação.",
     inputSchema: {
       type: "object",
       properties: {
@@ -900,6 +965,67 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "list_automations",
+    description:
+      "Lista as automações configuradas na página Automações do app: nome, gatilho, ação (repost nativo ou webhook n8n), se está ativa, e quantas vezes já disparou.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "create_automation",
+    description:
+      "Cria uma automação (equivalente a criar um 'Fluxo' na página Automações do app). 'repost': sempre que um post for publicado (por este MCP ou pelo app), republica automaticamente nas contas de destino informadas (via list_accounts). 'webhook': entrega o evento de publicação a uma URL de Webhook (n8n, Zapier, Make, etc.).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Nome do fluxo." },
+        trigger: {
+          type: "string",
+          enum: ["post_published", "post_scheduled"],
+          description: "Quando disparar: post publicado agora, ou post agendado. Para action='repost', use 'post_published'.",
+        },
+        action: {
+          type: "string",
+          enum: ["webhook", "repost"],
+          description: "'repost' republica nativamente em outras contas; 'webhook' chama uma URL externa.",
+        },
+        webhook_url: { type: "string", description: "URL do Webhook — obrigatório quando action='webhook'." },
+        repost_account_ids: {
+          type: "array",
+          items: { type: "string" },
+          description: "IDs de contas de destino (via list_accounts) — obrigatório quando action='repost'. Contas que já receberam o post original são ignoradas automaticamente no disparo.",
+        },
+        is_active: { type: "boolean", description: "Ativar imediatamente (padrão: true)." },
+      },
+      required: ["name", "trigger", "action"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "set_automation_active",
+    description: "Ativa ou pausa uma automação existente (equivalente ao interruptor na página Automações do app).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "ID da automação (via list_automations)." },
+        is_active: { type: "boolean", description: "true para ativar, false para pausar." },
+      },
+      required: ["id", "is_active"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "delete_automation",
+    description: "Exclui uma automação existente.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "ID da automação (via list_automations)." },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 async function callTool(env: Env, name: string, args: Record<string, unknown>): Promise<unknown> {
@@ -932,6 +1058,14 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>): 
       return toolScrapeUrl(env, args);
     case "search_web":
       return toolSearchWeb(env, args);
+    case "list_automations":
+      return toolListAutomations(env);
+    case "create_automation":
+      return toolCreateAutomation(env, args);
+    case "set_automation_active":
+      return toolSetAutomationActive(env, args);
+    case "delete_automation":
+      return toolDeleteAutomation(env, args);
     default:
       throw new Error(`Ferramenta desconhecida: ${name}`);
   }

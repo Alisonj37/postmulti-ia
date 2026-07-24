@@ -1,13 +1,21 @@
 // Automations CRUD — config is stored in Cloudflare KV (shared, not tied to
 // one browser) so the same list is visible to both the app UI and the MCP
-// server's publish path. The actual trigger logic lives in
+// server's own automation tools (list_automations/create_automation/etc. in
+// functions/_middleware.ts). The actual trigger logic also lives in
 // cf-shared/automations.ts and runs from functions/api/late-proxy.ts (app
 // publishes) and functions/_middleware.ts (MCP publishes).
 // Route: /api/automations   GET | POST {automation} | PATCH {id, is_active} | DELETE {id}
 
 import { requireSession } from "../../cf-shared/session";
-import { removeById, type KVNamespace } from "../../cf-shared/kvStore";
-import { loadAutomations, saveAutomations, AUTOMATIONS_KV_KEY, type Automation, type AutomationAction, type AutomationTrigger } from "../../cf-shared/automations";
+import { type KVNamespace } from "../../cf-shared/kvStore";
+import {
+  loadAutomations,
+  createAutomation,
+  setAutomationActive,
+  deleteAutomation,
+  type AutomationAction,
+  type AutomationTrigger,
+} from "../../cf-shared/automations";
 
 interface Env {
   APP_PASSWORD?: string;
@@ -51,41 +59,29 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       if (!body.name || !body.trigger || !body.action) {
         return json({ error: "name, trigger e action são obrigatórios" }, 400);
       }
-      if (body.action === "webhook" && !body.webhookUrl) {
-        return json({ error: "webhookUrl é obrigatório para action = webhook" }, 400);
-      }
-      if (body.action === "repost" && (!body.repostAccountIds || body.repostAccountIds.length === 0)) {
-        return json({ error: "repostAccountIds é obrigatório para action = repost" }, 400);
-      }
-
-      const list = await loadAutomations(env.PMIA_KV);
-      const item: Automation = {
-        id: `auto-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      const automation = await createAutomation(env.PMIA_KV!, {
         name: body.name,
         trigger: body.trigger,
         action: body.action,
-        webhookUrl: body.action === "webhook" ? body.webhookUrl : undefined,
-        repostAccountIds: body.action === "repost" ? body.repostAccountIds : undefined,
-        is_active: body.is_active ?? true,
-        runs: 0,
-        last_run: null,
-      };
-      await saveAutomations(env.PMIA_KV!, [...list, item]);
-      return json({ ok: true, automation: item });
+        webhookUrl: body.webhookUrl,
+        repostAccountIds: body.repostAccountIds,
+        is_active: body.is_active,
+      });
+      return json({ ok: true, automation });
     }
 
     if (request.method === "PATCH") {
       const body = (await request.json()) as { id?: string; is_active?: boolean };
       if (!body.id) return json({ error: "id é obrigatório" }, 400);
-      const list = await loadAutomations(env.PMIA_KV);
-      const updated = list.map((a) => (a.id === body.id ? { ...a, is_active: body.is_active ?? a.is_active } : a));
-      await saveAutomations(env.PMIA_KV!, updated);
-      return json({ ok: true, automations: updated });
+      if (typeof body.is_active !== "boolean") return json({ error: "is_active (boolean) é obrigatório" }, 400);
+      const automations = await setAutomationActive(env.PMIA_KV!, body.id, body.is_active);
+      return json({ ok: true, automations });
     }
 
     if (request.method === "DELETE") {
       const body = (await request.json()) as { id?: string };
-      await removeById<Automation>(env.PMIA_KV, AUTOMATIONS_KV_KEY, body.id || "");
+      if (!body.id) return json({ error: "id é obrigatório" }, 400);
+      await deleteAutomation(env.PMIA_KV!, body.id);
       return json({ ok: true });
     }
   } catch (e) {
