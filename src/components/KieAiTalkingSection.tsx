@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { Loader2, AlertTriangle, Upload, Link as LinkIcon, Sparkles, ImagePlus, Mic } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
 import { Link } from "react-router-dom";
-import { generateTalkingVideo, getTaskStatus, isKieConfigured, type TaskStatus } from "@/services/kieai";
+import { generateTalkingVideo, isKieConfigured } from "@/services/kieai";
 import { invokeEdgeFunction, fetchApiKeysForEdge } from "@/services/edgeFunctionDebug";
 import { apiFetch } from "@/lib/apiClient";
 import { uploadMedia } from "@/services/lateService";
@@ -76,23 +76,12 @@ export default function KieAiTalkingSection() {
   const [aiAudioUrl, setAiAudioUrl] = useState<string | null>(null);
 
   const [generating, setGenerating] = useState(false);
-  const [status, setStatus] = useState<TaskStatus | null>(null);
-  const [progress, setProgress] = useState(0);
   const [resultUrl, setResultUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [configured, setConfigured] = useState<boolean | null>(null);
-  const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const clearPolling = () => {
-    if (pollRef.current) {
-      clearInterval(pollRef.current);
-      pollRef.current = null;
-    }
-  };
 
   useEffect(() => {
     isKieConfigured().then(setConfigured);
-    return () => clearPolling();
   }, []);
 
   const hasImage = imageMode === "url" ? !!imageUrl.trim() : imageMode === "file" ? !!imageFile : !!aiImageUrl;
@@ -173,8 +162,6 @@ export default function KieAiTalkingSection() {
     setGenerating(true);
     setResultUrl(null);
     setError(null);
-    setProgress(0);
-    setStatus("pending");
 
     try {
       const imgSrc =
@@ -182,39 +169,17 @@ export default function KieAiTalkingSection() {
       const audSrc =
         audioMode === "url" ? audioUrl.trim() : audioMode === "ai" ? aiAudioUrl! : await uploadMedia(audioFile!);
 
-      const result = await generateTalkingVideo({ imageUrl: imgSrc, audioUrl: audSrc, prompt: prompt.trim() || undefined });
-      startPolling(result.taskId);
+      // The server waits for the whole generation and returns the final URL.
+      const url = await generateTalkingVideo({ imageUrl: imgSrc, audioUrl: audSrc, prompt: prompt.trim() || undefined });
+      setResultUrl(url);
+      toast.success("Talking video gerado com sucesso!");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Erro ao gerar talking video";
       setError(msg);
       toast.error(msg);
+    } finally {
       setGenerating(false);
-      setStatus(null);
     }
-  };
-
-  const startPolling = (id: string) => {
-    clearPolling();
-    pollRef.current = setInterval(async () => {
-      try {
-        const task = await getTaskStatus(id, "talking");
-        setStatus(task.status);
-        setProgress(task.progress ?? 0);
-
-        if (task.status === "completed" && task.resultUrl) {
-          setResultUrl(task.resultUrl);
-          setGenerating(false);
-          clearPolling();
-          toast.success("Talking video gerado com sucesso!");
-        } else if (task.status === "failed") {
-          setError("❌ Falha ao gerar o vídeo. Verifique sua chave Kie.ai e tente novamente.");
-          setGenerating(false);
-          clearPolling();
-        }
-      } catch {
-        // Continue polling on transient errors
-      }
-    }, 5000);
   };
 
   const ModeToggle = ({ mode, onChange }: { mode: InputMode; onChange: (m: InputMode) => void }) => (
@@ -426,16 +391,14 @@ export default function KieAiTalkingSection() {
         Powered by Kie.ai · InfiniteTalk API {speechText || aiAudioUrl || objectDesc || aiImageUrl ? "+ OpenAI (imagem/narração)" : ""}
       </p>
 
-      {/* Progress */}
-      {generating && status && (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>
-              {status === "pending" ? "Na fila..." : status === "processing" ? "Gerando talking video..." : ""}
-            </span>
-            <span>{Math.round(progress)}%</span>
-          </div>
-          <Progress value={progress} className="h-2" />
+      {/* Progress — Kie.ai reports no percentage, so this is an
+          indeterminate "still working" indicator rather than a fake bar. */}
+      {generating && (
+        <div className="glass rounded-xl p-4 space-y-2">
+          <p className="text-xs text-muted-foreground">
+            Gerando o talking video… costuma levar de 1 a 3 minutos. Mantenha esta aba aberta.
+          </p>
+          <Progress value={undefined} className="h-2" />
         </div>
       )}
 

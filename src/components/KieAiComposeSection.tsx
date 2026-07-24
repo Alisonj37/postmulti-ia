@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useEffect } from "react";
 import { Image, Film, Loader2, Download, AlertTriangle, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,13 +15,13 @@ import { toast } from "sonner";
 import {
   generateAIImage,
   generateAIVideo,
-  getTaskStatus,
   isKieConfigured,
-  type ImageModel,
+  IMAGE_MODELS,
+  VIDEO_MODELS,
+  DEFAULT_IMAGE_MODEL,
+  DEFAULT_VIDEO_MODEL,
   type ImageAspectRatio,
-  type VideoModel,
   type VideoAspectRatio,
-  type TaskStatus,
 } from "@/services/kieai";
 import { Link } from "react-router-dom";
 
@@ -31,17 +31,8 @@ interface KieAiComposeSectionProps {
   onMediaReady: (url: string) => void;
 }
 
-const IMAGE_MODELS: { value: ImageModel; label: string; desc: string }[] = [
-  { value: "4o-image", label: "GPT-4o Image", desc: "Imagens realistas com texto" },
-  { value: "flux-kontext", label: "Flux Kontext", desc: "Edição de imagem existente" },
-  { value: "nano-banana", label: "Nano Banana", desc: "Consistência de personagem" },
-];
-
-const VIDEO_MODELS: { value: VideoModel; label: string; desc: string }[] = [
-  { value: "veo3", label: "Veo 3.1", desc: "Alta qualidade" },
-  { value: "veo3_fast", label: "Veo 3.1 Fast", desc: "Rápido e econômico" },
-  { value: "veo3_lite", label: "Veo 3.1 Lite", desc: "Mais leve e barato" },
-];
+/** Models that accept a reference image (image-to-image / character consistency). */
+const MODELS_WITH_REFERENCE = new Set(["gpt-image-2-text-to-image", "google/nano-banana"]);
 
 function getAspectRatioForPlatform(platforms: string[], postTypes: Record<string, string>): { image: ImageAspectRatio; video: VideoAspectRatio } {
   // Check post types for story/reel/tiktok
@@ -66,80 +57,46 @@ export default function KieAiComposeSection({ activePlatformKeys, postTypes, onM
   }, []);
 
   // Image state
-  const [imgModel, setImgModel] = useState<ImageModel>("4o-image");
+  const [imgModel, setImgModel] = useState<string>(DEFAULT_IMAGE_MODEL);
   const [imgPrompt, setImgPrompt] = useState("");
   const [imgInputUrl, setImgInputUrl] = useState("");
   const [imgGenerating, setImgGenerating] = useState(false);
-  const [imgStatus, setImgStatus] = useState<TaskStatus | null>(null);
-  const [imgProgress, setImgProgress] = useState(0);
   const [imgResult, setImgResult] = useState<string | null>(null);
   const [imgError, setImgError] = useState<string | null>(null);
 
   // Video state
-  const [vidModel, setVidModel] = useState<VideoModel>("veo3");
+  const [vidModel, setVidModel] = useState<string>(DEFAULT_VIDEO_MODEL);
   const [vidPrompt, setVidPrompt] = useState("");
   const [vidImageUrl, setVidImageUrl] = useState("");
   const [vidGenerating, setVidGenerating] = useState(false);
-  const [vidStatus, setVidStatus] = useState<TaskStatus | null>(null);
-  const [vidProgress, setVidProgress] = useState(0);
   const [vidResult, setVidResult] = useState<string | null>(null);
   const [vidError, setVidError] = useState<string | null>(null);
 
-  const imgPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const vidPollRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const clearImgPoll = () => { if (imgPollRef.current) { clearInterval(imgPollRef.current); imgPollRef.current = null; } };
-  const clearVidPoll = () => { if (vidPollRef.current) { clearInterval(vidPollRef.current); vidPollRef.current = null; } };
-
-  useEffect(() => () => { clearImgPoll(); clearVidPoll(); }, []);
-
   const ratios = getAspectRatioForPlatform(activePlatformKeys, postTypes);
 
-  // Image generation
+  // Image generation — the server waits for the result and returns the URL.
   const handleImageGenerate = async () => {
     if (!imgPrompt.trim()) { toast.error("Digite o prompt da imagem"); return; }
     setImgGenerating(true);
     setImgResult(null);
     setImgError(null);
-    setImgProgress(0);
-    setImgStatus("pending");
 
     try {
-      const result = await generateAIImage({
+      const url = await generateAIImage({
         model: imgModel,
         prompt: imgPrompt.trim(),
         aspectRatio: ratios.image,
-        inputImage: (imgModel !== "4o-image" && imgInputUrl.trim()) ? imgInputUrl.trim() : undefined,
+        inputImage: imgInputUrl.trim() || undefined,
       });
-      startImgPoll(result.taskId);
+      setImgResult(url);
+      toast.success("Imagem gerada!");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Erro ao gerar imagem";
       setImgError(msg);
       toast.error(msg);
+    } finally {
       setImgGenerating(false);
-      setImgStatus(null);
     }
-  };
-
-  const startImgPoll = (id: string) => {
-    clearImgPoll();
-    imgPollRef.current = setInterval(async () => {
-      try {
-        const task = await getTaskStatus(id, "image");
-        setImgStatus(task.status);
-        setImgProgress(task.progress ?? 0);
-        if (task.status === "completed" && task.resultUrl) {
-          setImgResult(task.resultUrl);
-          setImgGenerating(false);
-          clearImgPoll();
-          toast.success("Imagem gerada!");
-        } else if (task.status === "failed") {
-          setImgError("Falha ao gerar imagem.");
-          setImgGenerating(false);
-          clearImgPoll();
-        }
-      } catch { /* continue */ }
-    }, 5000);
   };
 
   // Video generation
@@ -148,46 +105,23 @@ export default function KieAiComposeSection({ activePlatformKeys, postTypes, onM
     setVidGenerating(true);
     setVidResult(null);
     setVidError(null);
-    setVidProgress(0);
-    setVidStatus("pending");
 
     try {
-      const result = await generateAIVideo({
+      const url = await generateAIVideo({
         prompt: vidPrompt.trim(),
         model: vidModel,
         aspectRatio: ratios.video,
-        generationType: vidImageUrl.trim() ? "REFERENCE_2_VIDEO" : "TEXT_2_VIDEO",
         imageUrls: vidImageUrl.trim() ? [vidImageUrl.trim()] : undefined,
       });
-      startVidPoll(result.taskId);
+      setVidResult(url);
+      toast.success("Vídeo gerado!");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Erro ao gerar vídeo";
       setVidError(msg);
       toast.error(msg);
+    } finally {
       setVidGenerating(false);
-      setVidStatus(null);
     }
-  };
-
-  const startVidPoll = (id: string) => {
-    clearVidPoll();
-    vidPollRef.current = setInterval(async () => {
-      try {
-        const task = await getTaskStatus(id, "veo");
-        setVidStatus(task.status);
-        setVidProgress(task.progress ?? 0);
-        if (task.status === "completed" && task.resultUrl) {
-          setVidResult(task.resultUrl);
-          setVidGenerating(false);
-          clearVidPoll();
-          toast.success("Vídeo gerado!");
-        } else if (task.status === "failed") {
-          setVidError("Falha ao gerar vídeo.");
-          setVidGenerating(false);
-          clearVidPoll();
-        }
-      } catch { /* continue */ }
-    }, 5000);
   };
 
   const handleUseMedia = (url: string) => {
@@ -196,7 +130,7 @@ export default function KieAiComposeSection({ activePlatformKeys, postTypes, onM
     toast.success("✅ Mídia adicionada ao post");
   };
 
-  const needsInputImage = imgModel === "flux-kontext" || imgModel === "nano-banana";
+  const needsInputImage = MODELS_WITH_REFERENCE.has(imgModel);
 
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
@@ -240,7 +174,7 @@ export default function KieAiComposeSection({ activePlatformKeys, postTypes, onM
               {/* Model selector */}
               <div className="space-y-2">
                 <Label className="text-sm font-medium text-foreground">Modelo</Label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {IMAGE_MODELS.map((m) => (
                     <button
                       key={m.value}
@@ -292,13 +226,10 @@ export default function KieAiComposeSection({ activePlatformKeys, postTypes, onM
                 )}
               </Button>
 
-              {imgGenerating && imgStatus && (
+              {imgGenerating && (
                 <div className="space-y-1">
-                  <div className="flex justify-between text-xs text-muted-foreground">
-                    <span>{imgStatus === "pending" ? "Na fila..." : "Processando..."}</span>
-                    <span>{Math.round(imgProgress)}%</span>
-                  </div>
-                  <Progress value={imgProgress} className="h-1.5" />
+                  <p className="text-xs text-muted-foreground">Gerando a imagem… mantenha esta aba aberta.</p>
+                  <Progress value={undefined} className="h-1.5" />
                 </div>
               )}
 
@@ -325,7 +256,7 @@ export default function KieAiComposeSection({ activePlatformKeys, postTypes, onM
             <TabsContent value="video" className="space-y-4 mt-4">
               <div className="space-y-2">
                 <Label className="text-sm font-medium text-foreground">Modelo</Label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                   {VIDEO_MODELS.map((m) => (
                     <button
                       key={m.value}
@@ -375,13 +306,10 @@ export default function KieAiComposeSection({ activePlatformKeys, postTypes, onM
                 )}
               </Button>
 
-              {vidGenerating && vidStatus && (
+              {vidGenerating && (
                 <div className="space-y-1">
-                  <div className="flex justify-between text-xs text-muted-foreground">
-                    <span>{vidStatus === "pending" ? "Na fila..." : "Processando..."}</span>
-                    <span>{Math.round(vidProgress)}%</span>
-                  </div>
-                  <Progress value={vidProgress} className="h-1.5" />
+                  <p className="text-xs text-muted-foreground">Gerando o vídeo… leva de 1 a 3 minutos. Mantenha esta aba aberta.</p>
+                  <Progress value={undefined} className="h-1.5" />
                 </div>
               )}
 
