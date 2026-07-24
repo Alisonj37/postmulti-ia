@@ -23,23 +23,25 @@ interface ModelDef {
 }
 
 export const AI_MODELS: ModelDef[] = [
-  // OpenRouter's own meta-router — picks the best underlying model per
-  // request. Kept as the default/fallback because it's the one OpenRouter
-  // model id that's guaranteed not to be deprecated/renamed as their
-  // catalog (300+ models) churns.
+  // OpenRouter's own meta-routers — picks the best (or a free) underlying
+  // model per request. Kept as default/fallback because these two ids are
+  // guaranteed not to be deprecated/renamed as OpenRouter's catalog (300+
+  // models, changing weekly) churns — see openrouter.ai/openrouter.
   { id: "openrouter/auto", provider: "openrouter", label: "OpenRouter Auto (escolhe o melhor modelo)", free: false },
-  { id: "anthropic/claude-3.5-sonnet", provider: "openrouter", label: "Claude 3.5 Sonnet (OpenRouter)", free: false },
-  { id: "meta-llama/llama-3.3-70b-instruct", provider: "openrouter", label: "Llama 3.3 70B (OpenRouter)", free: false },
-  { id: "deepseek/deepseek-chat", provider: "openrouter", label: "DeepSeek Chat (OpenRouter)", free: false },
-  { id: "google/gemini-2.0-flash-001", provider: "openrouter", label: "Gemini 2.0 Flash (OpenRouter)", free: false },
-  { id: "gpt-4.1", provider: "openai", label: "GPT-4.1", free: false },
-  { id: "gpt-4.1-mini", provider: "openai", label: "GPT-4.1 Mini", free: false },
-  { id: "gpt-4.1-nano", provider: "openai", label: "GPT-4.1 Nano", free: false },
-  { id: "o3", provider: "openai", label: "o3", free: false },
-  { id: "o4-mini", provider: "openai", label: "o4-mini", free: false },
+  { id: "openrouter/free", provider: "openrouter", label: "OpenRouter Grátis (roteador automático)", free: true },
+  { id: "anthropic/claude-sonnet-5", provider: "openrouter", label: "Claude Sonnet 5 (OpenRouter)", free: false },
+  { id: "meta-llama/llama-4-maverick", provider: "openrouter", label: "Llama 4 Maverick (OpenRouter)", free: false },
+  { id: "deepseek/deepseek-v4-pro", provider: "openrouter", label: "DeepSeek V4 Pro (OpenRouter)", free: false },
+  { id: "google/gemini-3.6-flash", provider: "openrouter", label: "Gemini 3.6 Flash (OpenRouter)", free: false },
+  { id: "gpt-5.6-sol", provider: "openai", label: "GPT-5.6 Sol", free: false },
+  { id: "gpt-5.6-terra", provider: "openai", label: "GPT-5.6 Terra", free: false },
+  { id: "gpt-5.6-luna", provider: "openai", label: "GPT-5.6 Luna", free: false },
+  { id: "gpt-5.5", provider: "openai", label: "GPT-5.5", free: false },
+  { id: "gpt-5.5-pro", provider: "openai", label: "GPT-5.5 Pro", free: false },
+  { id: "gpt-5.4", provider: "openai", label: "GPT-5.4", free: false },
 ];
 
-const FALLBACK_ORDER = ["openrouter/auto", "gpt-4.1-mini"];
+const FALLBACK_ORDER = ["openrouter/free", "openrouter/auto", "gpt-5.5"];
 
 const PLATFORM_HINTS: Record<string, string> = {
   instagram: "Use emojis, hashtags, short punchy sentences. Max ~2200 chars.",

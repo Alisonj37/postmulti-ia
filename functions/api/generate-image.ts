@@ -61,7 +61,7 @@ async function generateImagePrompt(postText: string, keys: Keys, ctx?: string): 
 
   try {
     if (keys.openai) {
-      return await chat("https://api.openai.com/v1/chat/completions", keys.openai, "gpt-4.1-mini", system, user);
+      return await chat("https://api.openai.com/v1/chat/completions", keys.openai, "gpt-5.5", system, user);
     }
     if (keys.openrouter) {
       return await chat("https://openrouter.ai/api/v1/chat/completions", keys.openrouter, "openrouter/auto", system, user, {
