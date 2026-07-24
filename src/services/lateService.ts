@@ -114,7 +114,7 @@ interface CreatePostParams {
 export async function createPost(params: CreatePostParams) {
   const { content, platforms, accounts, selectedAccountIds, mediaFile, mediaUrl, mediaType, mediaUrls, coverUrl, scheduledAt, publishNow, carouselImageUrls, postType } = params;
 
-  let platformEntries: { platform: string; accountId: string }[];
+  let platformEntries: { platform: string; accountId: string; platformSpecificData?: { contentType: string } }[];
 
   if (selectedAccountIds && selectedAccountIds.length > 0) {
     platformEntries = selectedAccountIds
@@ -140,6 +140,13 @@ export async function createPost(params: CreatePostParams) {
     throw new Error(
       "Nenhuma conta conectada encontrada para as plataformas selecionadas. Conecte suas contas primeiro."
     );
+  }
+
+  // Zernio expects the content type (e.g. "story") per platform entry, not as
+  // a top-level field — otherwise it renders as a normal feed post and, for
+  // Instagram, can even reject a 9:16 image as an invalid feed aspect ratio.
+  if (postType) {
+    platformEntries = platformEntries.map((p) => ({ ...p, platformSpecificData: { contentType: postType } }));
   }
 
   let mediaItems: { url: string; type: string }[] | undefined;
