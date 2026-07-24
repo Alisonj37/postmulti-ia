@@ -7,6 +7,7 @@
 // used as the prompt directly. Route: /api/generate-image
 
 import { requireSession } from "../../cf-shared/session";
+import { generateKieImage, type KieAspectRatio } from "../../cf-shared/kieai";
 
 interface Env {
   APP_PASSWORD?: string;
@@ -17,10 +18,6 @@ const cors: Record<string, string> = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
   "Access-Control-Allow-Headers": "authorization, content-type",
 };
-
-const KIE_BASE = "https://api.kie.ai/api/v1";
-type KieImageModel = "4o-image" | "flux-kontext" | "nano-banana";
-type KieAspectRatio = "1:1" | "16:9" | "9:16" | "3:2" | "2:3";
 
 // Kie.ai doesn't support LinkedIn's 1.91:1 — 16:9 is the closest fit it offers.
 const ASPECT_TO_KIE: Record<string, KieAspectRatio> = {
@@ -78,38 +75,9 @@ async function generateImagePrompt(postText: string, keys: Keys, ctx?: string): 
   return postText;
 }
 
-async function kieCreateImageTask(prompt: string, aspectRatio: string, apiKey: string, model: KieImageModel = "4o-image"): Promise<string> {
-  const res = await fetch(`${KIE_BASE}/image/generate`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ model, prompt, aspect_ratio: ASPECT_TO_KIE[aspectRatio] || "1:1" }),
-  });
-  if (!res.ok) throw new Error(`Kie.ai (imagem) falhou ao criar tarefa: ${res.status} - ${await res.text()}`);
-  const data = await res.json();
-  const taskId = data.taskId || data.data?.taskId;
-  if (!taskId) throw new Error("Kie.ai não retornou um taskId para a imagem");
-  return taskId;
-}
-
-async function kiePollImageTask(taskId: string, apiKey: string, maxAttempts = 24, intervalMs = 3000): Promise<string> {
-  for (let i = 0; i < maxAttempts; i++) {
-    const res = await fetch(`${KIE_BASE}/task/image/${taskId}`, {
-      headers: { Authorization: `Bearer ${apiKey}` },
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (data.status === "completed" && data.resultUrl) return data.resultUrl;
-      if (data.status === "failed") throw new Error("Kie.ai falhou ao gerar a imagem.");
-    }
-    await new Promise((r) => setTimeout(r, intervalMs));
-  }
-  throw new Error("Tempo esgotado aguardando a imagem do Kie.ai. Tente novamente.");
-}
-
 async function generateImage(prompt: string, aspectRatio: string, keys: Keys): Promise<string> {
   if (!keys.kieai) throw new Error("Chave Kie.ai não configurada. Adicione em Configurações para gerar imagens com IA.");
-  const taskId = await kieCreateImageTask(prompt, aspectRatio, keys.kieai);
-  return kiePollImageTask(taskId, keys.kieai);
+  return generateKieImage(keys.kieai, { prompt, aspectRatio: ASPECT_TO_KIE[aspectRatio] || "1:1" });
 }
 
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {

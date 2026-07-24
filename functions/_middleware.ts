@@ -35,6 +35,15 @@ import {
 } from "../cf-shared/automations";
 import { renderHtmlToImageUrl as renderMarkupGoImage } from "../cf-shared/markupgo";
 import { CAROUSEL_TEMPLATES, getCarouselTemplate, type SlideRenderOptions } from "../cf-shared/carouselTemplates";
+import {
+  generateKieImage,
+  generateKieVideo,
+  generateKieTalkingVideo,
+  type KieImageModel,
+  type KieAspectRatio,
+  type KieVideoModel,
+  type KieVideoAspectRatio,
+} from "../cf-shared/kieai";
 
 interface StoredMetaAccount {
   id: string;
@@ -79,7 +88,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "1.6.0" };
+const SERVER_INFO = { name: "postmulti-ia", version: "1.7.0" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
@@ -738,6 +747,105 @@ async function toolGenerateCarousel(env: Env, args: Record<string, unknown>): Pr
   };
 }
 
+// ---- AI media generation (Kie.ai + OpenAI TTS) — same engines behind the
+// app's "Vídeo com IA", "Gerar Imagem com IA" and "Talking Objects" pages, so
+// an MCP client can create the same media without going through the UI. ----
+
+const KIE_IMAGE_MODELS: readonly KieImageModel[] = ["4o-image", "flux-kontext", "nano-banana"];
+const KIE_VIDEO_MODELS: readonly KieVideoModel[] = ["veo3", "veo3_fast", "veo3_lite"];
+
+async function toolGenerateImage(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const kieaiKey = await getStoredKey(env, "kieai");
+  if (!kieaiKey) throw new Error("Kie.ai não configurado. Defina a chave em Configurações no app.");
+  const prompt = String(args.prompt ?? "").trim();
+  if (!prompt) throw new Error("O campo 'prompt' é obrigatório.");
+  const model = KIE_IMAGE_MODELS.includes(args.model as KieImageModel) ? (args.model as KieImageModel) : "4o-image";
+  const aspectRatio = typeof args.aspect_ratio === "string" ? (args.aspect_ratio as KieAspectRatio) : "1:1";
+  const inputImage = typeof args.input_image === "string" ? args.input_image : undefined;
+
+  const imageUrl = await generateKieImage(kieaiKey, { prompt, model, aspectRatio, inputImage });
+  return { imageUrl, note: "Publique com create_post usando media_urls, ou use como input_image aqui / image_url em generate_talking_video." };
+}
+
+async function toolGenerateVideo(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const kieaiKey = await getStoredKey(env, "kieai");
+  if (!kieaiKey) throw new Error("Kie.ai não configurado. Defina a chave em Configurações no app.");
+  const prompt = String(args.prompt ?? "").trim();
+  if (!prompt) throw new Error("O campo 'prompt' é obrigatório.");
+  const model = KIE_VIDEO_MODELS.includes(args.model as KieVideoModel) ? (args.model as KieVideoModel) : "veo3_fast";
+  const aspectRatio = typeof args.aspect_ratio === "string" ? (args.aspect_ratio as KieVideoAspectRatio) : "16:9";
+  const imageUrls = Array.isArray(args.image_urls) ? args.image_urls.map((u) => String(u)) : undefined;
+  const duration = Number(args.duration) === 10 ? 10 : 5;
+  const generationType = imageUrls && imageUrls.length > 0 ? "REFERENCE_2_VIDEO" : "TEXT_2_VIDEO";
+
+  const videoUrl = await generateKieVideo(kieaiKey, { prompt, model, aspectRatio, imageUrls, duration, generationType });
+  return { videoUrl, note: "Pode levar de 1 a 3 minutos. Publique com create_post usando media_urls, ou use como image_url em generate_talking_video." };
+}
+
+const SPEECH_EMOTION_INSTRUCTIONS: Record<string, string> = {
+  happy: "Speak in a happy, cheerful and enthusiastic tone.",
+  angry: "Speak in an angry, intense and serious tone.",
+  excited: "Speak in an excited, energetic and animated tone.",
+  funny: "Speak in a funny, playful and lighthearted tone, as if telling a joke.",
+};
+
+async function toolGenerateSpeech(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const openaiKey = await getStoredKey(env, "openai");
+  if (!openaiKey) throw new Error("OpenAI não configurado. Defina a chave em Configurações no app.");
+  const text = String(args.text ?? "").trim();
+  if (!text) throw new Error("O campo 'text' é obrigatório.");
+  if (text.length > 3000) throw new Error("Texto muito longo (máximo 3000 caracteres).");
+  const instructions = typeof args.emotion === "string" ? SPEECH_EMOTION_INSTRUCTIONS[args.emotion] : undefined;
+
+  const res = await fetch("https://api.openai.com/v1/audio/speech", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${openaiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "gpt-4o-mini-tts",
+      voice: "alloy",
+      input: text,
+      response_format: "mp3",
+      ...(instructions ? { instructions } : {}),
+    }),
+  });
+  if (!res.ok) throw new Error(`Geração de áudio falhou: ${res.status} - ${await res.text()}`);
+  const audioBuffer = await res.arrayBuffer();
+
+  // No hosted URL comes back from OpenAI TTS (just raw bytes) — upload
+  // through the same Zernio presign flow the app's own media uploads use, so
+  // Kie.ai (or anything else) has a public URL it can fetch.
+  const filename = `speech-${Date.now()}.mp3`;
+  const presign = (await lateProxy(env, "media/presign", "POST", {
+    filename,
+    fileName: filename,
+    fileType: "audio/mpeg",
+    contentType: "audio/mpeg",
+  })) as { uploadUrl?: string; publicUrl?: string };
+  if (!presign.uploadUrl || !presign.publicUrl) throw new Error("Falha ao obter URL de upload para o áudio.");
+
+  const putRes = await fetch(presign.uploadUrl, {
+    method: "PUT",
+    headers: { "Content-Type": "audio/mpeg" },
+    body: audioBuffer,
+  });
+  if (!putRes.ok) throw new Error(`Falha ao enviar o áudio: ${putRes.status}`);
+
+  return { audioUrl: presign.publicUrl };
+}
+
+async function toolGenerateTalkingVideo(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const kieaiKey = await getStoredKey(env, "kieai");
+  if (!kieaiKey) throw new Error("Kie.ai não configurado. Defina a chave em Configurações no app.");
+  const imageUrl = String(args.image_url ?? "").trim();
+  const audioUrl = String(args.audio_url ?? "").trim();
+  if (!imageUrl) throw new Error("O campo 'image_url' é obrigatório (gere com generate_image, se ainda não tiver uma imagem).");
+  if (!audioUrl) throw new Error("O campo 'audio_url' é obrigatório (gere com generate_speech, se ainda não tiver um áudio).");
+  const prompt = typeof args.prompt === "string" ? args.prompt : undefined;
+
+  const videoUrl = await generateKieTalkingVideo(kieaiKey, { imageUrl, audioUrl, prompt });
+  return { videoUrl, note: "Pode levar de 1 a 3 minutos. Publique com create_post usando media_urls." };
+}
+
 // ---- Central de Scraping (Jina AI, Firecrawl, Tavily, Exa) ----
 
 async function getScrapeKeys(env: Env): Promise<ScrapeKeys> {
@@ -987,6 +1095,68 @@ const TOOLS = [
     },
   },
   {
+    name: "generate_image",
+    description:
+      "Gera uma imagem com IA via Kie.ai (mesmo motor da página 'Gerar Imagem com IA' do app) a partir de um prompt em texto. Devolve a URL já hospedada — publique com create_post usando media_urls.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        prompt: { type: "string", description: "Descrição da imagem a gerar (em inglês tende a dar resultado melhor)." },
+        model: { type: "string", enum: ["4o-image", "flux-kontext", "nano-banana"], description: "Modelo (padrão: 4o-image). flux-kontext e nano-banana suportam 'input_image' para edição/consistência de personagem." },
+        aspect_ratio: { type: "string", enum: ["1:1", "16:9", "9:16", "3:2", "2:3"], description: "Proporção (padrão: 1:1)." },
+        input_image: { type: "string", description: "URL de uma imagem de referência (para flux-kontext ou nano-banana)." },
+      },
+      required: ["prompt"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "generate_video",
+    description:
+      "Gera um vídeo com IA via Kie.ai/Google Veo 3.1 (mesmo motor da página 'Vídeo com IA' do app) a partir de um prompt em texto, opcionalmente usando uma imagem de referência. Pode levar de 1 a 3 minutos — a ferramenta aguarda e devolve a URL final já hospedada.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        prompt: { type: "string", description: "Descrição do vídeo a gerar." },
+        model: { type: "string", enum: ["veo3", "veo3_fast", "veo3_lite"], description: "veo3 = mais qualidade; veo3_fast = rápido e econômico (padrão); veo3_lite = mais leve e barato." },
+        aspect_ratio: { type: "string", enum: ["16:9", "9:16", "auto"], description: "Proporção (padrão: 16:9)." },
+        image_urls: { type: "array", items: { type: "string" }, description: "URL(s) de imagem de referência — presente = gera a partir da imagem (image-to-video); ausente = texto-para-vídeo." },
+        duration: { type: "number", enum: [5, 10], description: "Duração em segundos (padrão: 5)." },
+      },
+      required: ["prompt"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "generate_speech",
+    description:
+      "Converte texto em narração falada com IA (OpenAI TTS, mesmo motor da narração do Talking Objects) e devolve a URL do áudio já hospedada — use como 'audio_url' em generate_talking_video.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "Texto a ser falado (máx. 3000 caracteres)." },
+        emotion: { type: "string", enum: ["happy", "angry", "excited", "funny"], description: "Tom de voz (opcional)." },
+      },
+      required: ["text"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "generate_talking_video",
+    description:
+      "Combina uma imagem (personagem/objeto) com um áudio de narração num vídeo com lip-sync via Kie.ai InfiniteTalk — mesmo motor da página Talking Objects do app. Gere a imagem com generate_image e o áudio com generate_speech antes, se ainda não tiver URLs prontas. Pode levar de 1 a 3 minutos.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        image_url: { type: "string", description: "URL da imagem do personagem/objeto (via generate_image ou já hospedada)." },
+        audio_url: { type: "string", description: "URL do áudio de narração (via generate_speech ou já hospedado)." },
+        prompt: { type: "string", description: "Instrução opcional sobre o movimento/expressão desejada." },
+      },
+      required: ["image_url", "audio_url"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "scrape_url",
     description:
       "Extrai o conteúdo limpo (título + texto) de uma página da web, via Jina AI, Firecrawl, Tavily ou Exa — a Central de Scraping do app. Útil para trazer o conteúdo de um artigo/página para usar como base de um post.",
@@ -1105,6 +1275,14 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>): 
       return toolPublishLinkedIn(env, args);
     case "generate_carousel":
       return toolGenerateCarousel(env, args);
+    case "generate_image":
+      return toolGenerateImage(env, args);
+    case "generate_video":
+      return toolGenerateVideo(env, args);
+    case "generate_speech":
+      return toolGenerateSpeech(env, args);
+    case "generate_talking_video":
+      return toolGenerateTalkingVideo(env, args);
     case "scrape_url":
       return toolScrapeUrl(env, args);
     case "search_web":
@@ -1167,6 +1345,7 @@ async function handleRpc(env: Env, message: JsonRpcRequest): Promise<Response> {
             "Servidor MCP do PostMulti IA. Zernio: list_accounts, create_post (publicar/agendar), list_posts (pesquisa), delete_post (despublicar/cancelar), get_analytics, remix_and_publish_video. " +
             "Direto (sem Zernio): list_meta_accounts/publish_to_meta (Facebook/Instagram), list_youtube_accounts/publish_to_youtube, list_linkedin_accounts/publish_to_linkedin. " +
             "Carrossel: generate_carousel gera as imagens dos slides (MarkupGo) — publique o resultado com create_post usando media_urls. " +
+            "Mídia com IA (Kie.ai/OpenAI): generate_image, generate_video (Veo 3.1), generate_speech (narração) e generate_talking_video (Talking Objects — combina imagem+áudio com lip-sync) — mesmos motores das páginas do app, sem precisar abrir a UI. " +
             "Automações: list_automations/create_automation/set_automation_active/delete_automation — repost nativo ou webhook n8n disparado ao publicar. " +
             "Central de Scraping: scrape_url, search_web.",
         })
