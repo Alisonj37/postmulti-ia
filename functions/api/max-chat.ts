@@ -1,5 +1,5 @@
 // Cloudflare replacement for the Supabase "max-chat" edge function.
-// Streams the MAX assistant (OpenAI gpt-4o) using the key sent in the body
+// Streams the MAX assistant (OpenAI gpt-5.5) using the key sent in the body
 // (managed in Settings). No DB — the frontend keeps the conversation locally.
 // Route: /api/max-chat
 
@@ -38,7 +38,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: "gpt-4o",
+        model: "gpt-5.5",
         messages: [{ role: "system", content: SYSTEM_PROMPT }, ...messages.slice(-20)],
         stream: true,
         temperature: 0.8,
