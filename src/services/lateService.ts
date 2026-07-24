@@ -1,5 +1,4 @@
 import { apiFetch } from "@/lib/apiClient";
-import { triggerAutomations } from "@/services/automationsStore";
 
 // Backend now runs on Cloudflare (same origin), not Supabase.
 const API_BASE = "/api";
@@ -110,12 +109,10 @@ interface CreatePostParams {
   carouselImageUrls?: string[];
   /** Post type override: "story", "reels", etc. */
   postType?: string;
-  /** Skip firing automations for this post — used by the "repost" automation itself so it can't trigger a repost loop. */
-  skipAutomations?: boolean;
 }
 
 export async function createPost(params: CreatePostParams) {
-  const { content, platforms, accounts, selectedAccountIds, mediaFile, mediaUrl, mediaType, mediaUrls, coverUrl, scheduledAt, publishNow, carouselImageUrls, postType, skipAutomations } = params;
+  const { content, platforms, accounts, selectedAccountIds, mediaFile, mediaUrl, mediaType, mediaUrls, coverUrl, scheduledAt, publishNow, carouselImageUrls, postType } = params;
 
   let platformEntries: { platform: string; accountId: string }[];
 
@@ -185,16 +182,6 @@ export async function createPost(params: CreatePostParams) {
     const { toast } = await import("sonner");
     toast.error(`🔴 Zernio "posts" falhou\nStatus: ${res.status}\n${text}`, { duration: 12000 });
     throw new Error(`Erro ao criar post: ${res.status} – ${text}`);
-  }
-
-  if (!skipAutomations) {
-    triggerAutomations(scheduledAt ? "post_scheduled" : "post_published", {
-      content,
-      platforms: platformEntries.map((p) => p.platform),
-      sourceAccountIds: platformEntries.map((p) => p.accountId),
-      mediaUrls: mediaItems?.map((m) => m.url) ?? [],
-      scheduledFor: scheduledAt,
-    }).catch(() => {});
   }
 
   return res.json();

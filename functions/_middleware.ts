@@ -24,6 +24,7 @@ import { extractAuto, searchAuto, extractUrl, searchQuery, PROVIDERS, type Provi
 import { publishToYouTube, type YouTubeAccount as YouTubeApiAccount } from "../cf-shared/youtubeApi";
 import { publishToLinkedIn } from "../cf-shared/linkedinApi";
 import { readList, type KVNamespace } from "../cf-shared/kvStore";
+import { triggerAutomations } from "../cf-shared/automations";
 import { renderHtmlToImageUrl as renderMarkupGoImage } from "../cf-shared/markupgo";
 import { CAROUSEL_TEMPLATES, getCarouselTemplate, type SlideRenderOptions } from "../cf-shared/carouselTemplates";
 
@@ -70,7 +71,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "1.3.1" };
+const SERVER_INFO = { name: "postmulti-ia", version: "1.4.0" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
@@ -276,6 +277,19 @@ async function toolCreatePost(env: Env, args: Record<string, unknown>): Promise<
   }
 
   const result = await lateProxy(env, "posts", "POST", body);
+
+  try {
+    await triggerAutomations(env.PMIA_KV, zernioKey(env), scheduledAt ? "post_scheduled" : "post_published", {
+      content,
+      platforms: entries.map((e) => e.platform),
+      sourceAccountIds: entries.map((e) => e.accountId),
+      mediaUrls,
+      scheduledFor: scheduledAt,
+    });
+  } catch (err) {
+    console.warn("[MCP create_post] Falha ao disparar automações:", err);
+  }
+
   return {
     status: scheduledAt ? "agendado" : publishNow ? "publicado" : "rascunho criado",
     platforms: entries.map((e) => e.platform),
@@ -672,7 +686,7 @@ const TOOLS = [
   {
     name: "create_post",
     description:
-      "Cria uma publicação nas redes conectadas. Publica imediatamente (padrão) ou agenda. Sem 'platforms' nem 'account_ids', publica em TODAS as contas conectadas.",
+      "Cria uma publicação nas redes conectadas. Publica imediatamente (padrão) ou agenda. Sem 'platforms' nem 'account_ids', publica em TODAS as contas conectadas. Se o usuário tiver automações ativas na página Automações do app (repost nativo ou webhook n8n), elas disparam automaticamente após a publicação.",
     inputSchema: {
       type: "object",
       properties: {

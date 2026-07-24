@@ -4,10 +4,20 @@
 
 import { zernioProxy } from "../../cf-shared/zernio";
 import { requireSession } from "../../cf-shared/session";
+import { triggerAutomations } from "../../cf-shared/automations";
+import type { KVNamespace } from "../../cf-shared/kvStore";
 
 interface Env {
   ZERNIO_API_KEY?: string;
   APP_PASSWORD?: string;
+  PMIA_KV?: KVNamespace;
+}
+
+interface PostRequestBody {
+  content?: string;
+  platforms?: { platform: string; accountId: string }[];
+  mediaItems?: { url: string }[];
+  scheduledFor?: string;
 }
 
 const cors: Record<string, string> = {
@@ -41,6 +51,28 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   try {
     const body = method !== "GET" ? await request.text() : undefined;
     const { status, body: respBody } = await zernioProxy(env.ZERNIO_API_KEY, path, method, body);
+
+    // Fire automations for a successful post creation — runs here (not in the
+    // browser) so it works reliably for every publish made through the app's
+    // own UI (Compose, VideoActions, etc.), regardless of whether a tab stays
+    // open. The MCP server's create_post tool has its own equivalent call
+    // (functions/_middleware.ts), since it never reaches this route.
+    if (path === "posts" && method === "POST" && status >= 200 && status < 300 && body) {
+      try {
+        const parsed = JSON.parse(body) as PostRequestBody;
+        const platforms = parsed.platforms || [];
+        await triggerAutomations(env.PMIA_KV, env.ZERNIO_API_KEY, parsed.scheduledFor ? "post_scheduled" : "post_published", {
+          content: parsed.content || "",
+          platforms: platforms.map((p) => p.platform),
+          sourceAccountIds: platforms.map((p) => p.accountId),
+          mediaUrls: (parsed.mediaItems || []).map((m) => m.url),
+          scheduledFor: parsed.scheduledFor,
+        });
+      } catch (err) {
+        console.warn("[late-proxy] Falha ao disparar automações:", err);
+      }
+    }
+
     return new Response(respBody, {
       status,
       headers: { ...cors, "Content-Type": "application/json" },
