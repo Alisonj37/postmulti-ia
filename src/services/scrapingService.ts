@@ -54,12 +54,14 @@ export async function configuredProviders(): Promise<Record<Exclude<ScrapeProvid
   return { jina: !!keys.jina, firecrawl: !!keys.firecrawl, tavily: !!keys.tavily, exa: !!keys.exa };
 }
 
-async function callScrape<T>(mode: "extract" | "search", provider: ScrapeProvider, target: string): Promise<T> {
+export type SearchTopic = "web" | "news" | "finance";
+
+async function callScrape<T>(mode: "extract" | "search", provider: ScrapeProvider, target: string, topic?: SearchTopic): Promise<T> {
   const keys = await gatherKeys();
   const res = await apiFetch("/api/scrape", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mode, provider: provider === "auto" ? undefined : provider, target, keys }),
+    body: JSON.stringify({ mode, provider: provider === "auto" ? undefined : provider, target, topic, keys }),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
@@ -76,7 +78,11 @@ export async function extractFromUrl(url: string, provider: ScrapeProvider = "au
   return data.result;
 }
 
-export async function searchWeb(query: string, provider: ScrapeProvider = "auto"): Promise<SearchResultItem[]> {
-  const data = await callScrape<{ results: SearchResultItem[] }>("search", provider, query);
+export async function searchWeb(
+  query: string,
+  provider: ScrapeProvider = "auto",
+  topic: SearchTopic = "web"
+): Promise<SearchResultItem[]> {
+  const data = await callScrape<{ results: SearchResultItem[] }>("search", provider, query, topic);
   return data.results;
 }

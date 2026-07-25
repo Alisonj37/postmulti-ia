@@ -75,4 +75,55 @@ describe("cf-shared/scraping", () => {
     await expect(searchAuto("query", {})).rejects.toThrow(/nenhum provedor/i);
     expect(global.fetch).not.toHaveBeenCalled();
   });
+
+  describe("search topic (Web / Notícias / Finanças)", () => {
+    const keys: ScrapeKeys = { tavily: "tk", exa: "ek", firecrawl: "fk" };
+
+    function bodyOfCall(n = 0) {
+      return JSON.parse(((global.fetch as ReturnType<typeof vi.fn>).mock.calls[n][1] as RequestInit).body as string);
+    }
+
+    it("maps 'web' to Tavily's own name for an unfiltered search", async () => {
+      (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(jsonResponse({ results: [] }));
+      await searchQuery("tavily", "marketing", keys, "web");
+      expect(bodyOfCall()).toMatchObject({ query: "marketing", topic: "general" });
+    });
+
+    it("passes news/finance straight through to Tavily", async () => {
+      (global.fetch as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce(jsonResponse({ results: [] }))
+        .mockResolvedValueOnce(jsonResponse({ results: [] }));
+      await searchQuery("tavily", "q", keys, "news");
+      await searchQuery("tavily", "q", keys, "finance");
+      expect(bodyOfCall(0).topic).toBe("news");
+      expect(bodyOfCall(1).topic).toBe("finance");
+    });
+
+    it("uses Exa's category vocabulary, and omits it entirely for web", async () => {
+      (global.fetch as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce(jsonResponse({ results: [] }))
+        .mockResolvedValueOnce(jsonResponse({ results: [] }));
+      await searchQuery("exa", "q", keys, "finance");
+      await searchQuery("exa", "q", keys, "web");
+      expect(bodyOfCall(0).category).toBe("financial report");
+      expect(bodyOfCall(1)).not.toHaveProperty("category");
+    });
+
+    it("folds the intent into the query for providers that can't filter (Firecrawl)", async () => {
+      (global.fetch as ReturnType<typeof vi.fn>)
+        .mockResolvedValueOnce(jsonResponse({ success: true, data: [] }))
+        .mockResolvedValueOnce(jsonResponse({ success: true, data: [] }));
+      await searchQuery("firecrawl", "bitcoin", keys, "finance");
+      await searchQuery("firecrawl", "bitcoin", keys, "web");
+      expect(bodyOfCall(0).query).toContain("bitcoin");
+      expect(bodyOfCall(0).query).not.toBe("bitcoin"); // hint appended
+      expect(bodyOfCall(1).query).toBe("bitcoin"); // web adds nothing
+    });
+
+    it("defaults to web when no topic is given", async () => {
+      (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(jsonResponse({ results: [] }));
+      await searchQuery("tavily", "q", keys);
+      expect(bodyOfCall().topic).toBe("general");
+    });
+  });
 });

@@ -3,7 +3,7 @@
 // (managed in Settings), same pattern as generate-image.ts. Route: /api/scrape
 
 import { requireSession } from "../../cf-shared/session";
-import { extractUrl, searchQuery, extractAuto, searchAuto, PROVIDERS, type ScrapeKeys, type Provider } from "../../cf-shared/scraping";
+import { extractUrl, searchQuery, extractAuto, searchAuto, PROVIDERS, type ScrapeKeys, type Provider, type SearchTopic } from "../../cf-shared/scraping";
 
 interface Env {
   APP_PASSWORD?: string;
@@ -33,6 +33,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       mode?: "extract" | "search";
       provider?: string;
       target?: string;
+      topic?: string;
       keys?: ScrapeKeys;
     };
     const mode = body.mode === "search" ? "search" : "extract";
@@ -48,7 +49,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       return json({ ok: true, result });
     }
 
-    const results = isProvider(body.provider) ? await searchQuery(body.provider, target, keys) : await searchAuto(target, keys);
+    const topic: SearchTopic =
+      body.topic === "news" || body.topic === "finance" ? body.topic : "web";
+    const results = isProvider(body.provider)
+      ? await searchQuery(body.provider, target, keys, topic)
+      : await searchAuto(target, keys, topic);
     return json({ ok: true, results });
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : "Erro desconhecido" }, 500);

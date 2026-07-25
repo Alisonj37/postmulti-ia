@@ -14,8 +14,9 @@
 import { readList, writeList, type KVNamespace } from "./kvStore";
 import { listAccounts, createPostRaw } from "./zernio";
 import { logStatusEvent } from "./statusStore";
+import { rememberOwnPost } from "./ownPostsMemory";
 
-export type AutomationTrigger = "post_published" | "post_scheduled";
+export type AutomationTrigger = "post_published" | "post_scheduled" | "instagram_post_detected";
 export type AutomationAction = "webhook" | "repost";
 
 export interface Automation {
@@ -190,6 +191,13 @@ export async function triggerAutomations(
   data: Omit<AutomationEventPayload, "event" | "triggeredAt">
 ): Promise<void> {
   if (!kv) return;
+
+  // Remember our own Instagram publishes so the feed watcher doesn't later
+  // mistake them for something posted outside the app and repost them again.
+  if (event === "post_published" && data.platforms.some((p) => p.toLowerCase() === "instagram")) {
+    await rememberOwnPost(kv, data.content);
+  }
+
   const matching = (await loadAutomations(kv)).filter((a) => a.is_active && a.trigger === event);
   if (matching.length === 0) return;
 

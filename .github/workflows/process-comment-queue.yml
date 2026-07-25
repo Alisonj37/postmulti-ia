@@ -1,4 +1,4 @@
-name: Process comment-automation DM queue
+name: Scheduled tick (DM queue + Instagram watcher)
 
 on:
   schedule:
@@ -8,12 +8,21 @@ on:
 jobs:
   tick:
     runs-on: ubuntu-latest
+    env:
+      APP_BASE_URL: ${{ vars.APP_BASE_URL || 'https://multipost-ai-suite.pages.dev' }}
+      CRON_SECRET: ${{ secrets.CRON_SECRET }}
     steps:
       - name: Ping /api/process-comment-queue
-        env:
-          APP_BASE_URL: ${{ vars.APP_BASE_URL || 'https://multipost-ai-suite.pages.dev' }}
-          CRON_SECRET: ${{ secrets.CRON_SECRET }}
         run: |
           curl -sS -X POST "$APP_BASE_URL/api/process-comment-queue" \
+            -H "X-Cron-Secret: $CRON_SECRET" \
+            --fail
+
+      # Runs even if the DM queue step failed — the two are independent, and a
+      # stuck DM shouldn't stop new Instagram posts from being reposted.
+      - name: Ping /api/watch-instagram
+        if: always()
+        run: |
+          curl -sS -X POST "$APP_BASE_URL/api/watch-instagram" \
             -H "X-Cron-Secret: $CRON_SECRET" \
             --fail
