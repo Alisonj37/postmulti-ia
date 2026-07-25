@@ -13,6 +13,7 @@
 
 import { readList, writeList, type KVNamespace } from "./kvStore";
 import { sendInstagramDirectMessage } from "./metaGraph";
+import { logStatusEvent } from "./statusStore";
 
 export type CommentMatchType = "contains" | "exact";
 
@@ -133,14 +134,19 @@ async function findMetaAccount(kv: KVNamespace, igUserId: string): Promise<MetaA
 async function sendDmForRule(kv: KVNamespace, rule: CommentRule, recipientId: string): Promise<void> {
   const account = await findMetaAccount(kv, rule.igUserId);
   if (!account) {
-    console.warn(`[CommentAutomations] Nenhuma conta Meta com igUserId=${rule.igUserId} para a regra "${rule.name}"`);
+    await logStatusEvent(kv, "warning", "Comentário vira DM", `Nenhuma conta Meta com igUserId=${rule.igUserId} para a regra "${rule.name}"`);
     return;
   }
   try {
     await sendInstagramDirectMessage(rule.igUserId, recipientId, rule.dmMessage, account.pageAccessToken);
     await recordRuleRun(kv, rule.id);
   } catch (err) {
-    console.warn(`[CommentAutomations] Falha ao enviar DM da regra "${rule.name}":`, err);
+    await logStatusEvent(
+      kv,
+      "error",
+      "Comentário vira DM",
+      `Falha ao enviar DM da regra "${rule.name}": ${err instanceof Error ? err.message : String(err)}`
+    );
   }
 }
 
@@ -212,7 +218,12 @@ export async function processDueDms(kv: KVNamespace | undefined): Promise<{ proc
       await sendInstagramDirectMessage(item.igUserId, item.recipientId, item.message, account.pageAccessToken);
       await recordRuleRun(kv, item.ruleId);
     } catch (err) {
-      console.warn(`[CommentAutomations] Falha ao enviar DM enfileirado (${item.id}):`, err);
+      await logStatusEvent(
+        kv,
+        "error",
+        "Comentário vira DM",
+        `Falha ao enviar DM enfileirado: ${err instanceof Error ? err.message : String(err)}`
+      );
     }
   }
 

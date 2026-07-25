@@ -21,6 +21,7 @@ import {
   ScanSearch,
   Layers,
   MessageSquareReply,
+  Activity,
 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -47,6 +48,7 @@ const navItems = [
   { to: "/automations", icon: Zap, label: "Automações" },
   { to: "/comment-automations", icon: MessageSquareReply, label: "Comentário vira DM" },
   { to: "/design-tools", icon: Palette, label: "Design Tools" },
+  { to: "/status", icon: Activity, label: "Painel de Status" },
   { to: "/settings", icon: Settings, label: "Configurações" },
 ];
 
