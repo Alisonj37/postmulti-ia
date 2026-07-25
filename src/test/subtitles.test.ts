@@ -4,6 +4,8 @@ import {
   toDirectUrl,
   audioUrlFor,
   buildSubtitledUrl,
+  subtitleLayer,
+  transcribeAndUploadSrt,
   burnSubtitles,
 } from "../../cf-shared/subtitles";
 
@@ -74,6 +76,41 @@ describe("buildSubtitledUrl", () => {
     expect(url).toContain("l_subtitles:impact_30:s.srt");
     expect(url).toContain("co_rgb:ffcc00");
     expect(url).toContain("b_rgb:000000");
+  });
+});
+
+describe("subtitleLayer", () => {
+  it("is a standalone fragment that can be spliced into a longer chain (remix)", () => {
+    expect(subtitleLayer("subs1")).toBe("l_subtitles:arial_24:subs1.srt,co_white,b_black,fl_layer_apply");
+  });
+
+  it("is exactly what buildSubtitledUrl embeds", () => {
+    expect(buildSubtitledUrl("c", "v", "s", { fontSize: 30 })).toContain(subtitleLayer("s", { fontSize: 30 }));
+  });
+});
+
+describe("transcribeAndUploadSrt", () => {
+  it("transcribes an already-uploaded video and returns the srt public id", async () => {
+    fetchMock
+      .mockResolvedValueOnce(binaryRes(500)) // audio download
+      .mockResolvedValueOnce(
+        jsonRes({ segments: [{ start: 0, end: 1, text: "oi" }], language: "portuguese", text: "oi" })
+      )
+      .mockResolvedValueOnce(jsonRes({ public_id: "subsX" }));
+
+    const result = await transcribeAndUploadSrt("c", "p", "sk", "vidX");
+
+    expect(result).toMatchObject({ subtitlesPublicId: "subsX", language: "portuguese", segmentCount: 1 });
+    // It must NOT re-upload the video — it was already uploaded by the caller.
+    expect(fetchMock.mock.calls[0][0]).toBe("https://res.cloudinary.com/c/video/upload/vidX.mp3");
+  });
+
+  it("refuses a silent video", async () => {
+    fetchMock
+      .mockResolvedValueOnce(binaryRes(500))
+      .mockResolvedValueOnce(jsonRes({ segments: [], language: "unknown", text: "" }));
+
+    await expect(transcribeAndUploadSrt("c", "p", "sk", "vidY")).rejects.toThrow(/Nenhuma fala/);
   });
 });
 

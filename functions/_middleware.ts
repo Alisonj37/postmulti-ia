@@ -44,7 +44,13 @@ import {
   type KieAspectRatio,
   type KieVideoAspectRatio,
 } from "../cf-shared/kieai";
-import { burnSubtitles, type SubtitleSegment, type SubtitleStyle } from "../cf-shared/subtitles";
+import {
+  burnSubtitles,
+  transcribeAndUploadSrt,
+  subtitleLayer,
+  type SubtitleSegment,
+  type SubtitleStyle,
+} from "../cf-shared/subtitles";
 
 interface StoredMetaAccount {
   id: string;
@@ -497,7 +503,11 @@ async function toolGetAnalytics(env: Env): Promise<unknown> {
 
 // ---- Cloudinary remix + republish ----
 
-function buildRemixTransform(o: { mirror: boolean; zoom: boolean; speed: boolean; color: boolean }): string {
+function buildRemixTransform(
+  o: { mirror: boolean; zoom: boolean; speed: boolean; color: boolean },
+  subtitlesPublicId?: string,
+  subtitleStyle?: SubtitleStyle
+): string {
   const geo: string[] = [];
   if (o.mirror) geo.push("a_hflip");
   if (o.zoom) geo.push("c_crop,w_0.92,h_0.92,g_center");
@@ -505,6 +515,9 @@ function buildRemixTransform(o: { mirror: boolean; zoom: boolean; speed: boolean
   if (geo.length) chain.push(geo.join(","));
   if (o.speed) chain.push("e_accelerate:8");
   if (o.color) chain.push("e_brightness:6,e_saturation:12");
+  // Burn the subtitles AFTER the geometry steps, so the text isn't flipped or
+  // cropped along with the footage.
+  if (subtitlesPublicId) chain.push(subtitleLayer(subtitlesPublicId, subtitleStyle));
   chain.push("q_auto");
   return chain.join("/");
 }
@@ -541,7 +554,27 @@ async function toolRemixPublish(env: Env, args: Record<string, unknown>): Promis
   if (!upRes.ok) throw new Error(`Cloudinary: ${upData.error?.message || upRes.status}`);
   const publicId = upData.public_id as string;
 
-  const remixUrl = `https://res.cloudinary.com/${cloud}/video/upload/${buildRemixTransform(opts)}/${publicId}.mp4`;
+  // Optional burned-in subtitles — same feature as the "Gerar e queimar
+  // legenda automática" switch on the app's Republicar Vídeo page.
+  let subtitleInfo: { language: string; segments: number } | undefined;
+  let subtitlesPublicId: string | undefined;
+  if (args.burn_subtitles === true) {
+    const openaiKey = await getStoredKey(env, "openai");
+    if (!openaiKey) {
+      throw new Error("OpenAI não configurado — é a chave usada para transcrever o áudio da legenda. Defina em Configurações no app.");
+    }
+    const subs = await transcribeAndUploadSrt(cloud, preset, openaiKey, publicId);
+    subtitlesPublicId = subs.subtitlesPublicId;
+    subtitleInfo = { language: subs.language, segments: subs.segmentCount };
+  }
+
+  const subtitleStyle: SubtitleStyle = {
+    fontSize: args.subtitle_font_size !== undefined ? Number(args.subtitle_font_size) : undefined,
+    color: typeof args.subtitle_color === "string" ? args.subtitle_color : undefined,
+    background: typeof args.subtitle_background === "string" ? args.subtitle_background : undefined,
+  };
+
+  const remixUrl = `https://res.cloudinary.com/${cloud}/video/upload/${buildRemixTransform(opts, subtitlesPublicId, subtitleStyle)}/${publicId}.mp4`;
   // Warm the derived asset so it's ready before publishing.
   await fetch(remixUrl).catch(() => {});
 
@@ -556,7 +589,7 @@ async function toolRemixPublish(env: Env, args: Record<string, unknown>): Promis
     publish_now: args.publish_now,
   });
 
-  return { remixed_video_url: remixUrl, publish: result };
+  return { remixed_video_url: remixUrl, ...(subtitleInfo ? { subtitles: subtitleInfo } : {}), publish: result };
 }
 
 // ---- Direct Meta (Facebook/Instagram) Business Manager — separate from Zernio ----
@@ -1023,7 +1056,7 @@ const TOOLS = [
   {
     name: "remix_and_publish_video",
     description:
-      "Reaproveita um vídeo pronto (por link) aplicando pequenas mudanças para reduzir a detecção de conteúdo duplicado, e publica/agenda nas redes. Requer o link do vídeo (URL direta ou Google Drive) e o Cloudinary configurado nas Configurações do app.",
+      "Reaproveita um vídeo pronto (por link) aplicando pequenas mudanças para reduzir a detecção de conteúdo duplicado, e publica/agenda nas redes. Pode também gerar e queimar legenda automática (burn_subtitles). Requer o link do vídeo (URL direta ou Google Drive) e o Cloudinary configurado nas Configurações do app.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1037,6 +1070,14 @@ const TOOLS = [
         zoom: { type: "boolean", description: "Zoom/corte leve (padrão true)." },
         speed: { type: "boolean", description: "Acelerar levemente (padrão true)." },
         color: { type: "boolean", description: "Ajustar brilho/cor (padrão true)." },
+        burn_subtitles: {
+          type: "boolean",
+          description:
+            "Gerar e queimar legenda automática no vídeo (padrão false) — transcreve o áudio com Whisper e grava o texto na imagem. Mesmo recurso do interruptor 'Gerar e queimar legenda automática' da página Republicar Vídeo do app. Ative ao publicar vídeo falado em TikTok/Reels/Shorts.",
+        },
+        subtitle_font_size: { type: "number", description: "Tamanho da legenda (padrão 24; vertical costuma pedir 28-32). Só vale com burn_subtitles." },
+        subtitle_color: { type: "string", description: "Cor do texto da legenda, ex: white ou #ffcc00 (padrão white)." },
+        subtitle_background: { type: "string", description: "Cor da faixa atrás da legenda, ex: black (padrão)." },
       },
       required: ["video_url"],
       additionalProperties: false,

@@ -95,18 +95,25 @@ export function audioUrlFor(cloud: string, publicId: string): string {
   return `${CLOUDINARY_CDN}/${cloud}/video/upload/${publicId}.mp3`;
 }
 
+/**
+ * The Cloudinary transformation fragment that burns an uploaded .srt onto the
+ * video. Kept separate from buildSubtitledUrl so it can also be spliced into a
+ * longer chain — the remix flow stacks it after its own flip/zoom/speed steps.
+ */
+export function subtitleLayer(subtitlesPublicId: string, style: SubtitleStyle = {}): string {
+  const { fontSize = 24, fontFamily = "arial", color = "white", background = "black" } = style;
+  // Cloudinary colours accept names or rgb:RRGGBB (not "#RRGGBB").
+  const toColor = (c: string) => (c.startsWith("#") ? `rgb:${c.slice(1)}` : c);
+  return `l_subtitles:${fontFamily}_${fontSize}:${subtitlesPublicId}.srt,co_${toColor(color)},b_${toColor(background)},fl_layer_apply`;
+}
+
 export function buildSubtitledUrl(
   cloud: string,
   publicId: string,
   subtitlesPublicId: string,
   style: SubtitleStyle = {}
 ): string {
-  const { fontSize = 24, fontFamily = "arial", color = "white", background = "black" } = style;
-  // Cloudinary colours accept names or rgb:RRGGBB (not "#RRGGBB").
-  const toColor = (c: string) => (c.startsWith("#") ? `rgb:${c.slice(1)}` : c);
-  const layer = `l_subtitles:${fontFamily}_${fontSize}:${subtitlesPublicId}.srt`;
-  const styling = `co_${toColor(color)},b_${toColor(background)}`;
-  return `${CLOUDINARY_CDN}/${cloud}/video/upload/${layer},${styling},fl_layer_apply/q_auto/${publicId}.mp4`;
+  return `${CLOUDINARY_CDN}/${cloud}/video/upload/${subtitleLayer(subtitlesPublicId, style)}/q_auto/${publicId}.mp4`;
 }
 
 /** Sends the audio to Whisper and returns timestamped segments. */
@@ -147,6 +154,26 @@ export async function transcribeAudio(
     language: data.language || "unknown",
     text: data.text || "",
   };
+}
+
+/**
+ * Transcribes a video that is ALREADY uploaded to Cloudinary and returns the
+ * .srt's public id, ready to be referenced by subtitleLayer(). The remix flow
+ * needs this split out, since it uploads the video itself and then stacks the
+ * subtitle layer onto its own transformation chain.
+ */
+export async function transcribeAndUploadSrt(
+  cloud: string,
+  preset: string,
+  openaiKey: string,
+  publicId: string
+): Promise<{ subtitlesPublicId: string; language: string; transcript: string; segmentCount: number }> {
+  const { segments, language, text } = await transcribeAudio(openaiKey, audioUrlFor(cloud, publicId));
+  if (segments.length === 0) {
+    throw new Error("Nenhuma fala foi detectada no vídeo — não há o que legendar.");
+  }
+  const subtitlesPublicId = await uploadSrtToCloudinary(cloud, preset, segmentsToSrt(segments));
+  return { subtitlesPublicId, language, transcript: text, segmentCount: segments.length };
 }
 
 export interface BurnSubtitlesParams {
