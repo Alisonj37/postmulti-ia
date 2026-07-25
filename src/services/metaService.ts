@@ -13,8 +13,9 @@ export interface MetaAccount {
   appId?: string;
 }
 
-export async function fetchMetaAccounts(): Promise<{ kvConfigured: boolean; accounts: MetaAccount[] }> {
-  const res = await apiFetch("/api/meta-accounts");
+/** Omitting profileId uses the active profile; pass "all" to bypass the filter (the Perfis page needs every account). */
+export async function fetchMetaAccounts(profileId?: string): Promise<{ kvConfigured: boolean; accounts: MetaAccount[] }> {
+  const res = await apiFetch("/api/meta-accounts" + (profileId ? `?profile_id=${encodeURIComponent(profileId)}` : ""));
   if (!res.ok) throw new Error(`Erro ao buscar contas Meta: ${res.status}`);
   return res.json();
 }
