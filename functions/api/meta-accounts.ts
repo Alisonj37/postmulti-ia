@@ -6,6 +6,7 @@
 // Route: /api/meta-accounts   GET | POST {account} | DELETE {id}
 
 import { requireSession } from "../../cf-shared/session";
+import { filterAccountsByProfile, loadAssignments, resolveProfileId } from "../../cf-shared/profiles";
 import { readList, writeList, removeById, maskSecret, resolveSecret, type KVNamespace } from "../../cf-shared/kvStore";
 
 interface Env {
@@ -42,9 +43,13 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const kvConfigured = !!env.PMIA_KV;
 
   if (request.method === "GET") {
-    const accounts = await readList<MetaAccount>(env.PMIA_KV, KV_KEY);
+    const all = await readList<MetaAccount>(env.PMIA_KV, KV_KEY);
+    // Narrow to the selected profile; "all"/unset passes everything through.
+    const profileId = await resolveProfileId(env.PMIA_KV, new URL(request.url).searchParams.get("profile_id"));
+    const assignments = await loadAssignments(env.PMIA_KV);
+    const accounts = filterAccountsByProfile(all, "meta", (a) => a.id, profileId, assignments);
     const masked = accounts.map((a) => ({ ...a, pageAccessToken: maskSecret(a.pageAccessToken) }));
-    return json({ kvConfigured, accounts: masked });
+    return json({ kvConfigured, accounts: masked, profileId });
   }
 
   if (!kvConfigured) return json({ error: "Armazenamento (KV) não configurado no Cloudflare", kvConfigured: false }, 503);

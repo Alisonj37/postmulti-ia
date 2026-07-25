@@ -22,10 +22,12 @@ import {
   Layers,
   MessageSquareReply,
   Activity,
+  Users2,
 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import MaxFloatingChat from "@/components/MaxFloatingChat";
+import ProfileSwitcher from "@/components/ProfileSwitcher";
 import { useAuthContext } from "@/contexts/AuthContext";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { toast } from "sonner";
@@ -36,6 +38,7 @@ const navItems = [
   { to: "/max", icon: Bot, label: "MAX — Agente IA" },
   { to: "/analytics", icon: BarChart3, label: "Analytics" },
   { to: "/accounts", icon: Users, label: "Canais" },
+  { to: "/perfis", icon: Users2, label: "Perfis" },
   { to: "/talking-objects", icon: Video, label: "Talking Objects" },
   { to: "/create-video", icon: Film, label: "Vídeo com IA" },
   { to: "/import-subtitle", icon: Subtitles, label: "Legendar Vídeo" },
@@ -196,6 +199,7 @@ export default function AppLayout() {
         <div className="flex-1" />
 
         <div className="flex items-center gap-3">
+          <ProfileSwitcher />
           <span className="badge badge-info hidden sm:inline-flex">Pro · 450 posts</span>
 
           <div className="relative">

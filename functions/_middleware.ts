@@ -25,6 +25,19 @@ import { publishToYouTube, type YouTubeAccount as YouTubeApiAccount } from "../c
 import { publishToLinkedIn } from "../cf-shared/linkedinApi";
 import { readList, type KVNamespace } from "../cf-shared/kvStore";
 import {
+  loadProfiles,
+  createProfile,
+  deleteProfile,
+  loadAssignments,
+  assignAccounts,
+  getActiveProfile,
+  setActiveProfile,
+  filterAccountsByProfile,
+  resolveProfileId,
+  accountRef,
+  ALL_PROFILES,
+} from "../cf-shared/profiles";
+import {
   triggerAutomations,
   loadAutomations,
   createAutomation,
@@ -95,7 +108,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "1.9.0" };
+const SERVER_INFO = { name: "postmulti-ia", version: "2.0.0" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
@@ -221,9 +234,20 @@ async function lateProxy(env: Env, path: string, method: "GET" | "POST" = "GET",
   }
 }
 
-async function fetchAccounts(env: Env): Promise<ZernioAccount[]> {
+/**
+ * Zernio accounts, narrowed to a profile. Every publish path goes through
+ * here, so scoping at this one seam is what makes the profile selection apply
+ * to listing AND publishing without threading it through each tool.
+ */
+async function fetchAccounts(env: Env, requestedProfile?: unknown): Promise<ZernioAccount[]> {
   const data = (await lateProxy(env, "accounts")) as Record<string, unknown>;
-  return (data.accounts || data.data || (Array.isArray(data) ? data : [])) as ZernioAccount[];
+  const all = (data.accounts || data.data || (Array.isArray(data) ? data : [])) as ZernioAccount[];
+  const profileId = await resolveProfileId(
+    env.PMIA_KV,
+    typeof requestedProfile === "string" ? requestedProfile : undefined
+  );
+  const assignments = await loadAssignments(env.PMIA_KV);
+  return filterAccountsByProfile(all, "zernio", (a) => a._id || a.id, profileId, assignments);
 }
 
 function detectMediaType(url: string): string {
@@ -234,8 +258,8 @@ function detectMediaType(url: string): string {
 // MCP tool implementations
 // ==================================================================
 
-async function toolListAccounts(env: Env): Promise<unknown> {
-  const accounts = await fetchAccounts(env);
+async function toolListAccounts(env: Env, args: Record<string, unknown> = {}): Promise<unknown> {
+  const accounts = await fetchAccounts(env, args.profile_id);
   return {
     accounts: accounts.map((a) => ({
       id: a._id || a.id,
@@ -269,7 +293,7 @@ async function toolCreateAutomation(env: Env, args: Record<string, unknown>): Pr
   const isActive = args.is_active !== undefined ? Boolean(args.is_active) : true;
 
   if (action === "repost" && repostAccountIds && repostAccountIds.length > 0) {
-    const accounts = await fetchAccounts(env);
+    const accounts = await fetchAccounts(env, args.profile_id);
     const unknown = repostAccountIds.filter((id) => !accounts.some((a) => (a._id || a.id) === id));
     if (unknown.length > 0) {
       throw new Error(`Conta(s) não encontrada(s): ${unknown.join(", ")}. Use list_accounts para ver os IDs válidos.`);
@@ -315,7 +339,7 @@ async function toolCreatePost(env: Env, args: Record<string, unknown>): Promise<
   const postType = args.post_type ? String(args.post_type) : undefined;
   const publishNow = args.publish_now !== undefined ? Boolean(args.publish_now) : !scheduledAt;
 
-  const accounts = await fetchAccounts(env);
+  const accounts = await fetchAccounts(env, args.profile_id);
   let entries: { platform: string; accountId: string; platformSpecificData?: { contentType: string } }[] = [];
 
   if (accountIdsArg.length > 0) {
@@ -604,7 +628,10 @@ async function getMetaAccounts(env: Env): Promise<StoredMetaAccount[]> {
 }
 
 async function toolListMetaAccounts(env: Env): Promise<unknown> {
-  const accounts = await getMetaAccounts(env);
+  const allAccounts = await getMetaAccounts(env);
+  const profileId = await resolveProfileId(env.PMIA_KV);
+  const assignments = await loadAssignments(env.PMIA_KV);
+  const accounts = filterAccountsByProfile(allAccounts, "meta", (a) => a.id, profileId, assignments);
   return {
     total: accounts.length,
     accounts: accounts.map((a) => ({
@@ -655,7 +682,10 @@ async function getYouTubeAccounts(env: Env): Promise<StoredYouTubeAccount[]> {
 }
 
 async function toolListYouTubeAccounts(env: Env): Promise<unknown> {
-  const accounts = await getYouTubeAccounts(env);
+  const allAccounts = await getYouTubeAccounts(env);
+  const profileId = await resolveProfileId(env.PMIA_KV);
+  const assignments = await loadAssignments(env.PMIA_KV);
+  const accounts = filterAccountsByProfile(allAccounts, "youtube", (a) => a.id, profileId, assignments);
   return {
     total: accounts.length,
     accounts: accounts.map((a) => ({ id: a.id, label: a.label, clientId: a.clientId })),
@@ -694,7 +724,10 @@ async function getLinkedInAccounts(env: Env): Promise<StoredLinkedInAccount[]> {
 }
 
 async function toolListLinkedInAccounts(env: Env): Promise<unknown> {
-  const accounts = await getLinkedInAccounts(env);
+  const allAccounts = await getLinkedInAccounts(env);
+  const profileId = await resolveProfileId(env.PMIA_KV);
+  const assignments = await loadAssignments(env.PMIA_KV);
+  const accounts = filterAccountsByProfile(allAccounts, "linkedin", (a) => a.id, profileId, assignments);
   return {
     total: accounts.length,
     accounts: accounts.map((a) => ({ id: a.id, label: a.label, authorUrn: a.authorUrn })),
@@ -935,6 +968,78 @@ async function toolGenerateTalkingVideo(env: Env, args: Record<string, unknown>)
   return { videoUrl, note: "Pode levar de 1 a 3 minutos. Publique com create_post usando media_urls." };
 }
 
+// ---- Perfis — the same selection the app's header switcher uses ----
+
+async function toolListProfiles(env: Env): Promise<unknown> {
+  const [profiles, activeProfileId, assignments] = await Promise.all([
+    loadProfiles(env.PMIA_KV),
+    getActiveProfile(env.PMIA_KV),
+    loadAssignments(env.PMIA_KV),
+  ]);
+  const counts: Record<string, number> = {};
+  for (const profileId of Object.values(assignments)) {
+    counts[profileId] = (counts[profileId] || 0) + 1;
+  }
+  return {
+    activeProfileId,
+    profiles: profiles.map((p) => ({ id: p.id, name: p.name, accounts: counts[p.id] || 0 })),
+    note:
+      activeProfileId === ALL_PROFILES
+        ? "Nenhum perfil ativo — todas as contas estão visíveis."
+        : "Só as contas do perfil ativo aparecem em list_accounts e são usadas ao publicar.",
+  };
+}
+
+async function toolSetActiveProfile(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare.");
+  const requested = String(args.profile_id ?? "").trim();
+  if (!requested) throw new Error("O campo 'profile_id' é obrigatório (use 'all' para ver todas as contas).");
+
+  if (requested !== ALL_PROFILES) {
+    const profiles = await loadProfiles(env.PMIA_KV);
+    if (!profiles.some((p) => p.id === requested)) {
+      throw new Error(`Perfil "${requested}" não encontrado. Use list_profiles para ver os IDs válidos.`);
+    }
+  }
+  await setActiveProfile(env.PMIA_KV, requested);
+  return { activeProfileId: requested, note: "Vale também para o app — a seleção é compartilhada." };
+}
+
+async function toolCreateProfile(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare.");
+  const profile = await createProfile(env.PMIA_KV, String(args.name ?? ""));
+  return { profile };
+}
+
+async function toolDeleteProfile(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare.");
+  const id = String(args.profile_id ?? "").trim();
+  if (!id) throw new Error("O campo 'profile_id' é obrigatório.");
+  const profiles = await deleteProfile(env.PMIA_KV, id);
+  return { profiles, note: "As contas do perfil excluído ficaram sem perfil — nenhuma conta foi removida." };
+}
+
+async function toolAssignAccountsToProfile(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare.");
+  const accountIds = Array.isArray(args.account_ids) ? args.account_ids.map(String) : [];
+  if (accountIds.length === 0) throw new Error("O campo 'account_ids' é obrigatório (IDs via list_accounts).");
+  const rawProfile = args.profile_id === null ? null : String(args.profile_id ?? "").trim() || null;
+
+  if (rawProfile) {
+    const profiles = await loadProfiles(env.PMIA_KV);
+    if (!profiles.some((p) => p.id === rawProfile)) {
+      throw new Error(`Perfil "${rawProfile}" não encontrado. Use list_profiles para ver os IDs válidos.`);
+    }
+  }
+  const source = args.source === "meta" || args.source === "youtube" || args.source === "linkedin" ? args.source : "zernio";
+  await assignAccounts(env.PMIA_KV, accountIds.map((id) => accountRef(source, id)), rawProfile);
+  return {
+    assigned: accountIds.length,
+    profileId: rawProfile,
+    note: rawProfile ? "Contas movidas para o perfil." : "Contas removidas de qualquer perfil.",
+  };
+}
+
 // ---- Central de Scraping (Jina AI, Firecrawl, Tavily, Exa) ----
 
 async function getScrapeKeys(env: Env): Promise<ScrapeKeys> {
@@ -979,8 +1084,14 @@ const TOOLS = [
   {
     name: "list_accounts",
     description:
-      "Lista as contas de redes sociais conectadas ao PostMulti IA (Instagram, Facebook, TikTok, LinkedIn, YouTube, X/Twitter, Pinterest). Retorna id, plataforma, nome e status.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+      "Lista as contas de redes sociais conectadas ao PostMulti IA (Instagram, Facebook, TikTok, LinkedIn, YouTube, X/Twitter, Pinterest). Retorna id, plataforma, nome e status. Mostra só as contas do perfil ativo — veja list_profiles.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        profile_id: { type: "string", description: "Ver as contas de um perfil específico, ou 'all' para todas. Omitir usa o perfil ativo." },
+      },
+      additionalProperties: false,
+    },
   },
   {
     name: "create_post",
@@ -1010,6 +1121,7 @@ const TOOLS = [
         timezone: { type: "string", description: "Fuso IANA do agendamento (padrão: America/Sao_Paulo)." },
         publish_now: { type: "boolean", description: "Publicar já (padrão: true quando não há scheduled_at)." },
         post_type: { type: "string", description: "Tipo opcional: story, reels, etc." },
+        profile_id: { type: "string", description: "Publicar no contexto de um perfil específico. Omitir usa o perfil ativo (veja list_profiles)." },
       },
       required: ["content"],
       additionalProperties: false,
@@ -1293,6 +1405,63 @@ const TOOLS = [
     },
   },
   {
+    name: "list_profiles",
+    description:
+      "Lista os perfis (workspaces por cliente/marca) e qual está ativo. O perfil ativo é compartilhado com o app: só as contas dele aparecem em list_accounts e são usadas ao publicar.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "set_active_profile",
+    description:
+      "Troca o perfil ativo. Passe 'all' para voltar a enxergar todas as contas. A troca vale também para o app — a seleção é a mesma.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        profile_id: { type: "string", description: "ID do perfil (via list_profiles), ou 'all' para todas as contas." },
+      },
+      required: ["profile_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "create_profile",
+    description: "Cria um perfil novo (ex: um cliente ou marca). As contas são atribuídas depois com assign_accounts_to_profile.",
+    inputSchema: {
+      type: "object",
+      properties: { name: { type: "string", description: "Nome do perfil." } },
+      required: ["name"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "delete_profile",
+    description: "Exclui um perfil. As contas dele apenas ficam sem perfil — nenhuma conta é desconectada ou removida.",
+    inputSchema: {
+      type: "object",
+      properties: { profile_id: { type: "string", description: "ID do perfil (via list_profiles)." } },
+      required: ["profile_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "assign_accounts_to_profile",
+    description: "Move contas para um perfil (ou tira de qualquer perfil, passando profile_id null).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        account_ids: { type: "array", items: { type: "string" }, description: "IDs das contas (via list_accounts)." },
+        profile_id: { type: "string", description: "ID do perfil de destino. Omita ou passe null para tirar as contas de qualquer perfil." },
+        source: {
+          type: "string",
+          enum: ["zernio", "meta", "youtube", "linkedin"],
+          description: "De onde vêm as contas (padrão: zernio, que é o list_accounts principal).",
+        },
+      },
+      required: ["account_ids"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "scrape_url",
     description:
       "Extrai o conteúdo limpo (título + texto) de uma página da web, via Jina AI, Firecrawl, Tavily ou Exa — a Central de Scraping do app. Útil para trazer o conteúdo de um artigo/página para usar como base de um post.",
@@ -1391,7 +1560,7 @@ const TOOLS = [
 async function callTool(env: Env, name: string, args: Record<string, unknown>): Promise<unknown> {
   switch (name) {
     case "list_accounts":
-      return toolListAccounts(env);
+      return toolListAccounts(env, args);
     case "create_post":
       return toolCreatePost(env, args);
     case "list_posts":
@@ -1426,6 +1595,16 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>): 
       return toolAddSubtitlesToVideo(env, args);
     case "generate_talking_video":
       return toolGenerateTalkingVideo(env, args);
+    case "list_profiles":
+      return toolListProfiles(env);
+    case "set_active_profile":
+      return toolSetActiveProfile(env, args);
+    case "create_profile":
+      return toolCreateProfile(env, args);
+    case "delete_profile":
+      return toolDeleteProfile(env, args);
+    case "assign_accounts_to_profile":
+      return toolAssignAccountsToProfile(env, args);
     case "scrape_url":
       return toolScrapeUrl(env, args);
     case "search_web":
@@ -1491,6 +1670,7 @@ async function handleRpc(env: Env, message: JsonRpcRequest): Promise<Response> {
             "Mídia com IA (Kie.ai/OpenAI): generate_image, generate_video (Veo 3.1), generate_speech (narração) e generate_talking_video (Talking Objects — combina imagem+áudio com lip-sync) — mesmos motores das páginas do app, sem precisar abrir a UI. " +
             "Legenda: add_subtitles_to_video queima legendas no vídeo (transcrição automática via Whisper) — use ANTES de create_post ao publicar vídeo falado no TikTok/Reels/Shorts, passando a URL retornada em media_urls. " +
             "Automações: list_automations/create_automation/set_automation_active/delete_automation — repost nativo ou webhook n8n disparado ao publicar. " +
+            "Perfis: list_profiles/set_active_profile/create_profile/delete_profile/assign_accounts_to_profile — cada perfil agrupa as contas de um cliente/marca. O perfil ativo é COMPARTILHADO com o app e filtra list_accounts e as publicações; confira com list_profiles antes de publicar. " +
             "Central de Scraping: scrape_url, search_web.",
         })
       );

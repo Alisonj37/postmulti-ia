@@ -5,6 +5,7 @@
 import { zernioProxy } from "../../cf-shared/zernio";
 import { requireSession } from "../../cf-shared/session";
 import { triggerAutomations } from "../../cf-shared/automations";
+import { filterAccountsByProfile, loadAssignments, resolveProfileId } from "../../cf-shared/profiles";
 import type { KVNamespace } from "../../cf-shared/kvStore";
 
 interface Env {
@@ -31,6 +32,27 @@ function json(payload: unknown, status = 200): Response {
     status,
     headers: { ...cors, "Content-Type": "application/json" },
   });
+}
+
+interface ZernioAccountShape {
+  _id?: string;
+  id?: string;
+}
+
+/** Returns the re-serialised body, or null when the payload isn't in the expected shape (then the original is passed through untouched). */
+async function filterZernioAccounts(env: Env, requestedProfile: string | null, respBody: string): Promise<string | null> {
+  try {
+    const profileId = await resolveProfileId(env.PMIA_KV, requestedProfile);
+    const assignments = await loadAssignments(env.PMIA_KV);
+    const data = JSON.parse(respBody) as { accounts?: ZernioAccountShape[] };
+    if (!Array.isArray(data.accounts)) return null;
+    return JSON.stringify({
+      ...data,
+      accounts: filterAccountsByProfile(data.accounts, "zernio", (a) => a._id || a.id, profileId, assignments),
+    });
+  } catch {
+    return null;
+  }
 }
 
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
@@ -70,6 +92,16 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
         });
       } catch (err) {
         console.warn("[late-proxy] Falha ao disparar automações:", err);
+      }
+    }
+
+    // Narrow the account list to the selected profile. Done here rather than
+    // in the browser so every caller of this route — and the profile choice
+    // itself — stays consistent with the MCP server.
+    if (path === "accounts" && status >= 200 && status < 300) {
+      const filtered = await filterZernioAccounts(env, url.searchParams.get("profile_id"), respBody);
+      if (filtered !== null) {
+        return new Response(filtered, { status, headers: { ...cors, "Content-Type": "application/json" } });
       }
     }
 
