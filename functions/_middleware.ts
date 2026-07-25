@@ -20,7 +20,7 @@
 import { zernioProxy, unpublishPostRaw, deletePostRaw } from "../cf-shared/zernio";
 import { fetchAnalytics } from "../cf-shared/analytics";
 import { publishToMetaTargets } from "../cf-shared/metaGraph";
-import { extractAuto, searchAuto, extractUrl, searchQuery, PROVIDERS, type Provider, type ScrapeKeys } from "../cf-shared/scraping";
+import { extractAuto, searchAuto, extractUrl, searchQuery, PROVIDERS, type Provider, type ScrapeKeys, type SearchTopic } from "../cf-shared/scraping";
 import { publishToYouTube, type YouTubeAccount as YouTubeApiAccount } from "../cf-shared/youtubeApi";
 import { publishToLinkedIn } from "../cf-shared/linkedinApi";
 import { readList, type KVNamespace } from "../cf-shared/kvStore";
@@ -970,7 +970,8 @@ async function toolSearchWeb(env: Env, args: Record<string, unknown>): Promise<u
   if (!query) throw new Error("O campo 'query' é obrigatório.");
   const keys = await getScrapeKeys(env);
   const provider = asProvider(args.provider);
-  const results = provider ? await searchQuery(provider, query, keys) : await searchAuto(query, keys);
+  const topic: SearchTopic = args.topic === "news" || args.topic === "finance" ? args.topic : "web";
+  const results = provider ? await searchQuery(provider, query, keys, topic) : await searchAuto(query, keys, topic);
   return { total: results.length, results };
 }
 
@@ -1313,6 +1314,11 @@ const TOOLS = [
       type: "object",
       properties: {
         query: { type: "string", description: "Palavra-chave ou pergunta a pesquisar." },
+        topic: {
+          type: "string",
+          enum: ["web", "news", "finance"],
+          description: "Foco da busca: web (padrão), news (notícias recentes) ou finance (mercado/cotações).",
+        },
         provider: { type: "string", enum: [...PROVIDERS], description: "Provedor específico. Omitir para escolha automática (com fallback)." },
       },
       required: ["query"],

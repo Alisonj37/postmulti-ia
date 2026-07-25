@@ -34,6 +34,7 @@ import AccountSelector from "@/components/AccountSelector";
 const TRIGGERS: { value: AutomationTrigger; label: string }[] = [
   { value: "post_published", label: "Post publicado agora" },
   { value: "post_scheduled", label: "Post agendado" },
+  { value: "instagram_post_detected", label: "Novo post detectado no Instagram" },
 ];
 
 function triggerLabel(trigger: AutomationTrigger): string {
@@ -126,7 +127,7 @@ export default function Automations() {
       toast.error("Dê um nome ao fluxo");
       return;
     }
-    const trigger = newAction === "repost" ? "post_published" : newTrigger;
+    const trigger = newTrigger;
     if (!trigger) {
       toast.error("Selecione o gatilho");
       return;
@@ -301,21 +302,26 @@ export default function Automations() {
               </div>
             </div>
 
-            {newAction === "webhook" && (
-              <div className="space-y-2">
-                <Label>Gatilho</Label>
-                <Select value={newTrigger} onValueChange={(v) => setNewTrigger(v as AutomationTrigger)}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Selecione o gatilho" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {TRIGGERS.map((t) => (
-                      <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
+            <div className="space-y-2">
+              <Label>Gatilho</Label>
+              <Select value={newTrigger} onValueChange={(v) => setNewTrigger(v as AutomationTrigger)}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Selecione o gatilho" />
+                </SelectTrigger>
+                <SelectContent>
+                  {TRIGGERS.map((t) => (
+                    <SelectItem key={t.value} value={t.value}>{t.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {newTrigger === "instagram_post_detected" && (
+                <p className="text-[11px] text-muted-foreground">
+                  Verifica seu Instagram a cada poucos minutos e reposta o que você publicar por lá — inclusive
+                  direto do app do Instagram. Publicações feitas por aqui são ignoradas, para não sair duplicado.
+                  Exige a conta cadastrada em <strong>Meta Business Direto</strong>.
+                </p>
+              )}
+            </div>
 
             {newAction === "webhook" ? (
               <div className="space-y-2">

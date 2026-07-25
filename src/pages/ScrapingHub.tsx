@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ScanSearch, Loader2, Search, Link2, Copy, FileText, Check, Send, Sparkles, Pencil, Images } from "lucide-react";
+import { ScanSearch, Loader2, Search, Link2, Copy, FileText, Check, Send, Sparkles, Pencil, Images, Globe, Newspaper, TrendingUp } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -18,6 +18,7 @@ import {
   type ScrapeProvider,
   type ScrapeResult,
   type SearchResultItem,
+  type SearchTopic,
 } from "@/services/scrapingService";
 
 const PROVIDER_LABELS: Record<ScrapeProvider, string> = {
@@ -27,6 +28,13 @@ const PROVIDER_LABELS: Record<ScrapeProvider, string> = {
   tavily: "Tavily",
   exa: "Exa",
 };
+
+/** The three search modes: Tavily and Exa filter natively, the others get a query hint. */
+const TOPIC_OPTIONS: { value: SearchTopic; label: string; hint: string; Icon: typeof Globe }[] = [
+  { value: "web", label: "Web", hint: "Busca geral na web, sem filtro de categoria.", Icon: Globe },
+  { value: "news", label: "Notícias", hint: "Prioriza notícias e informações recentes.", Icon: Newspaper },
+  { value: "finance", label: "Finanças", hint: "Prioriza dados de mercado, cotações e relatórios financeiros.", Icon: TrendingUp },
+];
 
 const PLATFORM_OPTIONS = [
   { value: "Instagram", label: "Instagram" },
@@ -41,6 +49,7 @@ const PLATFORM_OPTIONS = [
 export default function ScrapingHub() {
   const navigate = useNavigate();
   const [mode, setMode] = useState<"extract" | "search">("extract");
+  const [topic, setTopic] = useState<SearchTopic>("web");
   const [provider, setProvider] = useState<ScrapeProvider>("auto");
   const [configured, setConfigured] = useState<Record<string, boolean>>({});
   const [target, setTarget] = useState("");
@@ -101,7 +110,7 @@ export default function ScrapingHub() {
           setExtractResult(result);
         }
       } else {
-        const results = await searchWeb(value, provider);
+        const results = await searchWeb(value, provider, topic);
         if (results.length === 0) {
           toast.error("Nenhum resultado encontrado");
         } else {
@@ -227,6 +236,30 @@ export default function ScrapingHub() {
               );
             })}
           </div>
+          {mode === "search" && (
+            <div className="mt-3 space-y-1.5">
+              <p className="text-xs text-muted-foreground">Foco da busca</p>
+              <div className="flex flex-wrap gap-2">
+                {TOPIC_OPTIONS.map((t) => (
+                  <button
+                    key={t.value}
+                    onClick={() => setTopic(t.value)}
+                    className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-all ${
+                      topic === t.value
+                        ? "border-primary bg-primary/10 text-primary"
+                        : "border-border bg-accent/20 text-muted-foreground hover:border-primary/50"
+                    }`}
+                  >
+                    <t.Icon className="w-3.5 h-3.5" />
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                {TOPIC_OPTIONS.find((t) => t.value === topic)?.hint}
+              </p>
+            </div>
+          )}
           {mode === "search" && !configured.jina && (
             <p className="text-[11px] text-muted-foreground mt-1.5">
               Jina AI: a extração de URL funciona sem chave, mas a pesquisa na web exige uma chave (mesmo grátis) — por isso está desabilitado aqui.

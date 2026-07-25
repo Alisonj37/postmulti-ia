@@ -9,7 +9,7 @@
 
 import { apiFetch } from "@/lib/apiClient";
 
-export type AutomationTrigger = "post_published" | "post_scheduled";
+export type AutomationTrigger = "post_published" | "post_scheduled" | "instagram_post_detected";
 export type AutomationAction = "webhook" | "repost";
 
 export interface Automation {

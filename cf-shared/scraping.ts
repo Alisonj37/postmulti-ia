@@ -17,6 +17,25 @@ export interface ScrapeResult {
   content: string;
 }
 
+/** Search focus, mirroring the three modes offered in the app's Central de Scraping. */
+export type SearchTopic = "web" | "news" | "finance";
+
+/**
+ * Tavily and Exa can filter by topic natively; Jina and Firecrawl can't, so
+ * for those the intent is folded into the query itself. That's weaker than a
+ * real filter, but better than silently ignoring the mode the user picked.
+ */
+const TOPIC_QUERY_HINT: Record<SearchTopic, string> = {
+  web: "",
+  news: "últimas notícias",
+  finance: "cotação mercado financeiro dados",
+};
+
+function applyTopicHint(query: string, topic: SearchTopic): string {
+  const hint = TOPIC_QUERY_HINT[topic];
+  return hint ? `${query} ${hint}` : query;
+}
+
 export interface SearchResultItem {
   title?: string;
   url: string;
@@ -57,7 +76,8 @@ async function extractJina(url: string, key?: string): Promise<ScrapeResult> {
   return { provider: "jina", title: d.title, url: d.url || url, content: d.content || "" };
 }
 
-async function searchJina(query: string, key: string): Promise<SearchResultItem[]> {
+async function searchJina(query: string, key: string, topic: SearchTopic): Promise<SearchResultItem[]> {
+  query = applyTopicHint(query, topic);
   const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, {
     headers: { Accept: "application/json", Authorization: `Bearer ${key}` },
   });
@@ -79,7 +99,8 @@ async function extractFirecrawl(url: string, key: string): Promise<ScrapeResult>
   return { provider: "firecrawl", title: data.data?.metadata?.title, url, content: data.data?.markdown || "" };
 }
 
-async function searchFirecrawl(query: string, key: string): Promise<SearchResultItem[]> {
+async function searchFirecrawl(query: string, key: string, topic: SearchTopic): Promise<SearchResultItem[]> {
+  query = applyTopicHint(query, topic);
   const res = await fetch("https://api.firecrawl.dev/v1/search", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
@@ -105,11 +126,12 @@ async function extractTavily(url: string, key: string): Promise<ScrapeResult> {
   return { provider: "tavily", url, content: result.raw_content || "" };
 }
 
-async function searchTavily(query: string, key: string): Promise<SearchResultItem[]> {
+async function searchTavily(query: string, key: string, topic: SearchTopic): Promise<SearchResultItem[]> {
   const res = await fetch("https://api.tavily.com/search", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ api_key: key, query }),
+    // Tavily filters natively; "general" is its name for an unfiltered search.
+    body: JSON.stringify({ api_key: key, query, topic: topic === "web" ? "general" : topic }),
   });
   const data = (await res.json()) as { error?: string; results?: { title?: string; url: string; content?: string }[] };
   if (!res.ok) throw new Error(data.error || `Tavily erro ${res.status}`);
@@ -131,11 +153,19 @@ async function extractExa(url: string, key: string): Promise<ScrapeResult> {
   return { provider: "exa", title: result.title, url, content: result.text || "" };
 }
 
-async function searchExa(query: string, key: string): Promise<SearchResultItem[]> {
+/** Exa's own category vocabulary; "web" means no category filter at all. */
+const EXA_CATEGORY: Record<SearchTopic, string | undefined> = {
+  web: undefined,
+  news: "news",
+  finance: "financial report",
+};
+
+async function searchExa(query: string, key: string, topic: SearchTopic): Promise<SearchResultItem[]> {
+  const category = EXA_CATEGORY[topic];
   const res = await fetch("https://api.exa.ai/search", {
     method: "POST",
     headers: { "x-api-key": key, "Content-Type": "application/json" },
-    body: JSON.stringify({ query, contents: { text: true } }),
+    body: JSON.stringify({ query, contents: { text: true }, ...(category ? { category } : {}) }),
   });
   const data = (await res.json()) as { error?: string; results?: { title?: string; url: string; text?: string }[] };
   if (!res.ok) throw new Error(data.error || `Exa erro ${res.status}`);
@@ -157,17 +187,22 @@ export async function extractUrl(provider: Provider, url: string, keys: ScrapeKe
   }
 }
 
-export async function searchQuery(provider: Provider, query: string, keys: ScrapeKeys): Promise<SearchResultItem[]> {
+export async function searchQuery(
+  provider: Provider,
+  query: string,
+  keys: ScrapeKeys,
+  topic: SearchTopic = "web"
+): Promise<SearchResultItem[]> {
   switch (provider) {
     case "jina":
       // Unlike Jina's Reader (extract), Search always requires a key.
-      return searchJina(query, requireKey(keys, "jina", "Jina AI (a pesquisa exige chave, diferente da extração de URL)"));
+      return searchJina(query, requireKey(keys, "jina", "Jina AI (a pesquisa exige chave, diferente da extração de URL)"), topic);
     case "firecrawl":
-      return searchFirecrawl(query, requireKey(keys, "firecrawl", "Firecrawl"));
+      return searchFirecrawl(query, requireKey(keys, "firecrawl", "Firecrawl"), topic);
     case "tavily":
-      return searchTavily(query, requireKey(keys, "tavily", "Tavily"));
+      return searchTavily(query, requireKey(keys, "tavily", "Tavily"), topic);
     case "exa":
-      return searchExa(query, requireKey(keys, "exa", "Exa"));
+      return searchExa(query, requireKey(keys, "exa", "Exa"), topic);
   }
 }
 
@@ -185,13 +220,13 @@ export async function extractAuto(url: string, keys: ScrapeKeys): Promise<Scrape
   throw lastErr instanceof Error ? lastErr : new Error("Nenhum provedor de scraping disponível");
 }
 
-export async function searchAuto(query: string, keys: ScrapeKeys): Promise<SearchResultItem[]> {
+export async function searchAuto(query: string, keys: ScrapeKeys, topic: SearchTopic = "web"): Promise<SearchResultItem[]> {
   let lastErr: unknown;
   for (const p of PROVIDERS) {
     // Unlike extract, Jina's Search endpoint always requires a key too — skip it here instead of a doomed request.
     if (!keys[p]) continue;
     try {
-      return await searchQuery(p, query, keys);
+      return await searchQuery(p, query, keys, topic);
     } catch (e) {
       lastErr = e;
     }
