@@ -44,6 +44,7 @@ import {
   type KieAspectRatio,
   type KieVideoAspectRatio,
 } from "../cf-shared/kieai";
+import { burnSubtitles, type SubtitleSegment, type SubtitleStyle } from "../cf-shared/subtitles";
 
 interface StoredMetaAccount {
   id: string;
@@ -88,7 +89,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "1.8.0" };
+const SERVER_INFO = { name: "postmulti-ia", version: "1.9.0" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
@@ -838,6 +839,56 @@ async function toolGenerateSpeech(env: Env, args: Record<string, unknown>): Prom
   return { audioUrl: presign.publicUrl };
 }
 
+async function toolAddSubtitlesToVideo(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const videoUrl = String(args.video_url ?? "").trim();
+  if (!videoUrl) throw new Error("O campo 'video_url' é obrigatório (link do vídeo a legendar).");
+
+  const [cloud, preset, openaiKey] = await Promise.all([
+    getStoredKey(env, "cloudinary_cloud"),
+    getStoredKey(env, "cloudinary_preset"),
+    getStoredKey(env, "openai"),
+  ]);
+  if (!cloud || !preset) {
+    throw new Error("Cloudinary não configurado. Defina Cloud name + Upload preset em Configurações no app.");
+  }
+
+  // Callers may pass their own segments (e.g. a translated transcript); only
+  // then is OpenAI optional, since Whisper is what needs the key.
+  const rawSegments = Array.isArray(args.segments) ? (args.segments as Record<string, unknown>[]) : undefined;
+  const segments: SubtitleSegment[] | undefined = rawSegments?.map((s) => ({
+    start: Number(s.start) || 0,
+    end: Number(s.end) || 0,
+    text: String(s.text ?? ""),
+  }));
+  if ((!segments || segments.length === 0) && !openaiKey) {
+    throw new Error("OpenAI não configurado — é a chave usada para transcrever o áudio. Defina em Configurações no app.");
+  }
+
+  const style: SubtitleStyle = {
+    fontSize: args.font_size !== undefined ? Number(args.font_size) : undefined,
+    fontFamily: typeof args.font_family === "string" ? args.font_family : undefined,
+    color: typeof args.color === "string" ? args.color : undefined,
+    background: typeof args.background === "string" ? args.background : undefined,
+  };
+
+  const result = await burnSubtitles({
+    cloud,
+    preset,
+    openaiKey: openaiKey || "",
+    videoUrl,
+    style,
+    segments,
+  });
+
+  return {
+    subtitled_video_url: result.videoUrl,
+    language: result.language,
+    segments: result.segmentCount,
+    transcript: result.transcript,
+    note: "Publique com create_post usando media_urls=[subtitled_video_url].",
+  };
+}
+
 async function toolGenerateTalkingVideo(env: Env, args: Record<string, unknown>): Promise<unknown> {
   const kieaiKey = await getStoredKey(env, "kieai");
   if (!kieaiKey) throw new Error("Kie.ai não configurado. Defina a chave em Configurações no app.");
@@ -1155,6 +1206,36 @@ const TOOLS = [
     },
   },
   {
+    name: "add_subtitles_to_video",
+    description:
+      "Adiciona legendas QUEIMADAS num vídeo (o texto fica gravado na imagem, como nos Reels/TikTok). Transcreve o áudio automaticamente com Whisper e devolve a URL do vídeo já legendado — publique com create_post usando media_urls. Use sempre que for publicar um vídeo falado no TikTok/Reels/Shorts, onde legenda é praticamente obrigatória. Requer Cloudinary e OpenAI configurados em Configurações.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        video_url: { type: "string", description: "URL pública do vídeo (link direto .mp4 ou link do Google Drive)." },
+        font_size: { type: "number", description: "Tamanho da fonte (padrão: 24). Vídeos verticais costumam pedir 28-32." },
+        font_family: { type: "string", description: "Fonte (padrão: arial). Ex: arial, verdana, impact." },
+        color: { type: "string", description: "Cor do texto — nome ou hex, ex: white, #ffcc00 (padrão: white)." },
+        background: { type: "string", description: "Cor da faixa atrás do texto, ex: black (padrão) — melhora a leitura sobre qualquer cena." },
+        segments: {
+          type: "array",
+          description: "Opcional: legendas prontas, com tempos. Se omitido, o áudio é transcrito automaticamente. Útil para legenda traduzida ou revisada.",
+          items: {
+            type: "object",
+            properties: {
+              start: { type: "number", description: "Início em segundos." },
+              end: { type: "number", description: "Fim em segundos." },
+              text: { type: "string", description: "Texto da legenda." },
+            },
+            required: ["start", "end", "text"],
+          },
+        },
+      },
+      required: ["video_url"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "generate_talking_video",
     description:
       "Combina uma imagem (personagem/objeto) com um áudio de narração num vídeo com lip-sync via Kie.ai InfiniteTalk — mesmo motor da página Talking Objects do app. Gere a imagem com generate_image e o áudio com generate_speech antes, se ainda não tiver URLs prontas. Pode levar de 1 a 3 minutos.",
@@ -1294,6 +1375,8 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>): 
       return toolGenerateVideo(env, args);
     case "generate_speech":
       return toolGenerateSpeech(env, args);
+    case "add_subtitles_to_video":
+      return toolAddSubtitlesToVideo(env, args);
     case "generate_talking_video":
       return toolGenerateTalkingVideo(env, args);
     case "scrape_url":
@@ -1359,6 +1442,7 @@ async function handleRpc(env: Env, message: JsonRpcRequest): Promise<Response> {
             "Direto (sem Zernio): list_meta_accounts/publish_to_meta (Facebook/Instagram), list_youtube_accounts/publish_to_youtube, list_linkedin_accounts/publish_to_linkedin. " +
             "Carrossel: generate_carousel gera as imagens dos slides (MarkupGo) — publique o resultado com create_post usando media_urls. " +
             "Mídia com IA (Kie.ai/OpenAI): generate_image, generate_video (Veo 3.1), generate_speech (narração) e generate_talking_video (Talking Objects — combina imagem+áudio com lip-sync) — mesmos motores das páginas do app, sem precisar abrir a UI. " +
+            "Legenda: add_subtitles_to_video queima legendas no vídeo (transcrição automática via Whisper) — use ANTES de create_post ao publicar vídeo falado no TikTok/Reels/Shorts, passando a URL retornada em media_urls. " +
             "Automações: list_automations/create_automation/set_automation_active/delete_automation — repost nativo ou webhook n8n disparado ao publicar. " +
             "Central de Scraping: scrape_url, search_web.",
         })
