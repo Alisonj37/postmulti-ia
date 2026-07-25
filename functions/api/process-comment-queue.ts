@@ -9,6 +9,7 @@
 import { type KVNamespace } from "../../cf-shared/kvStore";
 import { processDueDms } from "../../cf-shared/commentAutomations";
 import { timingSafeEqual } from "../../cf-shared/session";
+import { recordUptimeSample } from "../../cf-shared/statusStore";
 
 interface Env {
   PMIA_KV?: KVNamespace;
@@ -31,9 +32,22 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     return new Response("Forbidden", { status: 403 });
   }
 
-  const result = await processDueDms(env.PMIA_KV);
-  return new Response(JSON.stringify({ ok: true, ...result }), {
-    status: 200,
-    headers: { "Content-Type": "application/json" },
-  });
+  // This tick is the app's only regular heartbeat, so it doubles as the
+  // uptime sampler for the Painel de Status — a failure here means the
+  // Functions runtime or KV is unhealthy, which is exactly what uptime
+  // should reflect.
+  try {
+    const result = await processDueDms(env.PMIA_KV);
+    await recordUptimeSample(env.PMIA_KV, true);
+    return new Response(JSON.stringify({ ok: true, ...result }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  } catch (e) {
+    await recordUptimeSample(env.PMIA_KV, false);
+    return new Response(
+      JSON.stringify({ ok: false, error: e instanceof Error ? e.message : "Erro desconhecido" }),
+      { status: 500, headers: { "Content-Type": "application/json" } }
+    );
+  }
 };

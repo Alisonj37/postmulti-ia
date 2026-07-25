@@ -13,6 +13,7 @@
 
 import { readList, writeList, type KVNamespace } from "./kvStore";
 import { listAccounts, createPostRaw } from "./zernio";
+import { logStatusEvent } from "./statusStore";
 
 export type AutomationTrigger = "post_published" | "post_scheduled";
 export type AutomationAction = "webhook" | "repost";
@@ -116,10 +117,18 @@ async function runWebhook(kv: KVNamespace, automation: Automation, payload: Auto
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    if (res.ok) await recordRun(kv, automation.id);
-    else console.warn(`[Automations] Webhook "${automation.name}" respondeu ${res.status}`);
+    if (res.ok) {
+      await recordRun(kv, automation.id);
+    } else {
+      await logStatusEvent(kv, "warning", "Automações", `Webhook "${automation.name}" respondeu ${res.status}`);
+    }
   } catch (err) {
-    console.warn(`[Automations] Webhook "${automation.name}" falhou:`, err);
+    await logStatusEvent(
+      kv,
+      "error",
+      "Automações",
+      `Webhook "${automation.name}" falhou: ${err instanceof Error ? err.message : String(err)}`
+    );
   }
 }
 
@@ -159,7 +168,12 @@ async function runRepost(
     await createPostRaw(zernioApiKey, body);
     await recordRun(kv, automation.id);
   } catch (err) {
-    console.warn(`[Automations] Repost "${automation.name}" falhou:`, err);
+    await logStatusEvent(
+      kv,
+      "error",
+      "Automações",
+      `Repost "${automation.name}" falhou: ${err instanceof Error ? err.message : String(err)}`
+    );
   }
 }
 
