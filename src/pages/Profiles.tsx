@@ -24,13 +24,71 @@ import {
   ALL_PROFILES,
   type Profile,
   type Assignments,
+  type AccountSource,
 } from "@/services/profilesService";
-import { fetchAccounts, type ZernioAccount } from "@/services/lateService";
+import { fetchAccounts } from "@/services/lateService";
+import { fetchMetaAccounts } from "@/services/metaService";
+import { fetchYouTubeAccounts } from "@/services/youtubeService";
+import { fetchLinkedInAccounts } from "@/services/linkedinService";
+
+/**
+ * One flat shape for accounts coming from all four backends, so the grid
+ * below doesn't need a branch per source. `ref` is what the assignment map is
+ * keyed by, and it already carries the source.
+ */
+interface AssignableAccount {
+  ref: string;
+  id: string;
+  source: AccountSource;
+  sourceLabel: string;
+  name: string;
+  platform: string;
+}
+
+const SOURCE_LABEL: Record<AccountSource, string> = {
+  zernio: "Redes conectadas",
+  meta: "Meta Business Direto",
+  youtube: "YouTube Direto",
+  linkedin: "LinkedIn Direto",
+};
+
+function build(source: AccountSource, id: string, name: string, platform: string): AssignableAccount {
+  return { ref: accountRef(source, id), id, source, sourceLabel: SOURCE_LABEL[source], name, platform };
+}
+
+const SOURCE_ORDER: AccountSource[] = ["zernio", "meta", "youtube", "linkedin"];
+
+/**
+ * Groups accounts under their backend. Two accounts can share a name across
+ * backends (the same Instagram reachable via Zernio and via Meta Direto), so
+ * the source has to be visible or the user can't tell the chips apart.
+ */
+function groupBySource(list: AssignableAccount[]): [AccountSource, AssignableAccount[]][] {
+  return SOURCE_ORDER.map((source) => [source, list.filter((a) => a.source === source)] as const)
+    .filter(([, items]) => items.length > 0)
+    .map(([source, items]) => [source, [...items]]);
+}
+
+/** Loads every account from every backend, unfiltered — this page is where they get organised. */
+async function loadAllAccounts(): Promise<AssignableAccount[]> {
+  const [zernio, meta, youtube, linkedin] = await Promise.all([
+    fetchAccounts(ALL_PROFILES).catch(() => []),
+    fetchMetaAccounts(ALL_PROFILES).then((r) => r.accounts).catch(() => []),
+    fetchYouTubeAccounts(ALL_PROFILES).then((r) => r.accounts).catch(() => []),
+    fetchLinkedInAccounts(ALL_PROFILES).then((r) => r.accounts).catch(() => []),
+  ]);
+  return [
+    ...zernio.map((a) => build("zernio", a._id, a.name || a.username || a.platform || "Conta", a.platform || "")),
+    ...meta.map((a) => build("meta", a.id, a.label, a.igUserId ? "instagram" : "facebook")),
+    ...youtube.map((a) => build("youtube", a.id, a.label, "youtube")),
+    ...linkedin.map((a) => build("linkedin", a.id, a.label, "linkedin")),
+  ];
+}
 
 export default function Profiles() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [assignments, setAssignments] = useState<Assignments>({});
-  const [accounts, setAccounts] = useState<ZernioAccount[]>([]);
+  const [accounts, setAccounts] = useState<AssignableAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -43,10 +101,7 @@ export default function Profiles() {
     try {
       // "all" so this page can assign accounts that belong to other profiles
       // — filtering here would hide exactly what needs organising.
-      const [state, allAccounts] = await Promise.all([
-        fetchProfiles(),
-        fetchAccounts(ALL_PROFILES).catch(() => [] as ZernioAccount[]),
-      ]);
+      const [state, allAccounts] = await Promise.all([fetchProfiles(), loadAllAccounts()]);
       setProfiles(state.profiles);
       setAssignments(state.assignments);
       setAccounts(allAccounts);
@@ -109,8 +164,8 @@ export default function Profiles() {
   };
 
   /** Moves an account into a profile, or out of it when it's already there. */
-  const toggleAccount = async (account: ZernioAccount, profileId: string) => {
-    const ref = accountRef("zernio", account._id);
+  const toggleAccount = async (account: AssignableAccount, profileId: string) => {
+    const ref = account.ref;
     const target = assignments[ref] === profileId ? null : profileId;
     // Optimistic: the grid is the main interaction here and should feel instant.
     setAssignments((prev) => {
@@ -127,7 +182,7 @@ export default function Profiles() {
     }
   };
 
-  const unassigned = accounts.filter((a) => !assignments[accountRef("zernio", a._id)]);
+  const unassigned = accounts.filter((a) => !assignments[a.ref]);
 
   if (loading) {
     return (
@@ -173,7 +228,7 @@ export default function Profiles() {
       ) : (
         <div className="space-y-4">
           {profiles.map((profile) => {
-            const mine = accounts.filter((a) => assignments[accountRef("zernio", a._id)] === profile.id);
+            const mine = accounts.filter((a) => assignments[a.ref] === profile.id);
             return (
               <div key={profile.id} className="glass rounded-xl p-5 space-y-4">
                 <div className="flex items-center justify-between gap-3">
@@ -210,23 +265,27 @@ export default function Profiles() {
                     Nenhuma conta conectada ainda. Conecte suas redes em "Canais".
                   </p>
                 ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {accounts.map((account) => {
-                      const ref = accountRef("zernio", account._id);
-                      const owner = assignments[ref];
+                  groupBySource(accounts).map(([source, items]) => (
+                  <div key={source} className="space-y-1.5">
+                    <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                      {SOURCE_LABEL[source]}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                    {items.map((account) => {
+                      const owner = assignments[account.ref];
                       const isMine = owner === profile.id;
                       const takenByOther = !!owner && !isMine;
                       return (
                         <button
-                          key={account._id}
+                          key={account.ref}
                           onClick={() => toggleAccount(account, profile.id)}
                           disabled={takenByOther}
                           title={
                             takenByOther
                               ? `Já está em ${profiles.find((p) => p.id === owner)?.name ?? "outro perfil"}`
-                              : isMine
-                                ? "Clique para tirar deste perfil"
-                                : "Clique para adicionar a este perfil"
+                              : `${account.sourceLabel} — ${
+                                  isMine ? "clique para tirar deste perfil" : "clique para adicionar a este perfil"
+                                }`
                           }
                           className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs transition ${
                             isMine
@@ -236,15 +295,15 @@ export default function Profiles() {
                                 : "border-border text-muted-foreground hover:border-primary/50"
                           }`}
                         >
-                          <PlatformIcon platform={account.platform || ""} size={14} />
-                          <span className="max-w-[140px] truncate">
-                            {account.name || account.username || account.platform}
-                          </span>
+                          <PlatformIcon platform={account.platform} size={14} />
+                          <span className="max-w-[140px] truncate">{account.name}</span>
                           {isMine && <Check className="w-3 h-3 text-primary" />}
                         </button>
                       );
                     })}
+                    </div>
                   </div>
+                  ))
                 )}
               </div>
             );
@@ -260,17 +319,24 @@ export default function Profiles() {
               ? "Todas as contas já estão em algum perfil."
               : "Estas contas só aparecem quando “Todos os perfis” está selecionado."}
           </p>
-          <div className="flex flex-wrap gap-2">
-            {unassigned.map((account) => (
-              <span
-                key={account._id}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-border text-xs text-muted-foreground"
-              >
-                <PlatformIcon platform={account.platform || ""} size={14} />
-                <span className="max-w-[140px] truncate">
-                  {account.name || account.username || account.platform}
-                </span>
-              </span>
+          <div className="space-y-3">
+            {groupBySource(unassigned).map(([source, items]) => (
+              <div key={source} className="space-y-1.5">
+                <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                  {SOURCE_LABEL[source]}
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {items.map((account) => (
+                    <span
+                      key={account.ref}
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-border text-xs text-muted-foreground"
+                    >
+                      <PlatformIcon platform={account.platform} size={14} />
+                      <span className="max-w-[140px] truncate">{account.name}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
             ))}
           </div>
         </div>

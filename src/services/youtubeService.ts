@@ -12,8 +12,9 @@ export interface YouTubeAccount {
   refreshToken: string; // masked when returned from GET
 }
 
-export async function fetchYouTubeAccounts(): Promise<{ kvConfigured: boolean; accounts: YouTubeAccount[] }> {
-  const res = await apiFetch("/api/youtube-accounts");
+/** Omitting profileId uses the active profile; pass "all" to bypass the filter (the Perfis page needs every account). */
+export async function fetchYouTubeAccounts(profileId?: string): Promise<{ kvConfigured: boolean; accounts: YouTubeAccount[] }> {
+  const res = await apiFetch("/api/youtube-accounts" + (profileId ? `?profile_id=${encodeURIComponent(profileId)}` : ""));
   if (!res.ok) throw new Error(`Erro ao buscar contas do YouTube: ${res.status}`);
   return res.json();
 }

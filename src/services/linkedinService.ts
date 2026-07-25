@@ -12,8 +12,9 @@ export interface LinkedInAccount {
   obtainedAt?: string;
 }
 
-export async function fetchLinkedInAccounts(): Promise<{ kvConfigured: boolean; accounts: LinkedInAccount[] }> {
-  const res = await apiFetch("/api/linkedin-accounts");
+/** Omitting profileId uses the active profile; pass "all" to bypass the filter (the Perfis page needs every account). */
+export async function fetchLinkedInAccounts(profileId?: string): Promise<{ kvConfigured: boolean; accounts: LinkedInAccount[] }> {
+  const res = await apiFetch("/api/linkedin-accounts" + (profileId ? `?profile_id=${encodeURIComponent(profileId)}` : ""));
   if (!res.ok) throw new Error(`Erro ao buscar contas do LinkedIn: ${res.status}`);
   return res.json();
 }
