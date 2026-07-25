@@ -4,8 +4,10 @@ import { apiFetch } from "@/lib/apiClient";
 const API_BASE = "/api";
 
 /** Call the late-proxy Cloudflare function (Zernio passthrough) */
-async function lateProxy(path: string, method: "GET" | "POST" = "GET", body?: unknown): Promise<Response> {
-  const url = `${API_BASE}/late-proxy?path=${encodeURIComponent(path)}`;
+async function lateProxy(path: string, method: "GET" | "POST" = "GET", body?: unknown, profileId?: string): Promise<Response> {
+  const url =
+    `${API_BASE}/late-proxy?path=${encodeURIComponent(path)}` +
+    (profileId ? `&profile_id=${encodeURIComponent(profileId)}` : "");
   console.log(`[API] Chamando "late-proxy" path=${path} method=${method}`, body);
   const options: RequestInit = {
     method,
@@ -33,8 +35,9 @@ export interface ZernioAccount {
 /** @deprecated Use ZernioAccount instead */
 export type LateAccount = ZernioAccount;
 
-export async function fetchAccounts(): Promise<ZernioAccount[]> {
-  const res = await lateProxy("accounts");
+/** Omitting profileId uses the active profile; pass "all" to bypass the filter (the Perfis page needs every account). */
+export async function fetchAccounts(profileId?: string): Promise<ZernioAccount[]> {
+  const res = await lateProxy("accounts", "GET", undefined, profileId);
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`Erro ao buscar contas: ${res.status} – ${text}`);
