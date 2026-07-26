@@ -60,6 +60,14 @@ import {
 } from "../cf-shared/kieai";
 import { generateFreeImage, FREE_ENGINE, WORKERS_AI_IMAGE_MODELS, type WorkersAiBinding } from "../cf-shared/workersAi";
 import {
+  fetchFacebookAnalytics,
+  fetchInstagramAnalytics,
+  fetchYouTubeAnalytics,
+  fetchLinkedInAnalytics,
+  aggregateDirect,
+  type DirectAccountAnalytics,
+} from "../cf-shared/directAnalytics";
+import {
   burnSubtitles,
   transcribeAndUploadSrt,
   subtitleLayer,
@@ -112,7 +120,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "2.2.0" };
+const SERVER_INFO = { name: "postmulti-ia", version: "2.3.0" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
@@ -530,6 +538,53 @@ async function toolGetAnalytics(env: Env): Promise<unknown> {
   // brand the user is currently working on — not all of them at once.
   const { accountIds } = await accountsForProfile(env.PMIA_KV);
   return fetchAnalytics(zernioKey(env), { accountIds });
+}
+
+
+/**
+ * Reads each network's own API instead of Zernio. Exists because Zernio's
+ * /analytics answers HTTP 402 on this account, so the numbers have to come
+ * from the direct backends — which already hold their own tokens.
+ */
+async function toolGetDirectAnalytics(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  if (!env.PMIA_KV) throw new Error("KV não configurado — não há contas diretas para consultar.");
+  const days = Math.min(Math.max(Number(args.days) || 30, 1), 90);
+  const sinceIso = new Date(Date.now() - days * 86_400_000).toISOString();
+
+  const { profileId } = await accountsForProfile(env.PMIA_KV);
+  const assignments = profileId === ALL_PROFILES ? {} : await loadAssignments(env.PMIA_KV);
+  const inProfile = (source: "meta" | "youtube" | "linkedin", id: string) =>
+    profileId === ALL_PROFILES || assignments[accountRef(source, id)] === profileId;
+
+  const [meta, youtube, linkedin] = await Promise.all([
+    readList<StoredMetaAccount>(env.PMIA_KV, "meta_accounts"),
+    readList<StoredYouTubeAccount>(env.PMIA_KV, "youtube_accounts"),
+    readList<StoredLinkedInAccount>(env.PMIA_KV, "linkedin_accounts"),
+  ]);
+
+  const jobs: Promise<DirectAccountAnalytics>[] = [];
+  for (const acc of meta) {
+    if (!inProfile("meta", acc.id)) continue;
+    if (acc.pageId) jobs.push(fetchFacebookAnalytics(acc, sinceIso));
+    if (acc.igUserId) jobs.push(fetchInstagramAnalytics({ ...acc, igUserId: acc.igUserId }, sinceIso));
+  }
+  for (const acc of youtube) if (inProfile("youtube", acc.id)) jobs.push(fetchYouTubeAnalytics(acc, sinceIso));
+  for (const acc of linkedin) if (inProfile("linkedin", acc.id)) jobs.push(fetchLinkedInAnalytics(acc));
+
+  const settled = await Promise.allSettled(jobs);
+  const accounts = settled
+    .filter((r): r is PromiseFulfilledResult<DirectAccountAnalytics> => r.status === "fulfilled")
+    .map((r) => r.value);
+
+  return {
+    days,
+    profileId,
+    totals: aggregateDirect(accounts),
+    accounts,
+    note: accounts.some((a) => a.error)
+      ? "Algumas contas trouxeram 'error' — normalmente é permissão faltando, e a mensagem diz o que reautorizar."
+      : undefined,
+  };
 }
 
 // ---- Cloudinary remix + republish ----
@@ -1183,10 +1238,23 @@ const TOOLS = [
   {
     name: "get_analytics",
     description:
-      "Métricas dos últimos 30 dias: alcance, impressões, engajamento, seguidores, top posts e comparação com o período anterior.",
+      "Métricas dos últimos 30 dias VIA ZERNIO: alcance, impressões, engajamento, seguidores, top posts e comparação com o período anterior. Atenção: se o plano da Zernio não incluir analytics, o endpoint responde HTTP 402 e tudo volta zerado — nesse caso use get_direct_analytics, que lê as APIs das redes diretamente.",
     inputSchema: {
       type: "object",
       properties: { refresh: { type: "boolean", description: "Ignorar o cache de 1 hora" } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_direct_analytics",
+    description:
+      "Métricas lidas DIRETO das APIs das redes (Meta Business/Facebook/Instagram, YouTube e LinkedIn), sem passar pela Zernio e sem depender do plano dela. Devolve seguidores, curtidas, comentários, compartilhamentos e visualizações por conta, além dos posts do período com os números de cada um. Cada conta falha isoladamente e traz o próprio 'error' quando falta permissão. Respeita o perfil ativo.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        days: { type: "number", description: "Janela em dias (1 a 90, padrão 30)." },
+        refresh: { type: "boolean", description: "Ignorar o cache de 30 minutos." },
+      },
       additionalProperties: false,
     },
   },
@@ -1600,6 +1668,8 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>): 
       return toolDeletePost(env, args);
     case "get_analytics":
       return toolGetAnalytics(env);
+    case "get_direct_analytics":
+      return toolGetDirectAnalytics(env, args);
     case "remix_and_publish_video":
       return toolRemixPublish(env, args);
     case "list_meta_accounts":
@@ -1702,7 +1772,7 @@ async function handleRpc(env: Env, message: JsonRpcRequest): Promise<Response> {
             "Legenda: add_subtitles_to_video queima legendas no vídeo (transcrição automática via Whisper) — use ANTES de create_post ao publicar vídeo falado no TikTok/Reels/Shorts, passando a URL retornada em media_urls. " +
             "Automações: list_automations/create_automation/set_automation_active/delete_automation — repost nativo ou webhook n8n disparado ao publicar. " +
             "Perfis: list_profiles/set_active_profile/create_profile/delete_profile/assign_accounts_to_profile — cada perfil agrupa as contas de um cliente/marca. O perfil ativo é COMPARTILHADO com o app e filtra list_accounts e as publicações; confira com list_profiles antes de publicar. " +
-            "Central de Scraping: scrape_url, search_web.",
+            "Métricas: get_analytics (via Zernio — pode voltar zerado se o plano não incluir analytics) e get_direct_analytics (lê Meta/YouTube/LinkedIn direto, sem depender da Zernio — prefira este quando os números vierem zerados). Central de Scraping: scrape_url, search_web.",
         })
       );
     }
