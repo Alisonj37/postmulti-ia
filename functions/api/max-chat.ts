@@ -4,6 +4,7 @@
 // Route: /api/max-chat
 
 import { requireSession } from "../../cf-shared/session";
+import { chatCompletionBody } from "../../cf-shared/openaiChat";
 
 interface Env {
   APP_PASSWORD?: string;
@@ -37,13 +38,15 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const response = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: "gpt-5.5",
-        messages: [{ role: "system", content: SYSTEM_PROMPT }, ...messages.slice(-20)],
-        stream: true,
-        temperature: 0.8,
-        max_tokens: 2000,
-      }),
+      body: JSON.stringify(
+        chatCompletionBody("openai", {
+          model: "gpt-5.5",
+          messages: [{ role: "system", content: SYSTEM_PROMPT }, ...messages.slice(-20)],
+          stream: true,
+          maxTokens: 4000,
+          temperature: 0.8,
+        })
+      ),
     });
 
     if (!response.ok) {

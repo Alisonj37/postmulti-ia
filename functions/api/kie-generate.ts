@@ -77,6 +77,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       ]);
       const url = await generateFreeImage(env.AI, { cloud, preset }, {
         prompt,
+        model: typeof b.model === "string" && b.model.startsWith("@cf/") ? b.model : undefined,
         aspectRatio: typeof b.aspectRatio === "string" ? b.aspectRatio : undefined,
       });
       return json({ url });

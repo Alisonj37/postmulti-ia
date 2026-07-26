@@ -11,14 +11,18 @@ import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
 const QUANTITY_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 10];
 
 /**
- * Which renderer generates the image. The free one runs on Cloudflare's daily
- * Workers AI allocation and needs no API key; Kie.ai is the paid, higher-end
- * path. Free is the default so a fresh install can generate right away.
+ * Renderer + model in one control, because picking "free" and then picking a
+ * model is two decisions for what the user experiences as one. A "@cf/" value
+ * is a Cloudflare model on the free daily allocation; "kieai" is the paid path.
  */
 const ENGINES = [
-  { value: "workers-ai", label: "Grátis — FLUX.1 schnell" },
-  { value: "kieai", label: "Kie.ai — pago (mais qualidade)" },
+  { value: "@cf/black-forest-labs/flux-1-schnell", label: "Grátis — FLUX.1 schnell (rápido)" },
+  { value: "@cf/leonardo/lucid-origin", label: "Grátis — Lucid Origin (melhor qualidade)" },
+  { value: "@cf/leonardo/phoenix-1.0", label: "Grátis — Phoenix 1.0 (segue o prompt)" },
+  { value: "kieai", label: "Kie.ai — pago" },
 ];
+
+const isFree = (value: string) => value.startsWith("@cf/");
 
 const ASPECT_RATIOS: { value: string; label: string }[] = [
   { value: "1:1", label: "1:1 — Quadrado" },
@@ -71,7 +75,7 @@ export default function ImageGeneratorPanel({
   onImageFileChange,
 }: ImageGeneratorPanelProps) {
   const [quantity, setQuantity] = useState(1);
-  const [engine, setEngine] = useState("workers-ai");
+  const [engine, setEngine] = useState(ENGINES[0].value);
   const [aspectRatio, setAspectRatio] = useState("1:1");
   const [generating, setGenerating] = useState(false);
   const [regeneratingIdx, setRegeneratingIdx] = useState<number | null>(null);
@@ -106,7 +110,8 @@ export default function ImageGeneratorPanel({
           prompt: content.trim().slice(0, 500),
           quantity: effectiveQuantity,
           aspectRatio: effectiveRatio,
-          engine,
+          engine: isFree(engine) ? "workers-ai" : "kieai",
+          model: isFree(engine) ? engine : undefined,
           ...apiKeys,
       });
       if (error) throw new Error(error.message || "Erro ao gerar imagem");
@@ -143,7 +148,8 @@ export default function ImageGeneratorPanel({
           aspectRatio: effectiveRatio,
           carouselIndex: idx,
           carouselTotal: images.length,
-          engine,
+          engine: isFree(engine) ? "workers-ai" : "kieai",
+          model: isFree(engine) ? engine : undefined,
           ...apiKeys,
       });
       if (error) throw new Error(error.message);
@@ -288,9 +294,9 @@ export default function ImageGeneratorPanel({
         </SelectContent>
       </Select>
 
-      {engine === "workers-ai" && (
+      {isFree(engine) && (
         <p className="text-xs text-emerald-500">
-          💚 Motor grátis da Cloudflare — cota diária de ~20-50 imagens, sem chave de API
+          💚 Motor grátis da Cloudflare — cota diária compartilhada, sem chave de API
         </p>
       )}
 

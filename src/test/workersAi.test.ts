@@ -5,6 +5,7 @@ import {
   generateFreeImage,
   sizeForAspect,
   WORKERS_AI_IMAGE_MODEL,
+  WORKERS_AI_IMAGE_MODELS,
   FREE_ENGINE,
   type WorkersAiBinding,
 } from "../../cf-shared/workersAi";
@@ -59,19 +60,35 @@ describe("generateWorkersAiImage", () => {
     expect(ai.calls[0].inputs).toMatchObject({ width: 768, height: 1344 });
   });
 
-  it("retries without width/height when the model rejects them", async () => {
-    // Workers AI validates inputs per model, so an unsupported field throws.
-    // A square image beats no image, so the retry is the intended behaviour.
+  it("retries with prompt alone when the model rejects the optional fields", async () => {
+    // Workers AI validates inputs per model and the catalogue isn't uniform:
+    // steps and the size fields aren't accepted everywhere. A default-sized
+    // image beats no image, so the retry drops everything optional.
     const ai = fakeAi((_model, inputs) => {
-      if ("width" in inputs) throw new Error("no such field: width");
+      if ("width" in inputs || "steps" in inputs) throw new Error("no such field");
       return { image: "QUJD" };
     });
 
     const uri = await generateWorkersAiImage(ai, { prompt: "x", aspectRatio: "16:9" });
 
     expect(ai.calls).toHaveLength(2);
-    expect(ai.calls[1].inputs).not.toHaveProperty("width");
+    expect(Object.keys(ai.calls[1].inputs)).toEqual(["prompt"]);
     expect(uri).toBe("data:image/jpeg;base64,QUJD");
+  });
+
+  it("uses the model the caller picked", async () => {
+    const ai = fakeAi();
+    await generateWorkersAiImage(ai, { prompt: "x", model: "@cf/leonardo/lucid-origin" });
+    expect(ai.calls[0].model).toBe("@cf/leonardo/lucid-origin");
+  });
+
+  it("names the model in the error, so a bad id is obvious", async () => {
+    const ai = fakeAi(() => {
+      throw new Error("nope");
+    });
+    await expect(
+      generateWorkersAiImage(ai, { prompt: "x", model: "@cf/leonardo/phoenix-1.0" })
+    ).rejects.toThrow(/@cf\/leonardo\/phoenix-1\.0/);
   });
 
   it("surfaces the original error when even the retry fails", async () => {
@@ -167,5 +184,26 @@ describe("generateFreeImage", () => {
 describe("FREE_ENGINE", () => {
   it("is the exact marker the endpoints and the MCP tool branch on", () => {
     expect(FREE_ENGINE).toBe("workers-ai");
+  });
+});
+
+describe("WORKERS_AI_IMAGE_MODELS", () => {
+  it("keeps the verified model first — it is the default everywhere", () => {
+    expect(WORKERS_AI_IMAGE_MODELS[0].id).toBe(WORKERS_AI_IMAGE_MODEL);
+  });
+
+  it("uses the @cf/ prefix every caller routes on", () => {
+    // The app and the MCP both decide "free vs paid" by this prefix, so an id
+    // without it would silently be sent to Kie.ai instead.
+    for (const m of WORKERS_AI_IMAGE_MODELS) {
+      expect(m.id.startsWith("@cf/"), m.id).toBe(true);
+      expect(m.label).toBeTruthy();
+      expect(m.desc).toBeTruthy();
+    }
+  });
+
+  it("has no duplicate ids", () => {
+    const ids = WORKERS_AI_IMAGE_MODELS.map((m) => m.id);
+    expect(new Set(ids).size).toBe(ids.length);
   });
 });

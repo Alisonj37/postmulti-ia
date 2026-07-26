@@ -9,6 +9,7 @@ import { requireSession } from "../../cf-shared/session";
 import { type KVNamespace } from "../../cf-shared/kvStore";
 import { generateKieImage, type KieAspectRatio } from "../../cf-shared/kieai";
 import { generateFreeImage, FREE_ENGINE, type WorkersAiBinding } from "../../cf-shared/workersAi";
+import { chatCompletionBody } from "../../cf-shared/openaiChat";
 
 interface Env {
   APP_PASSWORD?: string;
@@ -38,27 +39,51 @@ function json(payload: unknown, status = 200): Response {
 type Keys = { openai: string | null; openrouter: string | null; kieai: string | null };
 
 async function chat(url: string, key: string, model: string, system: string, user: string, extraHeaders?: Record<string, string>): Promise<string> {
+  const vendor = url.includes("openrouter.ai") ? "openrouter" : "openai";
   const res = await fetch(url, {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...extraHeaders },
-    body: JSON.stringify({
-      model,
-      messages: [{ role: "system", content: system }, { role: "user", content: user }],
-      max_tokens: 300,
-      temperature: 0.7,
-    }),
+    // 1500, not 300: reasoning tokens come out of the same budget, and a
+    // prompt that runs out mid-thought returns empty — which silently
+    // degraded every generated image to the raw post text as its prompt.
+    body: JSON.stringify(
+      chatCompletionBody(vendor, {
+        model,
+        messages: [{ role: "system", content: system }, { role: "user", content: user }],
+        maxTokens: 1500,
+        temperature: 0.7,
+      })
+    ),
   });
-  if (!res.ok) throw new Error(`Geração de prompt falhou: ${res.status}`);
+  if (!res.ok) {
+    throw new Error(`Geração de prompt falhou: ${res.status} ${(await res.text().catch(() => "")).slice(0, 160)}`);
+  }
   const data = await res.json();
   return data.choices?.[0]?.message?.content?.trim() || user;
 }
 
 /** Best-effort: turn the raw post text into a richer image prompt. Never throws — falls back to the raw text if no text-model key is configured or the call fails. */
 async function generateImagePrompt(postText: string, keys: Keys, ctx?: string): Promise<string> {
-  const base =
-    "You are a visual prompt engineer. Given a social media post text, create a single detailed English prompt for an AI image generator describing a visually striking, professional image. Output ONLY the image prompt.";
-  const system = ctx ? `${base}\n\nIMPORTANT: part of a carousel set. ${ctx}. Keep a consistent visual style across images.` : base;
-  const user = `Create a detailed image generation prompt for this social media post:\n\n${postText}`;
+  // Written as explicit rules rather than a one-line brief. The two failures
+  // this addresses are images that ignore what the post is about, and images
+  // that look amateurish: the first comes from prompts that echo the post's
+  // wording instead of naming a subject, the second from prompts that never
+  // state a lens, a light or a composition.
+  const base = [
+    "You are a professional art director writing prompts for a text-to-image model.",
+    "Read the social media post and identify its concrete SUBJECT — the product, person, place, object or concept it is really about. The image must show that subject. Never illustrate the post's wording, hashtags, links or call to action.",
+    "Then write ONE English prompt, 40-70 words, that specifies, in this order:",
+    "1. the subject and what it is doing;",
+    "2. the setting and the composition (camera angle, framing, depth of field);",
+    "3. the lighting (e.g. soft window light, golden hour, studio softbox, dramatic rim light);",
+    "4. the visual style and finish (e.g. editorial photography, 3D render, flat vector illustration), plus a quality cue such as sharp focus, high detail.",
+    "Hard rules: no text, letters, numbers, logos or watermarks in the image. No collages, no split screens, no borders. One clear focal point.",
+    "Output ONLY the prompt itself — no preamble, no quotes, no explanation.",
+  ].join("\n");
+  const system = ctx
+    ? `${base}\n\nIMPORTANT: this is part of a carousel set. ${ctx}. Keep the same lighting, palette and style across every image so the set looks like one series.`
+    : base;
+  const user = `Write the image prompt for this social media post:\n\n${postText}`;
 
   try {
     if (keys.openai) {
@@ -124,6 +149,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     // "workers-ai" renders on Cloudflare's free daily allocation instead of
     // Kie.ai. Prompt enrichment is unchanged — only the renderer differs.
     const free = b.engine === FREE_ENGINE;
+    const freeModel = typeof b.model === "string" && b.model.startsWith("@cf/") ? b.model : undefined;
     const cloudinary = free
       ? {
           cloud: await getStoredKey(env, "cloudinary_cloud"),
@@ -140,7 +166,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
         const ctx = count > 1 ? `This is slide ${i + 1} of ${count}. Unique focus per slide, consistent style.` : undefined;
         const imagePrompt = rawPrompt ? prompt.trim() : await generateImagePrompt(prompt.trim(), keys, ctx);
         return cloudinary
-          ? generateFreeImage(env.AI, cloudinary, { prompt: imagePrompt, aspectRatio })
+          ? generateFreeImage(env.AI, cloudinary, { prompt: imagePrompt, aspectRatio, model: freeModel })
           : generateImage(imagePrompt, aspectRatio, keys);
       })
     );

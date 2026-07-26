@@ -23,11 +23,24 @@ export interface WorkersAiBinding {
 }
 
 /**
- * Only one model is exposed, and on purpose: FLUX.1 [schnell] is the one whose
- * id and response shape are confirmed. Adding ids we haven't verified is how
- * the Kie.ai integration ended up calling endpoints that never existed.
+ * FLUX.1 [schnell] stays the default because it is the one verified working
+ * in production. The two Leonardo models are the quality options: they are
+ * slower and cost more of the daily allocation, which is the trade the user
+ * makes when picking them.
  */
 export const WORKERS_AI_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
+
+export interface WorkersAiModel {
+  id: string;
+  label: string;
+  desc: string;
+}
+
+export const WORKERS_AI_IMAGE_MODELS: WorkersAiModel[] = [
+  { id: WORKERS_AI_IMAGE_MODEL, label: "FLUX.1 schnell", desc: "Rápido — gasta menos da cota diária" },
+  { id: "@cf/leonardo/lucid-origin", label: "Lucid Origin", desc: "Melhor qualidade — design gráfico nítido, full-HD" },
+  { id: "@cf/leonardo/phoenix-1.0", label: "Phoenix 1.0", desc: "Segue o prompt à risca e escreve texto legível" },
+];
 
 /** Marker the app and the MCP use to pick this engine over Kie.ai. */
 export const FREE_ENGINE = "workers-ai";
@@ -100,14 +113,15 @@ export async function generateWorkersAiImage(ai: WorkersAiBinding, opts: FreeIma
     result = await ai.run(model, { prompt, steps, width, height });
   } catch (err) {
     // Workers AI validates inputs against each model's schema and throws on
-    // fields the model doesn't declare. Not every image model takes width and
-    // height, so a rejection here is retried without them — a square image is
-    // a much better outcome than no image at all.
+    // fields the model doesn't declare, and the catalogue is not uniform —
+    // steps and the size fields are not accepted everywhere. The retry drops
+    // everything optional rather than guessing which field offended: a
+    // default-sized image beats no image at all.
     try {
-      result = await ai.run(model, { prompt, steps });
+      result = await ai.run(model, { prompt });
     } catch {
       throw new Error(
-        `Workers AI falhou ao gerar a imagem: ${err instanceof Error ? err.message : String(err)}`
+        `Workers AI falhou ao gerar a imagem com ${model}: ${err instanceof Error ? err.message : String(err)}`
       );
     }
   }

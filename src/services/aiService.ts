@@ -1,4 +1,5 @@
 import { getApiKey } from "./apiKeyService";
+import { chatCompletionBody } from "../../cf-shared/openaiChat";
 
 const PROVIDERS = {
   openrouter: {
@@ -74,12 +75,17 @@ async function callModel(modelId: string, provider: Provider, prompt: string): P
   const res = await fetch(cfg.baseUrl, {
     method: "POST",
     headers,
-    body: JSON.stringify({
-      model: modelId,
-      messages: [{ role: "user", content: prompt }],
-      max_tokens: 1024,
-      temperature: 0.8,
-    }),
+    // 4096 rather than 1024: on reasoning models the budget also covers the
+    // hidden reasoning tokens, and a post that runs out mid-thought comes
+    // back empty instead of short.
+    body: JSON.stringify(
+      chatCompletionBody(provider, {
+        model: modelId,
+        messages: [{ role: "user", content: prompt }],
+        maxTokens: 4096,
+        temperature: 0.8,
+      })
+    ),
   });
 
   if (!res.ok) {
