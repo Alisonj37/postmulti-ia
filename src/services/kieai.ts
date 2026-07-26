@@ -20,11 +20,17 @@ export interface KieModelOption {
   free?: boolean;
 }
 
-/** Value the server checks to route a request to the free engine. */
-export const FREE_IMAGE_MODEL = "workers-ai/flux-1-schnell";
+/**
+ * Free models are the Cloudflare ids themselves — the "@cf/" prefix is what
+ * marks them, so adding another one later needs no extra bookkeeping.
+ */
+export const FREE_IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell";
+export const isFreeImageModel = (model?: string) => !!model?.startsWith("@cf/");
 
 export const IMAGE_MODELS: KieModelOption[] = [
-  { value: FREE_IMAGE_MODEL, label: "FLUX.1 schnell — GRÁTIS", desc: "Cloudflare Workers AI · ~20-50 imagens/dia sem custo", free: true },
+  { value: FREE_IMAGE_MODEL, label: "FLUX.1 schnell — GRÁTIS", desc: "Rápido · gasta menos da cota diária", free: true },
+  { value: "@cf/leonardo/lucid-origin", label: "Lucid Origin — GRÁTIS", desc: "Melhor qualidade · design nítido em full-HD", free: true },
+  { value: "@cf/leonardo/phoenix-1.0", label: "Phoenix 1.0 — GRÁTIS", desc: "Segue o prompt à risca · texto legível", free: true },
   { value: "gpt-image-2-text-to-image", label: "GPT Image 2", desc: "Fotorrealismo e texto nítido" },
   { value: "google/nano-banana", label: "Nano Banana", desc: "Consistência de personagem" },
   { value: "nano-banana-pro", label: "Nano Banana Pro", desc: "Gemini 3 Pro Image" },
@@ -67,15 +73,15 @@ export interface AIImagePayload {
 
 /** Generates an image and resolves with its hosted URL (may take up to ~2 min). */
 export async function generateAIImage(payload: AIImagePayload): Promise<string> {
-  // The free model isn't a Kie.ai model id — it's a marker that tells the
-  // server to render on the Workers AI binding instead, so it travels as
-  // `engine` rather than `model`.
-  const free = payload.model === FREE_IMAGE_MODEL;
+  // A "@cf/" id belongs to the Workers AI binding, not to Kie.ai, so the
+  // server needs `engine` to know which renderer to reach for. Reference
+  // images are Kie.ai-only.
+  const free = isFreeImageModel(payload.model);
   return kieGenerate({
     kind: "image",
     prompt: payload.prompt,
     engine: free ? "workers-ai" : undefined,
-    model: free ? undefined : payload.model,
+    model: payload.model,
     aspectRatio: payload.aspectRatio,
     inputImage: free ? undefined : payload.inputImage,
   });

@@ -57,7 +57,7 @@ import {
   type KieAspectRatio,
   type KieVideoAspectRatio,
 } from "../cf-shared/kieai";
-import { generateFreeImage, FREE_ENGINE, type WorkersAiBinding } from "../cf-shared/workersAi";
+import { generateFreeImage, FREE_ENGINE, WORKERS_AI_IMAGE_MODELS, type WorkersAiBinding } from "../cf-shared/workersAi";
 import {
   burnSubtitles,
   transcribeAndUploadSrt,
@@ -111,7 +111,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "2.1.0" };
+const SERVER_INFO = { name: "postmulti-ia", version: "2.2.0" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
@@ -834,10 +834,11 @@ async function toolGenerateImage(env: Env, args: Record<string, unknown>): Promi
       getStoredKey(env, "cloudinary_cloud"),
       getStoredKey(env, "cloudinary_preset"),
     ]);
-    const imageUrl = await generateFreeImage(env.AI, { cloud, preset }, { prompt, aspectRatio });
+    const model = typeof args.model === "string" && args.model.startsWith("@cf/") ? args.model : undefined;
+    const imageUrl = await generateFreeImage(env.AI, { cloud, preset }, { prompt, aspectRatio, model });
     return {
       imageUrl,
-      engine: "Cloudflare Workers AI (FLUX.1 schnell) — sem custo",
+      engine: `Cloudflare Workers AI (${model || WORKERS_AI_IMAGE_MODELS[0].id}) — sem custo`,
       note: "Publique com create_post usando media_urls. A cota grátis é diária (~20-50 imagens); se acabar, use engine=kieai.",
     };
   }
@@ -1334,12 +1335,14 @@ const TOOLS = [
         engine: {
           type: "string",
           enum: ["workers-ai", "kieai"],
-          description: "Motor de renderização. \"workers-ai\" = grátis (cota diária da Cloudflare, ignora 'model' e 'input_image'); \"kieai\" = pago, com escolha de modelo. Padrão: kieai.",
+          description: "Motor de renderização. \"workers-ai\" = grátis, na cota diária da Cloudflare (aceita os ids @cf/... em 'model'; ignora 'input_image'); \"kieai\" = pago. Padrão: kieai.",
         },
         model: {
           type: "string",
-          enum: KIE_IMAGE_MODELS.map((m) => m.id),
-          description: `Modelo (padrão: GPT Image 2). Opções: ${KIE_IMAGE_MODELS.map((m) => `${m.id} = ${m.label}`).join("; ")}.`,
+          enum: [...WORKERS_AI_IMAGE_MODELS.map((m) => m.id), ...KIE_IMAGE_MODELS.map((m) => m.id)],
+          description:
+            `Modelo. Com engine="workers-ai" (grátis): ${WORKERS_AI_IMAGE_MODELS.map((m) => `${m.id} = ${m.label} (${m.desc})`).join("; ")} — padrão o primeiro. ` +
+            `Com engine="kieai" (pago): ${KIE_IMAGE_MODELS.map((m) => `${m.id} = ${m.label}`).join("; ")} — padrão GPT Image 2.`,
         },
         aspect_ratio: { type: "string", enum: ["1:1", "16:9", "9:16", "3:2", "2:3", "4:3", "3:4", "4:5", "5:4", "auto"], description: "Proporção (padrão: 1:1)." },
         input_image: { type: "string", description: "URL de uma imagem de referência — usa a variante image-to-image do modelo quando ele tiver uma." },

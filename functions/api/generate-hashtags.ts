@@ -3,6 +3,7 @@
 // (managed in Settings). Route: /api/generate-hashtags
 
 import { requireSession } from "../../cf-shared/session";
+import { chatCompletionBody } from "../../cf-shared/openaiChat";
 
 interface Env {
   APP_PASSWORD?: string;
@@ -35,19 +36,23 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const response = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${openaiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: "gpt-5.5",
-        messages: [
-          {
-            role: "system",
-            content:
-              "You generate exactly 5 relevant hashtags for social media posts. Return ONLY the hashtags separated by spaces. Example: #marketing #socialmedia #growth #content #strategy",
-          },
-          { role: "user", content },
-        ],
-        max_tokens: 100,
-        temperature: 0.7,
-      }),
+      body: JSON.stringify(
+        chatCompletionBody("openai", {
+          model: "gpt-5.5",
+          messages: [
+            {
+              role: "system",
+              content:
+                "You generate exactly 5 relevant hashtags for social media posts. Return ONLY the hashtags separated by spaces. Example: #marketing #socialmedia #growth #content #strategy",
+            },
+            { role: "user", content },
+          ],
+          // Five hashtags need almost nothing, but reasoning tokens share
+          // this budget — 100 was being spent before any output appeared.
+          maxTokens: 800,
+          temperature: 0.7,
+        })
+      ),
     });
 
     if (!response.ok) {
