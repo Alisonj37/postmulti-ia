@@ -83,8 +83,11 @@ async function callModel(modelId: string, provider: Provider, prompt: string): P
   });
 
   if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`[${provider}/${modelId}] ${res.status}: ${text}`);
+    // The provider's own body is the only thing that says *why* — an unknown
+    // model id, an expired key and no credit all arrive as a plain non-2xx.
+    // Trimmed because these bodies can be a full HTML error page.
+    const text = (await res.text().catch(() => "")).slice(0, 200);
+    throw new Error(`[${provider}/${modelId}] HTTP ${res.status}: ${text || "sem detalhes"}`);
   }
 
   const data = await res.json();
@@ -97,12 +100,24 @@ async function generateFromPrompt(
 ): Promise<{ content: string; model_used: string }> {
   const model = AI_MODELS.find((m) => m.id === modelId) ?? AI_MODELS[0];
 
+  // Every attempt's reason is kept. "Verifique suas API Keys" used to be the
+  // only thing the user saw, which is a guess: the same generic message came
+  // out for a missing key, a model id the provider doesn't know, and an
+  // account with no credit. Those need completely different fixes, so the
+  // real reasons are reported instead of hidden in the console.
+  const failures: string[] = [];
+  const record = (id: string, err: unknown) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[aiService] ${id} falhou:`, err);
+    failures.push(msg);
+  };
+
   // Try requested model first
   try {
     const content = await callModel(model.id, model.provider, fullPrompt);
     return { content, model_used: model.label };
   } catch (err) {
-    console.warn("Primary model failed, trying fallback:", err);
+    record(model.id, err);
   }
 
   // Fallback through free models
@@ -114,11 +129,13 @@ async function generateFromPrompt(
       const content = await callModel(fb.id, fb.provider, fullPrompt);
       return { content, model_used: `${fb.label} (fallback)` };
     } catch (err) {
-      console.warn(`Fallback ${fb.id} failed:`, err);
+      record(fb.id, err);
     }
   }
 
-  throw new Error("Todos os modelos de IA falharam. Verifique suas API Keys em Configurações.");
+  throw new Error(
+    `Todos os modelos de IA falharam:\n${failures.map((f) => `• ${f}`).join("\n")}`
+  );
 }
 
 export async function generateContent(

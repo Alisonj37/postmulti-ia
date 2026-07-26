@@ -147,8 +147,11 @@ export async function generateFreeImage(
   opts: FreeImageOptions
 ): Promise<string> {
   if (!ai) {
+    // Two distinct causes produce an undefined binding, and the second one
+    // catches people out: a Pages binding only reaches deployments created
+    // AFTER it was added, so adding it without redeploying changes nothing.
     throw new Error(
-      "Workers AI não está ativo neste projeto. No painel da Cloudflare: Pages → o projeto → Settings → Bindings → adicione um binding do tipo Workers AI com o nome AI."
+      "Workers AI não está ativo nesta implantação. 1) No painel da Cloudflare: Pages → o projeto → Configurações (Settings) → Associações (Bindings) → adicione um do tipo Workers AI com o nome AI. 2) Se você já fez isso, refaça o deploy: uma associação só vale para implantações criadas DEPOIS dela — vá em Implantações e use 'Repetir implantação' na mais recente."
     );
   }
   if (!cloudinary.cloud || !cloudinary.preset) {
