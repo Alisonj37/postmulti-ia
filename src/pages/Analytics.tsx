@@ -76,6 +76,8 @@ interface PlatformData {
 interface AnalyticsData {
   noAccounts: boolean;
   error?: string;
+  /** Server-side explanation when noAccounts is true for a non-obvious reason. */
+  reason?: string;
   totals?: {
     impressions: number;
     reach: number;
@@ -235,12 +237,18 @@ export default function Analytics() {
           <h1 className="text-2xl font-bold text-foreground">Analytics</h1>
           <p className="text-muted-foreground text-sm">Métricas de desempenho por rede social</p>
         </div>
-        <EmptyState
-          title="Sem dados ainda"
-          description="Conecte uma rede social e publique seu primeiro post para ver métricas de desempenho aqui."
-          ctaLabel="Criar primeiro post"
-          ctaHref="/compose"
-        />
+        {/* The server explains when the emptiness is a profile with no
+            accounts — telling that user to "connect a network" is wrong. */}
+        {data.reason ? (
+          <EmptyState title="Nenhuma conta neste perfil" description={data.reason} ctaLabel="Gerenciar perfis" ctaHref="/perfis" />
+        ) : (
+          <EmptyState
+            title="Sem dados ainda"
+            description="Conecte uma rede social e publique seu primeiro post para ver métricas de desempenho aqui."
+            ctaLabel="Criar primeiro post"
+            ctaHref="/compose"
+          />
+        )}
       </div>
     );
   }

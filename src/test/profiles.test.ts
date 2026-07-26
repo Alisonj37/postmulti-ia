@@ -11,6 +11,7 @@ import {
   setActiveProfile,
   filterAccountsByProfile,
   resolveProfileId,
+  accountsForProfile,
   accountRef,
   ALL_PROFILES,
 } from "../../cf-shared/profiles";
@@ -197,5 +198,60 @@ describe("resolveProfileId", () => {
   it("defaults to ALL_PROFILES with no KV and with nothing selected", async () => {
     expect(await resolveProfileId(undefined)).toBe(ALL_PROFILES);
     expect(await getActiveProfile(fakeKV())).toBe(ALL_PROFILES);
+  });
+});
+
+describe("accountsForProfile", () => {
+  it("returns no filter for ALL_PROFILES — nothing is narrowed", async () => {
+    const kv = fakeKV();
+    const result = await accountsForProfile(kv);
+    expect(result.profileId).toBe(ALL_PROFILES);
+    expect(result.accountIds).toBeUndefined();
+  });
+
+  it("returns only the zernio ids of the active profile", async () => {
+    const kv = fakeKV();
+    const a = await createProfile(kv, "A");
+    const b = await createProfile(kv, "B");
+    await assignAccounts(kv, [accountRef("zernio", "1"), accountRef("zernio", "2")], a.id);
+    await assignAccounts(kv, [accountRef("zernio", "3")], b.id);
+    await setActiveProfile(kv, a.id);
+
+    const { accountIds } = await accountsForProfile(kv);
+
+    expect([...accountIds!].sort()).toEqual(["1", "2"]);
+  });
+
+  it("ignores accounts from the other backends — Analytics only reads Zernio", async () => {
+    const kv = fakeKV();
+    const a = await createProfile(kv, "A");
+    await assignAccounts(kv, [accountRef("zernio", "1"), accountRef("meta", "9"), accountRef("youtube", "8")], a.id);
+    await setActiveProfile(kv, a.id);
+
+    const { accountIds } = await accountsForProfile(kv);
+
+    expect([...accountIds!]).toEqual(["1"]);
+  });
+
+  it("honours an explicit profile over the active one", async () => {
+    const kv = fakeKV();
+    const a = await createProfile(kv, "A");
+    const b = await createProfile(kv, "B");
+    await assignAccounts(kv, [accountRef("zernio", "1")], a.id);
+    await assignAccounts(kv, [accountRef("zernio", "2")], b.id);
+    await setActiveProfile(kv, a.id);
+
+    const { accountIds } = await accountsForProfile(kv, b.id);
+
+    expect([...accountIds!]).toEqual(["2"]);
+  });
+
+  it("gives an empty set for a profile with no accounts — not 'show everything'", async () => {
+    const kv = fakeKV();
+    const a = await createProfile(kv, "Vazio");
+    await setActiveProfile(kv, a.id);
+    const { accountIds } = await accountsForProfile(kv);
+    expect(accountIds).toBeDefined();
+    expect(accountIds!.size).toBe(0);
   });
 });
