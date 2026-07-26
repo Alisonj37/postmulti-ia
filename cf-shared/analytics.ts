@@ -195,6 +195,57 @@ function calcChange(current: number, previous: number): number {
   return Math.round(((current - previous) / previous) * 100);
 }
 
+/** Where a list of posts can hide in an API envelope, in the order we try. */
+const LIST_KEYS = ["posts", "data", "results", "items", "analytics"];
+
+/**
+ * Finds the array of posts in a response envelope.
+ *
+ * The old one-liner was `rawData.posts || rawData.data || []`, which breaks on
+ * a nested envelope: if `data` is an *object* (`{overview, posts}`), the result
+ * is that object, `.length` is undefined, the "did we get anything?" check
+ * fails, and the caller silently falls back to /posts — an endpoint that
+ * carries no metrics at all. That is why every number was zero.
+ */
+export function extractPostList(data: unknown): { posts: unknown[]; path: string } | null {
+  if (Array.isArray(data)) return { posts: data, path: "root" };
+  if (!data || typeof data !== "object") return null;
+  const obj = data as Record<string, unknown>;
+
+  for (const key of LIST_KEYS) {
+    if (Array.isArray(obj[key])) return { posts: obj[key] as unknown[], path: key };
+  }
+  // One level deeper — { data: { posts: [...] } } and friends.
+  for (const outer of LIST_KEYS) {
+    const inner = obj[outer];
+    if (inner && typeof inner === "object" && !Array.isArray(inner)) {
+      const innerObj = inner as Record<string, unknown>;
+      for (const key of LIST_KEYS) {
+        if (Array.isArray(innerObj[key])) return { posts: innerObj[key] as unknown[], path: `${outer}.${key}` };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * A one-line sketch of an unknown payload: key names and what sits under them.
+ * Carries no values, so it can be surfaced in the UI without leaking content —
+ * it exists so a shape we guessed wrong can be seen instead of theorised about.
+ */
+export function describeShape(data: unknown): string {
+  if (Array.isArray(data)) return `array(${data.length})`;
+  if (!data || typeof data !== "object") return typeof data;
+  return Object.entries(data as Record<string, unknown>)
+    .slice(0, 12)
+    .map(([k, v]) => {
+      if (Array.isArray(v)) return `${k}: array(${v.length})`;
+      if (v && typeof v === "object") return `${k}: {${Object.keys(v as object).slice(0, 8).join(", ")}}`;
+      return `${k}: ${typeof v}`;
+    })
+    .join(" · ");
+}
+
 export interface AnalyticsOptions {
   /**
    * When given, only these Zernio account ids are reported — this is how the
@@ -234,19 +285,42 @@ export async function fetchAnalytics(apiKey: string, options: AnalyticsOptions =
   prevFrom.setDate(prevFrom.getDate() - 60);
   const prevFromStr = prevFrom.toISOString().split("T")[0];
 
-  async function fetchPosts(from: string, to: string): Promise<unknown[]> {
+  /** Which upstream endpoint supplied the data, and what the analytics one looked like. */
+  interface Probe {
+    source: "analytics" | "posts" | "none";
+    analyticsStatus: number | string;
+    analyticsPath: string | null;
+    analyticsShape: string;
+  }
+
+  async function fetchPosts(from: string, to: string): Promise<{ posts: unknown[]; probe: Probe }> {
+    const probe: Probe = { source: "none", analyticsStatus: "-", analyticsPath: null, analyticsShape: "-" };
+
     const analyticsUrl = new URL(`${ZERNIO_BASE}/analytics`);
     analyticsUrl.searchParams.set("fromDate", from);
     analyticsUrl.searchParams.set("toDate", to);
     analyticsUrl.searchParams.set("limit", "500");
     analyticsUrl.searchParams.set("sortBy", "date");
     analyticsUrl.searchParams.set("order", "desc");
-    const analyticsRes = await fetch(analyticsUrl.toString(), { headers: { Authorization: `Bearer ${apiKey}` } });
-    if (analyticsRes.ok) {
-      const rawData = await analyticsRes.json();
-      const posts = Array.isArray(rawData) ? rawData : rawData.posts || rawData.data || [];
-      if (posts.length > 0) return posts;
+    try {
+      const analyticsRes = await fetch(analyticsUrl.toString(), { headers: { Authorization: `Bearer ${apiKey}` } });
+      probe.analyticsStatus = analyticsRes.status;
+      if (analyticsRes.ok) {
+        const rawData = await analyticsRes.json();
+        probe.analyticsShape = describeShape(rawData);
+        const found = extractPostList(rawData);
+        probe.analyticsPath = found?.path ?? null;
+        if (found && found.posts.length > 0) {
+          probe.source = "analytics";
+          return { posts: found.posts, probe };
+        }
+      }
+    } catch (e) {
+      probe.analyticsStatus = e instanceof Error ? e.message.slice(0, 60) : "erro";
     }
+
+    // Fallback. This endpoint lists posts without metrics, so landing here is
+    // exactly the state that makes the whole dashboard read zero.
     const postsUrl = new URL(`${ZERNIO_BASE}/posts`);
     postsUrl.searchParams.set("fromDate", from);
     postsUrl.searchParams.set("toDate", to);
@@ -255,16 +329,22 @@ export async function fetchAnalytics(apiKey: string, options: AnalyticsOptions =
     postsUrl.searchParams.set("order", "desc");
     const postsRes = await fetch(postsUrl.toString(), { headers: { Authorization: `Bearer ${apiKey}` } });
     if (postsRes.ok) {
-      const postsData = await postsRes.json();
-      return Array.isArray(postsData) ? postsData : postsData.posts || postsData.data || [];
+      const found = extractPostList(await postsRes.json());
+      if (found) {
+        probe.source = "posts";
+        return { posts: found.posts, probe };
+      }
     }
-    return [];
+    return { posts: [], probe };
   }
 
-  const [currentPosts, previousPosts] = await Promise.all([
+  const [current, previous] = await Promise.all([
     fetchPosts(fromStr, toStr),
     fetchPosts(prevFromStr, fromStr),
   ]);
+  const currentPosts = current.posts;
+  const previousPosts = previous.posts;
+  const probe = current.probe;
 
   const { map: currentMap, metricsSeen } = buildPlatformMap(currentPosts, options.accountIds);
   const { map: previousMap } = buildPlatformMap(previousPosts, options.accountIds);
@@ -383,6 +463,16 @@ export async function fetchAnalytics(apiKey: string, options: AnalyticsOptions =
   // all. Say which one it is instead of letting the reader guess.
   const metricsAvailable = metricsSeen || currentTotals.totalPosts === 0;
 
+  // When metrics are missing, the useful question is "which endpoint answered".
+  // /posts has no metrics by design, so landing there explains the zeros
+  // completely — and the shape line shows where the analytics list really is
+  // if we looked in the wrong place.
+  const diagnosis = metricsAvailable
+    ? undefined
+    : probe.source === "posts"
+      ? `A resposta veio do endpoint /posts, que não traz métricas. O /analytics respondeu HTTP ${probe.analyticsStatus} e o formato foi: ${probe.analyticsShape}`
+      : `Origem dos dados: ${probe.source}. /analytics respondeu HTTP ${probe.analyticsStatus}, lista encontrada em "${probe.analyticsPath ?? "nenhum campo"}", formato: ${probe.analyticsShape}`;
+
   return {
     noAccounts: false,
     totals: currentTotals,
@@ -397,7 +487,8 @@ export async function fetchAnalytics(apiKey: string, options: AnalyticsOptions =
       ? {}
       : {
           metricsNote:
-            "A Zernio devolveu as publicações, mas nenhum campo de métrica (alcance, impressões, curtidas) veio junto. Os zeros abaixo significam 'sem dados', não 'sem desempenho' — confira se as contas têm as permissões de insights concedidas na rede de origem.",
+            "A Zernio devolveu as publicações, mas nenhum campo de métrica (alcance, impressões, curtidas) veio junto. Os zeros abaixo significam 'sem dados', não 'sem desempenho'.",
+          metricsDiagnosis: diagnosis,
         }),
     cachedAt: new Date().toISOString(),
   };

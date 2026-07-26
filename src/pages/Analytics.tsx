@@ -101,6 +101,8 @@ interface AnalyticsData {
   /** False when posts came back but carried no metric fields at all. */
   metricsAvailable?: boolean;
   metricsNote?: string;
+  /** Which upstream endpoint answered, and its payload shape — for debugging. */
+  metricsDiagnosis?: string;
   cachedAt?: string;
 }
 
@@ -285,6 +287,16 @@ export default function Analytics() {
               {data.metricsNote ||
                 "As publicações voltaram da API, mas sem nenhum campo de métrica. Verifique se as contas têm permissão de insights concedida na rede de origem."}
             </p>
+            {/* The technical line: which endpoint answered and what it sent.
+                Selectable so it can be copied straight into a bug report. */}
+            {data.metricsDiagnosis && (
+              <p
+                className="mt-2 text-[11px] text-yellow-200/55 leading-relaxed break-words select-all"
+                style={{ fontFamily: "var(--font-mono)" }}
+              >
+                {data.metricsDiagnosis}
+              </p>
+            )}
           </div>
         </div>
       )}
