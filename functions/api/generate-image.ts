@@ -6,10 +6,15 @@
 // Route: /api/generate-image
 
 import { requireSession } from "../../cf-shared/session";
+import { type KVNamespace } from "../../cf-shared/kvStore";
 import { generateKieImage, type KieAspectRatio } from "../../cf-shared/kieai";
+import { generateFreeImage, FREE_ENGINE, type WorkersAiBinding } from "../../cf-shared/workersAi";
 
 interface Env {
   APP_PASSWORD?: string;
+  PMIA_KV?: KVNamespace;
+  /** Workers AI binding — free image engine. Absent until it's added in the Pages dashboard. */
+  AI?: WorkersAiBinding;
 }
 
 const cors: Record<string, string> = {
@@ -79,6 +84,18 @@ async function generateImage(prompt: string, aspectRatio: string, keys: Keys): P
   return generateKieImage(keys.kieai, { prompt, aspectRatio: ASPECT_TO_KIE[aspectRatio] || "1:1" });
 }
 
+/** The app stores every provider key in one KV blob under "api_keys". */
+async function getStoredKey(env: Env, name: string): Promise<string | null> {
+  if (!env.PMIA_KV) return null;
+  try {
+    const blob = await env.PMIA_KV.get("api_keys");
+    if (!blob) return null;
+    return (JSON.parse(blob) as Record<string, string>)[name] || null;
+  } catch {
+    return null;
+  }
+}
+
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
@@ -104,7 +121,17 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     // being described. Those callers set rawPrompt to skip enrichment.
     const rawPrompt = b.rawPrompt === true;
 
-    // Run every slide's prompt-write + Kie.ai create-and-poll concurrently —
+    // "workers-ai" renders on Cloudflare's free daily allocation instead of
+    // Kie.ai. Prompt enrichment is unchanged — only the renderer differs.
+    const free = b.engine === FREE_ENGINE;
+    const cloudinary = free
+      ? {
+          cloud: await getStoredKey(env, "cloudinary_cloud"),
+          preset: await getStoredKey(env, "cloudinary_preset"),
+        }
+      : null;
+
+    // Run every slide's prompt-write + create-and-poll concurrently —
     // sequentially, up to 10 slides each waiting up to ~72s for Kie.ai would
     // add up to 12 minutes on one request, which real browsers/proxies can
     // time out on well before Cloudflare itself would.
@@ -112,7 +139,9 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       Array.from({ length: count }, async (_, i) => {
         const ctx = count > 1 ? `This is slide ${i + 1} of ${count}. Unique focus per slide, consistent style.` : undefined;
         const imagePrompt = rawPrompt ? prompt.trim() : await generateImagePrompt(prompt.trim(), keys, ctx);
-        return generateImage(imagePrompt, aspectRatio, keys);
+        return cloudinary
+          ? generateFreeImage(env.AI, cloudinary, { prompt: imagePrompt, aspectRatio })
+          : generateImage(imagePrompt, aspectRatio, keys);
       })
     );
     return json(count === 1 ? { imageUrl: imageUrls[0] } : { imageUrls });

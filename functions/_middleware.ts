@@ -57,6 +57,7 @@ import {
   type KieAspectRatio,
   type KieVideoAspectRatio,
 } from "../cf-shared/kieai";
+import { generateFreeImage, FREE_ENGINE, type WorkersAiBinding } from "../cf-shared/workersAi";
 import {
   burnSubtitles,
   transcribeAndUploadSrt,
@@ -90,6 +91,8 @@ interface Env {
   MCP_ACCESS_TOKEN?: string;
   ZERNIO_API_KEY?: string;
   PMIA_KV?: KVNamespace;
+  /** Workers AI binding — free image engine. Absent until it's added in the Pages dashboard. */
+  AI?: WorkersAiBinding;
 }
 
 // Read a key the app saved in Settings (Cloudflare KV "api_keys" blob).
@@ -108,7 +111,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "2.0.0" };
+const SERVER_INFO = { name: "postmulti-ia", version: "2.1.0" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
@@ -819,12 +822,28 @@ async function toolGenerateCarousel(env: Env, args: Record<string, unknown>): Pr
 // an MCP client can create the same media without going through the UI. ----
 
 async function toolGenerateImage(env: Env, args: Record<string, unknown>): Promise<unknown> {
-  const kieaiKey = await getStoredKey(env, "kieai");
-  if (!kieaiKey) throw new Error("Kie.ai não configurado. Defina a chave em Configurações no app.");
   const prompt = String(args.prompt ?? "").trim();
   if (!prompt) throw new Error("O campo 'prompt' é obrigatório.");
   const aspectRatio = typeof args.aspect_ratio === "string" ? (args.aspect_ratio as KieAspectRatio) : "1:1";
   const inputImage = typeof args.input_image === "string" ? args.input_image : undefined;
+
+  // The free engine runs on Cloudflare's own daily allocation, so it needs no
+  // Kie.ai key — this has to be decided before the key is demanded below.
+  if (args.engine === FREE_ENGINE) {
+    const [cloud, preset] = await Promise.all([
+      getStoredKey(env, "cloudinary_cloud"),
+      getStoredKey(env, "cloudinary_preset"),
+    ]);
+    const imageUrl = await generateFreeImage(env.AI, { cloud, preset }, { prompt, aspectRatio });
+    return {
+      imageUrl,
+      engine: "Cloudflare Workers AI (FLUX.1 schnell) — sem custo",
+      note: "Publique com create_post usando media_urls. A cota grátis é diária (~20-50 imagens); se acabar, use engine=kieai.",
+    };
+  }
+
+  const kieaiKey = await getStoredKey(env, "kieai");
+  if (!kieaiKey) throw new Error("Kie.ai não configurado. Defina a chave em Configurações no app, ou chame com engine=\"workers-ai\" para usar o motor grátis.");
 
   const imageUrl = await generateKieImage(kieaiKey, {
     prompt,
@@ -1307,11 +1326,16 @@ const TOOLS = [
   {
     name: "generate_image",
     description:
-      "Gera uma imagem com IA via Kie.ai (mesmo motor da página 'Gerar Imagem com IA' do app) a partir de um prompt em texto. Devolve a URL já hospedada — publique com create_post usando media_urls.",
+      "Gera uma imagem com IA (mesmo motor da página 'Gerar Imagem com IA' do app) a partir de um prompt em texto. Devolve a URL já hospedada — publique com create_post usando media_urls. Dois motores: engine=\"workers-ai\" usa a cota grátis diária da Cloudflare (FLUX.1 schnell, sem custo, ~20-50 imagens/dia) e engine=\"kieai\" usa os modelos pagos (GPT Image 2, Nano Banana). Prefira o grátis quando o usuário não pedir um modelo específico.",
     inputSchema: {
       type: "object",
       properties: {
         prompt: { type: "string", description: "Descrição da imagem a gerar (em inglês tende a dar resultado melhor)." },
+        engine: {
+          type: "string",
+          enum: ["workers-ai", "kieai"],
+          description: "Motor de renderização. \"workers-ai\" = grátis (cota diária da Cloudflare, ignora 'model' e 'input_image'); \"kieai\" = pago, com escolha de modelo. Padrão: kieai.",
+        },
         model: {
           type: "string",
           enum: KIE_IMAGE_MODELS.map((m) => m.id),
@@ -1667,7 +1691,7 @@ async function handleRpc(env: Env, message: JsonRpcRequest): Promise<Response> {
             "Servidor MCP do PostMulti IA. Zernio: list_accounts, create_post (publicar/agendar), list_posts (pesquisa), delete_post (despublicar/cancelar), get_analytics, remix_and_publish_video. " +
             "Direto (sem Zernio): list_meta_accounts/publish_to_meta (Facebook/Instagram), list_youtube_accounts/publish_to_youtube, list_linkedin_accounts/publish_to_linkedin. " +
             "Carrossel: generate_carousel gera as imagens dos slides (MarkupGo) — publique o resultado com create_post usando media_urls. " +
-            "Mídia com IA (Kie.ai/OpenAI): generate_image, generate_video (Veo 3.1), generate_speech (narração) e generate_talking_video (Talking Objects — combina imagem+áudio com lip-sync) — mesmos motores das páginas do app, sem precisar abrir a UI. " +
+            "Mídia com IA (Cloudflare/Kie.ai/OpenAI): generate_image (engine=\"workers-ai\" é grátis pela cota diária da Cloudflare; engine=\"kieai\" é pago), generate_video (Veo 3.1), generate_speech (narração) e generate_talking_video (Talking Objects — combina imagem+áudio com lip-sync) — mesmos motores das páginas do app, sem precisar abrir a UI. " +
             "Legenda: add_subtitles_to_video queima legendas no vídeo (transcrição automática via Whisper) — use ANTES de create_post ao publicar vídeo falado no TikTok/Reels/Shorts, passando a URL retornada em media_urls. " +
             "Automações: list_automations/create_automation/set_automation_active/delete_automation — repost nativo ou webhook n8n disparado ao publicar. " +
             "Perfis: list_profiles/set_active_profile/create_profile/delete_profile/assign_accounts_to_profile — cada perfil agrupa as contas de um cliente/marca. O perfil ativo é COMPARTILHADO com o app e filtra list_accounts e as publicações; confira com list_profiles antes de publicar. " +

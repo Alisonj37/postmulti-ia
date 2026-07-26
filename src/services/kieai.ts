@@ -16,9 +16,15 @@ export interface KieModelOption {
   value: string;
   label: string;
   desc: string;
+  /** Renders on Cloudflare Workers AI (free daily allocation) instead of Kie.ai. */
+  free?: boolean;
 }
 
+/** Value the server checks to route a request to the free engine. */
+export const FREE_IMAGE_MODEL = "workers-ai/flux-1-schnell";
+
 export const IMAGE_MODELS: KieModelOption[] = [
+  { value: FREE_IMAGE_MODEL, label: "FLUX.1 schnell — GRÁTIS", desc: "Cloudflare Workers AI · ~20-50 imagens/dia sem custo", free: true },
   { value: "gpt-image-2-text-to-image", label: "GPT Image 2", desc: "Fotorrealismo e texto nítido" },
   { value: "google/nano-banana", label: "Nano Banana", desc: "Consistência de personagem" },
   { value: "nano-banana-pro", label: "Nano Banana Pro", desc: "Gemini 3 Pro Image" },
@@ -33,7 +39,9 @@ export const VIDEO_MODELS: KieModelOption[] = [
   { value: "bytedance/seedance-2-fast", label: "Seedance 2.0 Fast", desc: "ByteDance — econômico" },
 ];
 
-export const DEFAULT_IMAGE_MODEL = IMAGE_MODELS[0].value;
+// The free engine is the default: it costs nothing and works without a Kie.ai
+// key, so a fresh install can generate images before configuring anything.
+export const DEFAULT_IMAGE_MODEL = FREE_IMAGE_MODEL;
 export const DEFAULT_VIDEO_MODEL = "veo3_fast";
 
 async function kieGenerate(body: Record<string, unknown>): Promise<string> {
@@ -59,12 +67,17 @@ export interface AIImagePayload {
 
 /** Generates an image and resolves with its hosted URL (may take up to ~2 min). */
 export async function generateAIImage(payload: AIImagePayload): Promise<string> {
+  // The free model isn't a Kie.ai model id — it's a marker that tells the
+  // server to render on the Workers AI binding instead, so it travels as
+  // `engine` rather than `model`.
+  const free = payload.model === FREE_IMAGE_MODEL;
   return kieGenerate({
     kind: "image",
     prompt: payload.prompt,
-    model: payload.model,
+    engine: free ? "workers-ai" : undefined,
+    model: free ? undefined : payload.model,
     aspectRatio: payload.aspectRatio,
-    inputImage: payload.inputImage,
+    inputImage: free ? undefined : payload.inputImage,
   });
 }
 
