@@ -20,10 +20,13 @@ import {
   type KieAspectRatio,
   type KieVideoAspectRatio,
 } from "../../cf-shared/kieai";
+import { generateFreeImage, FREE_ENGINE, type WorkersAiBinding } from "../../cf-shared/workersAi";
 
 interface Env {
   APP_PASSWORD?: string;
   PMIA_KV?: KVNamespace;
+  /** Workers AI binding — free image engine. Absent until it's added in the Pages dashboard. */
+  AI?: WorkersAiBinding;
 }
 
 const cors: Record<string, string> = {
@@ -37,16 +40,20 @@ function json(payload: unknown, status = 200): Response {
 }
 
 /** The app stores every provider key in one KV blob under "api_keys". */
-async function getKieKey(env: Env, fallback?: string): Promise<string | null> {
-  if (fallback && fallback.trim()) return fallback.trim();
+async function getStoredKey(env: Env, name: string): Promise<string | null> {
   if (!env.PMIA_KV) return null;
   try {
     const blob = await env.PMIA_KV.get("api_keys");
     if (!blob) return null;
-    return (JSON.parse(blob) as Record<string, string>).kieai || null;
+    return (JSON.parse(blob) as Record<string, string>)[name] || null;
   } catch {
     return null;
   }
+}
+
+async function getKieKey(env: Env, fallback?: string): Promise<string | null> {
+  if (fallback && fallback.trim()) return fallback.trim();
+  return getStoredKey(env, "kieai");
 }
 
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
@@ -58,6 +65,23 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   try {
     const b = (await request.json()) as Record<string, unknown>;
     const kind = String(b.kind ?? "");
+
+    // The free engine runs on the Workers AI binding, so it needs no Kie.ai
+    // key at all — this branch has to come before the key check below.
+    if (kind === "image" && b.engine === FREE_ENGINE) {
+      const prompt = String(b.prompt ?? "").trim();
+      if (!prompt) return json({ error: "O prompt é obrigatório." }, 400);
+      const [cloud, preset] = await Promise.all([
+        getStoredKey(env, "cloudinary_cloud"),
+        getStoredKey(env, "cloudinary_preset"),
+      ]);
+      const url = await generateFreeImage(env.AI, { cloud, preset }, {
+        prompt,
+        aspectRatio: typeof b.aspectRatio === "string" ? b.aspectRatio : undefined,
+      });
+      return json({ url });
+    }
+
     const apiKey = await getKieKey(env, typeof b.kieaiApiKey === "string" ? b.kieaiApiKey : undefined);
     if (!apiKey) {
       return json({ error: "Chave Kie.ai não configurada. Adicione em Configurações." }, 400);

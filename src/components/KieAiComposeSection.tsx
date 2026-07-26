@@ -18,6 +18,7 @@ import {
   isKieConfigured,
   IMAGE_MODELS,
   VIDEO_MODELS,
+  FREE_IMAGE_MODEL,
   DEFAULT_IMAGE_MODEL,
   DEFAULT_VIDEO_MODEL,
   type ImageAspectRatio,
@@ -131,6 +132,7 @@ export default function KieAiComposeSection({ activePlatformKeys, postTypes, onM
   };
 
   const needsInputImage = MODELS_WITH_REFERENCE.has(imgModel);
+  const usingFreeImage = imgModel === FREE_IMAGE_MODEL;
 
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
@@ -138,20 +140,22 @@ export default function KieAiComposeSection({ activePlatformKeys, postTypes, onM
         <button className="w-full glass rounded-xl p-4 flex items-center justify-between hover:bg-accent/30 transition-colors">
           <div className="flex items-center gap-2">
             <span className="text-primary">✨</span>
-            <span className="font-medium text-foreground text-sm">Gerar Conteúdo com IA (Kie.ai)</span>
+            <span className="font-medium text-foreground text-sm">Gerar Conteúdo com IA (grátis ou Kie.ai)</span>
           </div>
           <span className="text-muted-foreground text-xs">{open ? "▲" : "▼"}</span>
         </button>
       </CollapsibleTrigger>
       <CollapsibleContent>
         <div className="glass rounded-b-xl p-5 -mt-2 space-y-4">
-          {configured === false && (
+          {/* Only a warning when the *selected* engine actually needs the key —
+              the free image model works without any Kie.ai configuration. */}
+          {configured === false && !usingFreeImage && (
             <div className="flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>
                 ⚠️ Configure sua chave Kie.ai em{" "}
                 <Link to="/settings" className="underline text-primary">Configurações</Link>
-                {" "}para usar esta funcionalidade.
+                {" "}— ou escolha o modelo <strong>FLUX.1 schnell (GRÁTIS)</strong>, que não precisa de chave.
               </span>
             </div>
           )}
@@ -182,7 +186,9 @@ export default function KieAiComposeSection({ activePlatformKeys, postTypes, onM
                       className={`p-2 rounded-lg border text-left transition-all ${
                         imgModel === m.value
                           ? "border-primary bg-primary/10 text-primary"
-                          : "border-border bg-accent/20 text-muted-foreground hover:border-primary/50"
+                          : m.free
+                            ? "border-emerald-500/40 bg-emerald-500/5 text-muted-foreground hover:border-emerald-500"
+                            : "border-border bg-accent/20 text-muted-foreground hover:border-primary/50"
                       }`}
                     >
                       <p className="text-xs font-medium">{m.label}</p>

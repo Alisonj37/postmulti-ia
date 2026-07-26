@@ -10,6 +10,16 @@ import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
 
 const QUANTITY_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 10];
 
+/**
+ * Which renderer generates the image. The free one runs on Cloudflare's daily
+ * Workers AI allocation and needs no API key; Kie.ai is the paid, higher-end
+ * path. Free is the default so a fresh install can generate right away.
+ */
+const ENGINES = [
+  { value: "workers-ai", label: "Grátis — FLUX.1 schnell" },
+  { value: "kieai", label: "Kie.ai — pago (mais qualidade)" },
+];
+
 const ASPECT_RATIOS: { value: string; label: string }[] = [
   { value: "1:1", label: "1:1 — Quadrado" },
   { value: "9:16", label: "9:16 — Vertical (Story/Reels)" },
@@ -61,6 +71,7 @@ export default function ImageGeneratorPanel({
   onImageFileChange,
 }: ImageGeneratorPanelProps) {
   const [quantity, setQuantity] = useState(1);
+  const [engine, setEngine] = useState("workers-ai");
   const [aspectRatio, setAspectRatio] = useState("1:1");
   const [generating, setGenerating] = useState(false);
   const [regeneratingIdx, setRegeneratingIdx] = useState<number | null>(null);
@@ -95,6 +106,7 @@ export default function ImageGeneratorPanel({
           prompt: content.trim().slice(0, 500),
           quantity: effectiveQuantity,
           aspectRatio: effectiveRatio,
+          engine,
           ...apiKeys,
       });
       if (error) throw new Error(error.message || "Erro ao gerar imagem");
@@ -131,6 +143,7 @@ export default function ImageGeneratorPanel({
           aspectRatio: effectiveRatio,
           carouselIndex: idx,
           carouselTotal: images.length,
+          engine,
           ...apiKeys,
       });
       if (error) throw new Error(error.message);
@@ -261,6 +274,25 @@ export default function ImageGeneratorPanel({
           </SelectContent>
         </Select>
       </div>
+
+      <Select value={engine} onValueChange={setEngine}>
+        <SelectTrigger className="w-full bg-accent/30 border-border">
+          <SelectValue placeholder="Motor de geração" />
+        </SelectTrigger>
+        <SelectContent>
+          {ENGINES.map((e) => (
+            <SelectItem key={e.value} value={e.value}>
+              {e.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+
+      {engine === "workers-ai" && (
+        <p className="text-xs text-emerald-500">
+          💚 Motor grátis da Cloudflare — cota diária de ~20-50 imagens, sem chave de API
+        </p>
+      )}
 
       {detectedRatio && (
         <p className="text-xs text-muted-foreground">
