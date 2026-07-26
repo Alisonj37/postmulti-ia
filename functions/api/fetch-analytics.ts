@@ -5,10 +5,13 @@
 
 import { fetchAnalytics } from "../../cf-shared/analytics";
 import { requireSession } from "../../cf-shared/session";
+import { type KVNamespace } from "../../cf-shared/kvStore";
+import { accountsForProfile } from "../../cf-shared/profiles";
 
 interface Env {
   ZERNIO_API_KEY?: string;
   APP_PASSWORD?: string;
+  PMIA_KV?: KVNamespace;
 }
 
 const cors: Record<string, string> = {
@@ -17,7 +20,10 @@ const cors: Record<string, string> = {
   "Access-Control-Allow-Headers": "authorization, apikey, content-type",
 };
 
-const CACHE_URL = "https://cache.internal/analytics_30d";
+// The profile is part of the key: two profiles have different accounts, so a
+// single shared entry would serve one brand's numbers to the other.
+const cacheUrlFor = (profileId: string) =>
+  `https://cache.internal/analytics_30d?profile=${encodeURIComponent(profileId)}`;
 
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
@@ -36,9 +42,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     });
   }
 
-  const forceRefresh = new URL(request.url).searchParams.get("refresh") === "true";
+  const url = new URL(request.url);
+  const forceRefresh = url.searchParams.get("refresh") === "true";
+  const { profileId, accountIds } = await accountsForProfile(env.PMIA_KV, url.searchParams.get("profile_id"));
   const cache = (caches as unknown as { default: Cache }).default;
-  const cacheKey = new Request(CACHE_URL);
+  const cacheKey = new Request(cacheUrlFor(profileId));
 
   if (!forceRefresh) {
     const cached = await cache.match(cacheKey);
@@ -49,7 +57,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   }
 
   try {
-    const result = await fetchAnalytics(env.ZERNIO_API_KEY);
+    const result = await fetchAnalytics(env.ZERNIO_API_KEY, { accountIds });
     const payload = JSON.stringify(result);
     // Cache successful results for 1 hour.
     if (!(result as { noAccounts?: boolean }).noAccounts) {

@@ -141,3 +141,60 @@ describe("buildPlatformMap — publish time", () => {
     expect(map.instagram.postList[0].publishedAt).toBe("2026-07-01T00:00:00Z");
   });
 });
+
+describe("buildPlatformMap — profile filtering", () => {
+  const posts = [
+    {
+      _id: "p1",
+      platforms: [
+        { platform: "instagram", status: "published", accountId: { _id: "acc-a" }, analytics: { reach: 10 } },
+        { platform: "facebook", status: "published", accountId: { _id: "acc-b" }, analytics: { reach: 99 } },
+      ],
+    },
+  ];
+
+  it("keeps only the legs whose account belongs to the profile", () => {
+    const { map } = buildPlatformMap(posts, new Set(["acc-a"]));
+    expect(Object.keys(map)).toEqual(["instagram"]);
+    expect(map.instagram.reach).toBe(10);
+  });
+
+  it("accepts a bare string account id too", () => {
+    const { map } = buildPlatformMap(
+      [{ _id: "p", platforms: [{ platform: "tiktok", status: "published", accountId: "acc-c", analytics: { reach: 7 } }] }],
+      new Set(["acc-c"])
+    );
+    expect(map.tiktok.reach).toBe(7);
+  });
+
+  it("returns nothing when the profile owns none of the accounts", () => {
+    expect(Object.keys(buildPlatformMap(posts, new Set(["acc-zzz"])).map)).toEqual([]);
+  });
+
+  it("passes everything through when no filter is given", () => {
+    expect(Object.keys(buildPlatformMap(posts).map).sort()).toEqual(["facebook", "instagram"]);
+  });
+
+  it("degrades to no filtering when the payload identifies no accounts at all", () => {
+    // If Zernio ever stops populating accountId, a strict filter would empty
+    // the dashboard and look like a fresh bug. Showing too much beats showing
+    // nothing, so the filter stands down instead.
+    const unattributable = [{ _id: "p", platforms: [{ platform: "instagram", status: "published", analytics: { reach: 5 } }] }];
+    const { map } = buildPlatformMap(unattributable, new Set(["acc-a"]));
+    expect(map.instagram.reach).toBe(5);
+  });
+
+  it("still drops an unattributable leg when other legs DO carry accounts", () => {
+    const mixed = [
+      {
+        _id: "p",
+        platforms: [
+          { platform: "instagram", status: "published", accountId: { _id: "acc-a" }, analytics: { reach: 10 } },
+          { platform: "youtube", status: "published", analytics: { reach: 50 } },
+        ],
+      },
+    ];
+    const { map } = buildPlatformMap(mixed, new Set(["acc-a"]));
+    expect(Object.keys(map)).toEqual(["instagram"]);
+  });
+});

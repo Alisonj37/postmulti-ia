@@ -101,6 +101,21 @@ function preferLeg(leg: Metrics, post: Metrics): Metrics {
 /** Statuses that mean the post is not live, so it must not count as published. */
 const NOT_LIVE = new Set(["draft", "scheduled", "failed", "cancelled", "canceled", "error"]);
 
+/**
+ * Zernio sends the leg's account either as a bare id or as a populated object.
+ * Returns null when neither shape is present.
+ */
+function legAccountId(leg: Record<string, unknown>): string | null {
+  const raw = leg.accountId ?? leg.account;
+  if (typeof raw === "string" && raw) return raw;
+  if (raw && typeof raw === "object") {
+    const o = raw as Record<string, unknown>;
+    const id = o._id || o.id;
+    if (typeof id === "string" && id) return id;
+  }
+  return null;
+}
+
 type PlatformBucket = { impressions: number; reach: number; engagement: number; clicks: number; postList: PostAnalytics[] };
 
 /**
@@ -111,9 +126,24 @@ type PlatformBucket = { impressions: number; reach: number; engagement: number; 
  * bucket and left every real platform empty, so the whole dashboard showed
  * zeros. Each network leg is now its own row.
  */
-export function buildPlatformMap(posts: unknown[]): { map: Record<string, PlatformBucket>; metricsSeen: boolean } {
+export function buildPlatformMap(
+  posts: unknown[],
+  allowedAccountIds?: Set<string>
+): { map: Record<string, PlatformBucket>; metricsSeen: boolean } {
   const map: Record<string, PlatformBucket> = {};
   let metricsSeen = false;
+
+  // Only filter by account when the payload actually identifies accounts. If
+  // Zernio ever stops populating that field, a strict filter would empty the
+  // whole dashboard and look like a new bug; degrading to "no profile filter"
+  // shows too much rather than nothing, which is the safer way to be wrong.
+  const canFilterByAccount =
+    !!allowedAccountIds &&
+    posts.some((p) => {
+      const post = p as Record<string, unknown>;
+      const legs = (Array.isArray(post.platforms) ? post.platforms : [post]) as Record<string, unknown>[];
+      return legs.some((leg) => legAccountId(leg) !== null);
+    });
 
   for (const rawPost of posts) {
     const post = rawPost as Record<string, unknown>;
@@ -126,6 +156,11 @@ export function buildPlatformMap(posts: unknown[]): { map: Record<string, Platfo
     for (const leg of legs) {
       const status = String(leg.status || post.status || "").toLowerCase();
       if (NOT_LIVE.has(status)) continue;
+
+      if (canFilterByAccount) {
+        const accId = legAccountId(leg);
+        if (!accId || !allowedAccountIds!.has(accId)) continue;
+      }
 
       const platform = String(leg.platform || post.platform || "other");
       if (!map[platform]) map[platform] = { impressions: 0, reach: 0, engagement: 0, clicks: 0, postList: [] };
@@ -160,14 +195,36 @@ function calcChange(current: number, previous: number): number {
   return Math.round(((current - previous) / previous) * 100);
 }
 
-export async function fetchAnalytics(apiKey: string): Promise<unknown> {
+export interface AnalyticsOptions {
+  /**
+   * When given, only these Zernio account ids are reported — this is how the
+   * active profile reaches Analytics, the same way it already filters every
+   * other account list in the app.
+   */
+  accountIds?: Set<string>;
+}
+
+export async function fetchAnalytics(apiKey: string, options: AnalyticsOptions = {}): Promise<unknown> {
   const accountsRes = await zernioGet("accounts", apiKey);
   if (!accountsRes.ok) {
     return { noAccounts: true, reason: `Erro ao buscar contas: ${accountsRes.status}` };
   }
   const accountsData = await accountsRes.json();
-  const accounts = accountsData.accounts || accountsData.data || (Array.isArray(accountsData) ? accountsData : []);
-  if (accounts.length === 0) return { noAccounts: true };
+  const allAccounts = accountsData.accounts || accountsData.data || (Array.isArray(accountsData) ? accountsData : []);
+  const accounts = options.accountIds
+    ? allAccounts.filter((a: Record<string, unknown>) => options.accountIds!.has(String(a._id || a.id || "")))
+    : allAccounts;
+  if (accounts.length === 0) {
+    // "Connect a network" would be wrong advice when networks ARE connected
+    // and the active profile simply has none of them assigned.
+    return allAccounts.length > 0
+      ? {
+          noAccounts: true,
+          reason:
+            "Nenhuma conta do perfil ativo. Vá em Perfis para atribuir contas a ele, ou escolha \"Todos os perfis\" no seletor do topo.",
+        }
+      : { noAccounts: true };
+  }
 
   const fromDate = new Date();
   fromDate.setDate(fromDate.getDate() - 30);
@@ -209,8 +266,8 @@ export async function fetchAnalytics(apiKey: string): Promise<unknown> {
     fetchPosts(prevFromStr, fromStr),
   ]);
 
-  const { map: currentMap, metricsSeen } = buildPlatformMap(currentPosts);
-  const { map: previousMap } = buildPlatformMap(previousPosts);
+  const { map: currentMap, metricsSeen } = buildPlatformMap(currentPosts, options.accountIds);
+  const { map: previousMap } = buildPlatformMap(previousPosts, options.accountIds);
   const platformMap: Record<string, PlatformAnalytics> = {};
 
   for (const acc of accounts) {

@@ -158,6 +158,30 @@ export function filterAccountsByProfile<T>(
   });
 }
 
+/**
+ * The Zernio account ids belonging to the profile in effect, or `undefined`
+ * when everything should pass through (no profile selected).
+ *
+ * Analytics can't use filterAccountsByProfile: it filters the *posts* too, and
+ * those arrive from a different endpoint with a different shape. A set of ids
+ * is the piece both halves can share.
+ */
+export async function accountsForProfile(
+  kv: KVNamespace | undefined,
+  requested?: string | null
+): Promise<{ profileId: string; accountIds?: Set<string> }> {
+  const profileId = await resolveProfileId(kv, requested);
+  if (!profileId || profileId === ALL_PROFILES) return { profileId: ALL_PROFILES };
+
+  const assignments = await loadAssignments(kv);
+  const prefix = `zernio:`;
+  const accountIds = new Set<string>();
+  for (const [ref, owner] of Object.entries(assignments)) {
+    if (owner === profileId && ref.startsWith(prefix)) accountIds.add(ref.slice(prefix.length));
+  }
+  return { profileId, accountIds };
+}
+
 /** Resolves which profile a request should act on: explicit override, else the active one. */
 export async function resolveProfileId(
   kv: KVNamespace | undefined,

@@ -34,6 +34,7 @@ import {
   setActiveProfile,
   filterAccountsByProfile,
   resolveProfileId,
+  accountsForProfile,
   accountRef,
   ALL_PROFILES,
 } from "../cf-shared/profiles";
@@ -525,7 +526,10 @@ async function toolDeletePost(env: Env, args: Record<string, unknown>): Promise<
 }
 
 async function toolGetAnalytics(env: Env): Promise<unknown> {
-  return fetchAnalytics(zernioKey(env));
+  // Same active profile the app uses, so an AI reading the numbers sees the
+  // brand the user is currently working on — not all of them at once.
+  const { accountIds } = await accountsForProfile(env.PMIA_KV);
+  return fetchAnalytics(zernioKey(env), { accountIds });
 }
 
 // ---- Cloudinary remix + republish ----
