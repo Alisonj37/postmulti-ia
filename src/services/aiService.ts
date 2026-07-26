@@ -1,5 +1,6 @@
 import { getApiKey } from "./apiKeyService";
 import { chatCompletionBody } from "../../cf-shared/openaiChat";
+import { stripMarkdown, PLAIN_TEXT_RULE } from "../../cf-shared/plainText";
 
 const PROVIDERS = {
   openrouter: {
@@ -121,7 +122,7 @@ async function generateFromPrompt(
   // Try requested model first
   try {
     const content = await callModel(model.id, model.provider, fullPrompt);
-    return { content, model_used: model.label };
+    return { content: stripMarkdown(content), model_used: model.label };
   } catch (err) {
     record(model.id, err);
   }
@@ -133,7 +134,7 @@ async function generateFromPrompt(
     if (!fb) continue;
     try {
       const content = await callModel(fb.id, fb.provider, fullPrompt);
-      return { content, model_used: `${fb.label} (fallback)` };
+      return { content: stripMarkdown(content), model_used: `${fb.label} (fallback)` };
     } catch (err) {
       record(fb.id, err);
     }
@@ -151,8 +152,8 @@ export async function generateContent(
 ): Promise<{ content: string; model_used: string }> {
   const platformHint = PLATFORM_HINTS[platform.toLowerCase()] ?? "";
   const fullPrompt = platformHint
-    ? `You are a social media content creator. Platform: ${platform}. ${platformHint}\n\nUser request: ${prompt}`
-    : prompt;
+    ? `You are a social media content creator. Platform: ${platform}. ${platformHint}\n\n${PLAIN_TEXT_RULE}\n\nUser request: ${prompt}`
+    : `${PLAIN_TEXT_RULE}\n\n${prompt}`;
   return generateFromPrompt(fullPrompt, modelId);
 }
 
@@ -167,7 +168,8 @@ Rules:
 - Prefer clear, factual, scannable writing (short paragraphs, concrete points) — this is what gets extracted and quoted by AI answer engines.
 - Match the tone, length and formatting conventions of the target platform below.
 - Always end the post with 3 to 8 relevant hashtags (in the same language as the post), regardless of platform.
-- Do not add generic disclaimers, meta-commentary about the post, or markdown code fences. Output only the finished post.`;
+- Do not add generic disclaimers, meta-commentary about the post, or markdown code fences. Output only the finished post.
+${PLAIN_TEXT_RULE}`;
 
 /** Generate a full, GEO/SEO-optimized post/article from a keyword or title. */
 export async function generateArticlePost(

@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import ModelSelector, { getStoredModel } from "@/components/ModelSelector";
 import { generateContent, generateArticlePost, AI_MODELS } from "@/services/aiService";
+import { stripMarkdown, hasMarkdown } from "../../cf-shared/plainText";
 import { useAiHistory } from "@/hooks/useAiHistory";
 import AiHistoryPanel from "@/components/AiHistoryPanel";
 import { fetchAccounts, createPost, isLateConfigured, isCarouselPost, type ZernioAccount, type CarouselProgress } from "@/services/lateService";
@@ -433,10 +434,26 @@ export default function Compose() {
               <span className={cn("text-xs", charLimit && content.length > charLimit * 0.9 ? "text-destructive" : "text-muted-foreground")}>
                 {content.length}{charLimit ? ` / ${charLimit}` : ""} caracteres
               </span>
-              {loadingHashtags && (
+              {loadingHashtags ? (
                 <span className="text-xs text-muted-foreground flex items-center gap-1">
                   <Loader2 className="w-3 h-3 animate-spin" /> Gerando hashtags...
                 </span>
+              ) : (
+                // New generations already come clean; this is for text pasted
+                // from elsewhere, or written before the cleanup existed.
+                hasMarkdown(content) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setContent(stripMarkdown(content));
+                      toast.success("Formatação removida");
+                    }}
+                    className="text-xs text-primary hover:underline"
+                    title="Remove **, #, - e outros símbolos que as redes não interpretam"
+                  >
+                    Limpar formatação
+                  </button>
+                )
               )}
             </div>
 
