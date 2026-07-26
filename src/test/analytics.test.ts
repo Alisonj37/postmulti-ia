@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildPlatformMap } from "../../cf-shared/analytics";
+import { buildPlatformMap, extractPostList, describeShape } from "../../cf-shared/analytics";
 
 /**
  * The shape Zernio actually returns: one post, several networks, with the
@@ -196,5 +196,62 @@ describe("buildPlatformMap — profile filtering", () => {
     ];
     const { map } = buildPlatformMap(mixed, new Set(["acc-a"]));
     expect(Object.keys(map)).toEqual(["instagram"]);
+  });
+});
+
+describe("extractPostList", () => {
+  // The old `rawData.posts || rawData.data || []` returned the *object* when
+  // `data` was an envelope, so `.length` was undefined, the caller decided it
+  // had found nothing, and fell back to /posts — which carries no metrics.
+  // That single line is why the entire dashboard read zero.
+  it("finds the list at the root", () => {
+    expect(extractPostList([{ a: 1 }])).toEqual({ posts: [{ a: 1 }], path: "root" });
+  });
+
+  it("finds it under posts", () => {
+    expect(extractPostList({ posts: [1, 2] })?.path).toBe("posts");
+  });
+
+  it("finds it one level deep, the case that used to break", () => {
+    const found = extractPostList({ overview: { total: 3 }, data: { posts: [1, 2, 3] } });
+    expect(found?.path).toBe("data.posts");
+    expect(found?.posts).toHaveLength(3);
+  });
+
+  it("tries results and items too", () => {
+    expect(extractPostList({ results: [1] })?.path).toBe("results");
+    expect(extractPostList({ data: { items: [1] } })?.path).toBe("data.items");
+  });
+
+  it("prefers a direct array over a nested one", () => {
+    expect(extractPostList({ posts: [1], data: { posts: [1, 2] } })?.path).toBe("posts");
+  });
+
+  it("returns null when there is no list anywhere", () => {
+    expect(extractPostList({ overview: { total: 0 } })).toBeNull();
+    expect(extractPostList(null)).toBeNull();
+    expect(extractPostList("texto")).toBeNull();
+  });
+
+  it("accepts an empty array — 'no posts' is an answer, not a miss", () => {
+    expect(extractPostList({ posts: [] })).toEqual({ posts: [], path: "posts" });
+  });
+});
+
+describe("describeShape", () => {
+  it("names the keys and what sits under them, without any values", () => {
+    const shape = describeShape({ overview: { total: 3, reach: 10 }, posts: [1, 2], page: 1 });
+    expect(shape).toContain("overview: {total, reach}");
+    expect(shape).toContain("posts: array(2)");
+    expect(shape).toContain("page: number");
+    // No values leak — a payload sketch is safe to show in the UI.
+    expect(shape).not.toContain("3");
+    expect(shape).not.toContain("10");
+  });
+
+  it("handles arrays and primitives", () => {
+    expect(describeShape([1, 2, 3])).toBe("array(3)");
+    expect(describeShape(null)).toBe("object");
+    expect(describeShape("x")).toBe("string");
   });
 });
