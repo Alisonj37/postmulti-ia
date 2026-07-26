@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import PlatformIcon from "@/components/PlatformIcon";
 import EmptyState from "@/components/EmptyState";
 import { apiFetch } from "@/lib/apiClient";
+import DirectAnalyticsPanel from "@/components/DirectAnalyticsPanel";
 
 
 const tooltipStyle = {
@@ -251,6 +252,10 @@ export default function Analytics() {
             ctaHref="/compose"
           />
         )}
+
+        {/* The direct backends are independent of Zernio, so they still have
+            numbers to show even when Zernio itself returns nothing. */}
+        <DirectAnalyticsPanel />
       </div>
     );
   }
@@ -300,6 +305,11 @@ export default function Analytics() {
           </div>
         </div>
       )}
+
+      {/* Numbers straight from each network's API — the ones that don't
+          depend on the Zernio plan. Placed above the Zernio charts because
+          while /analytics answers 402 these are the only real data here. */}
+      <DirectAnalyticsPanel />
 
       {/* Expired token banners */}
       {expiredAccounts.length > 0 && (

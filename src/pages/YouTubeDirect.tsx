@@ -229,7 +229,10 @@ export default function YouTubeDirect() {
           <p>1. No <strong>Google Cloud Console</strong> (console.cloud.google.com), crie um projeto e ative a <strong>YouTube Data API v3</strong>.</p>
           <p>2. Em "Credenciais", crie um <strong>OAuth Client ID</strong> do tipo "App para computador" (Desktop app) — anote o Client ID e o Client Secret.</p>
           <p>3. Acesse o <strong>OAuth 2.0 Playground</strong> (developers.google.com/oauthplayground) → ⚙️ (canto superior direito) → marque "Use your own OAuth credentials" e cole seu Client ID/Secret.</p>
-          <p>4. No passo 1, selecione o escopo <code>https://www.googleapis.com/auth/youtube.upload</code>, autorize com a conta do canal, e no passo 2 clique em "Exchange authorization code for tokens" — copie o <strong>Refresh token</strong> gerado.</p>
+          <p>4. No passo 1, selecione <strong>dois</strong> escopos: <code>https://www.googleapis.com/auth/youtube.upload</code> (publicar) e <code>https://www.googleapis.com/auth/youtube.readonly</code> (ler as métricas do canal). Autorize com a conta do canal e, no passo 2, clique em "Exchange authorization code for tokens" — copie o <strong>Refresh token</strong> gerado.</p>
+          <p className="text-yellow-200/80">
+            ⚠️ Se você gerou o token antes com só o escopo de upload, ele publica mas <strong>não lê estatísticas</strong> — o Analytics vai mostrar erro 403 para este canal. Refaça o passo 4 com os dois escopos e cole o novo Refresh token aqui.
+          </p>
         </div>
       </div>
 
