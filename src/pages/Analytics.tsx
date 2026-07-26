@@ -96,6 +96,9 @@ interface AnalyticsData {
   platforms?: Record<string, PlatformData>;
   topPosts?: PostData[];
   connectedAccounts?: { id: string; platform: string; name: string; picture?: string; status?: string }[];
+  /** False when posts came back but carried no metric fields at all. */
+  metricsAvailable?: boolean;
+  metricsNote?: string;
   cachedAt?: string;
 }
 
@@ -262,6 +265,21 @@ export default function Analytics() {
           Atualizar
         </Button>
       </div>
+
+      {/* Posts exist but the API sent no metric fields — say so, because a
+          grid of zeros otherwise reads as "nobody saw your posts". */}
+      {data?.metricsAvailable === false && (
+        <div className="flex items-start gap-3 rounded-lg border border-yellow-500/30 bg-yellow-500/10 p-3">
+          <AlertTriangle className="w-5 h-5 text-yellow-400 shrink-0 mt-0.5" />
+          <div className="text-sm text-yellow-200">
+            <p className="font-semibold mb-0.5">Os zeros abaixo significam "sem dados", não "sem desempenho"</p>
+            <p className="text-yellow-200/80 text-xs leading-relaxed">
+              {data.metricsNote ||
+                "As publicações voltaram da API, mas sem nenhum campo de métrica. Verifique se as contas têm permissão de insights concedida na rede de origem."}
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Expired token banners */}
       {expiredAccounts.length > 0 && (

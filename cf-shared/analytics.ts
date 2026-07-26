@@ -59,48 +59,100 @@ function buildDailyArray(posts: PostAnalytics[], days: number): DailyData[] {
   return Object.keys(dailyMap).sort().map((k) => dailyMap[k]);
 }
 
+const METRIC_KEYS = ["reach", "impressions", "likes", "like_count", "comments", "comments_count", "shares", "clicks", "saves", "saved"];
+
 function extractPostMetrics(post: Record<string, unknown>) {
-  const a = (post.analytics || post.metrics || post.stats || {}) as Record<string, number>;
+  const a = (post.analytics || post.metrics || post.stats || post.insights || {}) as Record<string, number>;
   const p = post as Record<string, number>;
   const reach = a.reach || p.reach || 0;
   const impressions = a.impressions || p.impressions || 0;
   const likes = a.likes || p.likes || p.like_count || 0;
   const comments = a.comments || p.comments || p.comments_count || 0;
   const shares = a.shares || p.shares || 0;
-  const clicks = a.clicks || 0;
+  const clicks = a.clicks || p.clicks || 0;
   const saves = a.saves || p.saved || 0;
   const engagement = likes + comments + shares + saves;
-  return { reach, impressions, likes, comments, shares, clicks, engagement, saves };
+  // Whether the payload carried any metric FIELD at all — not whether it was
+  // non-zero. It's the only way to tell "this post got no engagement" apart
+  // from "the API never sent metrics", and those need opposite reactions.
+  const present = METRIC_KEYS.some((k) => k in a || k in (post as Record<string, unknown>));
+  return { reach, impressions, likes, comments, shares, clicks, engagement, saves, present };
 }
+
+type Metrics = ReturnType<typeof extractPostMetrics>;
+
+/** Per-network numbers win; the post-level ones are the fallback. */
+function preferLeg(leg: Metrics, post: Metrics): Metrics {
+  const pick = (a: number, b: number) => (a || b || 0);
+  const likes = pick(leg.likes, post.likes);
+  const comments = pick(leg.comments, post.comments);
+  const shares = pick(leg.shares, post.shares);
+  const saves = pick(leg.saves, post.saves);
+  return {
+    reach: pick(leg.reach, post.reach),
+    impressions: pick(leg.impressions, post.impressions),
+    likes, comments, shares, saves,
+    clicks: pick(leg.clicks, post.clicks),
+    engagement: likes + comments + shares + saves,
+    present: leg.present || post.present,
+  };
+}
+
+/** Statuses that mean the post is not live, so it must not count as published. */
+const NOT_LIVE = new Set(["draft", "scheduled", "failed", "cancelled", "canceled", "error"]);
 
 type PlatformBucket = { impressions: number; reach: number; engagement: number; clicks: number; postList: PostAnalytics[] };
 
-function buildPlatformMap(posts: unknown[]): Record<string, PlatformBucket> {
+/**
+ * A Zernio post spans several networks, and the per-network detail — platform,
+ * status, publish time and the metrics — lives in a nested "platforms" array,
+ * exactly as list_posts already flattens it. Reading the top-level
+ * post.platform (which Zernio does not set) sent every post to the "other"
+ * bucket and left every real platform empty, so the whole dashboard showed
+ * zeros. Each network leg is now its own row.
+ */
+export function buildPlatformMap(posts: unknown[]): { map: Record<string, PlatformBucket>; metricsSeen: boolean } {
   const map: Record<string, PlatformBucket> = {};
+  let metricsSeen = false;
+
   for (const rawPost of posts) {
     const post = rawPost as Record<string, unknown>;
-    const platform = (post.platform as string) || "other";
-    if (!map[platform]) map[platform] = { impressions: 0, reach: 0, engagement: 0, clicks: 0, postList: [] };
-    const m = extractPostMetrics(post);
-    map[platform].impressions += m.impressions;
-    map[platform].reach += m.reach;
-    map[platform].engagement += m.engagement;
-    map[platform].clicks += m.clicks;
-    map[platform].postList.push({
-      id: (post._id || post.id || "") as string,
-      content: ((post.content || post.caption || post.message || "") as string).slice(0, 120) || "Post",
-      platform,
-      publishedAt: (post.publishedAt || post.scheduledFor || post.created_time || "") as string,
-      reach: m.reach,
-      impressions: m.impressions,
-      likes: m.likes,
-      comments: m.comments,
-      shares: m.shares,
-      engagement: m.engagement,
-      engagementRate: m.reach > 0 ? (m.engagement / m.reach) * 100 : 0,
-    });
+    const entries = (Array.isArray(post.platforms) ? post.platforms : []) as Record<string, unknown>[];
+    // No nested array means the flat shape (the /analytics endpoint, or a
+    // single-network post) — treat the post itself as its one leg.
+    const legs = entries.length > 0 ? entries : [post];
+    const postMetrics = extractPostMetrics(post);
+
+    for (const leg of legs) {
+      const status = String(leg.status || post.status || "").toLowerCase();
+      if (NOT_LIVE.has(status)) continue;
+
+      const platform = String(leg.platform || post.platform || "other");
+      if (!map[platform]) map[platform] = { impressions: 0, reach: 0, engagement: 0, clicks: 0, postList: [] };
+
+      const m = leg === post ? postMetrics : preferLeg(extractPostMetrics(leg), postMetrics);
+      if (m.present) metricsSeen = true;
+
+      map[platform].impressions += m.impressions;
+      map[platform].reach += m.reach;
+      map[platform].engagement += m.engagement;
+      map[platform].clicks += m.clicks;
+      map[platform].postList.push({
+        id: (post._id || post.id || "") as string,
+        content: ((post.content || post.caption || post.message || "") as string).slice(0, 120) || "Post",
+        platform,
+        publishedAt: (leg.publishedAt || post.publishedAt || leg.scheduledFor || post.scheduledFor || post.created_time || "") as string,
+        reach: m.reach,
+        impressions: m.impressions,
+        likes: m.likes,
+        comments: m.comments,
+        shares: m.shares,
+        engagement: m.engagement,
+        engagementRate: m.reach > 0 ? (m.engagement / m.reach) * 100 : 0,
+      });
+    }
   }
-  return map;
+  return { map, metricsSeen };
 }
 
 function calcChange(current: number, previous: number): number {
@@ -157,8 +209,8 @@ export async function fetchAnalytics(apiKey: string): Promise<unknown> {
     fetchPosts(prevFromStr, fromStr),
   ]);
 
-  const currentMap = buildPlatformMap(currentPosts);
-  const previousMap = buildPlatformMap(previousPosts);
+  const { map: currentMap, metricsSeen } = buildPlatformMap(currentPosts);
+  const { map: previousMap } = buildPlatformMap(previousPosts);
   const platformMap: Record<string, PlatformAnalytics> = {};
 
   for (const acc of accounts) {
@@ -269,6 +321,11 @@ export async function fetchAnalytics(apiKey: string): Promise<unknown> {
     status: a.status,
   }));
 
+  // A dashboard full of zeros is ambiguous: it reads as "nobody saw your
+  // posts", when it may simply mean the upstream API sent no metric fields at
+  // all. Say which one it is instead of letting the reader guess.
+  const metricsAvailable = metricsSeen || currentTotals.totalPosts === 0;
+
   return {
     noAccounts: false,
     totals: currentTotals,
@@ -278,6 +335,13 @@ export async function fetchAnalytics(apiKey: string): Promise<unknown> {
     platforms: Object.fromEntries(platforms.map((p) => [p.platform, p])),
     topPosts: allPosts,
     connectedAccounts,
+    metricsAvailable,
+    ...(metricsAvailable
+      ? {}
+      : {
+          metricsNote:
+            "A Zernio devolveu as publicações, mas nenhum campo de métrica (alcance, impressões, curtidas) veio junto. Os zeros abaixo significam 'sem dados', não 'sem desempenho' — confira se as contas têm as permissões de insights concedidas na rede de origem.",
+        }),
     cachedAt: new Date().toISOString(),
   };
 }
