@@ -29,7 +29,7 @@ export const LEGAL = {
   lastUpdated: "26 de julho de 2026",
 
   /** Domínio público do app, usado nas URLs citadas nos documentos. */
-  siteUrl: "https://postmulti-ia.pages.dev",
+  siteUrl: "https://multipost-ai-suite.pages.dev",
 } as const;
 
 /** Serviços de terceiros que processam dados — citados na Privacidade e nos Cookies. */
