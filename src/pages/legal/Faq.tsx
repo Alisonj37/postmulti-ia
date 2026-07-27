@@ -288,9 +288,24 @@ const GROUPS: Group[] = [
         q: "O que é a conexão MCP?",
         a: (
           <>
-            É um jeito de ligar assistentes como o Claude diretamente ao aplicativo. Com ela, você pede em
-            linguagem natural — "crie um post sobre X e publique no Instagram" — e o assistente executa
-            usando as mesmas funções das telas.
+            MCP (Model Context Protocol) é um protocolo aberto para ligar assistentes de IA a
+            ferramentas externas. O aplicativo expõe o próprio servidor MCP, então dá para conectar
+            o <strong>Claude.ai</strong>, o <strong>Claude Code</strong>, o <strong>ChatGPT</strong>,
+            o <strong>Codex</strong> ou qualquer outro cliente compatível. Depois de conectado, você
+            pede em linguagem natural — "crie um post sobre X e publique no Instagram" — e o
+            assistente executa usando as mesmas funções das telas.
+          </>
+        ),
+      },
+      {
+        q: "O que o assistente consegue fazer pelo MCP?",
+        a: (
+          <>
+            As mesmas coisas que você faz na interface: publicar, agendar e despublicar; gerar
+            imagem, vídeo, narração e legenda; consultar métricas do Analytics; listar e trocar de
+            perfil; criar automações de comentário; e rodar as buscas de conteúdo. Nada de exclusivo
+            do assistente — ele opera as funções que já existem no aplicativo, com o mesmo perfil
+            selecionado.
           </>
         ),
       },

@@ -32,6 +32,23 @@ const NAV = [
   { href: "#integracao", label: "Integração IA" },
 ];
 
+/**
+ * Assistentes que já conversam com o aplicativo.
+ *
+ * A conexão é feita pelo servidor MCP que o próprio aplicativo expõe — ou seja,
+ * não é uma integração escrita para cada um desses produtos separadamente:
+ * qualquer cliente que fale MCP se conecta na mesma porta. Por isso a lista
+ * termina em "qualquer cliente MCP", que não é enfeite e sim o que de fato
+ * acontece.
+ */
+const ASSISTANTS = [
+  { name: "Claude.ai", color: "#D97757", note: "conector MCP no chat" },
+  { name: "Claude Code", color: "#D97757", note: "no terminal e no editor" },
+  { name: "ChatGPT", color: "#10A37F", note: "conector MCP" },
+  { name: "Codex", color: "#10A37F", note: "no fluxo de desenvolvimento" },
+  { name: "Qualquer cliente MCP", color: "#00C8FF", note: "mesmo protocolo aberto" },
+];
+
 const PILLARS = [
   {
     icon: Sparkles,
@@ -512,13 +529,32 @@ export default function Landing() {
                 <Plug className="w-3.5 h-3.5" /> Diferencial
               </span>
               <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--text-primary)]" style={{ fontFamily: "var(--font-display)" }}>
-                Conecte seu assistente de IA direto à plataforma
+                Conecte{" "}
+                <span style={{ background: "linear-gradient(135deg, #D97757, #10A37F)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", backgroundClip: "text" }}>
+                  Claude e ChatGPT
+                </span>{" "}
+                direto à plataforma
               </h2>
               <p className="mt-5 text-[var(--text-secondary)] leading-relaxed">
-                Além de usar as telas, você pode ligar assistentes de IA ao aplicativo e pedir em
-                linguagem natural. "Crie um post sobre o lançamento e publique no Instagram e no
-                LinkedIn" — e ele executa, usando exatamente as mesmas funções da interface.
+                O aplicativo tem seu próprio <strong className="text-[var(--text-primary)]">servidor MCP</strong>{" "}
+                (Model Context Protocol). Você conecta o assistente uma vez e pede em linguagem
+                natural: "crie um post sobre o lançamento e publique no Instagram e no LinkedIn" —
+                e ele executa, usando exatamente as mesmas funções da interface.
               </p>
+
+              <div className="mt-6 flex flex-wrap gap-2">
+                {ASSISTANTS.map((a) => (
+                  <span
+                    key={a.name}
+                    title={a.note}
+                    className="px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap"
+                    style={{ background: `${a.color}1A`, color: a.color, border: `1px solid ${a.color}55` }}
+                  >
+                    {a.name}
+                  </span>
+                ))}
+              </div>
+
               <ul className="mt-6 space-y-3">
                 {[
                   "Publicar, agendar e despublicar",
@@ -538,7 +574,9 @@ export default function Landing() {
               className="rounded-2xl border p-6 sm:p-8"
               style={{ borderColor: "var(--border-subtle)", background: "var(--bg-base)" }}
             >
-              <p className="text-xs uppercase tracking-wider text-[var(--text-muted)] mb-4">Exemplo de uso</p>
+              <p className="text-xs uppercase tracking-wider text-[var(--text-muted)] mb-4">
+                Exemplo de uso — no chat do assistente
+              </p>
               <div className="space-y-4 text-sm" style={{ fontFamily: "var(--font-mono)" }}>
                 <div className="rounded-lg p-3.5" style={{ background: "var(--bg-elevated)" }}>
                   <span className="text-[var(--accent-primary)]">você →</span>{" "}
