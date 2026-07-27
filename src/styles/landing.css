@@ -1,0 +1,69 @@
+/* Animações da página de boas-vindas.
+   Ficam num arquivo próprio porque só a landing as usa — carregá-las junto do
+   design system faria todo o app pagar por CSS que nunca aplica. */
+
+/* Cursor piscando do campo de prompt na simulação. */
+.demo-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  vertical-align: text-bottom;
+  background: var(--accent-primary);
+  animation: demo-blink 1s steps(2, start) infinite;
+}
+
+@keyframes demo-blink {
+  to { visibility: hidden; }
+}
+
+/* Letreiro das redes. A faixa contém duas cópias da lista e anda -50%:
+   ao terminar, a segunda cópia está exatamente onde a primeira começou. */
+.marquee-track {
+  animation: marquee 26s linear infinite;
+}
+
+.marquee-mask:hover .marquee-track {
+  animation-play-state: paused;
+}
+
+@keyframes marquee {
+  from { transform: translateX(0); }
+  to   { transform: translateX(-50%); }
+}
+
+/* As bordas somem em vez de cortar no seco. */
+.marquee-mask {
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+}
+
+/* Brilho pulsante atrás do herói. */
+.hero-orb {
+  animation: orb-pulse 9s ease-in-out infinite;
+}
+
+@keyframes orb-pulse {
+  0%, 100% { opacity: 0.5; transform: scale(1); }
+  50%      { opacity: 0.85; transform: scale(1.08); }
+}
+
+/* Entrada suave dos blocos do herói. */
+.rise {
+  animation: rise-in 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes rise-in {
+  from { opacity: 0; transform: translateY(16px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* Quem pediu menos movimento não recebe nenhum destes efeitos. */
+@media (prefers-reduced-motion: reduce) {
+  .demo-caret,
+  .marquee-track,
+  .hero-orb,
+  .rise {
+    animation: none !important;
+  }
+  .rise { opacity: 1; transform: none; }
+}
