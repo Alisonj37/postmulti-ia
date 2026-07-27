@@ -35,6 +35,14 @@ const MaxAgent = lazy(() => import("@/pages/MaxAgent"));
 const DesignTools = lazy(() => import("@/pages/DesignTools"));
 const Plans = lazy(() => import("@/pages/Plans"));
 const NotFound = lazy(() => import("@/pages/NotFound"));
+// Páginas públicas: ficam FORA do ProtectedRoute porque um revisor da Meta ou
+// do Google precisa abri-las sem ter conta — atrás do login, a revisão reprova.
+const About = lazy(() => import("@/pages/legal/About"));
+const Privacy = lazy(() => import("@/pages/legal/Privacy"));
+const Terms = lazy(() => import("@/pages/legal/Terms"));
+const Cookies = lazy(() => import("@/pages/legal/Cookies"));
+const DataDeletion = lazy(() => import("@/pages/legal/DataDeletion"));
+const Contact = lazy(() => import("@/pages/legal/Contact"));
 
 const queryClient = new QueryClient();
 
@@ -68,6 +76,12 @@ export default function App() {
             <Suspense fallback={<PageFallback />}>
               <Routes>
                 <Route path="/login" element={<Auth />} />
+                <Route path="/sobre" element={<About />} />
+                <Route path="/privacidade" element={<Privacy />} />
+                <Route path="/termos" element={<Terms />} />
+                <Route path="/cookies" element={<Cookies />} />
+                <Route path="/exclusao-de-dados" element={<DataDeletion />} />
+                <Route path="/contato" element={<Contact />} />
                 <Route element={<ProtectedRoute />}>
                 <Route element={<AppLayout />}>
                   <Route path="/" element={<Dashboard />} />

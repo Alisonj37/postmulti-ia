@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Navigate, useNavigate } from "react-router-dom";
+import { Link, Navigate, useNavigate } from "react-router-dom";
 import { Loader2, Zap, Eye, EyeOff, Lock } from "lucide-react";
 import { useAuthContext } from "@/contexts/AuthContext";
 import { toast } from "sonner";
@@ -111,6 +111,28 @@ export default function Auth() {
         <p className="text-center text-xs mt-6" style={{ color: "var(--text-muted)" }}>
           A senha é definida na variável <span className="font-mono">APP_PASSWORD</span> do Cloudflare.
         </p>
+
+        {/* Os documentos legais precisam ser alcançáveis por quem NÃO tem
+            conta — é daqui que um revisor de plataforma chega até eles. */}
+        <nav className="mt-8 flex flex-wrap justify-center gap-x-4 gap-y-2">
+          {[
+            { to: "/sobre", label: "Sobre" },
+            { to: "/privacidade", label: "Privacidade" },
+            { to: "/termos", label: "Termos" },
+            { to: "/cookies", label: "Cookies" },
+            { to: "/exclusao-de-dados", label: "Exclusão de dados" },
+            { to: "/contato", label: "Contato" },
+          ].map((l) => (
+            <Link
+              key={l.to}
+              to={l.to}
+              className="text-xs transition hover:text-[var(--accent-primary)]"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {l.label}
+            </Link>
+          ))}
+        </nav>
       </div>
     </div>
   );
