@@ -117,6 +117,7 @@ export default function Auth() {
         <nav className="mt-8 flex flex-wrap justify-center gap-x-4 gap-y-2">
           {[
             { to: "/sobre", label: "Sobre" },
+            { to: "/faq", label: "FAQ" },
             { to: "/privacidade", label: "Privacidade" },
             { to: "/termos", label: "Termos" },
             { to: "/cookies", label: "Cookies" },

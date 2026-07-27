@@ -136,6 +136,7 @@ function SidebarContent({ onItemClick, compact = false }: { onItemClick?: () => 
             <nav className="flex flex-wrap justify-center gap-x-2.5 gap-y-1">
               {[
                 { to: "/sobre", label: "Sobre" },
+                { to: "/faq", label: "FAQ" },
                 { to: "/privacidade", label: "Privacidade" },
                 { to: "/termos", label: "Termos" },
                 { to: "/contato", label: "Contato" },

@@ -75,6 +75,7 @@ export default function LegalPage({
 
 const LINKS = [
   { to: "/sobre", label: "Sobre nós" },
+  { to: "/faq", label: "Perguntas frequentes" },
   { to: "/privacidade", label: "Política de Privacidade" },
   { to: "/termos", label: "Termos de Uso" },
   { to: "/cookies", label: "Política de Cookies" },

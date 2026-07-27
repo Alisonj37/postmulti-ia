@@ -43,6 +43,7 @@ const Terms = lazy(() => import("@/pages/legal/Terms"));
 const Cookies = lazy(() => import("@/pages/legal/Cookies"));
 const DataDeletion = lazy(() => import("@/pages/legal/DataDeletion"));
 const Contact = lazy(() => import("@/pages/legal/Contact"));
+const Faq = lazy(() => import("@/pages/legal/Faq"));
 
 const queryClient = new QueryClient();
 
@@ -82,6 +83,7 @@ export default function App() {
                 <Route path="/cookies" element={<Cookies />} />
                 <Route path="/exclusao-de-dados" element={<DataDeletion />} />
                 <Route path="/contato" element={<Contact />} />
+                <Route path="/faq" element={<Faq />} />
                 <Route element={<ProtectedRoute />}>
                 <Route element={<AppLayout />}>
                   <Route path="/" element={<Dashboard />} />
