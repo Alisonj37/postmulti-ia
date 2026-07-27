@@ -12,7 +12,7 @@ export default function Auth() {
   const [submitting, setSubmitting] = useState(false);
 
   // Already authorized (or app is open) → go home.
-  if (!loading && authed) return <Navigate to="/" replace />;
+  if (!loading && authed) return <Navigate to="/dashboard" replace />;
 
   const handleSubmit = async () => {
     if (!password) {
@@ -23,7 +23,7 @@ export default function Auth() {
     try {
       await login(password);
       toast.success("Bem-vindo! 👋");
-      navigate("/");
+      navigate("/dashboard");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Senha incorreta");
     } finally {

@@ -33,7 +33,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { toast } from "sonner";
 
 const navItems = [
-  { to: "/", icon: LayoutDashboard, label: "Dashboard" },
+  { to: "/dashboard", icon: LayoutDashboard, label: "Dashboard" },
   { to: "/compose", icon: PenSquare, label: "Criar Post" },
   { to: "/max", icon: Bot, label: "MAX — Agente IA" },
   { to: "/analytics", icon: BarChart3, label: "Analytics" },
@@ -63,7 +63,7 @@ function SidebarContent({ onItemClick, compact = false }: { onItemClick?: () => 
       <NavLink
         key={item.to}
         to={item.to}
-        end={item.to === "/"}
+        end={item.to === "/dashboard"}
         onClick={onItemClick}
         className={({ isActive }) =>
           `flex items-center ${compact ? "justify-center px-2" : "gap-3 px-3"} py-2.5 rounded-[10px] text-sm font-medium transition-all duration-200 border-l-[3px] ${

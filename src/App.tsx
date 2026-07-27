@@ -13,6 +13,7 @@ import AppLayout from "@/components/AppLayout";
 // touches. Auth stays eager since it's the very first thing a fresh visitor
 // needs.
 import Auth from "@/pages/Auth";
+import Landing from "@/pages/Landing";
 const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const Compose = lazy(() => import("@/pages/Compose"));
 const Analytics = lazy(() => import("@/pages/Analytics"));
@@ -76,6 +77,8 @@ export default function App() {
           <BrowserRouter>
             <Suspense fallback={<PageFallback />}>
               <Routes>
+                {/* Entrada pública: é o que um visitante vê antes de qualquer login. */}
+                <Route path="/" element={<Landing />} />
                 <Route path="/login" element={<Auth />} />
                 <Route path="/sobre" element={<About />} />
                 <Route path="/privacidade" element={<Privacy />} />
@@ -86,7 +89,7 @@ export default function App() {
                 <Route path="/faq" element={<Faq />} />
                 <Route element={<ProtectedRoute />}>
                 <Route element={<AppLayout />}>
-                  <Route path="/" element={<Dashboard />} />
+                  <Route path="/dashboard" element={<Dashboard />} />
                   <Route path="/compose" element={<Compose />} />
                   <Route path="/max" element={<MaxAgent />} />
                   <Route path="/analytics" element={<Analytics />} />
