@@ -6,6 +6,11 @@ import {
   Palette, Activity, Shield, Gauge, Plug,
 } from "lucide-react";
 import { LEGAL } from "@/config/legal";
+import AppDemo from "@/components/landing/AppDemo";
+import ScreensCarousel from "@/components/landing/ScreensCarousel";
+import PlatformMarquee from "@/components/landing/PlatformMarquee";
+import { BRANDS, brandTextStyle } from "@/components/landing/brands";
+import "@/styles/landing.css";
 
 /**
  * Página pública de entrada. É o que um visitante vê antes de qualquer login.
@@ -93,8 +98,6 @@ const STEPS = [
   { n: "03", title: "Crie com IA", text: "Descreva a ideia e a ferramenta gera o texto, a imagem, o vídeo e a legenda — tudo revisável antes de sair." },
   { n: "04", title: "Publique e acompanhe", text: "Dispare para todas as redes de uma vez, ou agende. Depois acompanhe o desempenho real de cada post." },
 ];
-
-const NETWORKS = ["Instagram", "Facebook", "TikTok", "YouTube", "LinkedIn", "Pinterest"];
 
 const DIFFERENTIALS = [
   { icon: Gauge, title: "Geração de imagem gratuita", text: "Cota diária inclusa, sem cadastrar cartão nem chave de API. Três modelos disponíveis, do mais rápido ao de maior qualidade." },
@@ -261,7 +264,10 @@ export default function Landing() {
       {/* ---------------------------------------------------------- Hero */}
       <section className="relative overflow-hidden">
         <div className="absolute inset-0 pointer-events-none" style={{ background: "var(--gradient-glow)" }} />
-        <div className="relative max-w-6xl mx-auto px-4 sm:px-6 pt-20 pb-16 sm:pt-28 sm:pb-24 text-center">
+        <div className="hero-orb absolute -top-32 left-1/2 -translate-x-1/2 w-[680px] h-[680px] rounded-full pointer-events-none"
+          style={{ background: "radial-gradient(circle, rgba(123,97,255,0.16) 0%, transparent 65%)" }} />
+        <div className="relative max-w-6xl mx-auto px-4 sm:px-6 pt-16 pb-16 sm:pt-24 sm:pb-20 grid lg:grid-cols-[1.25fr_1fr] gap-12 lg:gap-14 items-center">
+         <div className="text-center lg:text-left rise">
           <span
             className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium mb-6"
             style={{ background: "var(--accent-glow)", color: "var(--accent-primary)", border: "1px solid var(--border-accent)" }}
@@ -271,10 +277,13 @@ export default function Landing() {
           </span>
 
           <h1
-            className="text-4xl sm:text-6xl font-extrabold tracking-tight leading-[1.08] text-[var(--text-primary)]"
+            className="text-4xl sm:text-5xl font-extrabold tracking-tight leading-[1.08] text-[var(--text-primary)]"
             style={{ fontFamily: "var(--font-display)" }}
           >
-            Todas as suas redes sociais
+            <span style={{ color: "#00C8FF" }}>Crie</span>,{" "}
+            <span style={{ color: "#7B61FF" }}>publique</span> e{" "}
+            <span style={{ color: "#00E5A0" }}>meça</span>{" "}
+            todas as suas redes
             <br />
             <span
               style={{
@@ -284,17 +293,18 @@ export default function Landing() {
                 backgroundClip: "text",
               }}
             >
-              em uma única ferramenta
+              em um só lugar
             </span>
           </h1>
 
-          <p className="mt-6 text-lg text-[var(--text-secondary)] max-w-2xl mx-auto leading-relaxed">
-            Escreva com inteligência artificial, gere imagem e vídeo, legende, publique em seis redes de
-            uma vez e acompanhe o desempenho real de cada post — sem pular entre cinco ferramentas
-            diferentes.
+          <p className="mt-6 text-lg text-[var(--text-secondary)] max-w-xl mx-auto lg:mx-0 leading-relaxed">
+            Escreva com <span className="text-[var(--accent-primary)] font-medium">inteligência artificial</span>,
+            gere <span style={{ color: "#7B61FF" }} className="font-medium">imagem e vídeo</span>, legende,
+            publique em <span style={{ color: "#00E5A0" }} className="font-medium">seis redes</span> de uma vez
+            e acompanhe o desempenho real de cada post — sem pular entre cinco ferramentas diferentes.
           </p>
 
-          <div className="mt-9 flex flex-col sm:flex-row gap-3 justify-center">
+          <div className="mt-9 flex flex-col sm:flex-row gap-3 justify-center lg:justify-start">
             <Link
               to="/login"
               className="inline-flex items-center justify-center gap-2 px-7 py-3.5 rounded-xl font-semibold text-white transition hover:opacity-90"
@@ -311,13 +321,24 @@ export default function Landing() {
             </a>
           </div>
 
-          <div className="mt-8 flex flex-wrap justify-center gap-x-6 gap-y-2 text-sm text-[var(--text-secondary)]">
+          <div className="mt-8 flex flex-wrap justify-center lg:justify-start gap-x-6 gap-y-2 text-sm text-[var(--text-secondary)]">
             {["Geração de imagem gratuita", "Seis redes suportadas", "Métricas reais das APIs"].map((t) => (
               <span key={t} className="inline-flex items-center gap-1.5">
                 <Check className="w-4 h-4 text-[var(--accent-success)]" /> {t}
               </span>
             ))}
           </div>
+         </div>
+
+         {/* Simulação animada da interface, ao lado do texto. */}
+         <div className="rise" style={{ animationDelay: "0.15s" }}>
+           <AppDemo />
+         </div>
+        </div>
+
+        {/* Letreiro das redes, cada nome na cor da própria marca. */}
+        <div className="relative border-t border-b py-6" style={{ borderColor: "var(--border-subtle)" }}>
+          <PlatformMarquee />
         </div>
       </section>
 
@@ -345,12 +366,38 @@ export default function Landing() {
         </div>
       </section>
 
+      {/* ----------------------------------------------------- Carrossel */}
+      <section className="border-t py-20" style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface)" }}>
+        <div className="max-w-6xl mx-auto px-4 sm:px-6">
+          <div className="grid lg:grid-cols-[1fr_1.1fr] gap-10 lg:gap-14 items-center">
+            <div>
+              <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium mb-5"
+                style={{ background: "rgba(0,229,160,0.12)", color: "#00E5A0" }}>
+                <Layers className="w-3.5 h-3.5" /> Por dentro da plataforma
+              </span>
+              <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--text-primary)]" style={{ fontFamily: "var(--font-display)" }}>
+                Um sistema inteiro,{" "}
+                <span style={{ color: "#7B61FF" }}>não telas soltas</span>
+              </h2>
+              <p className="mt-5 text-[var(--text-secondary)] leading-relaxed">
+                Dashboard, criação, métricas, perfis e vídeo — pensados para funcionar juntos. O que você
+                escolhe num lugar vale em todos os outros.
+              </p>
+              <p className="mt-4 text-sm text-[var(--text-muted)]">
+                Passe o mouse para pausar, ou use as setas para navegar.
+              </p>
+            </div>
+            <ScreensCarousel />
+          </div>
+        </div>
+      </section>
+
       {/* ------------------------------------------------------ Recursos */}
       <section id="recursos" className="scroll-mt-20 border-t py-20" style={{ borderColor: "var(--border-subtle)" }}>
         <div className="max-w-6xl mx-auto px-4 sm:px-6">
           <div className="max-w-2xl">
             <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--text-primary)]" style={{ fontFamily: "var(--font-display)" }}>
-              Tudo que existe dentro da plataforma
+              Tudo que existe <span style={{ color: "#00E5A0" }}>dentro da plataforma</span>
             </h2>
             <p className="mt-4 text-[var(--text-secondary)] leading-relaxed">
               Nada aqui é promessa futura — cada item abaixo é uma tela que já funciona.
@@ -386,7 +433,7 @@ export default function Landing() {
       <section id="como-funciona" className="scroll-mt-20 border-t py-20" style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface)" }}>
         <div className="max-w-6xl mx-auto px-4 sm:px-6">
           <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--text-primary)] max-w-2xl" style={{ fontFamily: "var(--font-display)" }}>
-            Do zero ao primeiro post em quatro passos
+            Do zero ao primeiro post em <span style={{ color: "#FFB020" }}>quatro passos</span>
           </h2>
 
           <div className="mt-12 grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -416,7 +463,7 @@ export default function Landing() {
       <section id="redes" className="scroll-mt-20 border-t py-20" style={{ borderColor: "var(--border-subtle)" }}>
         <div className="max-w-6xl mx-auto px-4 sm:px-6 text-center">
           <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--text-primary)]" style={{ fontFamily: "var(--font-display)" }}>
-            Seis redes, um único fluxo
+            Seis redes, <span style={{ color: "#00C8FF" }}>um único fluxo</span>
           </h2>
           <p className="mt-4 text-[var(--text-secondary)] max-w-2xl mx-auto leading-relaxed">
             Escreva uma vez e publique em todas. Facebook, Instagram, YouTube e LinkedIn contam ainda com
@@ -424,13 +471,17 @@ export default function Landing() {
           </p>
 
           <div className="mt-10 flex flex-wrap justify-center gap-3">
-            {NETWORKS.map((n) => (
+            {BRANDS.map((b) => (
               <span
-                key={n}
-                className="px-5 py-2.5 rounded-full border text-sm font-medium text-[var(--text-primary)]"
-                style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface)" }}
+                key={b.name}
+                className="px-5 py-2.5 rounded-full border text-sm font-bold transition hover:scale-105"
+                style={{
+                  borderColor: `${b.color}55`,
+                  background: `${b.color}12`,
+                  ...brandTextStyle(b),
+                }}
               >
-                {n}
+                {b.name}
               </span>
             ))}
           </div>
