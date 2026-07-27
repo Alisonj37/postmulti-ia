@@ -132,12 +132,32 @@ function SidebarContent({ onItemClick, compact = false }: { onItemClick?: () => 
           </div>
         )}
         {!compact && (
-          <p
-            className="text-[11px] text-center text-[var(--text-muted)]"
-            style={{ fontFamily: "var(--font-mono)" }}
-          >
-            v1.0.0
-          </p>
+          <>
+            <nav className="flex flex-wrap justify-center gap-x-2.5 gap-y-1">
+              {[
+                { to: "/sobre", label: "Sobre" },
+                { to: "/faq", label: "FAQ" },
+                { to: "/privacidade", label: "Privacidade" },
+                { to: "/termos", label: "Termos" },
+                { to: "/contato", label: "Contato" },
+              ].map((l) => (
+                <NavLink
+                  key={l.to}
+                  to={l.to}
+                  onClick={onItemClick}
+                  className="text-[11px] text-[var(--text-muted)] hover:text-[var(--accent-primary)] transition"
+                >
+                  {l.label}
+                </NavLink>
+              ))}
+            </nav>
+            <p
+              className="text-[11px] text-center text-[var(--text-muted)]"
+              style={{ fontFamily: "var(--font-mono)" }}
+            >
+              v1.0.0
+            </p>
+          </>
         )}
       </div>
     </>
