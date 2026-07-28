@@ -20,3 +20,38 @@ export async function renderHtmlToImageUrl(apiKey: string, html: string, width =
   if (!task.url) throw new Error("MarkupGo não retornou a URL da imagem");
   return task.url;
 }
+
+/**
+ * Renderiza um template hospedado no MarkupGo (o desenho está na conta do
+ * usuário; aqui só mandamos o ID e as variáveis).
+ *
+ * width/height são opcionais de propósito: o template já tem a própria tela, e
+ * mandar um tamanho diferente faria o MarkupGo recortar a arte. Só passe se
+ * quiser mesmo forçar outro formato.
+ */
+export async function renderTemplateToImageUrl(
+  apiKey: string,
+  templateId: string,
+  context: Record<string, unknown>,
+  width?: number,
+  height?: number,
+): Promise<string> {
+  const body: Record<string, unknown> = {
+    source: { type: "template", data: { id: templateId, context } },
+  };
+  if (width && height) {
+    body.options = { properties: { format: "png", quality: 90, width, height, clip: true } };
+  }
+
+  const res = await fetch(`${BASE_URL}/image`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-api-key": apiKey },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    throw new Error(`MarkupGo template ${templateId} erro: ${res.status} – ${await res.text()}`);
+  }
+  const task = (await res.json().catch(() => ({}))) as { url?: string };
+  if (!task.url) throw new Error(`MarkupGo não retornou a URL da imagem para o template ${templateId}`);
+  return task.url;
+}
