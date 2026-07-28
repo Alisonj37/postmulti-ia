@@ -108,6 +108,34 @@ describe("buildTemplateContext", () => {
     expect(ctx.handle).toBe("@marca");
   });
 
+  it("espalha a foto do post pelos apelidos de imagem", () => {
+    // Sem isso o template renderiza a imagem de exemplo do desenho, e o
+    // carrossel sai com uma foto que não tem nada a ver com o post.
+    const ctx = buildTemplateContext({ type: "content", title: "T", imageUrl: "https://x/y.png" });
+    for (const key of ["image", "imagem", "foto", "photo", "image_url", "background", "src"]) {
+      expect(ctx[key]).toBe("https://x/y.png");
+    }
+  });
+
+  it("não inventa chaves de imagem quando não há foto", () => {
+    // Um {{image}} vazio renderiza um <img src=""> quebrado; melhor deixar o
+    // template decidir o que fazer com a variável ausente.
+    const ctx = buildTemplateContext({ type: "content", title: "T" });
+    for (const key of ["image", "imagem", "foto", "background"]) {
+      expect(ctx).not.toHaveProperty(key);
+    }
+  });
+
+  it("extra também vence a imagem calculada", () => {
+    const ctx = buildTemplateContext({
+      type: "cover",
+      title: "T",
+      imageUrl: "https://x/auto.png",
+      extra: { image: "https://x/manual.png" },
+    });
+    expect(ctx.image).toBe("https://x/manual.png");
+  });
+
   it("nunca devolve undefined nos campos de texto", () => {
     // Um {{body}} indefinido renderizaria "undefined" no template.
     const ctx = buildTemplateContext({ type: "cover", title: "Só título" });

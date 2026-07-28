@@ -44,6 +44,13 @@ export interface TemplateSlideOptions {
   accentColor?: string;
   logoUrl?: string;
   ctaText?: string;
+  /**
+   * Foto do post que deve aparecer neste slide.
+   *
+   * Sem ela o template renderiza a imagem de exemplo que veio no desenho — foi
+   * exatamente isso que fez um carrossel sobre CPU sair com foto de academia.
+   */
+  imageUrl?: string;
   /** Variáveis extras — vencem sobre as calculadas. É o escape para nomes que não estejam na lista. */
   extra?: Record<string, unknown>;
 }
@@ -81,7 +88,7 @@ function pad(n: number): string {
  * só passar o nome certo em `extra`, que vence sobre tudo isso.
  */
 export function buildTemplateContext(opts: TemplateSlideOptions): Record<string, unknown> {
-  const { type, title, body, slideNumber, totalSlides, accentColor, logoUrl, ctaText, extra } = opts;
+  const { type, title, body, slideNumber, totalSlides, accentColor, logoUrl, ctaText, imageUrl, extra } = opts;
 
   // No slide de CTA o texto principal é a chamada; nos outros é o título.
   const headline = (type === "cta" ? ctaText || title : title) || "";
@@ -143,6 +150,27 @@ export function buildTemplateContext(opts: TemplateSlideOptions): Record<string,
     context.logo = logoUrl;
     context.logoUrl = logoUrl;
     context.logo_url = logoUrl;
+  }
+  if (imageUrl) {
+    // Mesma tática dos apelidos de texto: o template pode chamar a foto de
+    // {{image}}, {{imagem}}, {{foto}} ou usá-la como fundo. Mandar por todos
+    // os nomes é o que garante que a imagem do post substitua a de exemplo.
+    context.image = imageUrl;
+    context.imagem = imageUrl;
+    context.img = imageUrl;
+    context.image_url = imageUrl;
+    context.imageUrl = imageUrl;
+    context.photo = imageUrl;
+    context.foto = imageUrl;
+    context.picture = imageUrl;
+    context.media = imageUrl;
+    context.midia = imageUrl;
+    context.src = imageUrl;
+    context.thumbnail = imageUrl;
+    context.background = imageUrl;
+    context.backgroundImage = imageUrl;
+    context.background_image = imageUrl;
+    context.bg = imageUrl;
   }
 
   return extra ? { ...context, ...extra } : context;

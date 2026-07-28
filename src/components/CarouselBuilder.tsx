@@ -159,6 +159,12 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
     return JSON.parse(jsonMatch[0]);
   }, [content, topic, modelId]);
 
+  /** Foto da seção Mídia que vai neste slide (1-indexado), ciclando se houver menos fotos que slides. */
+  const photoForSlide = useCallback((slideNum: number): string | undefined => {
+    if (uploadedImages.length === 0) return undefined;
+    return uploadedImages[(slideNum - 1) % uploadedImages.length];
+  }, [uploadedImages]);
+
   // ─── Render slide image in-browser (html2canvas) + upload to public bucket ───
   const generateSlideImage = useCallback(async (
     slide: CarouselSlide,
@@ -178,11 +184,17 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
     };
     if (!tmpl) {
       // Templates hospedados: o MarkupGo desenha e hospeda, não há HTML local.
-      return await renderTemplateSlide(opts);
+      //
+      // A foto precisa ir junto. Sem ela o template renderiza a imagem de
+      // exemplo que veio no desenho, e o carrossel sai com uma foto que não
+      // tem nada a ver com o post. Slide 1 usa a 1ª imagem da Mídia, slide 2 a
+      // 2ª, e assim por diante; com menos fotos que slides, elas se repetem em
+      // ciclo (uma foto só = a mesma em todos).
+      return await renderTemplateSlide({ ...opts, imageUrl: photoForSlide(slideNum) });
     }
     const html = tmpl.buildSlideHtml(opts);
     return await renderAndUploadSlide(html, slideNum, SLIDE_SIZE.width, SLIDE_SIZE.height);
-  }, [accentColor, logoUrl, ctaText]);
+  }, [accentColor, logoUrl, ctaText, photoForSlide]);
 
   // ─── Generate Full Carousel ───
   const handleGenerate = useCallback(async () => {
@@ -550,11 +562,26 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
         </div>
 
         {usingMarkupGo && (
-          <p className="mt-2 text-xs text-muted-foreground">
-            Cada slide é renderizado pelo template do seu papel: o 1º pela <strong>capa</strong>, os do
-            meio por <strong>conteúdo</strong> e o último pelo <strong>CTA</strong>. Cor de destaque e logo
-            abaixo só têm efeito se o seu template usar essas variáveis.
-          </p>
+          <div className="mt-2 space-y-2">
+            <p className="text-xs text-muted-foreground">
+              Cada slide é renderizado pelo template do seu papel: o 1º pela <strong>capa</strong>, os do
+              meio por <strong>conteúdo</strong> e o último pelo <strong>CTA</strong>. Cor de destaque e logo
+              abaixo só têm efeito se o seu template usar essas variáveis.
+            </p>
+            {uploadedImages.length > 0 ? (
+              <p className="text-xs text-muted-foreground">
+                🖼️ As <strong>{uploadedImages.length} imagem(ns) da seção Mídia</strong> entram nos slides na
+                mesma ordem
+                {uploadedImages.length === 1 ? " (a mesma em todos)" : ""}. Se houver menos imagens que
+                slides, elas se repetem.
+              </p>
+            ) : (
+              <p className="text-xs text-amber-500">
+                ⚠️ Nenhuma imagem na seção <strong>Mídia</strong>. Sem elas, o template usa a foto de exemplo
+                do próprio desenho — que não tem relação com o post. Gere ou envie as imagens antes.
+              </p>
+            )}
+          </div>
         )}
       </div>
 
