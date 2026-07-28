@@ -170,7 +170,23 @@ export function buildTemplateContext(opts: TemplateSlideOptions): Record<string,
     context.background = imageUrl;
     context.backgroundImage = imageUrl;
     context.background_image = imageUrl;
+    context.background_url = imageUrl;
     context.bg = imageUrl;
+    context.bgImage = imageUrl;
+    context.bg_image = imageUrl;
+    context.fundo = imageUrl;
+    context.imagemFundo = imageUrl;
+    context.imagem_fundo = imageUrl;
+    context.imageSrc = imageUrl;
+    context.image_src = imageUrl;
+    context.image_url_1 = imageUrl;
+    context.image1 = imageUrl;
+    context.imagem1 = imageUrl;
+    context.imagem_url = imageUrl;
+    context.photo_url = imageUrl;
+    context.foto_url = imageUrl;
+    context.banner = imageUrl;
+    context.hero = imageUrl;
   }
 
   return extra ? { ...context, ...extra } : context;

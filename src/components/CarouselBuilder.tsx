@@ -25,7 +25,14 @@ import {
   renderTemplateSlide,
   type CoverTemplate,
 } from "@/services/markupgoService";
-import { MARKUPGO_ENGINE_ID } from "../../cf-shared/markupgoTemplates";
+import { apiFetch } from "@/lib/apiClient";
+import {
+  MARKUPGO_ENGINE_ID,
+  SLIDE_KINDS,
+  SLIDE_KIND_LABELS,
+  type SlideKind,
+} from "../../cf-shared/markupgoTemplates";
+import type { TemplateInspection } from "../../cf-shared/markupgoInspect";
 
 export interface CarouselSlide {
   type: "cover" | "content" | "cta";
@@ -158,6 +165,24 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
     if (!jsonMatch) throw new Error("IA não retornou JSON válido");
     return JSON.parse(jsonMatch[0]);
   }, [content, topic, modelId]);
+
+  // ─── Diagnóstico: quais variáveis os templates hospedados realmente usam ───
+  const [inspecting, setInspecting] = useState(false);
+  const [inspection, setInspection] = useState<Record<SlideKind, TemplateInspection> | null>(null);
+
+  const inspectTemplates = useCallback(async () => {
+    setInspecting(true);
+    try {
+      const res = await apiFetch("/api/markupgo-template");
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || `Erro ${res.status}`);
+      setInspection(data.templates);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Não consegui ler os templates");
+    } finally {
+      setInspecting(false);
+    }
+  }, []);
 
   /** Foto da seção Mídia que vai neste slide (1-indexado), ciclando se houver menos fotos que slides. */
   const photoForSlide = useCallback((slideNum: number): string | undefined => {
@@ -568,6 +593,55 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
               meio por <strong>conteúdo</strong> e o último pelo <strong>CTA</strong>. Cor de destaque e logo
               abaixo só têm efeito se o seu template usar essas variáveis.
             </p>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" className="text-xs" onClick={inspectTemplates} disabled={inspecting}>
+                {inspecting ? (
+                  <><Loader2 className="w-3 h-3 mr-1 animate-spin" /> Lendo templates...</>
+                ) : (
+                  <><ScanSearch className="w-3 h-3 mr-1" /> Ver variáveis dos meus templates</>
+                )}
+              </Button>
+            </div>
+
+            {inspection && (
+              <div className="rounded-lg border border-border bg-accent/20 p-3 space-y-2 text-xs">
+                {SLIDE_KINDS.map((kind) => {
+                  const t = inspection[kind];
+                  if (!t) return null;
+                  return (
+                    <div key={kind}>
+                      <p className="font-semibold text-foreground">{SLIDE_KIND_LABELS[kind]}</p>
+                      {!t.found ? (
+                        <p className="text-muted-foreground">
+                          Não consegui ler este template ({t.attempts.map((a) => a.status).join(", ")}).
+                        </p>
+                      ) : (
+                        <>
+                          <p className="text-muted-foreground break-words">
+                            Variáveis: {t.variables.length ? t.variables.join(", ") : "nenhuma encontrada"}
+                          </p>
+                          {t.imageVariables.length > 0 && (
+                            <p className="text-emerald-500 break-words">
+                              Imagem: {t.imageVariables.join(", ")}
+                            </p>
+                          )}
+                          {t.imageVariables.length === 0 && t.hardcodedImages.length > 0 && (
+                            <p className="text-amber-500 break-words">
+                              A imagem está fixa na arte ({t.hardcodedImages.length} URL(s)) — troque por uma
+                              variável no editor do MarkupGo para o app poder substituí-la.
+                            </p>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+                <p className="text-muted-foreground">
+                  Se aparecer um nome de imagem que o app ainda não envia, me avise para incluí-lo.
+                </p>
+              </div>
+            )}
+
             {uploadedImages.length > 0 ? (
               <p className="text-xs text-muted-foreground">
                 🖼️ As <strong>{uploadedImages.length} imagem(ns) da seção Mídia</strong> entram nos slides na
