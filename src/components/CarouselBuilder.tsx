@@ -18,7 +18,14 @@ import {
 } from "@/services/carouselTemplates";
 import { renderAndUploadSlide } from "@/services/slideRenderer";
 import { generateContent } from "@/services/aiService";
-import { COVER_TEMPLATES, generateCover, isMarkupGoConfigured, type CoverTemplate } from "@/services/markupgoService";
+import {
+  COVER_TEMPLATES,
+  generateCover,
+  isMarkupGoConfigured,
+  renderTemplateSlide,
+  type CoverTemplate,
+} from "@/services/markupgoService";
+import { MARKUPGO_ENGINE_ID } from "../../cf-shared/markupgoTemplates";
 
 export interface CarouselSlide {
   type: "cover" | "content" | "cta";
@@ -74,7 +81,12 @@ export default function CarouselBuilder({
   const [generatingCover, setGeneratingCover] = useState(false);
   const [photoSlides, setPhotoSlides] = useState<CarouselSlide[]>([]);
 
+  // "markupgo" não é um template local: os slides são renderizados pelos
+  // templates hospedados na conta MarkupGo do usuário. Por isso getCarouselTemplate
+  // devolve undefined nesse caso, e todo guard precisa aceitar os dois caminhos.
+  const usingMarkupGo = templateId === MARKUPGO_ENGINE_ID;
   const template = getCarouselTemplate(templateId);
+  const canRender = usingMarkupGo || !!template;
 
   // ─── Photos mode: build carousel from uploaded photos + 1 AI cover ───
   const handleGeneratePhotoCarousel = useCallback(async () => {
@@ -150,7 +162,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
   // ─── Render slide image in-browser (html2canvas) + upload to public bucket ───
   const generateSlideImage = useCallback(async (
     slide: CarouselSlide,
-    tmpl: CarouselTemplate,
+    tmpl: CarouselTemplate | undefined,
     slideNum: number,
     totalSlides: number,
   ): Promise<string> => {
@@ -164,13 +176,17 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       logoUrl: logoUrl || undefined,
       ctaText: slide.type === "cta" ? ctaText : undefined,
     };
+    if (!tmpl) {
+      // Templates hospedados: o MarkupGo desenha e hospeda, não há HTML local.
+      return await renderTemplateSlide(opts);
+    }
     const html = tmpl.buildSlideHtml(opts);
     return await renderAndUploadSlide(html, slideNum, SLIDE_SIZE.width, SLIDE_SIZE.height);
   }, [accentColor, logoUrl, ctaText]);
 
   // ─── Generate Full Carousel ───
   const handleGenerate = useCallback(async () => {
-    if (!template) return;
+    if (!canRender) return;
     const baseContent = content.trim() || topic.trim();
     if (!baseContent) {
       toast.error("Escreva o conteúdo do post ou o tema do carrossel");
@@ -223,11 +239,11 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       setGenerating(false);
       setGeneratingProgress({ current: 0, total: 0, label: "" });
     }
-  }, [template, content, topic, slideCount, splitContentWithAI, generateSlideImage, onSlidesReady, onImageUrlsChange]);
+  }, [canRender, template, content, topic, slideCount, splitContentWithAI, generateSlideImage, onSlidesReady, onImageUrlsChange]);
 
   // ─── Regenerate single slide ───
   const handleRegenerateSlide = useCallback(async (idx: number) => {
-    if (!template || !slides[idx]) return;
+    if (!canRender || !slides[idx]) return;
     setRegeneratingIdx(idx);
     try {
       const url = await generateSlideImage(slides[idx], template, idx + 1, slides.length);
@@ -242,11 +258,11 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
     } finally {
       setRegeneratingIdx(null);
     }
-  }, [template, slides, generateSlideImage, onSlidesReady, onImageUrlsChange]);
+  }, [canRender, template, slides, generateSlideImage, onSlidesReady, onImageUrlsChange]);
 
   // ─── Regenerate all ───
   const handleRegenerateAll = useCallback(async () => {
-    if (!template || slides.length === 0) return;
+    if (!canRender || slides.length === 0) return;
     setGenerating(true);
     try {
       const urls: string[] = [];
@@ -271,7 +287,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       setGenerating(false);
       setGeneratingProgress({ current: 0, total: 0, label: "" });
     }
-  }, [template, slides, generateSlideImage, onSlidesReady, onImageUrlsChange]);
+  }, [canRender, template, slides, generateSlideImage, onSlidesReady, onImageUrlsChange]);
 
   // ─── Edit slide text ───
   const updateSlideText = (idx: number, field: "title" | "body", value: string) => {
@@ -506,7 +522,40 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
               )}
             </button>
           ))}
+
+          {/* Templates hospedados na conta MarkupGo do usuário. */}
+          <button
+            onClick={() => setTemplateId(MARKUPGO_ENGINE_ID)}
+            className={cn(
+              "relative rounded-xl p-4 border-2 text-left transition-all col-span-2",
+              usingMarkupGo
+                ? "border-primary bg-primary/10"
+                : "border-border bg-accent/20 hover:border-primary/40"
+            )}
+          >
+            <div className="w-full h-16 rounded-lg mb-3 flex items-center justify-center gap-2 overflow-hidden bg-gradient-to-r from-primary/20 via-secondary/20 to-primary/20">
+              <span className="text-2xl">🎨</span>
+              <span className="text-xs font-bold text-foreground">Capa · Conteúdo · CTA</span>
+            </div>
+            <p className="text-sm font-semibold text-foreground">Meus templates (MarkupGo)</p>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Usa os três templates da sua conta MarkupGo — o layout é o que você desenhou lá. Edite os IDs em Configurações.
+            </p>
+            {usingMarkupGo && (
+              <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-primary flex items-center justify-center">
+                <span className="text-primary-foreground text-xs">✓</span>
+              </div>
+            )}
+          </button>
         </div>
+
+        {usingMarkupGo && (
+          <p className="mt-2 text-xs text-muted-foreground">
+            Cada slide é renderizado pelo template do seu papel: o 1º pela <strong>capa</strong>, os do
+            meio por <strong>conteúdo</strong> e o último pelo <strong>CTA</strong>. Cor de destaque e logo
+            abaixo só têm efeito se o seu template usar essas variáveis.
+          </p>
+        )}
       </div>
 
       {/* ─── STEP 2: Configuration ─── */}

@@ -1,4 +1,12 @@
 import { getApiKey as fetchApiKey } from "./apiKeyService";
+import {
+  MARKUPGO_TEMPLATE_KEY_NAMES,
+  buildTemplateContext,
+  resolveTemplateIds,
+  SLIDE_KINDS,
+  type SlideKind,
+  type TemplateSlideOptions,
+} from "../../cf-shared/markupgoTemplates";
 
 const BASE_URL = "https://api.markupgo.com/api/v1";
 
@@ -170,6 +178,45 @@ export async function renderHtmlToImageUrl(
   const task = await res.json();
   if (!task.url) throw new Error("MarkupGo não retornou a URL da imagem");
   return task.url;
+}
+
+// ---------- Templates hospedados (capa / conteúdo / CTA) ----------
+
+/**
+ * IDs em uso agora: o que estiver salvo em Configurações vence; senão, os
+ * padrões do módulo compartilhado.
+ */
+export async function getMarkupGoTemplateIds(): Promise<Record<SlideKind, string>> {
+  const entries = await Promise.all(
+    SLIDE_KINDS.map(async (kind) => [kind, await fetchApiKey(MARKUPGO_TEMPLATE_KEY_NAMES[kind])] as const),
+  );
+  return resolveTemplateIds(Object.fromEntries(entries) as Partial<Record<SlideKind, string | null>>);
+}
+
+/**
+ * Renderiza um slide com o template hospedado correspondente ao seu papel e
+ * devolve a URL pública da imagem — pronta para publicar.
+ *
+ * Sem width/height: o tamanho vem do próprio template, como desenhado.
+ */
+export async function renderTemplateSlide(opts: TemplateSlideOptions): Promise<string> {
+  const ids = await getMarkupGoTemplateIds();
+  const templateId = ids[opts.type];
+  if (!templateId) throw new Error(`Nenhum template MarkupGo configurado para "${opts.type}".`);
+
+  const res = await fetch(`${BASE_URL}/image`, {
+    method: "POST",
+    headers: await headers(),
+    body: JSON.stringify({
+      source: { type: "template", data: { id: templateId, context: buildTemplateContext(opts) } },
+    }),
+  });
+  if (!res.ok) {
+    throw new Error(`MarkupGo template ${templateId} erro: ${res.status} – ${await res.text()}`);
+  }
+  const data = await res.json();
+  if (!data.url) throw new Error(`MarkupGo não retornou a URL da imagem (template ${templateId})`);
+  return data.url as string;
 }
 
 // ---------- Generate cover from template ----------

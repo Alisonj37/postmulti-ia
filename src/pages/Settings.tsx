@@ -11,6 +11,10 @@ import {
   removeApiKeyLocal,
   syncApiKeysFromServer,
 } from "@/services/apiKeyService";
+import {
+  DEFAULT_MARKUPGO_TEMPLATE_IDS,
+  MARKUPGO_TEMPLATE_KEY_NAMES,
+} from "../../cf-shared/markupgoTemplates";
 
 const API_KEYS_CONFIG = [
   {
@@ -61,6 +65,38 @@ const API_KEYS_CONFIG = [
     icon: "🖼️",
     description: "ID do template para geração de capas ao publicar",
     placeholder: "tpl_...",
+    docsUrl: "https://markupgo.com",
+  },
+  // Os três templates do carrossel. Já vêm preenchidos por padrão no código —
+  // estes campos existem para trocar de layout sem depender de um deploy.
+  {
+    id: "markupgo_template_cover",
+    label: "Template do carrossel — Capa",
+    apiKeyName: MARKUPGO_TEMPLATE_KEY_NAMES.cover,
+    envKey: undefined,
+    icon: "🎨",
+    description: `Slide de capa. Em branco usa o padrão (${DEFAULT_MARKUPGO_TEMPLATE_IDS.cover})`,
+    placeholder: DEFAULT_MARKUPGO_TEMPLATE_IDS.cover,
+    docsUrl: "https://markupgo.com",
+  },
+  {
+    id: "markupgo_template_content",
+    label: "Template do carrossel — Conteúdo",
+    apiKeyName: MARKUPGO_TEMPLATE_KEY_NAMES.content,
+    envKey: undefined,
+    icon: "🎨",
+    description: `Slides do meio. Em branco usa o padrão (${DEFAULT_MARKUPGO_TEMPLATE_IDS.content})`,
+    placeholder: DEFAULT_MARKUPGO_TEMPLATE_IDS.content,
+    docsUrl: "https://markupgo.com",
+  },
+  {
+    id: "markupgo_template_cta",
+    label: "Template do carrossel — CTA",
+    apiKeyName: MARKUPGO_TEMPLATE_KEY_NAMES.cta,
+    envKey: undefined,
+    icon: "🎨",
+    description: `Slide final de chamada. Em branco usa o padrão (${DEFAULT_MARKUPGO_TEMPLATE_IDS.cta})`,
+    placeholder: DEFAULT_MARKUPGO_TEMPLATE_IDS.cta,
     docsUrl: "https://markupgo.com",
   },
   {
@@ -234,7 +270,7 @@ export default function Settings() {
     }
   };
 
-  const hasEnvKey = (envKey: string) => !!import.meta.env[envKey];
+  const hasEnvKey = (envKey?: string) => !!(envKey && import.meta.env[envKey]);
 
   // The MCP token is stored as a Cloudflare env var (MCP_ACCESS_TOKEN), not in
   // the app's database. This page only helps generate/copy a suggested token —

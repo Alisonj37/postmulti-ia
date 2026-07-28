@@ -47,8 +47,18 @@ import {
   type AutomationTrigger,
   type AutomationAction,
 } from "../cf-shared/automations";
-import { renderHtmlToImageUrl as renderMarkupGoImage } from "../cf-shared/markupgo";
+import {
+  renderHtmlToImageUrl as renderMarkupGoImage,
+  renderTemplateToImageUrl as renderMarkupGoTemplate,
+} from "../cf-shared/markupgo";
 import { CAROUSEL_TEMPLATES, getCarouselTemplate, type SlideRenderOptions } from "../cf-shared/carouselTemplates";
+import {
+  MARKUPGO_ENGINE_ID,
+  MARKUPGO_TEMPLATE_KEY_NAMES,
+  buildTemplateContext,
+  inferSlideKind,
+  resolveTemplateIds,
+} from "../cf-shared/markupgoTemplates";
 import {
   generateKieImage,
   generateKieVideo,
@@ -120,7 +130,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "2.3.0" };
+const SERVER_INFO = { name: "postmulti-ia", version: "2.4.0" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
@@ -832,10 +842,26 @@ async function toolGenerateCarousel(env: Env, args: Record<string, unknown>): Pr
   if (rawSlides.length === 0) throw new Error("O campo 'slides' é obrigatório: uma lista de { title, body? } (mínimo 1 item).");
 
   const templateId = typeof args.template === "string" ? args.template : "modern";
-  const template = getCarouselTemplate(templateId);
-  if (!template) {
-    throw new Error(`Template desconhecido: "${templateId}". Opções: ${CAROUSEL_TEMPLATES.map((t) => t.id).join(", ")}`);
+  const useHostedTemplates = templateId === MARKUPGO_ENGINE_ID;
+  const template = useHostedTemplates ? undefined : getCarouselTemplate(templateId);
+  if (!useHostedTemplates && !template) {
+    throw new Error(
+      `Template desconhecido: "${templateId}". Opções: ${[...CAROUSEL_TEMPLATES.map((t) => t.id), MARKUPGO_ENGINE_ID].join(", ")}`,
+    );
   }
+
+  // Templates hospedados: o que estiver salvo em Configurações vence os padrões.
+  const hostedIds = useHostedTemplates
+    ? resolveTemplateIds({
+        cover: await getStoredKey(env, MARKUPGO_TEMPLATE_KEY_NAMES.cover),
+        content: await getStoredKey(env, MARKUPGO_TEMPLATE_KEY_NAMES.content),
+        cta: await getStoredKey(env, MARKUPGO_TEMPLATE_KEY_NAMES.cta),
+      })
+    : null;
+  const contextExtra =
+    args.context && typeof args.context === "object" && !Array.isArray(args.context)
+      ? (args.context as Record<string, unknown>)
+      : undefined;
 
   const accentColor = typeof args.accent_color === "string" ? args.accent_color : "#00c8ff";
   const logoUrl = typeof args.logo_url === "string" ? args.logo_url : undefined;
@@ -851,7 +877,7 @@ async function toolGenerateCarousel(env: Env, args: Record<string, unknown>): Pr
     if (!title) throw new Error(`O slide ${i + 1} precisa de um 'title'.`);
     const body = raw?.body ? String(raw.body) : undefined;
     const explicitType = raw?.type === "cover" || raw?.type === "cta" || raw?.type === "content" ? raw.type : undefined;
-    const type = explicitType || (i === 0 ? "cover" : i === total - 1 && total > 1 ? "cta" : "content");
+    const type = explicitType || inferSlideKind(i, total);
 
     const options: SlideRenderOptions = {
       type,
@@ -863,13 +889,25 @@ async function toolGenerateCarousel(env: Env, args: Record<string, unknown>): Pr
       logoUrl,
       ctaText,
     };
-    const html = template.buildSlideHtml(options);
-    const url = await renderMarkupGoImage(markupgoKey, html, width, height);
-    slideUrls.push(url);
+
+    if (hostedIds) {
+      // Sem width/height: o tamanho é o do template desenhado no MarkupGo.
+      const url = await renderMarkupGoTemplate(
+        markupgoKey,
+        hostedIds[type],
+        buildTemplateContext({ ...options, extra: contextExtra }),
+      );
+      slideUrls.push(url);
+    } else {
+      const html = template!.buildSlideHtml(options);
+      const url = await renderMarkupGoImage(markupgoKey, html, width, height);
+      slideUrls.push(url);
+    }
   }
 
   return {
-    template: template.id,
+    template: useHostedTemplates ? MARKUPGO_ENGINE_ID : template!.id,
+    ...(hostedIds ? { templateIds: hostedIds } : {}),
     totalSlides: slideUrls.length,
     slideUrls,
     note: "Use create_post com media_urls=slideUrls para publicar como carrossel (Instagram/Facebook).",
@@ -1364,7 +1402,7 @@ const TOOLS = [
   {
     name: "generate_carousel",
     description:
-      "Gera as imagens de um carrossel usando o MarkupGo (mesmo sistema de templates da página Criar Post do app). Recebe o texto de cada slide e devolve as URLs das imagens já hospedadas — publique com create_post usando media_urls com essas URLs, na ordem retornada.",
+      "Gera as imagens de um carrossel usando o MarkupGo (mesmo sistema de templates da página Criar Post do app). Recebe o texto de cada slide e devolve as URLs das imagens já hospedadas — publique com create_post usando media_urls com essas URLs, na ordem retornada. Com template=\"markupgo\" usa os três templates da conta MarkupGo do usuário (capa, conteúdo e CTA) em vez dos layouts embutidos.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1383,14 +1421,21 @@ const TOOLS = [
         },
         template: {
           type: "string",
-          enum: CAROUSEL_TEMPLATES.map((t) => t.id),
-          description: "Estilo visual do carrossel (padrão: modern).",
+          enum: [...CAROUSEL_TEMPLATES.map((t) => t.id), MARKUPGO_ENGINE_ID],
+          description:
+            `Estilo visual do carrossel (padrão: modern). "${MARKUPGO_ENGINE_ID}" usa os templates hospedados na conta MarkupGo do usuário — um para cada papel de slide (capa, conteúdo, CTA) — e ignora width/height, porque o tamanho vem do próprio template.`,
         },
         accent_color: { type: "string", description: "Cor de destaque em hex, ex: #00c8ff (padrão)." },
         logo_url: { type: "string", description: "URL de um logo a exibir no canto dos slides (opcional)." },
         cta_text: { type: "string", description: "Texto do slide final de call-to-action (opcional, usa o title se omitido)." },
-        width: { type: "number", description: "Largura em px (padrão 1080)." },
-        height: { type: "number", description: "Altura em px (padrão 1080 — quadrado para feed)." },
+        width: { type: "number", description: "Largura em px (padrão 1080). Ignorado com template=\"markupgo\"." },
+        height: { type: "number", description: "Altura em px (padrão 1080 — quadrado para feed). Ignorado com template=\"markupgo\"." },
+        context: {
+          type: "object",
+          description:
+            "Só com template=\"markupgo\": variáveis extras mandadas ao template, que vencem as calculadas. Use quando o template usar nomes próprios (ex: {\"headline\":\"...\",\"handle\":\"@marca\"}) e algum campo sair em branco na imagem.",
+          additionalProperties: true,
+        },
       },
       required: ["slides"],
       additionalProperties: false,
