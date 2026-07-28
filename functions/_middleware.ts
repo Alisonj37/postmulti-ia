@@ -832,6 +832,7 @@ interface CarouselSlideArg {
   title?: unknown;
   body?: unknown;
   type?: unknown;
+  image_url?: unknown;
 }
 
 async function toolGenerateCarousel(env: Env, args: Record<string, unknown>): Promise<unknown> {
@@ -862,6 +863,9 @@ async function toolGenerateCarousel(env: Env, args: Record<string, unknown>): Pr
     args.context && typeof args.context === "object" && !Array.isArray(args.context)
       ? (args.context as Record<string, unknown>)
       : undefined;
+  const sharedImages = Array.isArray(args.image_urls)
+    ? (args.image_urls as unknown[]).filter((u): u is string => typeof u === "string" && !!u.trim())
+    : [];
 
   const accentColor = typeof args.accent_color === "string" ? args.accent_color : "#00c8ff";
   const logoUrl = typeof args.logo_url === "string" ? args.logo_url : undefined;
@@ -892,10 +896,17 @@ async function toolGenerateCarousel(env: Env, args: Record<string, unknown>): Pr
 
     if (hostedIds) {
       // Sem width/height: o tamanho é o do template desenhado no MarkupGo.
+      //
+      // A imagem do slide vem de image_url, ou da lista image_urls pela
+      // posição (ciclando). Sem nenhuma delas o template renderiza a foto de
+      // exemplo do desenho, que não tem relação com o post.
+      const slideImage =
+        (typeof raw?.image_url === "string" && raw.image_url) ||
+        (sharedImages.length > 0 ? sharedImages[i % sharedImages.length] : undefined);
       const url = await renderMarkupGoTemplate(
         markupgoKey,
         hostedIds[type],
-        buildTemplateContext({ ...options, extra: contextExtra }),
+        buildTemplateContext({ ...options, imageUrl: slideImage || undefined, extra: contextExtra }),
       );
       slideUrls.push(url);
     } else {
@@ -1415,9 +1426,16 @@ const TOOLS = [
               title: { type: "string", description: "Título/texto principal do slide." },
               body: { type: "string", description: "Texto secundário do slide (opcional)." },
               type: { type: "string", enum: ["cover", "content", "cta"], description: "Papel do slide. Omitir para inferir (1º = cover, último = cta, meio = content)." },
+              image_url: { type: "string", description: "Foto deste slide (só com template=\"markupgo\"). Sem ela o template usa a imagem de exemplo do próprio desenho." },
             },
             required: ["title"],
           },
+        },
+        image_urls: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Só com template=\"markupgo\": fotos do post distribuídas pelos slides na ordem (ciclando se houver menos fotos que slides). O image_url do slide vence esta lista. Passe aqui as imagens que você gerou para o post — senão o carrossel sai com a foto de exemplo do template.",
         },
         template: {
           type: "string",
