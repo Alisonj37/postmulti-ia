@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { invokeEdgeFunction, fetchApiKeysForEdge } from "@/services/edgeFunctionDebug";
 import { uploadMedia } from "@/services/lateService";
 import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
+import SocialCardDialog from "@/components/SocialCardDialog";
 
 const QUANTITY_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 10];
 
@@ -230,13 +231,26 @@ export default function ImageGeneratorPanel({
     <div className="glass rounded-xl p-5 space-y-4">
       <div className="flex items-center justify-between">
         <h2 className="font-semibold text-foreground">Mídia</h2>
-        <CoverGeneratorDialog
-          postTitle={content.split("\n")[0]?.slice(0, 80) || ""}
-          onCoverGenerated={(url) => {
-            onImagesChange([url]);
-            onImageFileChange(null);
-          }}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <SocialCardDialog
+            postTitle={content.split("\n")[0]?.slice(0, 90) || ""}
+            onCardsGenerated={(urls) => {
+              // Só o primeiro formato entra como mídia do post. Mandar os
+              // quatro criaria uma galeria com proporções diferentes, que o
+              // Instagram recusa — os outros ficam no diálogo para baixar.
+              if (urls.length === 0) return;
+              onImagesChange([urls[0]]);
+              onImageFileChange(null);
+            }}
+          />
+          <CoverGeneratorDialog
+            postTitle={content.split("\n")[0]?.slice(0, 80) || ""}
+            onCoverGenerated={(url) => {
+              onImagesChange([url]);
+              onImageFileChange(null);
+            }}
+          />
+        </div>
       </div>
 
       <input
