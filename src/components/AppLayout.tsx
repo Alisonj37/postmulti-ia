@@ -13,6 +13,7 @@ import {
   Subtitles,
   Bot,
   Palette,
+  Images,
   Repeat2,
   ChevronDown,
   Facebook,
@@ -51,6 +52,7 @@ const navItems = [
   { to: "/automations", icon: Zap, label: "Automações" },
   { to: "/comment-automations", icon: MessageSquareReply, label: "Comentário vira DM" },
   { to: "/design-tools", icon: Palette, label: "Design Tools" },
+  { to: "/biblioteca", icon: Images, label: "Biblioteca de Mídia" },
   { to: "/status", icon: Activity, label: "Painel de Status" },
   { to: "/settings", icon: Settings, label: "Configurações" },
 ];
