@@ -60,9 +60,13 @@ import {
   resolveTemplateIds,
 } from "../cf-shared/markupgoTemplates";
 import { DESIGN_THEMES, buildDesignSlide } from "../cf-shared/carouselDesign";
+import { HIGHLIGHT_THEMES, buildHighlightSlide, splitTakeaway } from "../cf-shared/carouselHighlight";
+import { CARD_FORMATS, CARD_THEMES, buildSocialCard, getCardFormat } from "../cf-shared/socialCard";
 
 /** Id do motor editorial no parâmetro `template` do generate_carousel. */
 const DESIGN_ENGINE_ID = "design";
+/** Id da família didática 4:5 no mesmo parâmetro. */
+const HIGHLIGHT_ENGINE_ID = "highlight";
 import {
   generateKieImage,
   generateKieVideo,
@@ -134,7 +138,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "2.5.0" };
+const SERVER_INFO = { name: "postmulti-ia", version: "2.6.0" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
@@ -848,16 +852,23 @@ async function toolGenerateCarousel(env: Env, args: Record<string, unknown>): Pr
 
   const templateId = typeof args.template === "string" ? args.template : DESIGN_ENGINE_ID;
   const useDesignSystem = templateId === DESIGN_ENGINE_ID;
+  const useHighlight = templateId === HIGHLIGHT_ENGINE_ID;
   const useHostedTemplates = templateId === MARKUPGO_ENGINE_ID;
-  const template = useDesignSystem || useHostedTemplates ? undefined : getCarouselTemplate(templateId);
-  if (!useDesignSystem && !useHostedTemplates && !template) {
+  const template =
+    useDesignSystem || useHighlight || useHostedTemplates ? undefined : getCarouselTemplate(templateId);
+  if (!useDesignSystem && !useHighlight && !useHostedTemplates && !template) {
     throw new Error(
-      `Template desconhecido: "${templateId}". Opções: ${[DESIGN_ENGINE_ID, ...CAROUSEL_TEMPLATES.map((t) => t.id), MARKUPGO_ENGINE_ID].join(", ")}`,
+      `Template desconhecido: "${templateId}". Opções: ${[DESIGN_ENGINE_ID, HIGHLIGHT_ENGINE_ID, ...CAROUSEL_TEMPLATES.map((t) => t.id), MARKUPGO_ENGINE_ID].join(", ")}`,
     );
   }
-  const designThemeId = typeof args.theme === "string" ? args.theme : undefined;
-  if (useDesignSystem && designThemeId && !DESIGN_THEMES.some((t) => t.id === designThemeId)) {
-    throw new Error(`Tema desconhecido: "${designThemeId}". Opções: ${DESIGN_THEMES.map((t) => t.id).join(", ")}`);
+  const themeArg = typeof args.theme === "string" ? args.theme : undefined;
+  const designThemeId = useDesignSystem ? themeArg : undefined;
+  const highlightThemeId = useHighlight ? themeArg : undefined;
+  if (useDesignSystem && themeArg && !DESIGN_THEMES.some((t) => t.id === themeArg)) {
+    throw new Error(`Tema desconhecido: "${themeArg}". Opções: ${DESIGN_THEMES.map((t) => t.id).join(", ")}`);
+  }
+  if (useHighlight && themeArg && !HIGHLIGHT_THEMES.some((t) => t.id === themeArg)) {
+    throw new Error(`Tema desconhecido: "${themeArg}". Opções: ${HIGHLIGHT_THEMES.map((t) => t.id).join(", ")}`);
   }
   const brand = typeof args.brand === "string" ? args.brand : undefined;
 
@@ -908,7 +919,23 @@ async function toolGenerateCarousel(env: Env, args: Record<string, unknown>): Pr
       (typeof raw?.image_url === "string" && raw.image_url) ||
       (sharedImages.length > 0 ? sharedImages[i % sharedImages.length] : undefined);
 
-    if (useDesignSystem) {
+    if (useHighlight) {
+      // 4:5 é o formato da família didática; width/height do argumento não se
+      // aplicam porque a arte é desenhada para essa proporção.
+      const split = type === "content" ? splitTakeaway(body) : { body };
+      const html = buildHighlightSlide({
+        type,
+        title,
+        body: split.body,
+        slideNumber: i + 1,
+        totalSlides: total,
+        imageUrl: slideImage || undefined,
+        ctaText: type === "cta" ? ctaText : split.takeaway,
+        brand,
+        themeId: highlightThemeId,
+      });
+      slideUrls.push(await renderMarkupGoImage(markupgoKey, html, 1080, 1350));
+    } else if (useDesignSystem) {
       const html = buildDesignSlide({
         type,
         title,
@@ -941,12 +968,65 @@ async function toolGenerateCarousel(env: Env, args: Record<string, unknown>): Pr
   }
 
   return {
-    template: useDesignSystem ? DESIGN_ENGINE_ID : useHostedTemplates ? MARKUPGO_ENGINE_ID : template!.id,
+    template: useDesignSystem
+      ? DESIGN_ENGINE_ID
+      : useHighlight
+        ? HIGHLIGHT_ENGINE_ID
+        : useHostedTemplates
+          ? MARKUPGO_ENGINE_ID
+          : template!.id,
     ...(useDesignSystem ? { theme: designThemeId || DESIGN_THEMES[0].id } : {}),
+    ...(useHighlight ? { theme: highlightThemeId || HIGHLIGHT_THEMES[0].id, size: "1080x1350" } : {}),
     ...(hostedIds ? { templateIds: hostedIds } : {}),
     totalSlides: slideUrls.length,
     slideUrls,
     note: "Use create_post com media_urls=slideUrls para publicar como carrossel (Instagram/Facebook).",
+  };
+}
+
+async function toolGenerateSocialCard(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const markupgoKey = await getStoredKey(env, "markupgo");
+  if (!markupgoKey) throw new Error("MarkupGo não configurado. Defina a chave em Configurações no app.");
+
+  const title = String(args.title ?? "").trim();
+  if (!title) throw new Error("O campo 'title' é obrigatório.");
+
+  const themeId = typeof args.theme === "string" ? args.theme : undefined;
+  if (themeId && !CARD_THEMES.some((t) => t.id === themeId)) {
+    throw new Error(`Tema desconhecido: "${themeId}". Opções: ${CARD_THEMES.map((t) => t.id).join(", ")}`);
+  }
+
+  // Sem 'formats', gera todos: é o caso comum — a mesma peça publicada no feed,
+  // no story e como prévia de link, sem três chamadas.
+  const requested = Array.isArray(args.formats)
+    ? (args.formats as unknown[]).filter((f): f is string => typeof f === "string")
+    : CARD_FORMATS.map((f) => f.id);
+  const unknown = requested.filter((id) => !CARD_FORMATS.some((f) => f.id === id));
+  if (unknown.length > 0) {
+    throw new Error(`Formato desconhecido: ${unknown.join(", ")}. Opções: ${CARD_FORMATS.map((f) => f.id).join(", ")}`);
+  }
+
+  const base = {
+    kicker: typeof args.kicker === "string" ? args.kicker : undefined,
+    title,
+    body: typeof args.body === "string" ? args.body : undefined,
+    brand: typeof args.brand === "string" ? args.brand : undefined,
+    tagline: typeof args.tagline === "string" ? args.tagline : undefined,
+    themeId,
+  };
+
+  const cards: { format: string; width: number; height: number; url: string }[] = [];
+  for (const id of requested) {
+    const f = getCardFormat(id);
+    const html = buildSocialCard({ ...base, formatId: f.id });
+    const url = await renderMarkupGoImage(markupgoKey, html, f.width, f.height);
+    cards.push({ format: f.id, width: f.width, height: f.height, url });
+  }
+
+  return {
+    theme: themeId || CARD_THEMES[0].id,
+    cards,
+    note: "Publique com create_post usando media_urls. O formato 'linkedin' também serve de prévia de link (Open Graph).",
   };
 }
 
@@ -1464,19 +1544,19 @@ const TOOLS = [
         },
         template: {
           type: "string",
-          enum: [DESIGN_ENGINE_ID, ...CAROUSEL_TEMPLATES.map((t) => t.id), MARKUPGO_ENGINE_ID],
+          enum: [DESIGN_ENGINE_ID, HIGHLIGHT_ENGINE_ID, ...CAROUSEL_TEMPLATES.map((t) => t.id), MARKUPGO_ENGINE_ID],
           description:
-            `Motor visual. "${DESIGN_ENGINE_ID}" (PADRÃO e recomendado) é o sistema editorial do app: cada slide ganha uma composição diferente conforme o papel e a posição — capa monumental, registro numerado, prancha fotográfica, intervalo e fecho — com paleta e tipografia coerentes na sequência inteira. Os ids ${CAROUSEL_TEMPLATES.map((t) => t.id).join("/")} são os layouts simples antigos. "${MARKUPGO_ENGINE_ID}" usa os templates hospedados na conta MarkupGo do usuário e ignora width/height.`,
+            `Motor visual. "${DESIGN_ENGINE_ID}" (PADRÃO e recomendado) é o sistema editorial do app: cada slide ganha uma composição diferente conforme o papel e a posição — capa monumental, registro numerado, prancha fotográfica, intervalo e fecho — com paleta e tipografia coerentes na sequência inteira. Os ids ${CAROUSEL_TEMPLATES.map((t) => t.id).join("/")} são os layouts simples antigos. "${HIGHLIGHT_ENGINE_ID}" é o modelo didático 4:5 (1080x1350): selo "3/5", título em duas cores com pincelada, ícone em disco e caixa de conclusão — envolva palavras em *asteriscos* para pintá-las, e a última frase do body vira a conclusão do rodapé. "${MARKUPGO_ENGINE_ID}" usa os templates hospedados na conta MarkupGo do usuário e ignora width/height.`,
         },
         theme: {
           type: "string",
-          enum: DESIGN_THEMES.map((t) => t.id),
+          enum: [...DESIGN_THEMES.map((t) => t.id), ...HIGHLIGHT_THEMES.map((t) => t.id)],
           description:
-            `Só com template="${DESIGN_ENGINE_ID}": paleta e clima da sequência. ${DESIGN_THEMES.map((t) => `${t.id} = ${t.name} (${t.description})`).join("; ")}. Padrão: ${DESIGN_THEMES[0].id}.`,
+            `Paleta da sequência. Com template="${DESIGN_ENGINE_ID}": ${DESIGN_THEMES.map((t) => `${t.id} = ${t.name}`).join("; ")} (padrão ${DESIGN_THEMES[0].id}). Com template="${HIGHLIGHT_ENGINE_ID}": ${HIGHLIGHT_THEMES.map((t) => `${t.id} = ${t.name}`).join("; ")} (padrão ${HIGHLIGHT_THEMES[0].id}).`,
         },
         brand: {
           type: "string",
-          description: `Só com template="${DESIGN_ENGINE_ID}": assinatura discreta no rodapé de todos os slides, ex: "@suamarca".`,
+          description: `Assinatura no rodapé dos slides, ex: "@suamarca". Vale para template="${DESIGN_ENGINE_ID}" e "${HIGHLIGHT_ENGINE_ID}".`,
         },
         accent_color: { type: "string", description: "Cor de destaque em hex, ex: #00c8ff (padrão)." },
         logo_url: { type: "string", description: "URL de um logo a exibir no canto dos slides (opcional)." },
@@ -1491,6 +1571,33 @@ const TOOLS = [
         },
       },
       required: ["slides"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "generate_social_card",
+    description:
+      "Gera um cartão de post pronto — tipografia, etiqueta, onda de sinal e assinatura — nos formatos de cada rede a partir do MESMO conteúdo: feed 1:1, stories 9:16, LinkedIn 1.91:1 e um 4:5 genérico. Sem foto: a peça é vetorial, então fica nítida em qualquer escala. Devolve as URLs hospedadas — publique com create_post usando media_urls.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Manchete. Envolva um trecho em *asteriscos* para escolher a parte colorida; sem marca, o final é colorido automaticamente." },
+        kicker: { type: "string", description: "Etiqueta do topo, ex: \"Tecnologia · Digital\". Separe os termos com \"·\"." },
+        body: { type: "string", description: "Linha de apoio abaixo da manchete." },
+        brand: { type: "string", description: "Nome da marca no rodapé." },
+        tagline: { type: "string", description: "Descritivo curto sob o nome da marca." },
+        formats: {
+          type: "array",
+          items: { type: "string", enum: CARD_FORMATS.map((f) => f.id) },
+          description: `Formatos a gerar. ${CARD_FORMATS.map((f) => `${f.id} = ${f.name} (${f.hint})`).join("; ")}. Omitir gera todos.`,
+        },
+        theme: {
+          type: "string",
+          enum: CARD_THEMES.map((t) => t.id),
+          description: `Paleta. ${CARD_THEMES.map((t) => `${t.id} = ${t.name} (${t.description})`).join("; ")}. Padrão: ${CARD_THEMES[0].id}.`,
+        },
+      },
+      required: ["title"],
       additionalProperties: false,
     },
   },
@@ -1784,6 +1891,8 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>): 
       return toolPublishLinkedIn(env, args);
     case "generate_carousel":
       return toolGenerateCarousel(env, args);
+    case "generate_social_card":
+      return toolGenerateSocialCard(env, args);
     case "generate_image":
       return toolGenerateImage(env, args);
     case "generate_video":

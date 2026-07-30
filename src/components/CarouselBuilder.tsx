@@ -34,6 +34,7 @@ import {
 } from "../../cf-shared/markupgoTemplates";
 import type { TemplateInspection } from "../../cf-shared/markupgoInspect";
 import { DESIGN_THEMES, buildDesignSlide } from "../../cf-shared/carouselDesign";
+import { HIGHLIGHT_THEMES, buildHighlightSlide, splitTakeaway } from "../../cf-shared/carouselHighlight";
 
 export interface CarouselSlide {
   type: "cover" | "content" | "cta";
@@ -57,6 +58,10 @@ const SLIDE_COUNTS = [3, 4, 5, 6, 7, 8, 9, 10];
 const DEFAULT_ACCENT = "#00c8ff";
 /** Prefixo dos ids do sistema editorial: "design:noir", "design:paper"… */
 const DESIGN_PREFIX = "design:";
+/** Prefixo da família didática: "highlight:amber"… */
+const HIGHLIGHT_PREFIX = "highlight:";
+/** O modelo didático é desenhado em 4:5, que é o que o feed do Instagram premia. */
+const PORTRAIT_SIZE = { width: 1080, height: 1350 };
 const SLIDE_SIZE = { width: 1080, height: 1080 };
 const COVER_FEED_FORMAT = { id: "feed", label: "Feed", width: 1080, height: 1080, icon: "📸" };
 
@@ -100,9 +105,11 @@ export default function CarouselBuilder({
   // precisam aceitar os três caminhos.
   const usingDesign = templateId.startsWith(DESIGN_PREFIX);
   const designThemeId = usingDesign ? templateId.slice(DESIGN_PREFIX.length) : undefined;
+  const usingHighlight = templateId.startsWith(HIGHLIGHT_PREFIX);
+  const highlightThemeId = usingHighlight ? templateId.slice(HIGHLIGHT_PREFIX.length) : undefined;
   const usingMarkupGo = templateId === MARKUPGO_ENGINE_ID;
   const template = getCarouselTemplate(templateId);
-  const canRender = usingDesign || usingMarkupGo || !!template;
+  const canRender = usingDesign || usingHighlight || usingMarkupGo || !!template;
 
   // ─── Photos mode: build carousel from uploaded photos + 1 AI cover ───
   const handleGeneratePhotoCarousel = useCallback(async () => {
@@ -216,6 +223,24 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       logoUrl: logoUrl || undefined,
       ctaText: slide.type === "cta" ? ctaText : undefined,
     };
+    if (usingHighlight) {
+      // Família didática: a peça é 4:5 e o corpo aceita *asteriscos* para
+      // pintar palavras de acento, como no modelo de referência.
+      const split = slide.type === "content" ? splitTakeaway(slide.body) : { body: slide.body };
+      const html = buildHighlightSlide({
+        type: slide.type,
+        title: slide.title,
+        body: split.body,
+        slideNumber: slideNum,
+        totalSlides,
+        imageUrl: photoForSlide(slideNum),
+        ctaText: slide.type === "cta" ? ctaText : split.takeaway,
+        brand: brandHandle || undefined,
+        themeId: highlightThemeId,
+      });
+      return await renderAndUploadSlide(html, slideNum, PORTRAIT_SIZE.width, PORTRAIT_SIZE.height);
+    }
+
     if (usingDesign) {
       // Sistema editorial: o HTML é montado aqui, com layout escolhido pelo
       // papel e pela posição do slide — é o que faz cada página ter uma
@@ -246,7 +271,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
     }
     const html = tmpl.buildSlideHtml(opts);
     return await renderAndUploadSlide(html, slideNum, SLIDE_SIZE.width, SLIDE_SIZE.height);
-  }, [accentColor, logoUrl, ctaText, photoForSlide, usingDesign, designThemeId, brandHandle]);
+  }, [accentColor, logoUrl, ctaText, photoForSlide, usingDesign, designThemeId, usingHighlight, highlightThemeId, brandHandle]);
 
   // ─── Generate Full Carousel ───
   const handleGenerate = useCallback(async () => {
@@ -593,6 +618,53 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
             );
           })}
         </div>
+
+        <p className="text-xs text-muted-foreground mt-5 mb-2 font-medium text-foreground">
+          Didático 4:5 — passo a passo, com selo, pincelada e caixa de conclusão
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {HIGHLIGHT_THEMES.map((th) => {
+            const id = `${HIGHLIGHT_PREFIX}${th.id}`;
+            const active = templateId === id;
+            return (
+              <button
+                key={th.id}
+                onClick={() => setTemplateId(id)}
+                className={cn(
+                  "relative rounded-xl p-4 border-2 text-left transition-all",
+                  active ? "border-primary bg-primary/10" : "border-border bg-accent/20 hover:border-primary/40"
+                )}
+              >
+                <div className="w-full h-16 rounded-lg mb-3 flex overflow-hidden">
+                  <div className="w-1/2 flex items-center px-2.5" style={{ background: th.deep }}>
+                    <span className="text-[11px] font-black uppercase leading-tight" style={{ color: "#fff" }}>
+                      Como <span style={{ color: th.accent }}>fazer</span>
+                    </span>
+                  </div>
+                  <div className="w-1/2 flex items-center justify-center gap-1.5" style={{ background: th.light }}>
+                    <span className="w-6 h-6 rounded-full" style={{ background: th.deep }} />
+                    <span className="w-9 h-2 rounded" style={{ background: th.accent }} />
+                  </div>
+                </div>
+                <p className="text-sm font-semibold text-foreground">{th.name}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{th.description}</p>
+                {active && (
+                  <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-primary flex items-center justify-center">
+                    <span className="text-primary-foreground text-xs">✓</span>
+                  </div>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {usingHighlight && (
+          <p className="mt-2 text-xs text-muted-foreground">
+            Peças em <strong>1080×1350 (4:5)</strong>. Envolva palavras em <code>*asteriscos*</code> no
+            conteúdo para pintá-las com a cor de destaque. A última frase de cada slide vira a caixa de
+            conclusão do rodapé.
+          </p>
+        )}
 
         <details className="mt-4 group">
           <summary className="text-xs text-muted-foreground cursor-pointer select-none hover:text-foreground">
