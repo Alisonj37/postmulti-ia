@@ -34,6 +34,7 @@ const DirectCompose = lazy(() => import("@/pages/DirectCompose"));
 const ScrapingHub = lazy(() => import("@/pages/ScrapingHub"));
 const MaxAgent = lazy(() => import("@/pages/MaxAgent"));
 const DesignTools = lazy(() => import("@/pages/DesignTools"));
+const MediaLibrary = lazy(() => import("@/pages/MediaLibrary"));
 const Plans = lazy(() => import("@/pages/Plans"));
 const NotFound = lazy(() => import("@/pages/NotFound"));
 // Páginas públicas: ficam FORA do ProtectedRoute porque um revisor da Meta ou
@@ -108,6 +109,7 @@ export default function App() {
                   <Route path="/status" element={<Status />} />
                   <Route path="/perfis" element={<Profiles />} />
                   <Route path="/design-tools" element={<DesignTools />} />
+                  <Route path="/biblioteca" element={<MediaLibrary />} />
                   <Route path="/settings" element={<Settings />} />
                   <Route path="/planos" element={<Plans />} />
                 </Route>

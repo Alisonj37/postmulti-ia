@@ -26,6 +26,7 @@ import {
   type CoverTemplate,
 } from "@/services/markupgoService";
 import { apiFetch } from "@/lib/apiClient";
+import { rememberMedia } from "@/services/mediaLibraryService";
 import {
   MARKUPGO_ENGINE_ID,
   SLIDE_KINDS,
@@ -150,6 +151,7 @@ export default function CarouselBuilder({
       setPhotoSlides(finalSlides);
       onSlidesReady(finalSlides);
       onImageUrlsChange(finalSlides.map((s) => s.imageUrl || "").filter(Boolean));
+      rememberMedia([{ url: cover.url, kind: "image", title, source: "capa" }]);
       toast.success(`Carrossel de ${finalSlides.length} slides pronto! 🎠`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao gerar a capa");
@@ -320,7 +322,11 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
 
       setSlides(newSlides);
       onSlidesReady(newSlides);
-      onImageUrlsChange(urls.filter(Boolean));
+      const ok = urls.filter(Boolean);
+      onImageUrlsChange(ok);
+      rememberMedia(
+        ok.map((url, i) => ({ url, kind: "image" as const, title: `Slide ${i + 1} — ${newSlides[i]?.title || ""}`.trim(), source: "carrossel" })),
+      );
       toast.success(`Carrossel de ${newSlides.length} slides gerado! 🎠`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao gerar carrossel");
@@ -341,6 +347,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       setSlides(updated);
       onSlidesReady(updated);
       onImageUrlsChange(updated.map((s) => s.imageUrl || "").filter(Boolean));
+      rememberMedia([{ url, kind: "image", title: `Slide ${idx + 1} — ${slides[idx].title}`, source: "carrossel" }]);
       toast.success(`Slide ${idx + 1} regenerado! 🔄`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao regenerar");

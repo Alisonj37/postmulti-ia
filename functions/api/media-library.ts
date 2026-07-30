@@ -1,0 +1,176 @@
+// Acervo de mídia do aplicativo.
+// Rota: /api/media-library
+//   GET                            → { items, storageReady }
+//   POST   { items: [{url,…}] }    → guarda no acervo e copia os arquivos
+//   POST   { copyIds: [...] }      → copia arquivos de itens que só têm link
+//   DELETE { id } | { ids: [] }    → apaga do acervo e do bucket
+//
+// Fica no servidor, e não no navegador, porque a mídia precisa aparecer em
+// qualquer aparelho em que o dono entrar — uma imagem gerada no celular tem de
+// estar lá quando ele abrir o app no computador.
+
+import { requireSession } from "../../cf-shared/session";
+import { readList, writeList, type KVNamespace } from "../../cf-shared/kvStore";
+import {
+  MEDIA_KEY,
+  addItems,
+  attachCopy,
+  removeItems,
+  sortByNewest,
+  storedKeysOf,
+  type MediaInput,
+  type MediaItem,
+} from "../../cf-shared/mediaLibrary";
+import { copyToBucket, type R2Bucket } from "../../cf-shared/mediaStore";
+
+interface Env {
+  APP_PASSWORD?: string;
+  PMIA_KV?: KVNamespace;
+  PMIA_MEDIA?: R2Bucket;
+}
+
+const cors: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers": "authorization, content-type",
+};
+
+function json(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
+}
+
+/** Só aceita endereços que um navegador consegue abrir. */
+function usableUrl(url: unknown): url is string {
+  if (typeof url !== "string") return false;
+  const v = url.trim();
+  // data: URI não entra: são os previews locais, que chegam a megabytes de
+  // texto e estourariam o valor do KV em poucos itens.
+  return /^https?:\/\//i.test(v);
+}
+
+/**
+ * Quantas cópias uma requisição pode fazer.
+ *
+ * Cada cópia é um download seguido de uma escrita no bucket, tudo dentro do
+ * prazo da requisição. Um carrossel de dez slides passaria do limite; o
+ * excedente fica sem cópia e pode ser copiado depois pelo botão da biblioteca,
+ * em vez de a requisição inteira estourar.
+ */
+const MAX_COPIES_PER_REQUEST = 6;
+
+export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
+  const { request, env } = context;
+  if (request.method === "OPTIONS") return new Response(null, { headers: cors });
+  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  if (!env.PMIA_KV) return json({ items: [], storageReady: false, reason: "KV não configurado" });
+
+  const kv = env.PMIA_KV;
+  const bucket = env.PMIA_MEDIA;
+  const origin = new URL(request.url).origin;
+  const current = await readList<MediaItem>(kv, MEDIA_KEY);
+
+  if (request.method === "GET") {
+    return json({ items: sortByNewest(current), storageReady: !!bucket });
+  }
+
+  if (request.method === "POST") {
+    const body = (await request.json().catch(() => ({}))) as { items?: unknown; copyIds?: unknown };
+
+    // ── Copiar arquivos de itens que já estão no acervo mas só têm link.
+    if (Array.isArray(body.copyIds)) {
+      if (!bucket) return json({ error: "Armazenamento de mídia não configurado (bucket R2)" }, 400);
+      const ids = body.copyIds.filter((i): i is string => typeof i === "string");
+      let list = current;
+      const errors: { id: string; message: string }[] = [];
+      let copied = 0;
+
+      for (const id of ids.slice(0, MAX_COPIES_PER_REQUEST)) {
+        const item = list.find((i) => i.id === id);
+        if (!item || item.storedUrl) continue;
+        try {
+          const r = await copyToBucket(bucket, item.url, origin);
+          list = attachCopy(list, id, { storedKey: r.key, storedUrl: r.url, bytes: r.bytes });
+          copied++;
+        } catch (err) {
+          errors.push({ id, message: err instanceof Error ? err.message : "falha ao copiar" });
+        }
+      }
+
+      if (copied > 0) await writeList(kv, MEDIA_KEY, list);
+      return json({
+        items: sortByNewest(list),
+        copied,
+        pending: Math.max(0, ids.length - MAX_COPIES_PER_REQUEST),
+        errors,
+      });
+    }
+
+    // ── Guardar itens novos, copiando o arquivo quando o bucket existe.
+    const raw = Array.isArray(body.items) ? body.items : [];
+    const incoming: MediaInput[] = raw
+      .filter((i): i is Record<string, unknown> => !!i && typeof i === "object")
+      .filter((i) => usableUrl(i.url))
+      .map((i) => ({
+        url: String(i.url).trim(),
+        kind: i.kind === "video" || i.kind === "audio" || i.kind === "image" ? i.kind : undefined,
+        title: typeof i.title === "string" ? i.title : undefined,
+        source: typeof i.source === "string" ? i.source : undefined,
+        width: typeof i.width === "number" ? i.width : undefined,
+        height: typeof i.height === "number" ? i.height : undefined,
+      }));
+
+    if (incoming.length === 0) return json({ items: sortByNewest(current), saved: 0, storageReady: !!bucket });
+
+    // A cópia acontece antes de gravar o registro para o item já nascer com o
+    // endereço definitivo — senão a galeria mostraria o link de origem até
+    // alguém mandar copiar depois.
+    if (bucket) {
+      const known = new Set(current.map((i) => i.url));
+      let budget = MAX_COPIES_PER_REQUEST;
+      for (const input of incoming) {
+        if (budget <= 0 || known.has(input.url)) continue;
+        budget--;
+        try {
+          const r = await copyToBucket(bucket, input.url, origin);
+          input.storedKey = r.key;
+          input.storedUrl = r.url;
+          input.bytes = r.bytes;
+        } catch {
+          // Cópia é melhoria, não requisito: sem ela o item entra só com o
+          // link, que é exatamente o comportamento de antes do bucket existir.
+        }
+      }
+    }
+
+    const next = addItems(current, incoming);
+    // Sem novidade (todas as URLs já estavam lá) não há por que escrever no KV.
+    if (next !== current) await writeList(kv, MEDIA_KEY, next);
+    return json({ items: sortByNewest(next), saved: next.length - current.length, storageReady: !!bucket });
+  }
+
+  if (request.method === "DELETE") {
+    const body = (await request.json().catch(() => ({}))) as { id?: unknown; ids?: unknown };
+    const ids = [
+      ...(typeof body.id === "string" ? [body.id] : []),
+      ...(Array.isArray(body.ids) ? body.ids.filter((i): i is string => typeof i === "string") : []),
+    ];
+    if (ids.length === 0) return json({ error: "Informe 'id' ou 'ids'." }, 400);
+
+    // Os objetos saem junto: um arquivo cuja chave só existia no registro
+    // ficaria ocupando espaço sem ninguém conseguir alcançá-lo.
+    const keys = storedKeysOf(current, ids);
+    if (bucket && keys.length > 0) {
+      try {
+        await bucket.delete(keys);
+      } catch (err) {
+        console.warn("[media-library] não consegui apagar objetos do bucket:", err);
+      }
+    }
+
+    const next = removeItems(current, ids);
+    await writeList(kv, MEDIA_KEY, next);
+    return json({ items: sortByNewest(next), removed: current.length - next.length, storageReady: !!bucket });
+  }
+
+  return json({ error: "Método não suportado" }, 405);
+};

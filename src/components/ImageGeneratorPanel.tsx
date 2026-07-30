@@ -8,6 +8,7 @@ import { invokeEdgeFunction, fetchApiKeysForEdge } from "@/services/edgeFunction
 import { uploadMedia } from "@/services/lateService";
 import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
 import SocialCardDialog from "@/components/SocialCardDialog";
+import { rememberMedia } from "@/services/mediaLibraryService";
 
 const QUANTITY_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 10];
 
@@ -122,11 +123,15 @@ export default function ImageGeneratorPanel({
         onImagesChange(data.imageUrls);
         onImageFileChange(null);
         setCarouselIdx(0);
+        rememberMedia(
+          (data.imageUrls as string[]).map((url) => ({ url, kind: "image" as const, title: mediaTitle(), source: engine })),
+        );
         toast.success(`${data.imageUrls.length} imagens geradas! 🎨`);
       } else if (data?.imageUrl) {
         onImagesChange([data.imageUrl]);
         onImageFileChange(null);
         setCarouselIdx(0);
+        rememberMedia([{ url: data.imageUrl as string, kind: "image", title: mediaTitle(), source: engine }]);
         toast.success("Imagem gerada com IA! 🎨");
       } else {
         toast.error("Nenhuma imagem foi gerada. Tente outro texto.");
@@ -160,6 +165,7 @@ export default function ImageGeneratorPanel({
         const updated = [...images];
         updated[idx] = newUrl;
         onImagesChange(updated);
+        rememberMedia([{ url: newUrl as string, kind: "image", title: mediaTitle(), source: engine }]);
         toast.success(`Imagem ${idx + 1} regenerada! 🔄`);
       }
     } catch (err) {
@@ -168,6 +174,9 @@ export default function ImageGeneratorPanel({
       setRegeneratingIdx(null);
     }
   };
+
+  /** Rótulo do item no acervo: a primeira linha do post, que é o que o usuário reconhece depois. */
+  const mediaTitle = () => content.trim().split("\n")[0]?.slice(0, 80) || "Sem título";
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
@@ -204,6 +213,7 @@ export default function ImageGeneratorPanel({
       const startIdx = images.length;
       onImagesChange([...images, ...uploaded]);
       setCarouselIdx(startIdx);
+      rememberMedia(uploaded.map((url) => ({ url, title: mediaTitle(), source: "upload" })));
       toast.success(uploaded.length > 1 ? `${uploaded.length} imagens enviadas!` : "Imagem enviada!");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao enviar imagem(ns)");
@@ -235,6 +245,7 @@ export default function ImageGeneratorPanel({
           <SocialCardDialog
             postTitle={content.split("\n")[0]?.slice(0, 90) || ""}
             onCardsGenerated={(urls) => {
+              rememberMedia(urls.map((url) => ({ url, kind: "image" as const, title: mediaTitle(), source: "cartao" })));
               // Só o primeiro formato entra como mídia do post. Mandar os
               // quatro criaria uma galeria com proporções diferentes, que o
               // Instagram recusa — os outros ficam no diálogo para baixar.

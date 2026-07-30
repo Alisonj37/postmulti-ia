@@ -16,6 +16,7 @@ import {
   type CoverTemplate,
   type GeneratedCover,
 } from "@/services/markupgoService";
+import { rememberMedia } from "@/services/mediaLibraryService";
 
 interface Props {
   postTitle: string;
@@ -50,6 +51,7 @@ export default function CoverGeneratorDialog({ postTitle, onCoverGenerated }: Pr
       const html = selectedTemplate.buildHtml(title, subtitle);
       const result = await generateCover(html, selectedFormat);
       setResults([result]);
+      rememberMedia([{ url: result.url, kind: "image", title: title || "Capa", source: "capa" }]);
       onCoverGenerated?.(result.url);
       toast.success(`Capa ${selectedFormat.label} gerada!`);
     } catch (err) {
@@ -69,6 +71,7 @@ export default function CoverGeneratorDialog({ postTitle, onCoverGenerated }: Pr
       const html = selectedTemplate.buildHtml(title, subtitle);
       const allResults = await generateAllFormats(html);
       setResults(allResults);
+      rememberMedia(allResults.map((r) => ({ url: r.url, kind: "image" as const, title: title || "Capa", source: "capa" })));
       if (allResults.length > 0) onCoverGenerated?.(allResults[0].url);
       toast.success(`${allResults.length} capas geradas!`);
     } catch (err) {
