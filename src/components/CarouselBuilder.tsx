@@ -25,7 +25,16 @@ import {
   renderTemplateSlide,
   type CoverTemplate,
 } from "@/services/markupgoService";
-import { MARKUPGO_ENGINE_ID } from "../../cf-shared/markupgoTemplates";
+import { apiFetch } from "@/lib/apiClient";
+import {
+  MARKUPGO_ENGINE_ID,
+  SLIDE_KINDS,
+  SLIDE_KIND_LABELS,
+  type SlideKind,
+} from "../../cf-shared/markupgoTemplates";
+import type { TemplateInspection } from "../../cf-shared/markupgoInspect";
+import { DESIGN_THEMES, buildDesignSlide } from "../../cf-shared/carouselDesign";
+import { HIGHLIGHT_THEMES, buildHighlightSlide, splitTakeaway } from "../../cf-shared/carouselHighlight";
 
 export interface CarouselSlide {
   type: "cover" | "content" | "cta";
@@ -47,6 +56,12 @@ interface CarouselBuilderProps {
 
 const SLIDE_COUNTS = [3, 4, 5, 6, 7, 8, 9, 10];
 const DEFAULT_ACCENT = "#00c8ff";
+/** Prefixo dos ids do sistema editorial: "design:noir", "design:paper"… */
+const DESIGN_PREFIX = "design:";
+/** Prefixo da família didática: "highlight:amber"… */
+const HIGHLIGHT_PREFIX = "highlight:";
+/** O modelo didático é desenhado em 4:5, que é o que o feed do Instagram premia. */
+const PORTRAIT_SIZE = { width: 1080, height: 1350 };
 const SLIDE_SIZE = { width: 1080, height: 1080 };
 const COVER_FEED_FORMAT = { id: "feed", label: "Feed", width: 1080, height: 1080, icon: "📸" };
 
@@ -60,12 +75,13 @@ export default function CarouselBuilder({
   const [mode, setMode] = useState<"ai" | "photos">("ai");
 
   // Config
-  const [templateId, setTemplateId] = useState("modern");
+  const [templateId, setTemplateId] = useState(`${DESIGN_PREFIX}${DESIGN_THEMES[0].id}`);
   const [slideCount, setSlideCount] = useState(5);
   const [topic, setTopic] = useState("");
   const [accentColor, setAccentColor] = useState(DEFAULT_ACCENT);
   const [logoUrl, setLogoUrl] = useState("");
   const [ctaText, setCtaText] = useState("Siga para mais dicas!");
+  const [brandHandle, setBrandHandle] = useState("");
 
   // State
   const [slides, setSlides] = useState<CarouselSlide[]>([]);
@@ -81,12 +97,19 @@ export default function CarouselBuilder({
   const [generatingCover, setGeneratingCover] = useState(false);
   const [photoSlides, setPhotoSlides] = useState<CarouselSlide[]>([]);
 
-  // "markupgo" não é um template local: os slides são renderizados pelos
-  // templates hospedados na conta MarkupGo do usuário. Por isso getCarouselTemplate
-  // devolve undefined nesse caso, e todo guard precisa aceitar os dois caminhos.
+  // Três motores convivem no mesmo seletor:
+  //   design:<tema>  → sistema editorial próprio (padrão)
+  //   markupgo       → templates hospedados na conta do usuário
+  //   <id>           → os quatro layouts clássicos embutidos
+  // Nos dois primeiros getCarouselTemplate devolve undefined, então os guards
+  // precisam aceitar os três caminhos.
+  const usingDesign = templateId.startsWith(DESIGN_PREFIX);
+  const designThemeId = usingDesign ? templateId.slice(DESIGN_PREFIX.length) : undefined;
+  const usingHighlight = templateId.startsWith(HIGHLIGHT_PREFIX);
+  const highlightThemeId = usingHighlight ? templateId.slice(HIGHLIGHT_PREFIX.length) : undefined;
   const usingMarkupGo = templateId === MARKUPGO_ENGINE_ID;
   const template = getCarouselTemplate(templateId);
-  const canRender = usingMarkupGo || !!template;
+  const canRender = usingDesign || usingHighlight || usingMarkupGo || !!template;
 
   // ─── Photos mode: build carousel from uploaded photos + 1 AI cover ───
   const handleGeneratePhotoCarousel = useCallback(async () => {
@@ -159,6 +182,24 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
     return JSON.parse(jsonMatch[0]);
   }, [content, topic, modelId]);
 
+  // ─── Diagnóstico: quais variáveis os templates hospedados realmente usam ───
+  const [inspecting, setInspecting] = useState(false);
+  const [inspection, setInspection] = useState<Record<SlideKind, TemplateInspection> | null>(null);
+
+  const inspectTemplates = useCallback(async () => {
+    setInspecting(true);
+    try {
+      const res = await apiFetch("/api/markupgo-template");
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || `Erro ${res.status}`);
+      setInspection(data.templates);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Não consegui ler os templates");
+    } finally {
+      setInspecting(false);
+    }
+  }, []);
+
   /** Foto da seção Mídia que vai neste slide (1-indexado), ciclando se houver menos fotos que slides. */
   const photoForSlide = useCallback((slideNum: number): string | undefined => {
     if (uploadedImages.length === 0) return undefined;
@@ -182,6 +223,42 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       logoUrl: logoUrl || undefined,
       ctaText: slide.type === "cta" ? ctaText : undefined,
     };
+    if (usingHighlight) {
+      // Família didática: a peça é 4:5 e o corpo aceita *asteriscos* para
+      // pintar palavras de acento, como no modelo de referência.
+      const split = slide.type === "content" ? splitTakeaway(slide.body) : { body: slide.body };
+      const html = buildHighlightSlide({
+        type: slide.type,
+        title: slide.title,
+        body: split.body,
+        slideNumber: slideNum,
+        totalSlides,
+        imageUrl: photoForSlide(slideNum),
+        ctaText: slide.type === "cta" ? ctaText : split.takeaway,
+        brand: brandHandle || undefined,
+        themeId: highlightThemeId,
+      });
+      return await renderAndUploadSlide(html, slideNum, PORTRAIT_SIZE.width, PORTRAIT_SIZE.height);
+    }
+
+    if (usingDesign) {
+      // Sistema editorial: o HTML é montado aqui, com layout escolhido pelo
+      // papel e pela posição do slide — é o que faz cada página ter uma
+      // arquitetura própria em vez de repetir o mesmo gabarito.
+      const html = buildDesignSlide({
+        type: slide.type,
+        title: slide.title,
+        body: slide.body,
+        slideNumber: slideNum,
+        totalSlides,
+        imageUrl: photoForSlide(slideNum),
+        ctaText: slide.type === "cta" ? ctaText : undefined,
+        brand: brandHandle || undefined,
+        themeId: designThemeId,
+      });
+      return await renderAndUploadSlide(html, slideNum, SLIDE_SIZE.width, SLIDE_SIZE.height);
+    }
+
     if (!tmpl) {
       // Templates hospedados: o MarkupGo desenha e hospeda, não há HTML local.
       //
@@ -194,7 +271,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
     }
     const html = tmpl.buildSlideHtml(opts);
     return await renderAndUploadSlide(html, slideNum, SLIDE_SIZE.width, SLIDE_SIZE.height);
-  }, [accentColor, logoUrl, ctaText, photoForSlide]);
+  }, [accentColor, logoUrl, ctaText, photoForSlide, usingDesign, designThemeId, usingHighlight, highlightThemeId, brandHandle]);
 
   // ─── Generate Full Carousel ───
   const handleGenerate = useCallback(async () => {
@@ -496,11 +573,104 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       <>
       {/* ─── STEP 1: Template selector ─── */}
       <div>
-        <h3 className="text-sm font-semibold text-foreground mb-3 flex items-center gap-2">
+        <h3 className="text-sm font-semibold text-foreground mb-1 flex items-center gap-2">
           <Palette className="w-4 h-4 text-primary" />
-          Template do Carrossel
+          Design do Carrossel
         </h3>
-        <div className="grid grid-cols-2 gap-3">
+        <p className="text-xs text-muted-foreground mb-3">
+          Cada slide recebe uma composição diferente — capa monumental, registro numerado, prancha
+          fotográfica, intervalo e fecho. O tema define a paleta e a tipografia de toda a sequência.
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {DESIGN_THEMES.map((th) => {
+            const id = `${DESIGN_PREFIX}${th.id}`;
+            const active = templateId === id;
+            return (
+              <button
+                key={th.id}
+                onClick={() => setTemplateId(id)}
+                className={cn(
+                  "relative rounded-xl p-4 border-2 text-left transition-all",
+                  active ? "border-primary bg-primary/10" : "border-border bg-accent/20 hover:border-primary/40"
+                )}
+              >
+                <div
+                  className="w-full h-16 rounded-lg mb-3 flex items-center gap-2 px-3 overflow-hidden"
+                  style={{ background: th.bg, border: `1px solid ${th.rule}` }}
+                >
+                  <span style={{ color: th.accent, fontSize: 18 }}>{th.emoji}</span>
+                  <span
+                    className="text-sm font-black uppercase tracking-tight truncate"
+                    style={{ color: th.ink, fontFamily: "var(--font-display)" }}
+                  >
+                    Título
+                  </span>
+                  <span className="ml-auto w-8 h-1 rounded-full shrink-0" style={{ background: th.accent }} />
+                </div>
+                <p className="text-sm font-semibold text-foreground">{th.name}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{th.description}</p>
+                {active && (
+                  <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-primary flex items-center justify-center">
+                    <span className="text-primary-foreground text-xs">✓</span>
+                  </div>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <p className="text-xs text-muted-foreground mt-5 mb-2 font-medium text-foreground">
+          Didático 4:5 — passo a passo, com selo, pincelada e caixa de conclusão
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {HIGHLIGHT_THEMES.map((th) => {
+            const id = `${HIGHLIGHT_PREFIX}${th.id}`;
+            const active = templateId === id;
+            return (
+              <button
+                key={th.id}
+                onClick={() => setTemplateId(id)}
+                className={cn(
+                  "relative rounded-xl p-4 border-2 text-left transition-all",
+                  active ? "border-primary bg-primary/10" : "border-border bg-accent/20 hover:border-primary/40"
+                )}
+              >
+                <div className="w-full h-16 rounded-lg mb-3 flex overflow-hidden">
+                  <div className="w-1/2 flex items-center px-2.5" style={{ background: th.deep }}>
+                    <span className="text-[11px] font-black uppercase leading-tight" style={{ color: "#fff" }}>
+                      Como <span style={{ color: th.accent }}>fazer</span>
+                    </span>
+                  </div>
+                  <div className="w-1/2 flex items-center justify-center gap-1.5" style={{ background: th.light }}>
+                    <span className="w-6 h-6 rounded-full" style={{ background: th.deep }} />
+                    <span className="w-9 h-2 rounded" style={{ background: th.accent }} />
+                  </div>
+                </div>
+                <p className="text-sm font-semibold text-foreground">{th.name}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{th.description}</p>
+                {active && (
+                  <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-primary flex items-center justify-center">
+                    <span className="text-primary-foreground text-xs">✓</span>
+                  </div>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {usingHighlight && (
+          <p className="mt-2 text-xs text-muted-foreground">
+            Peças em <strong>1080×1350 (4:5)</strong>. Envolva palavras em <code>*asteriscos*</code> no
+            conteúdo para pintá-las com a cor de destaque. A última frase de cada slide vira a caixa de
+            conclusão do rodapé.
+          </p>
+        )}
+
+        <details className="mt-4 group">
+          <summary className="text-xs text-muted-foreground cursor-pointer select-none hover:text-foreground">
+            Outros modos — layouts simples e templates do MarkupGo
+          </summary>
+          <div className="grid grid-cols-2 gap-3 mt-3">
           {CAROUSEL_TEMPLATES.map((t) => (
             <button
               key={t.id}
@@ -559,7 +729,8 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
               </div>
             )}
           </button>
-        </div>
+          </div>
+        </details>
 
         {usingMarkupGo && (
           <div className="mt-2 space-y-2">
@@ -568,6 +739,55 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
               meio por <strong>conteúdo</strong> e o último pelo <strong>CTA</strong>. Cor de destaque e logo
               abaixo só têm efeito se o seu template usar essas variáveis.
             </p>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" className="text-xs" onClick={inspectTemplates} disabled={inspecting}>
+                {inspecting ? (
+                  <><Loader2 className="w-3 h-3 mr-1 animate-spin" /> Lendo templates...</>
+                ) : (
+                  <><ScanSearch className="w-3 h-3 mr-1" /> Ver variáveis dos meus templates</>
+                )}
+              </Button>
+            </div>
+
+            {inspection && (
+              <div className="rounded-lg border border-border bg-accent/20 p-3 space-y-2 text-xs">
+                {SLIDE_KINDS.map((kind) => {
+                  const t = inspection[kind];
+                  if (!t) return null;
+                  return (
+                    <div key={kind}>
+                      <p className="font-semibold text-foreground">{SLIDE_KIND_LABELS[kind]}</p>
+                      {!t.found ? (
+                        <p className="text-muted-foreground">
+                          Não consegui ler este template ({t.attempts.map((a) => a.status).join(", ")}).
+                        </p>
+                      ) : (
+                        <>
+                          <p className="text-muted-foreground break-words">
+                            Variáveis: {t.variables.length ? t.variables.join(", ") : "nenhuma encontrada"}
+                          </p>
+                          {t.imageVariables.length > 0 && (
+                            <p className="text-emerald-500 break-words">
+                              Imagem: {t.imageVariables.join(", ")}
+                            </p>
+                          )}
+                          {t.imageVariables.length === 0 && t.hardcodedImages.length > 0 && (
+                            <p className="text-amber-500 break-words">
+                              A imagem está fixa na arte ({t.hardcodedImages.length} URL(s)) — troque por uma
+                              variável no editor do MarkupGo para o app poder substituí-la.
+                            </p>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+                <p className="text-muted-foreground">
+                  Se aparecer um nome de imagem que o app ainda não envia, me avise para incluí-lo.
+                </p>
+              </div>
+            )}
+
             {uploadedImages.length > 0 ? (
               <p className="text-xs text-muted-foreground">
                 🖼️ As <strong>{uploadedImages.length} imagem(ns) da seção Mídia</strong> entram nos slides na
@@ -647,6 +867,20 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
             className="bg-accent/30 border-border"
           />
         </div>
+
+        {usingDesign && (
+          <div>
+            <label className="text-xs text-muted-foreground mb-1 block">
+              Assinatura no rodapé (opcional) — aparece discreta em todos os slides
+            </label>
+            <Input
+              value={brandHandle}
+              onChange={(e) => setBrandHandle(e.target.value)}
+              placeholder="@suamarca"
+              className="bg-accent/30 border-border"
+            />
+          </div>
+        )}
 
         <div>
           <label className="text-xs text-muted-foreground mb-1 block">URL do Logo (opcional)</label>
