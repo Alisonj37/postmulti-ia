@@ -5,10 +5,13 @@
 // de Criar Post e sumia ao sair dela ou recarregar. Quem gastasse a cota diária
 // da Cloudflare numa imagem boa não tinha como reaproveitá-la depois.
 //
-// O que fica guardado é o ENDEREÇO da mídia, não o arquivo. Os bytes continuam
-// onde o gerador os hospedou (Cloudinary, MarkupGo, Kie.ai). A consequência
-// honesta: se o serviço de origem apagar o arquivo, o item aqui vira um link
-// quebrado — por isso o acervo mostra a origem de cada peça.
+// Cada item guarda o endereço de origem e, quando o bucket R2 está ligado, uma
+// CÓPIA do arquivo no armazenamento do próprio aplicativo. A cópia é o que dá
+// permanência: as URLs temporárias do Kie.ai expiram e qualquer hospedeiro pode
+// apagar o arquivo, mas o objeto no bucket continua lá.
+//
+// Sem o bucket configurado o acervo funciona igual, só que guardando apenas o
+// link — e aí o item pode virar um endereço morto com o tempo.
 
 export type MediaKind = "image" | "video" | "audio";
 
@@ -24,6 +27,22 @@ export interface MediaItem {
   height?: number;
   /** ISO. Ordena o acervo do mais novo para o mais antigo. */
   createdAt: string;
+  /** Chave do objeto no bucket, quando há cópia guardada. */
+  storedKey?: string;
+  /** URL da cópia, no domínio do próprio aplicativo. É a que se deve usar para publicar. */
+  storedUrl?: string;
+  /** Tamanho da cópia em bytes. */
+  bytes?: number;
+}
+
+/** A URL a usar de fato: a cópia quando existe, senão a origem. */
+export function bestUrl(item: MediaItem): string {
+  return item.storedUrl || item.url;
+}
+
+/** Itens que ainda não têm cópia guardada. */
+export function withoutCopy(items: MediaItem[]): MediaItem[] {
+  return items.filter((i) => !i.storedUrl);
 }
 
 export const MEDIA_KEY = "media_library";
@@ -63,6 +82,9 @@ export interface MediaInput {
   source?: string;
   width?: number;
   height?: number;
+  storedKey?: string;
+  storedUrl?: string;
+  bytes?: number;
 }
 
 function newId(): string {
@@ -84,6 +106,9 @@ export function makeItem(input: MediaInput): MediaItem {
     width: input.width,
     height: input.height,
     createdAt: new Date().toISOString(),
+    storedKey: input.storedKey,
+    storedUrl: input.storedUrl,
+    bytes: input.bytes,
   };
 }
 
@@ -111,6 +136,27 @@ export function addItems(existing: MediaItem[], incoming: MediaInput[]): MediaIt
 export function removeItems(existing: MediaItem[], ids: string[]): MediaItem[] {
   const drop = new Set(ids);
   return existing.filter((i) => !drop.has(i.id));
+}
+
+/**
+ * Chaves de bucket dos itens que estão sendo apagados.
+ *
+ * Apagar o item da lista sem apagar o objeto deixaria arquivos órfãos ocupando
+ * espaço para sempre — ninguém mais conseguiria nem vê-los, já que a chave só
+ * existia no registro.
+ */
+export function storedKeysOf(existing: MediaItem[], ids: string[]): string[] {
+  const wanted = new Set(ids);
+  return existing.filter((i) => wanted.has(i.id) && i.storedKey).map((i) => i.storedKey as string);
+}
+
+/** Aplica a cópia recém-guardada a um item já existente. */
+export function attachCopy(
+  existing: MediaItem[],
+  id: string,
+  copy: { storedKey: string; storedUrl: string; bytes: number },
+): MediaItem[] {
+  return existing.map((i) => (i.id === id ? { ...i, ...copy } : i));
 }
 
 /** Do mais novo para o mais antigo — a ordem em que o acervo é útil. */

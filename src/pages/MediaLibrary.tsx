@@ -2,13 +2,22 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Images, Loader2, RefreshCw, Trash2, Search, Download, Copy, Send,
-  Film, Music, ImageIcon, CheckSquare, Square, X, ImageOff,
+  Film, Music, ImageIcon, CheckSquare, Square, X, ImageOff, HardDrive, CloudOff, ShieldCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import { listMedia, deleteMedia, type MediaItem, type MediaKind } from "@/services/mediaLibraryService";
+import {
+  listMedia,
+  deleteMedia,
+  copyToStorage,
+  bestUrl,
+  withoutCopy,
+  type MediaItem,
+  type MediaKind,
+} from "@/services/mediaLibraryService";
+import { formatBytes } from "../../cf-shared/mediaStore";
 
 /**
  * Acervo de tudo que o aplicativo gerou ou recebeu.
@@ -55,11 +64,15 @@ export default function MediaLibrary() {
   // o endereço, e o serviço que hospedou a mídia pode apagá-la. Sem tratar, o
   // texto alternativo vaza do card e desmonta a grade.
   const [broken, setBroken] = useState<Set<string>>(new Set());
+  const [storageReady, setStorageReady] = useState(true);
+  const [copying, setCopying] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setItems(await listMedia());
+      const state = await listMedia();
+      setItems(state.items);
+      setStorageReady(state.storageReady);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao carregar a biblioteca");
     } finally {
@@ -119,6 +132,25 @@ export default function MediaLibrary() {
     }
   };
 
+  const handleCopy = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    setCopying(true);
+    try {
+      const r = await copyToStorage(ids);
+      setItems(r.items);
+      // O servidor copia um número limitado por chamada; dizer quantos ficaram
+      // evita a impressão de que o botão não fez nada.
+      const parts = [`${r.copied} cópia(s) guardada(s)`];
+      if (r.pending > 0) parts.push(`${r.pending} na fila — clique de novo`);
+      if (r.errors.length > 0) parts.push(`${r.errors.length} falhou/falharam`);
+      toast.success(parts.join(" · "));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao guardar as cópias");
+    } finally {
+      setCopying(false);
+    }
+  };
+
   const markBroken = (id: string) =>
     setBroken((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
 
@@ -134,7 +166,9 @@ export default function MediaLibrary() {
   const openInCompose = (item: MediaItem) => {
     // A tela de Criar Post já sabe receber mídia pronta por este estado — é o
     // mesmo caminho usado pela Central de Scraping.
-    navigate("/compose", { state: { scrapedContent: item.title || " ", scrapedImages: [item.url] } });
+    // Vai a cópia permanente quando existe: é ela que continua no ar depois que
+    // o link temporário do gerador expirar.
+    navigate("/compose", { state: { scrapedContent: item.title || " ", scrapedImages: [bestUrl(item)] } });
   };
 
   return (
@@ -149,11 +183,36 @@ export default function MediaLibrary() {
             Tudo que você gerou ou enviou fica aqui para reaproveitar.
           </p>
         </div>
+        <div className="flex flex-wrap gap-2">
+        {storageReady && withoutCopy(items).length > 0 && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => handleCopy(withoutCopy(items).map((i) => i.id))}
+            disabled={copying}
+          >
+            {copying ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <HardDrive className="w-4 h-4 mr-2" />}
+            Guardar cópias ({withoutCopy(items).length})
+          </Button>
+        )}
         <Button variant="outline" size="sm" onClick={load} disabled={loading}>
           {loading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <RefreshCw className="w-4 h-4 mr-2" />}
           Atualizar
         </Button>
+        </div>
       </div>
+
+      {!storageReady && (
+        <div className="glass rounded-xl p-4 flex items-start gap-3">
+          <CloudOff className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
+          <p className="text-xs text-muted-foreground leading-relaxed">
+            <strong className="text-foreground">Guardando só os links.</strong> Para o aplicativo manter
+            uma cópia própria de cada arquivo, crie um bucket R2 na Cloudflare e ligue-o a este projeto
+            com o nome <code>PMIA_MEDIA</code> (Settings → Functions → R2 bucket bindings). Enquanto isso,
+            um item deixa de abrir se o serviço de origem apagar o arquivo.
+          </p>
+        </div>
+      )}
 
       <div className="glass rounded-xl p-4 space-y-3">
         <div className="flex flex-wrap gap-2 items-center">
@@ -265,7 +324,7 @@ export default function MediaLibrary() {
                     </div>
                   ) : item.kind === "image" ? (
                     <img
-                      src={item.url}
+                      src={bestUrl(item)}
                       alt=""
                       loading="lazy"
                       onError={() => markBroken(item.id)}
@@ -273,7 +332,7 @@ export default function MediaLibrary() {
                     />
                   ) : item.kind === "video" ? (
                     <video
-                      src={item.url}
+                      src={bestUrl(item)}
                       className="w-full h-full object-cover"
                       muted
                       playsInline
@@ -294,6 +353,27 @@ export default function MediaLibrary() {
                     <span className="truncate">{item.source || item.kind}</span>
                     <span className="ml-auto shrink-0">{formatDate(item.createdAt)}</span>
                   </div>
+                  <div className="flex items-center gap-1.5 text-[10px]">
+                    {item.storedUrl ? (
+                      <span className="flex items-center gap-1 text-emerald-500" title="Cópia guardada no seu armazenamento">
+                        <ShieldCheck className="w-3 h-3" /> Cópia guardada
+                        {item.bytes ? <span className="text-muted-foreground">· {formatBytes(item.bytes)}</span> : null}
+                      </span>
+                    ) : storageReady ? (
+                      <button
+                        onClick={() => handleCopy([item.id])}
+                        disabled={copying}
+                        className="flex items-center gap-1 text-amber-500 hover:underline"
+                        title="Baixar e guardar uma cópia própria deste arquivo"
+                      >
+                        <HardDrive className="w-3 h-3" /> Guardar cópia
+                      </button>
+                    ) : (
+                      <span className="flex items-center gap-1 text-muted-foreground">
+                        <CloudOff className="w-3 h-3" /> Só o link
+                      </span>
+                    )}
+                  </div>
                   <div className="flex gap-1 pt-1">
                     <button
                       onClick={() => openInCompose(item)}
@@ -303,14 +383,14 @@ export default function MediaLibrary() {
                       <Send className="w-3 h-3" /> Usar
                     </button>
                     <button
-                      onClick={() => copyUrl(item.url)}
+                      onClick={() => copyUrl(bestUrl(item))}
                       className="p-1.5 rounded bg-accent/40 hover:bg-accent text-muted-foreground transition"
                       title="Copiar link"
                     >
                       <Copy className="w-3 h-3" />
                     </button>
                     <a
-                      href={item.url}
+                      href={bestUrl(item)}
                       target="_blank"
                       rel="noreferrer"
                       className="p-1.5 rounded bg-accent/40 hover:bg-accent text-muted-foreground transition"
@@ -327,9 +407,9 @@ export default function MediaLibrary() {
       )}
 
       <p className="text-xs text-muted-foreground">
-        A biblioteca guarda o <strong>endereço</strong> de cada peça, não uma cópia do arquivo. Se o
-        serviço que hospedou a mídia apagá-la, o item aqui deixa de abrir — por isso cada card mostra a
-        origem. Baixe o que for importante.
+        Com o armazenamento ligado, cada peça ganha uma <strong>cópia própria</strong> que continua no ar
+        mesmo depois de o link do gerador expirar — é essa cópia que o botão "Usar" leva para o post.
+        Itens marcados como "Só o link" dependem do serviço de origem.
       </p>
     </div>
   );

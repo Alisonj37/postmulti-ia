@@ -4,12 +4,46 @@ import { apiFetch } from "@/lib/apiClient";
 import type { MediaInput, MediaItem } from "../../cf-shared/mediaLibrary";
 
 export type { MediaItem, MediaInput, MediaKind } from "../../cf-shared/mediaLibrary";
+export { bestUrl, withoutCopy } from "../../cf-shared/mediaLibrary";
 
-export async function listMedia(): Promise<MediaItem[]> {
+export interface LibraryState {
+  items: MediaItem[];
+  /** Falso quando o bucket R2 não está ligado — aí só o link é guardado. */
+  storageReady: boolean;
+}
+
+export async function listMedia(): Promise<LibraryState> {
   const res = await apiFetch("/api/media-library");
   if (!res.ok) throw new Error(`Não consegui carregar a biblioteca (${res.status})`);
   const data = await res.json();
-  return Array.isArray(data.items) ? (data.items as MediaItem[]) : [];
+  return {
+    items: Array.isArray(data.items) ? (data.items as MediaItem[]) : [],
+    storageReady: !!data.storageReady,
+  };
+}
+
+export interface CopyOutcome {
+  items: MediaItem[];
+  copied: number;
+  pending: number;
+  errors: { id: string; message: string }[];
+}
+
+/** Guarda no bucket os arquivos de itens que hoje só têm o link de origem. */
+export async function copyToStorage(ids: string[]): Promise<CopyOutcome> {
+  const res = await apiFetch("/api/media-library", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ copyIds: ids }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error || `Não consegui guardar as cópias (${res.status})`);
+  return {
+    items: Array.isArray(data.items) ? (data.items as MediaItem[]) : [],
+    copied: Number(data.copied) || 0,
+    pending: Number(data.pending) || 0,
+    errors: Array.isArray(data.errors) ? data.errors : [],
+  };
 }
 
 export async function saveMedia(items: MediaInput[]): Promise<MediaItem[]> {
