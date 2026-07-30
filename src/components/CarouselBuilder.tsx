@@ -33,6 +33,7 @@ import {
   type SlideKind,
 } from "../../cf-shared/markupgoTemplates";
 import type { TemplateInspection } from "../../cf-shared/markupgoInspect";
+import { DESIGN_THEMES, buildDesignSlide } from "../../cf-shared/carouselDesign";
 
 export interface CarouselSlide {
   type: "cover" | "content" | "cta";
@@ -54,6 +55,8 @@ interface CarouselBuilderProps {
 
 const SLIDE_COUNTS = [3, 4, 5, 6, 7, 8, 9, 10];
 const DEFAULT_ACCENT = "#00c8ff";
+/** Prefixo dos ids do sistema editorial: "design:noir", "design:paper"… */
+const DESIGN_PREFIX = "design:";
 const SLIDE_SIZE = { width: 1080, height: 1080 };
 const COVER_FEED_FORMAT = { id: "feed", label: "Feed", width: 1080, height: 1080, icon: "📸" };
 
@@ -67,12 +70,13 @@ export default function CarouselBuilder({
   const [mode, setMode] = useState<"ai" | "photos">("ai");
 
   // Config
-  const [templateId, setTemplateId] = useState("modern");
+  const [templateId, setTemplateId] = useState(`${DESIGN_PREFIX}${DESIGN_THEMES[0].id}`);
   const [slideCount, setSlideCount] = useState(5);
   const [topic, setTopic] = useState("");
   const [accentColor, setAccentColor] = useState(DEFAULT_ACCENT);
   const [logoUrl, setLogoUrl] = useState("");
   const [ctaText, setCtaText] = useState("Siga para mais dicas!");
+  const [brandHandle, setBrandHandle] = useState("");
 
   // State
   const [slides, setSlides] = useState<CarouselSlide[]>([]);
@@ -88,12 +92,17 @@ export default function CarouselBuilder({
   const [generatingCover, setGeneratingCover] = useState(false);
   const [photoSlides, setPhotoSlides] = useState<CarouselSlide[]>([]);
 
-  // "markupgo" não é um template local: os slides são renderizados pelos
-  // templates hospedados na conta MarkupGo do usuário. Por isso getCarouselTemplate
-  // devolve undefined nesse caso, e todo guard precisa aceitar os dois caminhos.
+  // Três motores convivem no mesmo seletor:
+  //   design:<tema>  → sistema editorial próprio (padrão)
+  //   markupgo       → templates hospedados na conta do usuário
+  //   <id>           → os quatro layouts clássicos embutidos
+  // Nos dois primeiros getCarouselTemplate devolve undefined, então os guards
+  // precisam aceitar os três caminhos.
+  const usingDesign = templateId.startsWith(DESIGN_PREFIX);
+  const designThemeId = usingDesign ? templateId.slice(DESIGN_PREFIX.length) : undefined;
   const usingMarkupGo = templateId === MARKUPGO_ENGINE_ID;
   const template = getCarouselTemplate(templateId);
-  const canRender = usingMarkupGo || !!template;
+  const canRender = usingDesign || usingMarkupGo || !!template;
 
   // ─── Photos mode: build carousel from uploaded photos + 1 AI cover ───
   const handleGeneratePhotoCarousel = useCallback(async () => {
@@ -207,6 +216,24 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       logoUrl: logoUrl || undefined,
       ctaText: slide.type === "cta" ? ctaText : undefined,
     };
+    if (usingDesign) {
+      // Sistema editorial: o HTML é montado aqui, com layout escolhido pelo
+      // papel e pela posição do slide — é o que faz cada página ter uma
+      // arquitetura própria em vez de repetir o mesmo gabarito.
+      const html = buildDesignSlide({
+        type: slide.type,
+        title: slide.title,
+        body: slide.body,
+        slideNumber: slideNum,
+        totalSlides,
+        imageUrl: photoForSlide(slideNum),
+        ctaText: slide.type === "cta" ? ctaText : undefined,
+        brand: brandHandle || undefined,
+        themeId: designThemeId,
+      });
+      return await renderAndUploadSlide(html, slideNum, SLIDE_SIZE.width, SLIDE_SIZE.height);
+    }
+
     if (!tmpl) {
       // Templates hospedados: o MarkupGo desenha e hospeda, não há HTML local.
       //
@@ -219,7 +246,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
     }
     const html = tmpl.buildSlideHtml(opts);
     return await renderAndUploadSlide(html, slideNum, SLIDE_SIZE.width, SLIDE_SIZE.height);
-  }, [accentColor, logoUrl, ctaText, photoForSlide]);
+  }, [accentColor, logoUrl, ctaText, photoForSlide, usingDesign, designThemeId, brandHandle]);
 
   // ─── Generate Full Carousel ───
   const handleGenerate = useCallback(async () => {
@@ -521,11 +548,57 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       <>
       {/* ─── STEP 1: Template selector ─── */}
       <div>
-        <h3 className="text-sm font-semibold text-foreground mb-3 flex items-center gap-2">
+        <h3 className="text-sm font-semibold text-foreground mb-1 flex items-center gap-2">
           <Palette className="w-4 h-4 text-primary" />
-          Template do Carrossel
+          Design do Carrossel
         </h3>
-        <div className="grid grid-cols-2 gap-3">
+        <p className="text-xs text-muted-foreground mb-3">
+          Cada slide recebe uma composição diferente — capa monumental, registro numerado, prancha
+          fotográfica, intervalo e fecho. O tema define a paleta e a tipografia de toda a sequência.
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {DESIGN_THEMES.map((th) => {
+            const id = `${DESIGN_PREFIX}${th.id}`;
+            const active = templateId === id;
+            return (
+              <button
+                key={th.id}
+                onClick={() => setTemplateId(id)}
+                className={cn(
+                  "relative rounded-xl p-4 border-2 text-left transition-all",
+                  active ? "border-primary bg-primary/10" : "border-border bg-accent/20 hover:border-primary/40"
+                )}
+              >
+                <div
+                  className="w-full h-16 rounded-lg mb-3 flex items-center gap-2 px-3 overflow-hidden"
+                  style={{ background: th.bg, border: `1px solid ${th.rule}` }}
+                >
+                  <span style={{ color: th.accent, fontSize: 18 }}>{th.emoji}</span>
+                  <span
+                    className="text-sm font-black uppercase tracking-tight truncate"
+                    style={{ color: th.ink, fontFamily: "var(--font-display)" }}
+                  >
+                    Título
+                  </span>
+                  <span className="ml-auto w-8 h-1 rounded-full shrink-0" style={{ background: th.accent }} />
+                </div>
+                <p className="text-sm font-semibold text-foreground">{th.name}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{th.description}</p>
+                {active && (
+                  <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-primary flex items-center justify-center">
+                    <span className="text-primary-foreground text-xs">✓</span>
+                  </div>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <details className="mt-4 group">
+          <summary className="text-xs text-muted-foreground cursor-pointer select-none hover:text-foreground">
+            Outros modos — layouts simples e templates do MarkupGo
+          </summary>
+          <div className="grid grid-cols-2 gap-3 mt-3">
           {CAROUSEL_TEMPLATES.map((t) => (
             <button
               key={t.id}
@@ -584,7 +657,8 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
               </div>
             )}
           </button>
-        </div>
+          </div>
+        </details>
 
         {usingMarkupGo && (
           <div className="mt-2 space-y-2">
@@ -721,6 +795,20 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
             className="bg-accent/30 border-border"
           />
         </div>
+
+        {usingDesign && (
+          <div>
+            <label className="text-xs text-muted-foreground mb-1 block">
+              Assinatura no rodapé (opcional) — aparece discreta em todos os slides
+            </label>
+            <Input
+              value={brandHandle}
+              onChange={(e) => setBrandHandle(e.target.value)}
+              placeholder="@suamarca"
+              className="bg-accent/30 border-border"
+            />
+          </div>
+        )}
 
         <div>
           <label className="text-xs text-muted-foreground mb-1 block">URL do Logo (opcional)</label>

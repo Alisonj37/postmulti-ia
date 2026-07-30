@@ -59,6 +59,10 @@ import {
   inferSlideKind,
   resolveTemplateIds,
 } from "../cf-shared/markupgoTemplates";
+import { DESIGN_THEMES, buildDesignSlide } from "../cf-shared/carouselDesign";
+
+/** Id do motor editorial no parâmetro `template` do generate_carousel. */
+const DESIGN_ENGINE_ID = "design";
 import {
   generateKieImage,
   generateKieVideo,
@@ -130,7 +134,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "2.4.0" };
+const SERVER_INFO = { name: "postmulti-ia", version: "2.5.0" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
@@ -842,14 +846,20 @@ async function toolGenerateCarousel(env: Env, args: Record<string, unknown>): Pr
   const rawSlides = Array.isArray(args.slides) ? (args.slides as CarouselSlideArg[]) : [];
   if (rawSlides.length === 0) throw new Error("O campo 'slides' é obrigatório: uma lista de { title, body? } (mínimo 1 item).");
 
-  const templateId = typeof args.template === "string" ? args.template : "modern";
+  const templateId = typeof args.template === "string" ? args.template : DESIGN_ENGINE_ID;
+  const useDesignSystem = templateId === DESIGN_ENGINE_ID;
   const useHostedTemplates = templateId === MARKUPGO_ENGINE_ID;
-  const template = useHostedTemplates ? undefined : getCarouselTemplate(templateId);
-  if (!useHostedTemplates && !template) {
+  const template = useDesignSystem || useHostedTemplates ? undefined : getCarouselTemplate(templateId);
+  if (!useDesignSystem && !useHostedTemplates && !template) {
     throw new Error(
-      `Template desconhecido: "${templateId}". Opções: ${[...CAROUSEL_TEMPLATES.map((t) => t.id), MARKUPGO_ENGINE_ID].join(", ")}`,
+      `Template desconhecido: "${templateId}". Opções: ${[DESIGN_ENGINE_ID, ...CAROUSEL_TEMPLATES.map((t) => t.id), MARKUPGO_ENGINE_ID].join(", ")}`,
     );
   }
+  const designThemeId = typeof args.theme === "string" ? args.theme : undefined;
+  if (useDesignSystem && designThemeId && !DESIGN_THEMES.some((t) => t.id === designThemeId)) {
+    throw new Error(`Tema desconhecido: "${designThemeId}". Opções: ${DESIGN_THEMES.map((t) => t.id).join(", ")}`);
+  }
+  const brand = typeof args.brand === "string" ? args.brand : undefined;
 
   // Templates hospedados: o que estiver salvo em Configurações vence os padrões.
   const hostedIds = useHostedTemplates
@@ -894,15 +904,29 @@ async function toolGenerateCarousel(env: Env, args: Record<string, unknown>): Pr
       ctaText,
     };
 
-    if (hostedIds) {
+    const slideImage =
+      (typeof raw?.image_url === "string" && raw.image_url) ||
+      (sharedImages.length > 0 ? sharedImages[i % sharedImages.length] : undefined);
+
+    if (useDesignSystem) {
+      const html = buildDesignSlide({
+        type,
+        title,
+        body,
+        slideNumber: i + 1,
+        totalSlides: total,
+        imageUrl: slideImage || undefined,
+        ctaText,
+        brand,
+        themeId: designThemeId,
+      });
+      slideUrls.push(await renderMarkupGoImage(markupgoKey, html, width, height));
+    } else if (hostedIds) {
       // Sem width/height: o tamanho é o do template desenhado no MarkupGo.
       //
       // A imagem do slide vem de image_url, ou da lista image_urls pela
       // posição (ciclando). Sem nenhuma delas o template renderiza a foto de
       // exemplo do desenho, que não tem relação com o post.
-      const slideImage =
-        (typeof raw?.image_url === "string" && raw.image_url) ||
-        (sharedImages.length > 0 ? sharedImages[i % sharedImages.length] : undefined);
       const url = await renderMarkupGoTemplate(
         markupgoKey,
         hostedIds[type],
@@ -917,7 +941,8 @@ async function toolGenerateCarousel(env: Env, args: Record<string, unknown>): Pr
   }
 
   return {
-    template: useHostedTemplates ? MARKUPGO_ENGINE_ID : template!.id,
+    template: useDesignSystem ? DESIGN_ENGINE_ID : useHostedTemplates ? MARKUPGO_ENGINE_ID : template!.id,
+    ...(useDesignSystem ? { theme: designThemeId || DESIGN_THEMES[0].id } : {}),
     ...(hostedIds ? { templateIds: hostedIds } : {}),
     totalSlides: slideUrls.length,
     slideUrls,
@@ -1439,9 +1464,19 @@ const TOOLS = [
         },
         template: {
           type: "string",
-          enum: [...CAROUSEL_TEMPLATES.map((t) => t.id), MARKUPGO_ENGINE_ID],
+          enum: [DESIGN_ENGINE_ID, ...CAROUSEL_TEMPLATES.map((t) => t.id), MARKUPGO_ENGINE_ID],
           description:
-            `Estilo visual do carrossel (padrão: modern). "${MARKUPGO_ENGINE_ID}" usa os templates hospedados na conta MarkupGo do usuário — um para cada papel de slide (capa, conteúdo, CTA) — e ignora width/height, porque o tamanho vem do próprio template.`,
+            `Motor visual. "${DESIGN_ENGINE_ID}" (PADRÃO e recomendado) é o sistema editorial do app: cada slide ganha uma composição diferente conforme o papel e a posição — capa monumental, registro numerado, prancha fotográfica, intervalo e fecho — com paleta e tipografia coerentes na sequência inteira. Os ids ${CAROUSEL_TEMPLATES.map((t) => t.id).join("/")} são os layouts simples antigos. "${MARKUPGO_ENGINE_ID}" usa os templates hospedados na conta MarkupGo do usuário e ignora width/height.`,
+        },
+        theme: {
+          type: "string",
+          enum: DESIGN_THEMES.map((t) => t.id),
+          description:
+            `Só com template="${DESIGN_ENGINE_ID}": paleta e clima da sequência. ${DESIGN_THEMES.map((t) => `${t.id} = ${t.name} (${t.description})`).join("; ")}. Padrão: ${DESIGN_THEMES[0].id}.`,
+        },
+        brand: {
+          type: "string",
+          description: `Só com template="${DESIGN_ENGINE_ID}": assinatura discreta no rodapé de todos os slides, ex: "@suamarca".`,
         },
         accent_color: { type: "string", description: "Cor de destaque em hex, ex: #00c8ff (padrão)." },
         logo_url: { type: "string", description: "URL de um logo a exibir no canto dos slides (opcional)." },
