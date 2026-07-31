@@ -51,6 +51,7 @@ describe("directToAnalyticsShape", () => {
     expect(shape.totals.followers).toBe(298);
     expect(shape.totals.engagement).toBe(10);
     expect(shape.totals.totalPosts).toBe(3);
+    expect(shape.totals.likes).toBe(9);
   });
 
   it("separa por rede", () => {

@@ -18,6 +18,14 @@ export interface AnalyticsTotals {
   followersGained: number;
   clicks: number;
   totalPosts: number;
+  /**
+   * Curtidas somadas — existe separado de `engagement` (que já soma
+   * likes+comments+shares) porque o Dashboard troca o card "Cliques" por
+   * "Curtidas" quando a fonte é "direct": nenhuma API de rede grátis expõe
+   * clique de verdade, mas curtida sim, e mostrar clique zerado ali parecia
+   * o aplicativo quebrado.
+   */
+  likes: number;
 }
 
 export interface DailyPoint {
@@ -80,7 +88,7 @@ export interface AnalyticsShape {
 export type AnalyticsSource = "zernio" | "direct" | "none";
 
 function emptyTotals(): AnalyticsTotals {
-  return { impressions: 0, reach: 0, engagement: 0, followers: 0, followersGained: 0, clicks: 0, totalPosts: 0 };
+  return { impressions: 0, reach: 0, engagement: 0, followers: 0, followersGained: 0, clicks: 0, totalPosts: 0, likes: 0 };
 }
 
 /**
@@ -126,6 +134,7 @@ export function directToAnalyticsShape(direct: DirectAnalyticsResponse): Analyti
     totals.engagement += t.engagement;
     totals.followers += acc.followers;
     totals.totalPosts += t.posts;
+    totals.likes += t.likes;
 
     const p = (platforms[acc.platform] ||= {
       platform: acc.platform,
