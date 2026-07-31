@@ -57,6 +57,14 @@ interface CarouselBuilderProps {
 
 const SLIDE_COUNTS = [3, 4, 5, 6, 7, 8, 9, 10];
 const DEFAULT_ACCENT = "#00c8ff";
+/**
+ * Teto de caracteres da transcrição enviada à IA.
+ *
+ * Uma transcrição de vídeo de 15-20 minutos já passa disso; cortar aqui evita
+ * um prompt gigante (custo e latência) sem impedir o caso comum de uso —
+ * vídeos mais longos que isso perdem só o final, com aviso na tela.
+ */
+const MAX_TRANSCRIPT_CHARS = 14000;
 /** Prefixo dos ids do sistema editorial: "design:noir", "design:paper"… */
 const DESIGN_PREFIX = "design:";
 /** Prefixo da família didática: "highlight:amber"… */
@@ -78,6 +86,7 @@ export default function CarouselBuilder({
   // Config
   const [templateId, setTemplateId] = useState(`${DESIGN_PREFIX}${DESIGN_THEMES[0].id}`);
   const [slideCount, setSlideCount] = useState(5);
+  const [transcript, setTranscript] = useState("");
   const [topic, setTopic] = useState("");
   const [accentColor, setAccentColor] = useState(DEFAULT_ACCENT);
   const [logoUrl, setLogoUrl] = useState("");
@@ -118,7 +127,7 @@ export default function CarouselBuilder({
       toast.error("Envie suas fotos na seção Mídia primeiro");
       return;
     }
-    const baseContent = content.trim() || topic.trim();
+    const baseContent = transcript.trim() || content.trim() || topic.trim();
     if (!baseContent) {
       toast.error("Escreva o conteúdo do post ou o tema primeiro (a capa é gerada de acordo com ele)");
       return;
@@ -158,22 +167,43 @@ export default function CarouselBuilder({
     } finally {
       setGeneratingCover(false);
     }
-  }, [uploadedImages, content, topic, coverPosition, coverTemplate, ctaText, onSlidesReady, onImageUrlsChange]);
+  }, [uploadedImages, content, topic, transcript, coverPosition, coverTemplate, ctaText, onSlidesReady, onImageUrlsChange]);
 
   // ─── AI Content Splitting ───
   const splitContentWithAI = useCallback(async (totalSlides: number): Promise<{ title: string; body?: string }[]> => {
-    const baseContent = content.trim() || topic.trim();
-    if (!baseContent) throw new Error("Escreva o conteúdo ou tema primeiro");
+    const rawTranscript = transcript.trim();
+    const baseContent = rawTranscript || content.trim() || topic.trim();
+    if (!baseContent) throw new Error("Escreva o conteúdo, o tema ou cole uma transcrição primeiro");
+
+    const isTranscript = !!rawTranscript;
+    const truncated = baseContent.length > MAX_TRANSCRIPT_CHARS;
+    const source = truncated ? baseContent.slice(0, MAX_TRANSCRIPT_CHARS) : baseContent;
 
     const middleCount = totalSlides - 2; // minus cover + CTA
-    const prompt = `Divida o seguinte conteúdo em exatamente ${totalSlides} slides para um carrossel de Instagram.
+    const prompt = isTranscript
+      ? `Você vai transformar a transcrição de um vídeo em um carrossel profissional para Instagram, com exatamente ${totalSlides} slides.
+
+Não copie frases soltas da transcrição: identifique as ideias e os pontos-chave que o vídeo realmente ensina, e reescreva cada um como um slide didático — do jeito que uma apresentação de slides profissional resumiria o assunto.
+
+Retorne APENAS um JSON array com objetos {title, body}:
+- Slide 1: capa com o título mais forte que resume do que o vídeo trata (title) e um subtítulo curto (body)
+- Slides 2 a ${totalSlides - 1}: cada um com um ponto-chave do vídeo — título curto (title, max 8 palavras) e explicação concisa (body, max 30 palavras)
+- Slide ${totalSlides}: CTA convidando a assistir o vídeo completo ou seguir a conta (title será o call-to-action)
+
+Transcrição do vídeo:
+"""
+${source}
+"""
+
+Responda APENAS o JSON array, sem markdown, sem explicações.`
+      : `Divida o seguinte conteúdo em exatamente ${totalSlides} slides para um carrossel de Instagram.
 
 Retorne APENAS um JSON array com objetos {title, body}:
 - Slide 1: capa com título impactante (title) e subtítulo curto (body)
 - Slides 2 a ${totalSlides - 1}: cada um com título curto (title, max 8 palavras) e explicação concisa (body, max 30 palavras)
 - Slide ${totalSlides}: CTA (title será o call-to-action)
 
-Conteúdo base: "${baseContent}"
+Conteúdo base: "${source}"
 
 Responda APENAS o JSON array, sem markdown, sem explicações.`;
 
@@ -182,7 +212,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
     const jsonMatch = result.content.match(/\[[\s\S]*\]/);
     if (!jsonMatch) throw new Error("IA não retornou JSON válido");
     return JSON.parse(jsonMatch[0]);
-  }, [content, topic, modelId]);
+  }, [content, topic, transcript, modelId]);
 
   // ─── Diagnóstico: quais variáveis os templates hospedados realmente usam ───
   const [inspecting, setInspecting] = useState(false);
@@ -278,9 +308,9 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
   // ─── Generate Full Carousel ───
   const handleGenerate = useCallback(async () => {
     if (!canRender) return;
-    const baseContent = content.trim() || topic.trim();
+    const baseContent = transcript.trim() || content.trim() || topic.trim();
     if (!baseContent) {
-      toast.error("Escreva o conteúdo do post ou o tema do carrossel");
+      toast.error("Escreva o conteúdo do post, o tema, ou cole uma transcrição de vídeo");
       return;
     }
 
@@ -334,7 +364,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       setGenerating(false);
       setGeneratingProgress({ current: 0, total: 0, label: "" });
     }
-  }, [canRender, template, content, topic, slideCount, splitContentWithAI, generateSlideImage, onSlidesReady, onImageUrlsChange]);
+  }, [canRender, template, content, topic, transcript, slideCount, splitContentWithAI, generateSlideImage, onSlidesReady, onImageUrlsChange]);
 
   // ─── Regenerate single slide ───
   const handleRegenerateSlide = useCallback(async (idx: number) => {
@@ -513,7 +543,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
 
           <Button
             onClick={handleGeneratePhotoCarousel}
-            disabled={generatingCover || uploadedImages.length === 0 || (!content.trim() && !topic.trim())}
+            disabled={generatingCover || uploadedImages.length === 0 || (!content.trim() && !topic.trim() && !transcript.trim())}
             className="w-full bg-gradient-to-r from-primary to-secondary text-primary-foreground font-semibold"
             size="lg"
           >
@@ -578,6 +608,37 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
         </div>
       ) : (
       <>
+      {/* ─── Transcrição de vídeo (opcional): transforma um roteiro/transcrição
+          longa em slides, sem precisar de outro site — cole e gere aqui. ─── */}
+      <div>
+        <h3 className="text-sm font-semibold text-foreground mb-1 flex items-center gap-2">
+          <Wand2 className="w-4 h-4 text-primary" />
+          Transformar transcrição de vídeo em carrossel
+        </h3>
+        <p className="text-xs text-muted-foreground mb-2">
+          Cole aqui a transcrição de um vídeo (no YouTube: abra a descrição do vídeo → "Mostrar
+          transcrição" → selecione tudo → copie) e a IA identifica os pontos-chave e monta os slides
+          — sem precisar de nenhum site externo.
+        </p>
+        <Textarea
+          value={transcript}
+          onChange={(e) => setTranscript(e.target.value)}
+          placeholder="Cole aqui a transcrição do vídeo..."
+          rows={6}
+          className="bg-accent/30 border-border text-sm resize-y"
+        />
+        {transcript.trim().length > 0 && (
+          <p className={cn(
+            "text-[11px] mt-1",
+            transcript.trim().length > MAX_TRANSCRIPT_CHARS ? "text-amber-400" : "text-muted-foreground",
+          )}>
+            {transcript.trim().length.toLocaleString("pt-BR")} caracteres
+            {transcript.trim().length > MAX_TRANSCRIPT_CHARS &&
+              ` — só os primeiros ${MAX_TRANSCRIPT_CHARS.toLocaleString("pt-BR")} serão usados`}
+          </p>
+        )}
+      </div>
+
       {/* ─── STEP 1: Template selector ─── */}
       <div>
         <h3 className="text-sm font-semibold text-foreground mb-1 flex items-center gap-2">
@@ -856,7 +917,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
         </div>
 
         <div>
-          <label className="text-xs text-muted-foreground mb-1 block">Tema / Assunto (opcional se já tem conteúdo)</label>
+          <label className="text-xs text-muted-foreground mb-1 block">Tema / Assunto (opcional se já colou uma transcrição ou tem conteúdo)</label>
           <Input
             value={topic}
             onChange={(e) => setTopic(e.target.value)}
@@ -903,7 +964,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       {/* ─── Generate button ─── */}
       <Button
         onClick={handleGenerate}
-        disabled={generating || (!content.trim() && !topic.trim())}
+        disabled={generating || (!content.trim() && !topic.trim() && !transcript.trim())}
         className="w-full bg-gradient-to-r from-primary to-secondary text-primary-foreground font-semibold"
         size="lg"
       >
