@@ -17,6 +17,7 @@ import {
 } from "@/services/metaService";
 import { uploadMedia, getCloudinaryConfig, toDirectUrl } from "@/services/cloudinaryService";
 import { apiFetch } from "@/lib/apiClient";
+import MetaTokenCheck from "@/components/MetaTokenCheck";
 
 const emptyForm = { id: "", label: "", pageId: "", pageAccessToken: "", igAccessToken: "", igUserId: "", appId: "" };
 
@@ -484,6 +485,8 @@ export default function MetaBusiness() {
           </Button>
         </div>
       )}
+
+      <MetaTokenCheck />
 
       {/* History */}
       <div className="glass rounded-xl p-5 space-y-3">
