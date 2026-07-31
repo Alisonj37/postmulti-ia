@@ -27,6 +27,8 @@ export interface MetaAccount {
   label: string;
   pageId: string;
   pageAccessToken: string;
+  /** Token só do Instagram, quando difere do da Página. Vazio = usa o da Página. */
+  igAccessToken?: string;
   igUserId?: string;
   appId?: string;
 }
@@ -48,7 +50,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const profileId = await resolveProfileId(env.PMIA_KV, new URL(request.url).searchParams.get("profile_id"));
     const assignments = await loadAssignments(env.PMIA_KV);
     const accounts = filterAccountsByProfile(all, "meta", (a) => a.id, profileId, assignments);
-    const masked = accounts.map((a) => ({ ...a, pageAccessToken: maskSecret(a.pageAccessToken) }));
+    const masked = accounts.map((a) => ({
+      ...a,
+      pageAccessToken: maskSecret(a.pageAccessToken),
+      igAccessToken: a.igAccessToken ? maskSecret(a.igAccessToken) : undefined,
+    }));
     return json({ kvConfigured, accounts: masked, profileId });
   }
 
@@ -63,6 +69,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       const accounts = await readList<MetaAccount>(env.PMIA_KV, KV_KEY);
       const existing = body.id ? accounts.find((a) => a.id === body.id) : undefined;
       const pageAccessToken = resolveSecret(body.pageAccessToken, existing?.pageAccessToken);
+      const igAccessToken = resolveSecret(body.igAccessToken, existing?.igAccessToken);
       if (!pageAccessToken) return json({ error: "pageAccessToken é obrigatório" }, 400);
 
       const id = body.id || `meta-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -71,11 +78,19 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
         label: body.label,
         pageId: body.pageId,
         pageAccessToken,
+        igAccessToken: igAccessToken || undefined,
         igUserId: body.igUserId || undefined,
         appId: body.appId || undefined,
       };
       await writeList(env.PMIA_KV!, KV_KEY, [...accounts.filter((a) => a.id !== id), account]);
-      return json({ ok: true, account: { ...account, pageAccessToken: maskSecret(account.pageAccessToken) } });
+      return json({
+        ok: true,
+        account: {
+          ...account,
+          pageAccessToken: maskSecret(account.pageAccessToken),
+          igAccessToken: account.igAccessToken ? maskSecret(account.igAccessToken) : undefined,
+        },
+      });
     }
 
     if (request.method === "DELETE") {

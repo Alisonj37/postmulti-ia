@@ -9,6 +9,8 @@ export interface MetaAccount {
   label: string;
   pageId: string;
   pageAccessToken: string; // masked ("••••1234") when returned from GET
+  /** Token só do Instagram, quando difere do da Página. Também mascarado no GET. */
+  igAccessToken?: string;
   igUserId?: string;
   appId?: string;
 }
@@ -89,5 +91,22 @@ export async function fetchMetaHistory(): Promise<MetaHistoryEntry[]> {
   const res = await apiFetch("/api/meta-history");
   if (!res.ok) throw new Error(`Erro ao buscar histórico: ${res.status}`);
   const data = await res.json();
+  return data.history || [];
+}
+
+/**
+ * Apaga registros do histórico — por id, ou todos os que falharam por completo.
+ *
+ * Limpa só o REGISTRO no aplicativo: uma tentativa que falhou não publicou
+ * nada, então não há o que remover na rede.
+ */
+export async function deleteMetaHistory(opts: { ids?: string[]; onlyFailed?: boolean }): Promise<MetaHistoryEntry[]> {
+  const res = await apiFetch("/api/meta-history", {
+    method: "DELETE",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(opts),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error || `Erro ao apagar histórico: ${res.status}`);
   return data.history || [];
 }
