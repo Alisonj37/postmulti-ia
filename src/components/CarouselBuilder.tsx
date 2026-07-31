@@ -34,8 +34,9 @@ import {
   type SlideKind,
 } from "../../cf-shared/markupgoTemplates";
 import type { TemplateInspection } from "../../cf-shared/markupgoInspect";
-import { DESIGN_THEMES, buildDesignSlide } from "../../cf-shared/carouselDesign";
-import { HIGHLIGHT_THEMES, buildHighlightSlide, splitTakeaway } from "../../cf-shared/carouselHighlight";
+import { DESIGN_THEMES, buildDesignSlide, getDesignTheme } from "../../cf-shared/carouselDesign";
+import { HIGHLIGHT_THEMES, buildHighlightSlide, getHighlightTheme, splitTakeaway } from "../../cf-shared/carouselHighlight";
+import { SLIDE_FORMATS, getSlideFormat, buildFormatWrapper } from "../../cf-shared/carouselFormats";
 
 export interface CarouselSlide {
   type: "cover" | "content" | "cta";
@@ -85,6 +86,7 @@ export default function CarouselBuilder({
 
   // Config
   const [templateId, setTemplateId] = useState(`${DESIGN_PREFIX}${DESIGN_THEMES[0].id}`);
+  const [formatId, setFormatId] = useState(SLIDE_FORMATS[0].id);
   const [slideCount, setSlideCount] = useState(5);
   const [transcript, setTranscript] = useState("");
   const [topic, setTopic] = useState("");
@@ -238,6 +240,24 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
     return uploadedImages[(slideNum - 1) % uploadedImages.length];
   }, [uploadedImages]);
 
+  /**
+   * Leva uma arte já renderizada (no tamanho nativo do tema) para o formato
+   * escolhido — Feed, LinkedIn, Story ou Pinterest.
+   *
+   * Quando o formato escolhido já é o nativo, devolve a própria URL sem
+   * gastar uma renderização extra.
+   */
+  const applyFormat = useCallback(async (
+    nativeUrl: string,
+    native: { width: number; height: number },
+    bg: string,
+  ): Promise<string> => {
+    const format = getSlideFormat(formatId);
+    if (format.width === native.width && format.height === native.height) return nativeUrl;
+    const html = buildFormatWrapper(nativeUrl, native.width, native.height, bg);
+    return await renderAndUploadSlide(html, 0, format.width, format.height);
+  }, [formatId]);
+
   // ─── Render slide image in-browser (html2canvas) + upload to public bucket ───
   const generateSlideImage = useCallback(async (
     slide: CarouselSlide,
@@ -270,7 +290,8 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
         brand: brandHandle || undefined,
         themeId: highlightThemeId,
       });
-      return await renderAndUploadSlide(html, slideNum, PORTRAIT_SIZE.width, PORTRAIT_SIZE.height);
+      const nativeUrl = await renderAndUploadSlide(html, slideNum, PORTRAIT_SIZE.width, PORTRAIT_SIZE.height);
+      return await applyFormat(nativeUrl, PORTRAIT_SIZE, getHighlightTheme(highlightThemeId).deep);
     }
 
     if (usingDesign) {
@@ -288,7 +309,8 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
         brand: brandHandle || undefined,
         themeId: designThemeId,
       });
-      return await renderAndUploadSlide(html, slideNum, SLIDE_SIZE.width, SLIDE_SIZE.height);
+      const nativeUrl = await renderAndUploadSlide(html, slideNum, SLIDE_SIZE.width, SLIDE_SIZE.height);
+      return await applyFormat(nativeUrl, SLIDE_SIZE, getDesignTheme(designThemeId).bg);
     }
 
     if (!tmpl) {
@@ -303,7 +325,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
     }
     const html = tmpl.buildSlideHtml(opts);
     return await renderAndUploadSlide(html, slideNum, SLIDE_SIZE.width, SLIDE_SIZE.height);
-  }, [accentColor, logoUrl, ctaText, photoForSlide, usingDesign, designThemeId, usingHighlight, highlightThemeId, brandHandle]);
+  }, [accentColor, logoUrl, ctaText, photoForSlide, usingDesign, designThemeId, usingHighlight, highlightThemeId, brandHandle, applyFormat]);
 
   // ─── Generate Full Carousel ───
   const handleGenerate = useCallback(async () => {
@@ -879,6 +901,33 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
           <Hash className="w-4 h-4 text-primary" />
           Configuração
         </h3>
+
+        {(usingDesign || usingHighlight) && (
+          <div>
+            <label className="text-xs text-muted-foreground mb-1 block">Formato de exportação</label>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {SLIDE_FORMATS.map((f) => (
+                <button
+                  key={f.id}
+                  onClick={() => setFormatId(f.id)}
+                  className={cn(
+                    "rounded-lg border px-2.5 py-2 text-left transition-all",
+                    formatId === f.id
+                      ? "border-primary bg-primary/10"
+                      : "border-border bg-accent/20 hover:border-primary/40"
+                  )}
+                >
+                  <p className="text-xs font-semibold text-foreground">{f.label}</p>
+                  <p className="text-[10px] text-muted-foreground">{f.hint}</p>
+                </button>
+              ))}
+            </div>
+            <p className="text-[11px] text-muted-foreground mt-1">
+              Story e Pinterest centralizam a mesma arte sobre um fundo da paleta do tema, sem esticar o
+              texto — como levar um post quadrado para o Story.
+            </p>
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-3">
           <div>
