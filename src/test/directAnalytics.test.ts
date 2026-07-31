@@ -137,6 +137,63 @@ describe("fetchInstagramAnalytics", () => {
     expect(r.posts[0].likes).toBe(42);
     expect(r.totals.engagement).toBe(47);
   });
+
+  it("também busca alcance e impressões da conta — antes ficavam sempre em zero", async () => {
+    // O bug real por trás de "não aparece visualizações": esta função nunca
+    // chamava /insights, então mesmo com a permissão concedida o número não
+    // vinha. Agora ela pede reach e impressions da conta, um de cada vez.
+    mockFetchByUrl([
+      { match: "metric=reach", body: { data: [{ total_value: { value: 340 } }] } },
+      { match: "metric=impressions", body: { data: [{ total_value: { value: 900 } }] } },
+      { match: "/ig1/media", body: { data: [] } },
+      { match: "graph.facebook.com/v21.0/ig1", body: { followers_count: 2000 } },
+    ]);
+
+    const r = await fetchInstagramAnalytics(
+      { id: "m1", label: "IG", igUserId: "ig1", pageAccessToken: "tok" },
+      "2026-07-01T00:00:00Z"
+    );
+
+    expect(r.totals.reach).toBe(340);
+    expect(r.totals.views).toBe(900);
+  });
+
+  it("usa o token próprio do Instagram quando existe, não o da Página", async () => {
+    mockFetchByUrl([
+      { match: "metric=reach", body: { data: [{ total_value: { value: 50 } }] } },
+      { match: "/ig1/media", body: { data: [] } },
+      { match: "graph.facebook.com/v21.0/ig1", body: { followers_count: 1 } },
+    ]);
+    const fetchMock = vi.mocked(fetch);
+
+    await fetchInstagramAnalytics(
+      { id: "m1", label: "IG", igUserId: "ig1", pageAccessToken: "page-tok", igAccessToken: "ig-tok" },
+      "2026-07-01T00:00:00Z"
+    );
+
+    const insightsCall = fetchMock.mock.calls.find((c) => String(c[0]).includes("/ig1/insights"));
+    expect(String(insightsCall?.[0])).toContain("access_token=ig-tok");
+  });
+
+  it("uma métrica de conta que falha não derruba curtidas e comentários", async () => {
+    mockFetchByUrl([
+      { match: "/ig1/insights", ok: false, status: 400, body: { error: { message: "(#100) inválida" } } },
+      { match: "/ig1/media", body: { data: [
+        { id: "m1", caption: "x", timestamp: "2026-07-21T00:00:00Z", like_count: 10, comments_count: 2 },
+      ] } },
+      { match: "graph.facebook.com/v21.0/ig1", body: { followers_count: 5 } },
+    ]);
+
+    const r = await fetchInstagramAnalytics(
+      { id: "m1", label: "IG", igUserId: "ig1", pageAccessToken: "tok" },
+      "2026-07-01T00:00:00Z"
+    );
+
+    expect(r.error).toBeUndefined();
+    expect(r.totals.likes).toBe(10);
+    expect(r.totals.reach).toBe(0);
+    expect(r.warning).toMatch(/alcance/i);
+  });
 });
 
 describe("fetchLinkedInAnalytics", () => {

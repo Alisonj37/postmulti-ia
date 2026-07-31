@@ -50,6 +50,27 @@ describe("directToAnalyticsShape", () => {
     expect(shape.platforms.instagram.followers).toBe(205);
   });
 
+  it("cada rede carrega o próprio nome, posts e série diária — não só os totais", () => {
+    // Faltar isso quebrava a aba de uma rede específica em Analytics.tsx:
+    // activeData.daily.length lançava em cima de undefined.
+    const fb = shape.platforms.facebook;
+    expect(fb.platform).toBe("facebook");
+    expect(fb.accountName).toBe("AliJean");
+    expect(fb.posts).toHaveLength(2);
+    expect(fb.daily.map((d) => d.date)).toEqual(["2026-07-28", "2026-07-29"]);
+  });
+
+  it("cada post carrega likes/comments/shares/impressions/engagementRate", () => {
+    // A tabela de melhores posts chama formatNumber(post.likes) sem checar se
+    // existe — undefined aí lança TypeError e derruba a página inteira, já
+    // que não há error boundary na aplicação.
+    const p3 = shape.topPosts.find((p) => p.id === "p3")!;
+    expect(p3.likes).toBe(5);
+    expect(p3.comments).toBe(0);
+    expect(p3.impressions).toBe(12);
+    expect(p3.engagementRate).toBeCloseTo((5 / 8) * 100);
+  });
+
   it("monta a série diária a partir dos posts, em ordem", () => {
     expect(shape.daily.map((d) => d.date)).toEqual(["2026-07-28", "2026-07-29"]);
     // 28/07 tem um post do Facebook (4) e um do Instagram (5).
