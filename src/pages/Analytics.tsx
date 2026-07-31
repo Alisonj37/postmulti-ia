@@ -177,13 +177,8 @@ export default function Analytics() {
               error: undefined,
               totals: { ...picked.fallback.totals },
               daily: picked.fallback.daily,
-              platforms: Object.fromEntries(
-                Object.entries(picked.fallback.platforms).map(([k, v]) => [
-                  k,
-                  { ...v, followersGained: 0, clicks: 0, totalPosts: v.posts },
-                ]),
-              ) as AnalyticsData["platforms"],
-              topPosts: picked.fallback.topPosts as AnalyticsData["topPosts"],
+              platforms: picked.fallback.platforms,
+              topPosts: picked.fallback.topPosts,
             }
           : json,
       );

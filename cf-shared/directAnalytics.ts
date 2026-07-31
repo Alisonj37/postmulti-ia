@@ -133,6 +133,51 @@ async function readPageMetric(
   }
 }
 
+/**
+ * Lê uma métrica de conta do Instagram, somando a janela de dias pedida.
+ *
+ * A versão antiga do endpoint (`period=day` com `values[]`) foi aposentada
+ * pelo Meta para várias métricas; a atual exige `metric_type=total_value` e
+ * devolve um único `total_value.value` para o intervalo `since`/`until`. As
+ * duas formas são lidas aqui porque contas antigas ainda podem responder na
+ * forma antiga.
+ */
+async function readIgAccountMetric(
+  igUserId: string,
+  token: string,
+  metric: string,
+  sinceIso: string,
+): Promise<{ value: number } | { failure: string }> {
+  try {
+    const res = await graphGet(`${igUserId}/insights`, {
+      metric,
+      period: "day",
+      metric_type: "total_value",
+      since: sinceIso.slice(0, 10),
+      until: new Date().toISOString().slice(0, 10),
+      access_token: token,
+    });
+    const entry = ((res.data as Record<string, unknown>[]) || [])[0];
+    const totalValue = (entry?.total_value as Record<string, unknown> | undefined)?.value;
+    if (totalValue !== undefined) return { value: Number(totalValue) };
+    const values = (entry?.values as Record<string, number>[]) || [];
+    if (values.length > 0) return { value: values.reduce((sum, v) => sum + Number(v.value || 0), 0) };
+    return { value: 0 };
+  } catch (e) {
+    return { failure: e instanceof Error ? e.message : "erro" };
+  }
+}
+
+/**
+ * Candidatos de métrica de conta do Instagram, na mesma lógica da Página do
+ * Facebook: o Meta aposenta nomes com o tempo, então cada campo tenta uma
+ * lista, e o primeiro que responder vence.
+ */
+const IG_ACCOUNT_METRIC_CANDIDATES: { field: "views" | "reach"; names: string[] }[] = [
+  { field: "reach", names: ["reach"] },
+  { field: "views", names: ["impressions", "views"] },
+];
+
 // ---------------------------------------------------------------- Facebook
 
 export async function fetchFacebookAnalytics(
@@ -273,6 +318,27 @@ export async function fetchInstagramAnalytics(
     base.totals = sumTotals(base.posts);
   } catch (e) {
     base.error = explainGraphError(e, account.label);
+    return base;
+  }
+
+  // Alcance e impressões da conta, na mesma lógica da Página do Facebook: um
+  // bônus sobre dados que já valem sozinhos, pedido à parte para uma métrica
+  // aposentada não zerar as outras junto.
+  const insightFailures: string[] = [];
+  for (const { field, names } of IG_ACCOUNT_METRIC_CANDIDATES) {
+    for (const name of names) {
+      const r = await readIgAccountMetric(account.igUserId, igToken, name, sinceIso);
+      if ("value" in r) {
+        base.totals[field] = r.value;
+        break;
+      }
+      insightFailures.push(`${name}: ${r.failure}`);
+    }
+  }
+  if (insightFailures.length > 0 && base.totals.views === 0 && base.totals.reach === 0) {
+    base.warning = [base.warning, `Sem alcance/impressões — ${insightFailures.join(" · ")}`]
+      .filter(Boolean)
+      .join(" · ");
   }
 
   return base;

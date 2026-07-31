@@ -27,29 +27,54 @@ export interface DailyPoint {
   impressions: number;
 }
 
-export interface PlatformTotals {
-  impressions: number;
-  reach: number;
-  engagement: number;
-  followers: number;
-  posts: number;
-}
-
-export interface TopPost {
+/**
+ * Um post no formato que a tela de Analytics espera na tabela de melhores
+ * posts e nas abas por rede.
+ *
+ * Existe porque a forma anterior (`TopPost`, sem `likes`/`impressions`/
+ * `comments`/`shares`/`engagementRate`) deixava a tabela renderizar
+ * `formatNumber(post.likes)` com `likes` undefined — isso lança
+ * `TypeError` em `n.toLocaleString()`, e como não há error boundary na
+ * aplicação a página inteira ficava em branco a partir dali.
+ */
+export interface AnalyticsPost {
   id: string;
   content: string;
   platform: string;
   publishedAt: string;
   reach: number;
+  impressions: number;
+  likes: number;
+  comments: number;
+  shares: number;
   engagement: number;
+  engagementRate: number;
   url?: string;
+}
+
+/**
+ * Uma rede na aba por plataforma — precisa ter `posts` (lista) e `daily`
+ * (série), porque a tela lê `activeData.daily.length` e
+ * `activeData.posts.length` sem checar se existem primeiro.
+ */
+export interface PlatformTotals {
+  platform: string;
+  accountName: string;
+  impressions: number;
+  reach: number;
+  engagement: number;
+  followers: number;
+  followersGained: number;
+  clicks: number;
+  posts: AnalyticsPost[];
+  daily: DailyPoint[];
 }
 
 export interface AnalyticsShape {
   totals: AnalyticsTotals;
   daily: DailyPoint[];
   platforms: Record<string, PlatformTotals>;
-  topPosts: TopPost[];
+  topPosts: AnalyticsPost[];
 }
 
 export type AnalyticsSource = "zernio" | "direct" | "none";
@@ -82,7 +107,7 @@ export function directToAnalyticsShape(direct: DirectAnalyticsResponse): Analyti
   const totals = emptyTotals();
   const platforms: Record<string, PlatformTotals> = {};
   const byDay = new Map<string, DailyPoint>();
-  const posts: TopPost[] = [];
+  const posts: AnalyticsPost[] = [];
 
   for (const acc of accounts) {
     const t = acc.totals;
@@ -92,14 +117,46 @@ export function directToAnalyticsShape(direct: DirectAnalyticsResponse): Analyti
     totals.followers += acc.followers;
     totals.totalPosts += t.posts;
 
-    const p = (platforms[acc.platform] ||= { impressions: 0, reach: 0, engagement: 0, followers: 0, posts: 0 });
+    const p = (platforms[acc.platform] ||= {
+      platform: acc.platform,
+      accountName: acc.label,
+      impressions: 0,
+      reach: 0,
+      engagement: 0,
+      followers: 0,
+      followersGained: 0,
+      clicks: 0,
+      posts: [],
+      daily: [],
+    });
+    if (p.accountName !== acc.label && !p.accountName.includes(acc.label)) {
+      p.accountName = `${p.accountName}, ${acc.label}`;
+    }
     p.impressions += t.views;
     p.reach += t.reach;
     p.engagement += t.engagement;
     p.followers += acc.followers;
-    p.posts += t.posts;
+
+    const platformByDay = new Map<string, DailyPoint>(p.daily.map((d) => [d.date, d]));
 
     for (const post of acc.posts || []) {
+      const shaped: AnalyticsPost = {
+        id: post.id,
+        content: post.content,
+        platform: acc.platform,
+        publishedAt: post.publishedAt,
+        reach: post.reach,
+        impressions: post.views,
+        likes: post.likes,
+        comments: post.comments,
+        shares: post.shares,
+        engagement: post.engagement,
+        engagementRate: post.reach > 0 ? (post.engagement / post.reach) * 100 : 0,
+        url: post.url,
+      };
+      posts.push(shaped);
+      p.posts.push(shaped);
+
       const day = dayOf(post.publishedAt);
       if (day) {
         const point = byDay.get(day) || { date: day, reach: 0, engagement: 0, impressions: 0 };
@@ -107,17 +164,20 @@ export function directToAnalyticsShape(direct: DirectAnalyticsResponse): Analyti
         point.engagement += post.engagement;
         point.impressions += post.views;
         byDay.set(day, point);
+
+        const platformPoint = platformByDay.get(day) || { date: day, reach: 0, engagement: 0, impressions: 0 };
+        platformPoint.reach += post.reach;
+        platformPoint.engagement += post.engagement;
+        platformPoint.impressions += post.views;
+        platformByDay.set(day, platformPoint);
       }
-      posts.push({
-        id: post.id,
-        content: post.content,
-        platform: acc.platform,
-        publishedAt: post.publishedAt,
-        reach: post.reach,
-        engagement: post.engagement,
-        url: post.url,
-      });
     }
+
+    p.daily = [...platformByDay.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+  }
+
+  for (const p of Object.values(platforms)) {
+    p.posts.sort((a, b) => b.engagement - a.engagement);
   }
 
   return {
