@@ -15,6 +15,8 @@ import PlatformIcon from "@/components/PlatformIcon";
 import EmptyState from "@/components/EmptyState";
 import { apiFetch } from "@/lib/apiClient";
 import DirectAnalyticsPanel from "@/components/DirectAnalyticsPanel";
+import { fetchDirectAnalytics } from "@/services/directAnalyticsService";
+import { pickAnalytics, type AnalyticsSource } from "@/services/mergedAnalytics";
 
 
 const tooltipStyle = {
@@ -152,6 +154,8 @@ export default function Analytics() {
   const [period, setPeriod] = useState<PeriodFilter>("30d");
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
 
+  const [source, setSource] = useState<AnalyticsSource>("none");
+
   const fetchAnalytics = useCallback(async (forceRefresh = false) => {
     setLoading(true);
     try {
@@ -159,7 +163,30 @@ export default function Analytics() {
       const resp = await apiFetch(`/api/fetch-analytics${urlParams}`);
       if (!resp.ok) throw new Error(`Erro ${resp.status}`);
       const json: AnalyticsData = await resp.json();
-      setData(json);
+
+      // A Zernio devolve 402 nesta conta e zera tudo. Quando não vier número
+      // nenhum de lá, as contas diretas assumem — é o que a tela tem de real.
+      const direct = await fetchDirectAnalytics({ days: 30, refresh: forceRefresh }).catch(() => null);
+      const picked = pickAnalytics(json.totals, direct);
+      setSource(picked.source);
+      setData(
+        picked.fallback
+          ? {
+              ...json,
+              noAccounts: false,
+              error: undefined,
+              totals: { ...picked.fallback.totals },
+              daily: picked.fallback.daily,
+              platforms: Object.fromEntries(
+                Object.entries(picked.fallback.platforms).map(([k, v]) => [
+                  k,
+                  { ...v, followersGained: 0, clicks: 0, totalPosts: v.posts },
+                ]),
+              ) as AnalyticsData["platforms"],
+              topPosts: picked.fallback.topPosts as AnalyticsData["topPosts"],
+            }
+          : json,
+      );
       setLastUpdated(json.cachedAt ? new Date(json.cachedAt) : new Date());
       if (!json.noAccounts && !json.error) {
         if (forceRefresh) toast.success("✅ Dados atualizados!");
@@ -266,8 +293,8 @@ export default function Analytics() {
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
           <h1 className="text-2xl font-bold text-foreground">Analytics</h1>
-          <p className="text-muted-foreground text-sm flex items-center gap-2">
-            Métricas de desempenho por rede social
+          <p className="text-muted-foreground text-sm flex items-center gap-2 flex-wrap">
+            {source === "direct" ? "Métricas lidas direto de Meta, YouTube e LinkedIn" : "Métricas de desempenho por rede social"}
             {relativeTime && (
               <span className="inline-flex items-center gap-1 text-xs text-muted-foreground/70">
                 <Clock className="w-3 h-3" /> Atualizado {relativeTime}

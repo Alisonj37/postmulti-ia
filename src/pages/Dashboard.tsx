@@ -14,6 +14,8 @@ import PlatformDonut from "@/components/dashboard/PlatformDonut";
 import RecentActivity from "@/components/dashboard/RecentActivity";
 import EmptyState from "@/components/EmptyState";
 import { apiFetch } from "@/lib/apiClient";
+import { fetchDirectAnalytics } from "@/services/directAnalyticsService";
+import { pickAnalytics, type AnalyticsSource } from "@/services/mergedAnalytics";
 
 const periods = ["7d", "14d", "30d"] as const;
 
@@ -109,18 +111,28 @@ export default function Dashboard() {
   const [period, setPeriod] = useState<typeof periods[number]>("30d");
   const [loading, setLoading] = useState(true);
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
+  const [source, setSource] = useState<AnalyticsSource>("none");
   const [posts, setPosts] = useState<RawPost[]>([]);
   const navigate = useNavigate();
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [aRes, pRes] = await Promise.all([
+      const [aRes, pRes, directRes] = await Promise.all([
         apiFetch("/api/fetch-analytics"),
         apiFetch(`/api/late-proxy?path=${encodeURIComponent("posts?limit=100&sortBy=date&order=desc")}`),
+        // As contas diretas são a fonte que de fato tem números aqui: o
+        // /analytics da Zernio responde 402 nesta conta e devolve tudo zerado.
+        fetchDirectAnalytics({ days: 30 }).catch(() => null),
       ]);
       const aData: AnalyticsData = aRes.ok ? await aRes.json() : {};
-      setAnalytics(aData);
+      const picked = pickAnalytics(aData.totals, directRes);
+      setSource(picked.source);
+      setAnalytics(
+        picked.fallback
+          ? { ...aData, totals: picked.fallback.totals, daily: picked.fallback.daily, noAccounts: false }
+          : aData,
+      );
       if (pRes.ok) {
         const pData = await pRes.json();
         const list: RawPost[] = Array.isArray(pData) ? pData : pData.posts || pData.data || [];
@@ -130,6 +142,7 @@ export default function Dashboard() {
       }
     } catch {
       setAnalytics({});
+      setSource("none");
       setPosts([]);
     } finally {
       setLoading(false);
@@ -235,6 +248,13 @@ export default function Dashboard() {
           </Button>
         </div>
       </div>
+
+      {source === "direct" && (
+        <p className="text-xs text-muted-foreground -mt-2">
+          Números vindos das <strong>conexões diretas</strong> (Meta, YouTube, LinkedIn) — o plano da
+          Zernio não inclui o painel de métricas.
+        </p>
+      )}
 
       {noAccounts ? (
         <EmptyState
