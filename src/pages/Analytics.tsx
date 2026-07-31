@@ -304,8 +304,10 @@ export default function Analytics() {
       </div>
 
       {/* Posts exist but the API sent no metric fields — say so, because a
-          grid of zeros otherwise reads as "nobody saw your posts". */}
-      {data?.metricsAvailable === false && (
+          grid of zeros otherwise reads as "nobody saw your posts". Hidden
+          once the direct accounts filled in real numbers below: the banner
+          talks about "the zeros below", which stops being true then. */}
+      {data?.metricsAvailable === false && source !== "direct" && (
         <div className="flex items-start gap-3 rounded-lg border border-yellow-500/30 bg-yellow-500/10 p-3">
           <AlertTriangle className="w-5 h-5 text-yellow-400 shrink-0 mt-0.5" />
           <div className="text-sm text-yellow-200">

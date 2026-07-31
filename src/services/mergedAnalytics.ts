@@ -83,10 +83,20 @@ function emptyTotals(): AnalyticsTotals {
   return { impressions: 0, reach: 0, engagement: 0, followers: 0, followersGained: 0, clicks: 0, totalPosts: 0 };
 }
 
-/** Algum número diferente de zero? É o que decide se a fonte tem o que mostrar. */
+/**
+ * Algum número diferente de zero? É o que decide se a fonte tem o que mostrar.
+ *
+ * `totalPosts` fica de fora de propósito: quando a Zernio cai no fallback do
+ * endpoint /posts (sem métrica nenhuma), ela ainda devolve uma contagem real
+ * de posts — só impressions/reach/engagement/followers é que ficam zerados.
+ * Contar `totalPosts` aqui fazia `pickAnalytics` escolher a Zernio zerada só
+ * porque havia posts sincronizados, e as contas diretas — que tinham os
+ * números de verdade — nunca entravam. Um post existir não é a mesma coisa
+ * que ter métrica sobre ele.
+ */
 export function hasNumbers(t?: Partial<AnalyticsTotals> | null): boolean {
   if (!t) return false;
-  return [t.impressions, t.reach, t.engagement, t.followers, t.totalPosts].some((v) => Number(v || 0) > 0);
+  return [t.impressions, t.reach, t.engagement, t.followers].some((v) => Number(v || 0) > 0);
 }
 
 /** Só a data (YYYY-MM-DD) — é a chave da série diária. */
