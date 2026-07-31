@@ -1,0 +1,88 @@
+import { describe, it, expect } from "vitest";
+import { directToAnalyticsShape, hasNumbers, pickAnalytics } from "../services/mergedAnalytics";
+import type { DirectAnalyticsResponse } from "../services/directAnalyticsService";
+
+const direct: DirectAnalyticsResponse = {
+  accounts: [
+    {
+      source: "meta", platform: "facebook", accountId: "a1", label: "AliJean", followers: 93,
+      totals: { posts: 2, likes: 4, comments: 1, shares: 0, views: 0, reach: 0, engagement: 5 },
+      posts: [
+        { id: "p1", content: "um", publishedAt: "2026-07-28T10:00:00Z", likes: 3, comments: 1, shares: 0, views: 0, reach: 0, engagement: 4 },
+        { id: "p2", content: "dois", publishedAt: "2026-07-29T10:00:00Z", likes: 1, comments: 0, shares: 0, views: 0, reach: 0, engagement: 1 },
+      ],
+    },
+    {
+      source: "meta", platform: "instagram", accountId: "a2", label: "AliJean IG", followers: 205,
+      totals: { posts: 1, likes: 5, comments: 0, shares: 0, views: 12, reach: 8, engagement: 5 },
+      posts: [
+        { id: "p3", content: "três", publishedAt: "2026-07-28T12:00:00Z", likes: 5, comments: 0, shares: 0, views: 12, reach: 8, engagement: 5 },
+      ],
+    },
+  ],
+  totals: null,
+};
+
+describe("hasNumbers", () => {
+  it("zero em tudo não conta como dado", () => {
+    // É exatamente o que a Zernio devolve quando responde 402.
+    expect(hasNumbers({ impressions: 0, reach: 0, engagement: 0, followers: 0, totalPosts: 0 })).toBe(false);
+  });
+  it("um número qualquer já conta", () => {
+    expect(hasNumbers({ followers: 549 })).toBe(true);
+  });
+  it("ausente não conta", () => {
+    expect(hasNumbers(undefined)).toBe(false);
+  });
+});
+
+describe("directToAnalyticsShape", () => {
+  const shape = directToAnalyticsShape(direct);
+
+  it("soma seguidores e engajamento de todas as contas", () => {
+    expect(shape.totals.followers).toBe(298);
+    expect(shape.totals.engagement).toBe(10);
+    expect(shape.totals.totalPosts).toBe(3);
+  });
+
+  it("separa por rede", () => {
+    expect(shape.platforms.facebook.followers).toBe(93);
+    expect(shape.platforms.instagram.followers).toBe(205);
+  });
+
+  it("monta a série diária a partir dos posts, em ordem", () => {
+    expect(shape.daily.map((d) => d.date)).toEqual(["2026-07-28", "2026-07-29"]);
+    // 28/07 tem um post do Facebook (4) e um do Instagram (5).
+    expect(shape.daily[0].engagement).toBe(9);
+  });
+
+  it("ordena os melhores posts por engajamento", () => {
+    expect(shape.topPosts[0].id).toBe("p3");
+    expect(shape.topPosts[0].platform).toBe("instagram");
+  });
+
+  it("não quebra com resposta vazia", () => {
+    const empty = directToAnalyticsShape({ accounts: [], totals: null });
+    expect(empty.totals.followers).toBe(0);
+    expect(empty.daily).toEqual([]);
+  });
+});
+
+describe("pickAnalytics", () => {
+  it("usa as contas diretas quando a Zernio vem zerada", () => {
+    const r = pickAnalytics({ impressions: 0, reach: 0, engagement: 0, followers: 0 }, direct);
+    expect(r.source).toBe("direct");
+    expect(r.fallback?.totals.followers).toBe(298);
+  });
+
+  it("respeita a Zernio quando ela tem números — somar dobraria a mesma rede", () => {
+    const r = pickAnalytics({ impressions: 100, reach: 50, engagement: 10, followers: 0 }, direct);
+    expect(r.source).toBe("zernio");
+    expect(r.fallback).toBeNull();
+  });
+
+  it("sem nenhuma fonte com dados, diz que não há", () => {
+    expect(pickAnalytics(undefined, null).source).toBe("none");
+    expect(pickAnalytics(undefined, { accounts: [], totals: null }).source).toBe("none");
+  });
+});
