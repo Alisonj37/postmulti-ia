@@ -219,9 +219,12 @@ export async function fetchFacebookAnalytics(
 // --------------------------------------------------------------- Instagram
 
 export async function fetchInstagramAnalytics(
-  account: { id: string; label: string; igUserId: string; pageAccessToken: string },
+  account: { id: string; label: string; igUserId: string; pageAccessToken: string; igAccessToken?: string },
   sinceIso: string
 ): Promise<DirectAccountAnalytics> {
+  // Quando a conta tem token próprio de Instagram, é ele que vale — o da
+  // Página pode não ter alcance sobre a conta do Instagram, e vice-versa.
+  const igToken = account.igAccessToken || account.pageAccessToken;
   const base: DirectAccountAnalytics = {
     source: "meta",
     platform: "instagram",
@@ -235,7 +238,7 @@ export async function fetchInstagramAnalytics(
   try {
     const profile = await graphGet(account.igUserId, {
       fields: "followers_count,media_count",
-      access_token: account.pageAccessToken,
+      access_token: igToken,
     });
     base.followers = Number(profile.followers_count || 0);
   } catch (e) {
@@ -248,7 +251,7 @@ export async function fetchInstagramAnalytics(
       fields: "id,caption,timestamp,permalink,media_type,like_count,comments_count",
       limit: String(MAX_POSTS),
       since: sinceIso,
-      access_token: account.pageAccessToken,
+      access_token: igToken,
     });
     const items = (media.data as Record<string, unknown>[]) || [];
     base.posts = items.map((it) => {

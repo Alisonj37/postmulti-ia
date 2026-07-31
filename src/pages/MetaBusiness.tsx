@@ -11,13 +11,14 @@ import {
   deleteMetaAccount,
   publishToMeta,
   fetchMetaHistory,
+  deleteMetaHistory,
   type MetaAccount,
   type MetaHistoryEntry,
 } from "@/services/metaService";
 import { uploadMedia, getCloudinaryConfig, toDirectUrl } from "@/services/cloudinaryService";
 import { apiFetch } from "@/lib/apiClient";
 
-const emptyForm = { id: "", label: "", pageId: "", pageAccessToken: "", igUserId: "", appId: "" };
+const emptyForm = { id: "", label: "", pageId: "", pageAccessToken: "", igAccessToken: "", igUserId: "", appId: "" };
 
 export default function MetaBusiness() {
   const [accounts, setAccounts] = useState<MetaAccount[]>([]);
@@ -41,6 +42,42 @@ export default function MetaBusiness() {
 
   const [history, setHistory] = useState<MetaHistoryEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
+  const [clearing, setClearing] = useState(false);
+  // Apagar em lote confirma no próprio botão, dizendo quantos registros somem.
+  const [confirmClear, setConfirmClear] = useState(false);
+
+  // Falha é a tentativa que não publicou em NENHUM destino. Publicação parcial
+  // fica: o registro é a prova de que o post saiu em uma das redes.
+  const failedCount = history.filter((h) => Object.values(h.success || {}).every((ok) => !ok)).length;
+
+  const handleClearFailed = async () => {
+    if (!confirmClear) {
+      setConfirmClear(true);
+      return;
+    }
+    setClearing(true);
+    try {
+      setHistory(await deleteMetaHistory({ onlyFailed: true }));
+      toast.success(`${failedCount} registro(s) de falha apagado(s)`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao apagar");
+    } finally {
+      setClearing(false);
+      setConfirmClear(false);
+    }
+  };
+
+  const handleDeleteOne = async (id: string) => {
+    setClearing(true);
+    try {
+      setHistory(await deleteMetaHistory({ ids: [id] }));
+      toast.success("Registro apagado");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao apagar");
+    } finally {
+      setClearing(false);
+    }
+  };
 
   const load = () => {
     setLoading(true);
@@ -87,7 +124,7 @@ export default function MetaBusiness() {
   };
 
   const openEditAccountForm = (acc: MetaAccount) => {
-    setForm({ id: acc.id, label: acc.label, pageId: acc.pageId, pageAccessToken: "", igUserId: acc.igUserId || "", appId: acc.appId || "" });
+    setForm({ id: acc.id, label: acc.label, pageId: acc.pageId, pageAccessToken: "", igAccessToken: "", igUserId: acc.igUserId || "", appId: acc.appId || "" });
     setShowForm(true);
   };
 
@@ -107,6 +144,7 @@ export default function MetaBusiness() {
         label: form.label,
         pageId: form.pageId,
         pageAccessToken: form.pageAccessToken || undefined,
+        igAccessToken: form.igAccessToken || undefined,
         igUserId: form.igUserId || undefined,
         appId: form.appId || undefined,
       });
@@ -275,7 +313,7 @@ export default function MetaBusiness() {
                 <Input value={form.pageId} onChange={(e) => setForm({ ...form, pageId: e.target.value })} placeholder="1234567890" className="text-sm bg-accent/20 border-border" />
               </div>
               <div className="md:col-span-2">
-                <Label className="text-xs">Token de Acesso da Página (long-lived) {!form.id && "*"}</Label>
+                <Label className="text-xs">Token da Página do Facebook (long-lived) {!form.id && "*"}</Label>
                 <Input
                   type="password"
                   value={form.pageAccessToken}
@@ -283,6 +321,24 @@ export default function MetaBusiness() {
                   placeholder={form.id ? "Deixe em branco para manter o token atual" : "EAAG..."}
                   className="text-sm bg-accent/20 border-border"
                 />
+                <p className="text-[11px] text-muted-foreground mt-1">
+                  Usado para publicar e ler métricas <strong>da Página do Facebook</strong>.
+                </p>
+              </div>
+              <div className="md:col-span-2">
+                <Label className="text-xs">Token do Instagram (opcional)</Label>
+                <Input
+                  type="password"
+                  value={form.igAccessToken}
+                  onChange={(e) => setForm({ ...form, igAccessToken: e.target.value })}
+                  placeholder={form.id ? "Deixe em branco para manter o atual" : "Só se for diferente do token da Página"}
+                  className="text-sm bg-accent/20 border-border"
+                />
+                <p className="text-[11px] text-muted-foreground mt-1">
+                  Preencha quando o Instagram e a Página usarem tokens diferentes — é o caso em que um
+                  dos dois funciona e o outro devolve <em>Invalid OAuth 2.0 Access Token</em>. Em branco,
+                  o Instagram usa o token da Página.
+                </p>
               </div>
               <div>
                 <Label className="text-xs">ID da conta comercial do Instagram (opcional)</Label>
@@ -319,7 +375,10 @@ export default function MetaBusiness() {
                   </div>
                   <div>
                     <p className="text-sm font-medium text-foreground">{acc.label}</p>
-                    <p className="text-[11px] text-muted-foreground">Página: {acc.pageId} · Token: {acc.pageAccessToken}</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Página: {acc.pageId} · Token FB: {acc.pageAccessToken}
+                      {acc.igAccessToken ? ` · Token IG: ${acc.igAccessToken}` : " · Token IG: usa o da Página"}
+                    </p>
                   </div>
                 </div>
                 <div className="flex gap-1">
@@ -428,7 +487,21 @@ export default function MetaBusiness() {
 
       {/* History */}
       <div className="glass rounded-xl p-5 space-y-3">
-        <h3 className="text-lg font-semibold text-foreground flex items-center gap-2"><History className="w-4 h-4 text-primary" /> Histórico de publicações</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-lg font-semibold text-foreground flex items-center gap-2"><History className="w-4 h-4 text-primary" /> Histórico de publicações</h3>
+          {failedCount > 0 && (
+            <Button
+              variant={confirmClear ? "destructive" : "outline"}
+              size="sm"
+              className="text-xs"
+              onClick={handleClearFailed}
+              disabled={clearing}
+            >
+              {clearing ? <Loader2 className="w-3 h-3 mr-1 animate-spin" /> : <Trash2 className="w-3 h-3 mr-1" />}
+              {confirmClear ? `Confirmar: apagar ${failedCount}` : `Apagar falhas (${failedCount})`}
+            </Button>
+          )}
+        </div>
         {historyLoading ? (
           <p className="text-sm text-muted-foreground">Carregando...</p>
         ) : history.length === 0 ? (
@@ -445,13 +518,21 @@ export default function MetaBusiness() {
                     {h.scheduledAt && ` · agendado para ${new Date(h.scheduledAt).toLocaleString("pt-BR")}`}
                   </p>
                 </div>
-                <div className="flex gap-2 shrink-0">
+                <div className="flex items-center gap-2 shrink-0">
                   {h.targets.map((t) => (
                     <span key={t} className={`flex items-center gap-1 text-[11px] px-2 py-1 rounded-md border ${h.success[t] ? "border-emerald-500/30 text-emerald-400" : "border-red-500/30 text-red-400"}`}>
                       {t === "facebook" ? <Facebook className="w-3 h-3" /> : <Instagram className="w-3 h-3" />}
                       {h.success[t] ? <CheckCircle2 className="w-3 h-3" /> : <XCircle className="w-3 h-3" />}
                     </span>
                   ))}
+                  <button
+                    onClick={() => handleDeleteOne(h.id)}
+                    disabled={clearing}
+                    title="Apagar este registro"
+                    className="p-1 rounded text-muted-foreground hover:text-destructive transition"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
             ))}

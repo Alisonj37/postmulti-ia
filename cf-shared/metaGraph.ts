@@ -8,6 +8,16 @@ const GRAPH = "https://graph.facebook.com/v21.0";
 export interface MetaPublishBody {
   pageId?: string;
   pageAccessToken?: string;
+  /**
+   * Token do Instagram, quando ele é diferente do da Página.
+   *
+   * O aplicativo tinha um campo só, e isso parte de uma premissa que nem sempre
+   * vale: a de que o mesmo token serve para publicar na Página e na conta do
+   * Instagram. Quando as duas vêm de apps ou permissões diferentes, um lado
+   * funciona e o outro devolve "Invalid OAuth 2.0 Access Token" — e sem campo
+   * separado não havia onde colocar o token que faltava. Vazio, cai no da Página.
+   */
+  igAccessToken?: string;
   igUserId?: string;
   message?: string;
   mediaUrl?: string;
@@ -72,10 +82,11 @@ async function waitForContainer(containerId: string, accessToken: string, maxAtt
 }
 
 export async function publishInstagram(body: MetaPublishBody): Promise<Record<string, unknown>> {
-  const { igUserId, pageAccessToken, message, mediaUrl, mediaType } = body;
+  const { igUserId, message, mediaUrl, mediaType } = body;
+  const igToken = body.igAccessToken || body.pageAccessToken;
   if (!mediaUrl) throw new Error("O Instagram exige uma imagem ou vídeo — não é possível publicar só texto.");
 
-  const containerParams: Record<string, string> = { access_token: pageAccessToken! };
+  const containerParams: Record<string, string> = { access_token: igToken! };
   if (message) containerParams.caption = message;
   if (mediaType === "video") {
     containerParams.video_url = mediaUrl;
@@ -88,10 +99,10 @@ export async function publishInstagram(body: MetaPublishBody): Promise<Record<st
   const creationId = String(container.id);
 
   if (mediaType === "video") {
-    await waitForContainer(creationId, pageAccessToken!);
+    await waitForContainer(creationId, igToken!);
   }
 
-  return graphPost(`${igUserId}/media_publish`, { access_token: pageAccessToken!, creation_id: creationId });
+  return graphPost(`${igUserId}/media_publish`, { access_token: igToken!, creation_id: creationId });
 }
 
 /** Sends an Instagram DM via the Graph API (Instagram Messaging). Requires the

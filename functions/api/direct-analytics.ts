@@ -22,7 +22,7 @@ interface Env {
   PMIA_KV?: KVNamespace;
 }
 
-interface StoredMeta { id: string; label: string; pageId: string; pageAccessToken: string; igUserId?: string }
+interface StoredMeta { id: string; label: string; pageId: string; pageAccessToken: string; igAccessToken?: string; igUserId?: string }
 interface StoredYouTube { id: string; label: string; clientId: string; clientSecret: string; refreshToken: string }
 interface StoredLinkedIn { id: string; label: string; accessToken: string; authorUrn: string }
 
