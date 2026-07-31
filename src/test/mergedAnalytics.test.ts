@@ -34,6 +34,14 @@ describe("hasNumbers", () => {
   it("ausente não conta", () => {
     expect(hasNumbers(undefined)).toBe(false);
   });
+  it("totalPosts sozinho não conta — ter posts não é ter métrica", () => {
+    // Era o bug real por trás do Dashboard/Analytics zerados: quando a
+    // Zernio cai no fallback do endpoint /posts, ela devolve uma contagem
+    // real de posts mas nenhuma métrica. Antes isso bastava para
+    // pickAnalytics escolher a Zernio (zerada) e nunca cair para as contas
+    // diretas, que tinham os números de verdade.
+    expect(hasNumbers({ impressions: 0, reach: 0, engagement: 0, followers: 0, totalPosts: 46 })).toBe(false);
+  });
 });
 
 describe("directToAnalyticsShape", () => {
@@ -105,5 +113,19 @@ describe("pickAnalytics", () => {
   it("sem nenhuma fonte com dados, diz que não há", () => {
     expect(pickAnalytics(undefined, null).source).toBe("none");
     expect(pickAnalytics(undefined, { accounts: [], totals: null }).source).toBe("none");
+  });
+
+  it("cai para as contas diretas mesmo quando a Zernio devolveu posts sem métrica", () => {
+    // O caso real do Dashboard/Analytics em produção: a Zernio devolve
+    // totalPosts > 0 (veio do fallback /posts) mas impressions/reach/
+    // engagement/followers zerados — e as contas diretas tinham os números
+    // de verdade (549 seguidores, 268 visualizações). Antes isso ficava
+    // preso na Zernio zerada.
+    const r = pickAnalytics(
+      { impressions: 0, reach: 0, engagement: 0, followers: 0, totalPosts: 46 },
+      direct,
+    );
+    expect(r.source).toBe("direct");
+    expect(r.fallback?.totals.followers).toBe(298);
   });
 });
