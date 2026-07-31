@@ -15,6 +15,9 @@
 // por isso são tentados à parte: se falharem, o resto continua valendo.
 
 import { refreshGoogleAccessToken } from "./googleAuth";
+import { GraphError, explainGraphError } from "./graphErrors";
+
+export { GraphError, explainGraphError } from "./graphErrors";
 
 const GRAPH = "https://graph.facebook.com/v21.0";
 const YT = "https://www.googleapis.com/youtube/v3";
@@ -88,10 +91,46 @@ async function graphGet(path: string, params: Record<string, string>): Promise<R
   const res = await fetch(url.toString());
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok || data.error) {
-    const err = data.error as { message?: string } | undefined;
-    throw new Error(err?.message || `Graph API erro ${res.status}`);
+    const err = data.error as { message?: string; code?: number } | undefined;
+    throw new GraphError(err?.message || `Graph API erro ${res.status}`, Number(err?.code || res.status));
   }
   return data;
+}
+
+/**
+ * Nomes candidatos para cada número que a gente quer da página.
+ *
+ * O Meta aposenta métricas de Página de tempos em tempos, e pedir uma que não
+ * existe mais devolve "(#100) The value must be a valid insights metric" — que
+ * é o erro que apareceu no painel. Antes as duas métricas iam no mesmo pedido,
+ * então UMA aposentada derrubava as DUAS e a página ficava sem alcance e sem
+ * impressões. Agora cada uma vai sozinha e a lista dá alternativas: a primeira
+ * que responder vence.
+ */
+const PAGE_METRIC_CANDIDATES: { field: "views" | "reach"; names: string[] }[] = [
+  { field: "views", names: ["page_impressions", "page_views_total"] },
+  { field: "reach", names: ["page_impressions_unique", "page_daily_follows_unique"] },
+];
+
+/** Lê uma métrica isolada. Devolve null quando o Meta não reconhece o nome. */
+async function readPageMetric(
+  pageId: string,
+  token: string,
+  metric: string,
+): Promise<{ value: number } | { failure: string }> {
+  try {
+    const res = await graphGet(`${pageId}/insights`, {
+      metric,
+      period: "days_28",
+      access_token: token,
+    });
+    const entry = ((res.data as Record<string, unknown>[]) || [])[0];
+    const values = (entry?.values as Record<string, number>[]) || [];
+    // A série vem em ordem cronológica; o último ponto é o número atual.
+    return { value: Number(values[values.length - 1]?.value || 0) };
+  } catch (e) {
+    return { failure: e instanceof Error ? e.message : "erro" };
+  }
 }
 
 // ---------------------------------------------------------------- Facebook
@@ -117,7 +156,7 @@ export async function fetchFacebookAnalytics(
     });
     base.followers = Number(page.followers_count || page.fan_count || 0);
   } catch (e) {
-    base.warning = `Seguidores indisponíveis: ${e instanceof Error ? e.message : "erro"}`;
+    base.warning = `Seguidores indisponíveis: ${explainGraphError(e, account.label)}`;
   }
 
   try {
@@ -149,27 +188,27 @@ export async function fetchFacebookAnalytics(
     });
     base.totals = sumTotals(base.posts);
   } catch (e) {
-    base.error = e instanceof Error ? e.message : "Erro ao ler os posts da página";
+    base.error = explainGraphError(e, account.label);
     return base;
   }
 
-  // Reach/impressions need read_insights, which many tokens don't carry. It's
-  // a bonus on top of data that already stands on its own.
-  try {
-    const insights = await graphGet(`${account.pageId}/insights`, {
-      metric: "page_impressions,page_impressions_unique",
-      period: "days_28",
-      access_token: account.pageAccessToken,
-    });
-    for (const entry of ((insights.data as Record<string, unknown>[]) || [])) {
-      const name = String(entry.name || "");
-      const values = (entry.values as Record<string, number>[]) || [];
-      const latest = Number(values[values.length - 1]?.value || 0);
-      if (name === "page_impressions") base.totals.views = latest;
-      if (name === "page_impressions_unique") base.totals.reach = latest;
+  // Alcance e impressões são um bônus sobre dados que já se sustentam sozinhos:
+  // cada métrica é pedida à parte para que uma falha não leve a outra junto.
+  const insightFailures: string[] = [];
+  for (const { field, names } of PAGE_METRIC_CANDIDATES) {
+    for (const name of names) {
+      const r = await readPageMetric(account.pageId, account.pageAccessToken, name);
+      if ("value" in r) {
+        base.totals[field] = r.value;
+        break;
+      }
+      insightFailures.push(`${name}: ${r.failure}`);
     }
-  } catch (e) {
-    base.warning = [base.warning, `Alcance/impressões exigem a permissão read_insights (${e instanceof Error ? e.message : "erro"})`]
+  }
+  if (insightFailures.length > 0 && base.totals.views === 0 && base.totals.reach === 0) {
+    // Dizer QUAL nome o Meta recusou é o que permite corrigir depois — a
+    // mensagem genérica de "falta permissão" escondia uma métrica aposentada.
+    base.warning = [base.warning, `Sem alcance/impressões — ${insightFailures.join(" · ")}`]
       .filter(Boolean)
       .join(" · ");
   }
@@ -200,7 +239,7 @@ export async function fetchInstagramAnalytics(
     });
     base.followers = Number(profile.followers_count || 0);
   } catch (e) {
-    base.warning = `Seguidores indisponíveis: ${e instanceof Error ? e.message : "erro"}`;
+    base.warning = `Seguidores indisponíveis: ${explainGraphError(e, account.label)}`;
   }
 
   try {
@@ -230,7 +269,7 @@ export async function fetchInstagramAnalytics(
     });
     base.totals = sumTotals(base.posts);
   } catch (e) {
-    base.error = e instanceof Error ? e.message : "Erro ao ler as mídias do Instagram";
+    base.error = explainGraphError(e, account.label);
   }
 
   return base;

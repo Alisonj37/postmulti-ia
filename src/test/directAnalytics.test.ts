@@ -6,6 +6,7 @@ import {
   aggregateDirect,
   type DirectAccountAnalytics,
 } from "../../cf-shared/directAnalytics";
+import { explainGraphError, GraphError, isTokenError } from "../../cf-shared/graphErrors";
 
 /** Routes each mocked call by URL, so a test only states what it cares about. */
 function mockFetchByUrl(routes: { match: string; ok?: boolean; status?: number; body: unknown }[]) {
@@ -35,10 +36,10 @@ describe("fetchFacebookAnalytics", () => {
         { id: "p1", message: "Olá", created_time: "2026-07-20T10:00:00Z", permalink_url: "https://fb.com/p1",
           likes: { summary: { total_count: 10 } }, comments: { summary: { total_count: 3 } }, shares: { count: 2 } },
       ] } },
-      { match: "/123/insights", body: { data: [
-        { name: "page_impressions", values: [{ value: 500 }] },
-        { name: "page_impressions_unique", values: [{ value: 300 }] },
-      ] } },
+      // Cada métrica é pedida numa chamada separada, então o mock responde por
+      // nome — é assim que o Graph se comporta de verdade.
+      { match: "metric=page_impressions_unique", body: { data: [{ name: "page_impressions_unique", values: [{ value: 300 }] }] } },
+      { match: "metric=page_impressions&", body: { data: [{ name: "page_impressions", values: [{ value: 500 }] }] } },
       { match: "/123?", body: { followers_count: 1500, fan_count: 1400 } },
       { match: "graph.facebook.com/v21.0/123", body: { followers_count: 1500 } },
     ]);
@@ -58,6 +59,33 @@ describe("fetchFacebookAnalytics", () => {
     const r = await fetchFacebookAnalytics(fbAccount, "2026-07-01T00:00:00Z");
     expect(r.totals.views).toBe(500);
     expect(r.totals.reach).toBe(300);
+  });
+});
+
+describe("fetchFacebookAnalytics — métrica aposentada", () => {
+  it("uma métrica recusada não leva a outra junto", async () => {
+    // Era o bug do painel: as duas iam no mesmo pedido, então o Meta recusar
+    // UMA ("(#100) The value must be a valid insights metric") zerava as DUAS.
+    mockFetchByUrl([
+      { match: "/123/posts", body: { data: [] } },
+      { match: "/123?", body: { followers_count: 10 } },
+      { match: "metric=page_impressions_unique", body: { data: [{ values: [{ value: 300 }] }] } },
+      { match: "metric=page_impressions&", status: 400, body: { error: { message: "(#100) The value must be a valid insights metric", code: 100 } } },
+      { match: "metric=page_views_total", status: 400, body: { error: { message: "(#100) inválida", code: 100 } } },
+    ]);
+    const r = await fetchFacebookAnalytics(fbAccount, "2026-07-01T00:00:00Z");
+    expect(r.totals.reach).toBe(300);
+    expect(r.totals.views).toBe(0);
+  });
+
+  it("diz qual nome de métrica o Meta recusou", async () => {
+    mockFetchByUrl([
+      { match: "/123/posts", body: { data: [] } },
+      { match: "/123?", body: { followers_count: 10 } },
+      { match: "/123/insights", status: 400, body: { error: { message: "(#100) The value must be a valid insights metric", code: 100 } } },
+    ]);
+    const r = await fetchFacebookAnalytics(fbAccount, "2026-07-01T00:00:00Z");
+    expect(r.warning).toContain("page_impressions");
   });
 });
 
@@ -172,5 +200,41 @@ describe("aggregateDirect", () => {
 
   it("returns zeros for an empty list", () => {
     expect(aggregateDirect([]).engagement).toBe(0);
+  });
+});
+
+describe("explainGraphError", () => {
+  it("transforma token expirado numa instrução, não num código", () => {
+    // "Invalid OAuth 2.0 Access Token" apareceu no painel sem dizer de qual
+    // página era nem onde resolver.
+    const msg = explainGraphError(new GraphError("Invalid OAuth 2.0 Access Token", 190), "AliJean");
+    expect(msg).toContain("AliJean");
+    expect(msg).toContain("Meta Business Direto");
+  });
+
+  it("reconhece o token inválido mesmo sem o código", () => {
+    const msg = explainGraphError(new Error("Invalid OAuth 2.0 Access Token"), "Página X");
+    expect(msg).toContain("expirou");
+  });
+
+  it("marca erro de permissão com o texto original", () => {
+    const msg = explainGraphError(new GraphError("(#10) permission denied", 10), "Página X");
+    expect(msg).toContain("Permissão faltando");
+    expect(msg).toContain("permission denied");
+  });
+
+  it("erro desconhecido passa inteiro, sem inventar diagnóstico", () => {
+    expect(explainGraphError(new GraphError("algo estranho", 1), "X")).toBe("algo estranho");
+  });
+});
+
+describe("isTokenError", () => {
+  it("reconhece o token expirado pelo código e pelo texto", () => {
+    expect(isTokenError(new GraphError("qualquer coisa", 190))).toBe(true);
+    expect(isTokenError(new Error("Invalid OAuth 2.0 Access Token"))).toBe(true);
+  });
+
+  it("não confunde outros erros com problema de token", () => {
+    expect(isTokenError(new GraphError("(#100) métrica inválida", 100))).toBe(false);
   });
 });

@@ -80,6 +80,8 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       body.pageAccessToken = account.pageAccessToken;
       body.igUserId = account.igUserId;
       accountLabel = account.label;
+      // Vai junto para a mensagem de erro poder nomear a página a reconectar.
+      body.label = account.label;
     }
 
     if (!body.pageAccessToken) return json({ error: "Selecione uma conta Meta (ou informe o pageAccessToken)" }, 400);

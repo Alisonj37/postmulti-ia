@@ -10,6 +10,8 @@ import { fetchYouTubeAccounts, publishToYouTube, type YouTubeAccount } from "@/s
 import { fetchLinkedInAccounts, publishToLinkedIn, type LinkedInAccount } from "@/services/linkedinService";
 import { uploadMedia, getCloudinaryConfig, toDirectUrl } from "@/services/cloudinaryService";
 import { apiFetch } from "@/lib/apiClient";
+import AiMediaToolbar from "@/components/AiMediaToolbar";
+import { rememberMedia } from "@/services/mediaLibraryService";
 
 type Platform = "meta" | "youtube" | "linkedin";
 type SelKey = `${Platform}:${string}`;
@@ -88,6 +90,7 @@ export default function DirectCompose() {
     try {
       const uploaded = await uploadMedia(file);
       setMediaUrl(uploaded.originalUrl);
+      rememberMedia([{ url: uploaded.originalUrl, title: message.split("\n")[0]?.slice(0, 80), source: "upload" }]);
       setMediaType(uploaded.resourceType === "video" ? "video" : "image");
       toast.success("Mídia enviada!");
     } catch (err) {
@@ -310,6 +313,15 @@ export default function DirectCompose() {
             )}
 
             <Textarea value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Texto/legenda (usado no Facebook, Instagram, LinkedIn e como descrição do YouTube)..." className="min-h-[100px] text-sm bg-accent/20 border-border" />
+
+            <AiMediaToolbar
+              content={message}
+              onText={setMessage}
+              onMedia={(url, kind) => {
+                setMediaUrl(url);
+                setMediaType(kind);
+              }}
+            />
 
             {hasYouTubeSelected && (
               <div>

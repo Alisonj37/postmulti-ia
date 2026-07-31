@@ -1,4 +1,5 @@
 // Shared Meta (Facebook/Instagram) Graph API publish logic — used by both
+import { explainGraphError } from "./graphErrors";
 // functions/api/meta-publish.ts (REST) and the MCP tool in _middleware.ts.
 // Independent from Zernio.
 
@@ -12,6 +13,8 @@ export interface MetaPublishBody {
   mediaUrl?: string;
   mediaType?: "image" | "video";
   scheduledAt?: string; // ISO — Facebook only
+  /** Nome da conta, só para a mensagem de erro dizer qual página reconectar. */
+  label?: string;
 }
 
 async function graphPost(path: string, params: Record<string, string>): Promise<Record<string, unknown>> {
@@ -123,7 +126,8 @@ export async function publishToMetaTargets(
       try {
         results.facebook = await publishFacebook(body);
       } catch (e) {
-        errors.facebook = e instanceof Error ? e.message : "Erro desconhecido";
+        // A mensagem crua do Meta não diz onde resolver; a traduzida diz.
+        errors.facebook = explainGraphError(e, body.label || "esta página");
       }
     }
   }
@@ -137,7 +141,7 @@ export async function publishToMetaTargets(
       try {
         results.instagram = await publishInstagram(body);
       } catch (e) {
-        errors.instagram = e instanceof Error ? e.message : "Erro desconhecido";
+        errors.instagram = explainGraphError(e, body.label || "esta conta");
       }
     }
   }
