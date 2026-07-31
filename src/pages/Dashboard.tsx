@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { Eye, Heart, MousePointerClick, Users, Plus, TrendingUp, Clock, Loader2, RefreshCw } from "lucide-react";
+import { Eye, Heart, MousePointerClick, ThumbsUp, Users, Plus, TrendingUp, Clock, Loader2, RefreshCw } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import {
@@ -41,6 +41,7 @@ interface Totals {
   followers: number;
   followersGained: number;
   clicks: number;
+  likes: number;
 }
 interface Changes {
   impressions: number;
@@ -267,7 +268,15 @@ export default function Dashboard() {
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             <MetricCard icon={Eye} label="Impressões" value={fmt(totals?.impressions)} change={changes?.impressions ?? 0} color="#00C8FF" sparkData={sparkImpr} />
             <MetricCard icon={Heart} label="Engajamento" value={fmt(totals?.engagement)} change={changes?.engagement ?? 0} color="#E1306C" sparkData={sparkEng} />
-            <MetricCard icon={MousePointerClick} label="Cliques" value={fmt(totals?.clicks)} change={changes?.clicks ?? 0} color="#3B82F6" sparkData={sparkReach} />
+            {/* Nenhuma API grátis de rede (Meta, YouTube, LinkedIn) expõe
+                clique de verdade sem permissões de anúncios — mas curtida
+                sim. Mostrar "Cliques" zerado nas contas diretas parecia o
+                aplicativo quebrado; "Curtidas" aqui é um número real. */}
+            {source === "direct" ? (
+              <MetricCard icon={ThumbsUp} label="Curtidas" value={fmt(totals?.likes)} change={0} color="#3B82F6" sparkData={sparkReach} />
+            ) : (
+              <MetricCard icon={MousePointerClick} label="Cliques" value={fmt(totals?.clicks)} change={changes?.clicks ?? 0} color="#3B82F6" sparkData={sparkReach} />
+            )}
             <MetricCard icon={Users} label="Seguidores" value={fmt(totals?.followers)} change={0} color="#8B5CF6" sparkData={sparkReach} />
           </div>
 
