@@ -163,8 +163,9 @@ export default function AiMediaToolbar({
       </div>
 
       <p className="text-[11px] text-muted-foreground">
-        Carrossel de vários slides ainda não é publicado por aqui — a publicação direta envia uma mídia
-        por conta. Para carrossel, use <strong>Criar Post</strong>.
+        Envie ou gere várias imagens/vídeos abaixo — o Instagram publica como carrossel e o Facebook e o
+        LinkedIn como post de várias fotos. Para o carrossel com design (capa, temas visuais), use{" "}
+        <strong>Criar Post</strong>.
       </p>
 
       <Dialog open={libraryOpen} onOpenChange={setLibraryOpen}>

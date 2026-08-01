@@ -34,8 +34,7 @@ export default function DirectCompose() {
   const [message, setMessage] = useState("");
   const [title, setTitle] = useState("");
   const [tags, setTags] = useState("");
-  const [mediaUrl, setMediaUrl] = useState<string | null>(null);
-  const [mediaType, setMediaType] = useState<"image" | "video" | null>(null);
+  const [mediaItems, setMediaItems] = useState<{ url: string; type: "image" | "video" }[]>([]);
   const [uploading, setUploading] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
   const [importingLink, setImportingLink] = useState(false);
@@ -89,14 +88,21 @@ export default function DirectCompose() {
     setUploading(true);
     try {
       const uploaded = await uploadMedia(file);
-      setMediaUrl(uploaded.originalUrl);
+      const type: "image" | "video" = uploaded.resourceType === "video" ? "video" : "image";
+      setMediaItems((prev) => [...prev, { url: uploaded.originalUrl, type }]);
       rememberMedia([{ url: uploaded.originalUrl, title: message.split("\n")[0]?.slice(0, 80), source: "upload" }]);
-      setMediaType(uploaded.resourceType === "video" ? "video" : "image");
       toast.success("Mídia enviada!");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao enviar mídia");
     } finally {
       setUploading(false);
+    }
+  };
+
+  /** Envia vários arquivos em sequência — um erro num deles não cancela os outros. */
+  const handleFiles = async (files: FileList | File[]) => {
+    for (const file of Array.from(files)) {
+      await handleFile(file);
     }
   };
 
@@ -130,7 +136,11 @@ export default function DirectCompose() {
       toast.error("Selecione ao menos uma conta");
       return;
     }
-    if (hasYouTubeSelected && (mediaType !== "video" || !mediaUrl)) {
+    // Vários itens podem estar na fila; o YouTube só publica um vídeo por
+    // vez, então usa o primeiro que encontrar entre eles.
+    const videoItem = mediaItems.find((m) => m.type === "video");
+    const imageItems = mediaItems.filter((m) => m.type === "image");
+    if (hasYouTubeSelected && !videoItem) {
       toast.error("O YouTube exige um vídeo — envie ou importe um antes de publicar.");
       return;
     }
@@ -138,7 +148,7 @@ export default function DirectCompose() {
       toast.error("Informe um título para o YouTube");
       return;
     }
-    if (!message.trim() && !mediaUrl) {
+    if (!message.trim() && mediaItems.length === 0) {
       toast.error("Escreva um texto ou anexe uma mídia");
       return;
     }
@@ -157,7 +167,7 @@ export default function DirectCompose() {
         setProgress(`Publicando em ${acc.label} (${i + 1}/${keys.length})...`);
         const targets = [...(metaTargets[id] || new Set(["facebook"]))];
         try {
-          const r = await publishToMeta({ accountId: id, message, mediaUrl: mediaUrl || undefined, mediaType: mediaType || undefined, targets, scheduledAt: scheduleAt || undefined });
+          const r = await publishToMeta({ accountId: id, message, mediaUrls: mediaItems.length > 0 ? mediaItems : undefined, targets, scheduledAt: scheduleAt || undefined });
           targets.forEach((t) => {
             if (r.results?.[t]) rows.push({ label: `${acc.label} (${t === "facebook" ? "Facebook" : "Instagram"})`, ok: true, detail: "Publicado" });
             else rows.push({ label: `${acc.label} (${t === "facebook" ? "Facebook" : "Instagram"})`, ok: false, detail: r.errors?.[t] || "Erro desconhecido" });
@@ -172,7 +182,7 @@ export default function DirectCompose() {
         try {
           const r = await publishToYouTube({
             accountId: id,
-            videoUrl: mediaUrl!,
+            videoUrl: videoItem!.url,
             title: title.trim(),
             description: message,
             tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
@@ -190,8 +200,7 @@ export default function DirectCompose() {
           const r = await publishToLinkedIn({
             accountId: id,
             message,
-            mediaUrl: mediaType === "image" ? mediaUrl || undefined : undefined,
-            mediaType: mediaType === "image" && mediaUrl ? "image" : undefined,
+            mediaUrls: imageItems.length > 0 ? imageItems : undefined,
           });
           rows.push({ label: acc.label, ok: r.ok, detail: r.ok ? "Publicado" : r.error || "Erro desconhecido" });
         } catch (err) {
@@ -317,10 +326,7 @@ export default function DirectCompose() {
             <AiMediaToolbar
               content={message}
               onText={setMessage}
-              onMedia={(url, kind) => {
-                setMediaUrl(url);
-                setMediaType(kind);
-              }}
+              onMedia={(url, kind) => setMediaItems((prev) => [...prev, { url, type: kind }])}
             />
 
             {hasYouTubeSelected && (
@@ -332,38 +338,53 @@ export default function DirectCompose() {
 
             <div>
               <Label className="text-xs mb-1 block">Mídia {hasYouTubeSelected && "(vídeo obrigatório para o YouTube)"}</Label>
-              {mediaUrl ? (
-                <div className="relative inline-block">
-                  {mediaType === "video" ? (
-                    <video src={mediaUrl} className="h-32 rounded-lg border border-border" controls />
-                  ) : (
-                    <img src={mediaUrl} className="h-32 rounded-lg border border-border object-cover" />
-                  )}
-                  <button onClick={() => { setMediaUrl(null); setMediaType(null); }} className="absolute -top-2 -right-2 p-1 rounded-full bg-background border border-border">
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <Button variant="outline" size="sm" className="gap-2" onClick={() => fileRef.current?.click()} disabled={uploading}>
-                    {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-                    {uploading ? "Enviando..." : "Enviar imagem ou vídeo"}
-                  </Button>
-                  <div className="flex items-center gap-2 max-w-md">
-                    <div className="h-px flex-1 bg-border" /><span className="text-[11px] text-muted-foreground">ou por link</span><div className="h-px flex-1 bg-border" />
-                  </div>
-                  <div className="flex gap-2 max-w-md">
-                    <Input value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && handleImportLink()} placeholder="Link direto ou do Google Drive" className="text-sm bg-accent/20 border-border" />
-                    <Button onClick={handleImportLink} disabled={importingLink || uploading} variant="outline" className="gap-2 shrink-0">
-                      {importingLink ? <Loader2 className="w-4 h-4 animate-spin" /> : <Link2 className="w-4 h-4" />}
-                      Importar
-                    </Button>
-                  </div>
+
+              {mediaItems.length > 0 && (
+                <div className="flex flex-wrap gap-2 mb-2">
+                  {mediaItems.map((item, i) => (
+                    <div key={i} className="relative">
+                      {item.type === "video" ? (
+                        <video src={item.url} className="h-24 w-24 rounded-lg border border-border object-cover" muted />
+                      ) : (
+                        <img src={item.url} className="h-24 w-24 rounded-lg border border-border object-cover" />
+                      )}
+                      <button
+                        onClick={() => setMediaItems((prev) => prev.filter((_, idx) => idx !== i))}
+                        className="absolute -top-2 -right-2 p-1 rounded-full bg-background border border-border"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
                 </div>
               )}
-              <input ref={fileRef} type="file" accept="image/*,video/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); }} />
-              {mediaType === "video" && hasLinkedInSelected && (
-                <p className="text-[11px] text-amber-400 mt-1.5">O LinkedIn ainda não publica vídeo por aqui — as contas do LinkedIn selecionadas vão receber só o texto.</p>
+
+              <div className="space-y-2">
+                <Button variant="outline" size="sm" className="gap-2" onClick={() => fileRef.current?.click()} disabled={uploading}>
+                  {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                  {uploading ? "Enviando..." : mediaItems.length > 0 ? "Enviar mais mídia" : "Enviar imagens ou vídeo"}
+                </Button>
+                <div className="flex items-center gap-2 max-w-md">
+                  <div className="h-px flex-1 bg-border" /><span className="text-[11px] text-muted-foreground">ou por link</span><div className="h-px flex-1 bg-border" />
+                </div>
+                <div className="flex gap-2 max-w-md">
+                  <Input value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && handleImportLink()} placeholder="Link direto ou do Google Drive" className="text-sm bg-accent/20 border-border" />
+                  <Button onClick={handleImportLink} disabled={importingLink || uploading} variant="outline" className="gap-2 shrink-0">
+                    {importingLink ? <Loader2 className="w-4 h-4 animate-spin" /> : <Link2 className="w-4 h-4" />}
+                    Importar
+                  </Button>
+                </div>
+              </div>
+
+              <input ref={fileRef} type="file" accept="image/*,video/*" multiple className="hidden" onChange={(e) => { if (e.target.files?.length) handleFiles(e.target.files); e.target.value = ""; }} />
+              {mediaItems.length > 1 && (
+                <p className="text-[11px] text-muted-foreground mt-1.5">
+                  Várias mídias: Instagram publica como carrossel, Facebook como post de várias fotos (só
+                  imagens — não misture com vídeo), LinkedIn como post de várias imagens.
+                </p>
+              )}
+              {mediaItems.some((m) => m.type === "video") && hasLinkedInSelected && (
+                <p className="text-[11px] text-amber-400 mt-1.5">O LinkedIn ainda não publica vídeo por aqui — as contas do LinkedIn selecionadas vão receber só as imagens (se houver) e o texto.</p>
               )}
             </div>
 

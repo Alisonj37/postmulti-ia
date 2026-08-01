@@ -22,6 +22,12 @@ export interface MetaPublishBody {
   message?: string;
   mediaUrl?: string;
   mediaType?: "image" | "video";
+  /**
+   * Várias mídias no mesmo post — carrossel no Instagram, post de várias
+   * fotos no Facebook. Quando presente e com mais de um item, tem prioridade
+   * sobre `mediaUrl`/`mediaType`. Um item só se comporta como o campo único.
+   */
+  mediaUrls?: { url: string; type: "image" | "video" }[];
   scheduledAt?: string; // ISO — Facebook only
   /** Nome da conta, só para a mensagem de erro dizer qual página reconectar. */
   label?: string;
@@ -42,7 +48,13 @@ async function graphPost(path: string, params: Record<string, string>): Promise<
 }
 
 export async function publishFacebook(body: MetaPublishBody): Promise<Record<string, unknown>> {
-  const { pageId, pageAccessToken, message, mediaUrl, mediaType, scheduledAt } = body;
+  const { pageId, pageAccessToken, message, scheduledAt } = body;
+  // Um item na lista se comporta como o campo único de sempre — só a partir
+  // de dois é que vira post de várias fotos.
+  const items = body.mediaUrls && body.mediaUrls.length > 1 ? body.mediaUrls : undefined;
+  const mediaUrl = items ? undefined : body.mediaUrl ?? body.mediaUrls?.[0]?.url;
+  const mediaType = items ? undefined : body.mediaType ?? body.mediaUrls?.[0]?.type;
+
   const params: Record<string, string> = { access_token: pageAccessToken! };
   if (message) params.message = message;
 
@@ -52,6 +64,26 @@ export async function publishFacebook(body: MetaPublishBody): Promise<Record<str
     if (ts < minTs) throw new Error("Facebook exige agendamento com pelo menos 10 minutos de antecedência.");
     params.published = "false";
     params.scheduled_publish_time = String(ts);
+  }
+
+  if (items) {
+    // Post de várias fotos: o Facebook não aceita vídeo nesse fluxo (o
+    // attached_media do /feed é só para fotos), então uma mistura ou vários
+    // vídeos precisam de um post por vez em vez de tentar juntar tudo.
+    if (items.some((m) => m.type === "video")) {
+      throw new Error(
+        "O Facebook não publica vários vídeos, nem uma mistura de fotos e vídeo, no mesmo post por aqui — envie um vídeo por vez, ou só fotos para publicar várias juntas.",
+      );
+    }
+    const photoIds = await Promise.all(
+      items.map(async (m) => {
+        const photo = await graphPost(`${pageId}/photos`, { access_token: pageAccessToken!, url: m.url, published: "false" });
+        return String(photo.id);
+      }),
+    );
+    const feedParams: Record<string, string> = { ...params };
+    photoIds.forEach((id, i) => { feedParams[`attached_media[${i}]`] = JSON.stringify({ media_fbid: id }); });
+    return graphPost(`${pageId}/feed`, feedParams);
   }
 
   if (mediaUrl && mediaType === "video") {
@@ -81,18 +113,56 @@ async function waitForContainer(containerId: string, accessToken: string, maxAtt
   throw new Error("Tempo esgotado processando a mídia no Instagram.");
 }
 
+const CAROUSEL_MAX = 10;
+
 export async function publishInstagram(body: MetaPublishBody): Promise<Record<string, unknown>> {
-  const { igUserId, message, mediaUrl, mediaType } = body;
+  const { igUserId, message } = body;
   const igToken = body.igAccessToken || body.pageAccessToken;
-  if (!mediaUrl) throw new Error("O Instagram exige uma imagem ou vídeo — não é possível publicar só texto.");
+  const items = body.mediaUrls && body.mediaUrls.length > 1 ? body.mediaUrls : undefined;
+  const mediaUrl = items ? undefined : body.mediaUrl ?? body.mediaUrls?.[0]?.url;
+  const mediaType = items ? undefined : body.mediaType ?? body.mediaUrls?.[0]?.type;
+
+  if (!items && !mediaUrl) throw new Error("O Instagram exige uma imagem ou vídeo — não é possível publicar só texto.");
+
+  if (items) {
+    if (items.length > CAROUSEL_MAX) {
+      throw new Error(`O Instagram aceita no máximo ${CAROUSEL_MAX} itens num carrossel — remova ${items.length - CAROUSEL_MAX}.`);
+    }
+    // Cada item vira um container "filho": foto ou vídeo, sem legenda própria
+    // (a legenda do carrossel é só a do container pai).
+    const childIds = await Promise.all(
+      items.map(async (m) => {
+        const params: Record<string, string> = { access_token: igToken!, is_carousel_item: "true" };
+        if (m.type === "video") {
+          params.video_url = m.url;
+          params.media_type = "VIDEO";
+        } else {
+          params.image_url = m.url;
+        }
+        const child = await graphPost(`${igUserId}/media`, params);
+        return String(child.id);
+      }),
+    );
+
+    const parentParams: Record<string, string> = {
+      access_token: igToken!,
+      media_type: "CAROUSEL",
+      children: childIds.join(","),
+    };
+    if (message) parentParams.caption = message;
+    const parent = await graphPost(`${igUserId}/media`, parentParams);
+    const parentId = String(parent.id);
+    await waitForContainer(parentId, igToken!);
+    return graphPost(`${igUserId}/media_publish`, { access_token: igToken!, creation_id: parentId });
+  }
 
   const containerParams: Record<string, string> = { access_token: igToken! };
   if (message) containerParams.caption = message;
   if (mediaType === "video") {
-    containerParams.video_url = mediaUrl;
+    containerParams.video_url = mediaUrl!;
     containerParams.media_type = "REELS";
   } else {
-    containerParams.image_url = mediaUrl;
+    containerParams.image_url = mediaUrl!;
   }
 
   const container = await graphPost(`${igUserId}/media`, containerParams);

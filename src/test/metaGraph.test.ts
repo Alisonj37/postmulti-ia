@@ -1,0 +1,147 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { publishFacebook, publishInstagram, type MetaPublishBody } from "../../cf-shared/metaGraph";
+
+/** Routes each mocked call by URL substring, and exposes the parsed form body for assertions. */
+function mockGraph(routes: { match: string; body: unknown; ok?: boolean; status?: number }[]) {
+  const calls: { url: string; body: URLSearchParams | null }[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: string, init?: RequestInit) => {
+      const url = String(input);
+      const body = init?.body instanceof URLSearchParams ? init.body : null;
+      calls.push({ url, body });
+      const route = routes.find((r) => url.includes(r.match));
+      if (!route) throw new Error(`rota não simulada: ${url}`);
+      return { ok: route.ok ?? true, status: route.status ?? 200, json: async () => route.body };
+    }),
+  );
+  return calls;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+const acc: MetaPublishBody = {
+  pageId: "page1",
+  pageAccessToken: "page-tok",
+  igUserId: "ig1",
+  igAccessToken: "ig-tok",
+  message: "legenda do post",
+  label: "Minha Página",
+};
+
+describe("publishFacebook — uma mídia (comportamento de sempre)", () => {
+  it("publica uma foto só", async () => {
+    const calls = mockGraph([{ match: "/page1/photos", body: { id: "photo1", post_id: "page1_photo1" } }]);
+    await publishFacebook({ ...acc, mediaUrls: [{ url: "https://x/a.png", type: "image" }] });
+    expect(calls[0].url).toContain("/page1/photos");
+    expect(calls[0].body?.get("published")).not.toBe("false");
+  });
+});
+
+describe("publishFacebook — várias fotos", () => {
+  it("sobe cada foto como não-publicada e anexa no feed", async () => {
+    const calls = mockGraph([
+      { match: "/page1/photos", body: { id: "photoX" } },
+      { match: "/page1/feed", body: { id: "page1_999" } },
+    ]);
+    await publishFacebook({
+      ...acc,
+      mediaUrls: [
+        { url: "https://x/a.png", type: "image" },
+        { url: "https://x/b.png", type: "image" },
+      ],
+    });
+
+    const photoCalls = calls.filter((c) => c.url.includes("/page1/photos"));
+    expect(photoCalls).toHaveLength(2);
+    expect(photoCalls[0].body?.get("published")).toBe("false");
+    expect(photoCalls[0].body?.get("url")).toBe("https://x/a.png");
+
+    const feedCall = calls.find((c) => c.url.includes("/page1/feed"))!;
+    expect(feedCall.body?.get("attached_media[0]")).toBe(JSON.stringify({ media_fbid: "photoX" }));
+    expect(feedCall.body?.get("attached_media[1]")).toBe(JSON.stringify({ media_fbid: "photoX" }));
+    expect(feedCall.body?.get("message")).toBe("legenda do post");
+  });
+
+  it("recusa a mistura de fotos e vídeo, ou vários vídeos, com uma mensagem clara", async () => {
+    mockGraph([]);
+    await expect(
+      publishFacebook({
+        ...acc,
+        mediaUrls: [
+          { url: "https://x/a.png", type: "image" },
+          { url: "https://x/b.mp4", type: "video" },
+        ],
+      }),
+    ).rejects.toThrow(/não publica vários vídeos/);
+  });
+});
+
+describe("publishInstagram — uma mídia (comportamento de sempre)", () => {
+  it("publica uma imagem só, sem passar pelo fluxo de carrossel", async () => {
+    const calls = mockGraph([
+      { match: "/ig1/media", body: { id: "container1" } },
+      { match: "/ig1/media_publish", body: { id: "published1" } },
+    ]);
+    await publishInstagram({ ...acc, mediaUrls: [{ url: "https://x/a.png", type: "image" }] });
+    const mediaCall = calls.find((c) => c.url.includes("/ig1/media") && !c.url.includes("media_publish"))!;
+    expect(mediaCall.body?.get("is_carousel_item")).toBeNull();
+    expect(mediaCall.body?.get("image_url")).toBe("https://x/a.png");
+  });
+});
+
+describe("publishInstagram — carrossel", () => {
+  it("cria um container filho por item, depois o container pai CAROUSEL, espera e publica", async () => {
+    let mediaCallCount = 0;
+    const calls: { url: string; body: URLSearchParams | null }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string, init?: RequestInit) => {
+        const url = String(input);
+        const body = init?.body instanceof URLSearchParams ? init.body : null;
+        calls.push({ url, body });
+        if (url.includes("/ig1/media_publish")) {
+          return { ok: true, status: 200, json: async () => ({ id: "published1" }) };
+        }
+        if (url.includes("fields=status_code")) {
+          return { ok: true, status: 200, json: async () => ({ status_code: "FINISHED" }) };
+        }
+        if (url.includes("/ig1/media") && init?.method === "POST") {
+          mediaCallCount++;
+          // As duas primeiras chamadas são os filhos; a terceira é o pai. O
+          // valor precisa ser capturado agora — `json` só roda depois, e por
+          // essa altura o contador já teria avançado para os dois filhos.
+          const n = mediaCallCount;
+          if (n <= 2) return { ok: true, status: 200, json: async () => ({ id: `child${n}` }) };
+          return { ok: true, status: 200, json: async () => ({ id: "parent1" }) };
+        }
+        throw new Error(`rota não simulada: ${url}`);
+      }),
+    );
+
+    const result = await publishInstagram({
+      ...acc,
+      mediaUrls: [
+        { url: "https://x/a.png", type: "image" },
+        { url: "https://x/b.mp4", type: "video" },
+      ],
+    });
+
+    expect(result.id).toBe("published1");
+    const childCalls = calls.filter((c) => c.url.includes("/ig1/media") && c.body?.get("is_carousel_item") === "true");
+    expect(childCalls).toHaveLength(2);
+    expect(childCalls[0].body?.get("image_url")).toBe("https://x/a.png");
+    expect(childCalls[1].body?.get("video_url")).toBe("https://x/b.mp4");
+    expect(childCalls[1].body?.get("media_type")).toBe("VIDEO");
+
+    const parentCall = calls.find((c) => c.url.includes("/ig1/media") && c.body?.get("media_type") === "CAROUSEL")!;
+    expect(parentCall.body?.get("children")).toBe("child1,child2");
+    expect(parentCall.body?.get("caption")).toBe("legenda do post");
+  });
+
+  it("recusa mais de 10 itens", async () => {
+    mockGraph([]);
+    const items = Array.from({ length: 11 }, (_, i) => ({ url: `https://x/${i}.png`, type: "image" as const }));
+    await expect(publishInstagram({ ...acc, mediaUrls: items })).rejects.toThrow(/no máximo 10/);
+  });
+});
