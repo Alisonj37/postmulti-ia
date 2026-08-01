@@ -47,6 +47,7 @@ export interface LinkedInPublishParams {
   message: string;
   mediaUrl?: string;
   mediaType?: "image";
+  mediaUrls?: { url: string; type: "image" }[];
 }
 
 export async function publishToLinkedIn(params: LinkedInPublishParams): Promise<{ ok: boolean; postId?: string; error?: string }> {

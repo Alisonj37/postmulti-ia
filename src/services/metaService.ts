@@ -50,6 +50,8 @@ export interface MetaPublishParams {
   message?: string;
   mediaUrl?: string;
   mediaType?: "image" | "video";
+  /** Várias mídias — carrossel no Instagram, post de várias fotos no Facebook. */
+  mediaUrls?: { url: string; type: "image" | "video" }[];
   targets: ("facebook" | "instagram")[];
   scheduledAt?: string;
 }

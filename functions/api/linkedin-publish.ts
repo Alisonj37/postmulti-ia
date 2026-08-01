@@ -38,6 +38,7 @@ interface PublishBody {
   message?: string;
   mediaUrl?: string;
   mediaType?: "image";
+  mediaUrls?: { url: string; type: "image" }[];
 }
 
 interface HistoryEntry {
@@ -80,6 +81,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       message: body.message || "",
       mediaUrl: body.mediaUrl,
       mediaType: body.mediaType,
+      mediaUrls: body.mediaUrls,
     });
 
     await appendHistory(env.PMIA_KV, HISTORY_KEY, {

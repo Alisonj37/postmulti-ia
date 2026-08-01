@@ -1,9 +1,14 @@
 // Publishes directly to LinkedIn (personal profile or Company Page) via the
 // current Posts API (/rest/posts), using a client's own access token — no
-// Zernio involved. Text + a single image are supported; LinkedIn's API has
+// Zernio involved. Text + image(s) are supported; LinkedIn's API has
 // no native scheduling (publish-now only), and standard (non-partner) apps
 // don't get refresh tokens, so the 60-day access token must be periodically
 // regenerated and re-pasted by the client.
+//
+// O formato de múltiplas imagens (`content.multiImage.images`) segue o
+// esquema documentado pela LinkedIn Posts API — não foi possível testar
+// contra uma conta real neste ambiente, então vale conferir o primeiro post
+// com várias fotos com atenção.
 
 const LINKEDIN_VERSION = "202601"; // LinkedIn-Version header (YYYYMM) — bump periodically
 const API = "https://api.linkedin.com";
@@ -14,6 +19,8 @@ export interface LinkedInPublishParams {
   message: string;
   mediaUrl?: string;
   mediaType?: "image"; // video is not supported by this integration yet
+  /** Várias imagens no mesmo post. Com mais de uma, tem prioridade sobre `mediaUrl`. */
+  mediaUrls?: { url: string; type: "image" }[];
 }
 
 function baseHeaders(accessToken: string): Record<string, string> {
@@ -56,8 +63,11 @@ async function uploadImageBytes(uploadUrl: string, accessToken: string, imageUrl
 }
 
 export async function publishToLinkedIn(params: LinkedInPublishParams): Promise<{ id: string }> {
-  const { accessToken, authorUrn, message, mediaUrl, mediaType } = params;
-  if (!message?.trim() && !mediaUrl) throw new Error("Escreva um texto ou anexe uma imagem para publicar.");
+  const { accessToken, authorUrn, message } = params;
+  const items = params.mediaUrls && params.mediaUrls.length > 1 ? params.mediaUrls : undefined;
+  const mediaUrl = items ? undefined : params.mediaUrl ?? params.mediaUrls?.[0]?.url;
+  const mediaType = items ? undefined : params.mediaType ?? params.mediaUrls?.[0]?.type;
+  if (!message?.trim() && !mediaUrl && !items) throw new Error("Escreva um texto ou anexe uma imagem para publicar.");
 
   const body: Record<string, unknown> = {
     author: authorUrn,
@@ -68,7 +78,18 @@ export async function publishToLinkedIn(params: LinkedInPublishParams): Promise<
     isReshareDisabledByAuthor: false,
   };
 
-  if (mediaUrl && mediaType === "image") {
+  if (items) {
+    // Registra e envia cada imagem antes de montar o post — o LinkedIn não
+    // aceita URL direta, cada uma precisa virar um asset da própria conta.
+    const imageIds = await Promise.all(
+      items.map(async (m) => {
+        const { uploadUrl, image } = await registerImageUpload(accessToken, authorUrn);
+        await uploadImageBytes(uploadUrl, accessToken, m.url);
+        return image;
+      }),
+    );
+    body.content = { multiImage: { images: imageIds.map((id) => ({ id })) } };
+  } else if (mediaUrl && mediaType === "image") {
     const { uploadUrl, image } = await registerImageUpload(accessToken, authorUrn);
     await uploadImageBytes(uploadUrl, accessToken, mediaUrl);
     body.content = { media: { id: image } };
