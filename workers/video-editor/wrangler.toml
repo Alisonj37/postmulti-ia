@@ -24,8 +24,7 @@ new_sqlite_classes = ["VideoJob"]
 # bucket R2 → PMIA_MEDIA) antes do primeiro deploy.
 [[kv_namespaces]]
 binding = "PMIA_KV"
-id = "SUBSTITUA_PELO_ID_DO_KV_PMIA_KV"
-
+id = "228a01dec7344e4c8909350d3e9f3512"
 [[r2_buckets]]
 binding = "PMIA_MEDIA"
-bucket_name = "SUBSTITUA_PELO_NOME_DO_BUCKET_PMIA_MEDIA"
+bucket_name = "postmulti-media"
