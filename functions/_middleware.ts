@@ -87,10 +87,11 @@ import {
 } from "../cf-shared/directAnalytics";
 import {
   burnSubtitles,
-  transcribeAndUploadSrt,
-  subtitleLayer,
+  transcribeAndBuildBursts,
+  burstLayers,
   type SubtitleSegment,
   type SubtitleStyle,
+  type SubtitleBurst,
 } from "../cf-shared/subtitles";
 
 interface StoredMetaAccount {
@@ -609,7 +610,7 @@ async function toolGetDirectAnalytics(env: Env, args: Record<string, unknown>): 
 
 function buildRemixTransform(
   o: { mirror: boolean; zoom: boolean; speed: boolean; color: boolean },
-  subtitlesPublicId?: string,
+  bursts?: SubtitleBurst[],
   subtitleStyle?: SubtitleStyle
 ): string {
   const geo: string[] = [];
@@ -620,8 +621,9 @@ function buildRemixTransform(
   if (o.speed) chain.push("e_accelerate:8");
   if (o.color) chain.push("e_brightness:6,e_saturation:12");
   // Burn the subtitles AFTER the geometry steps, so the text isn't flipped or
-  // cropped along with the footage.
-  if (subtitlesPublicId) chain.push(subtitleLayer(subtitlesPublicId, subtitleStyle));
+  // cropped along with the footage. One layer per burst — small word groups
+  // timed to the voice, not a single block for the whole sentence.
+  if (bursts && bursts.length > 0) chain.push(...burstLayers(bursts, subtitleStyle));
   chain.push("q_auto");
   return chain.join("/");
 }
@@ -659,16 +661,19 @@ async function toolRemixPublish(env: Env, args: Record<string, unknown>): Promis
   const publicId = upData.public_id as string;
 
   // Optional burned-in subtitles — same feature as the "Gerar e queimar
-  // legenda automática" switch on the app's Republicar Vídeo page.
+  // legenda automática" switch on the app's Republicar Vídeo page. Bursts of
+  // 1-4 words timed to the voice, not one block for the whole sentence.
   let subtitleInfo: { language: string; segments: number } | undefined;
-  let subtitlesPublicId: string | undefined;
+  let bursts: SubtitleBurst[] | undefined;
   if (args.burn_subtitles === true) {
     const openaiKey = await getStoredKey(env, "openai");
     if (!openaiKey) {
       throw new Error("OpenAI não configurado — é a chave usada para transcrever o áudio da legenda. Defina em Configurações no app.");
     }
-    const subs = await transcribeAndUploadSrt(cloud, preset, openaiKey, publicId);
-    subtitlesPublicId = subs.subtitlesPublicId;
+    const subs = await transcribeAndBuildBursts(openaiKey, cloud, publicId, {
+      maxWords: args.subtitle_words_per_burst !== undefined ? Number(args.subtitle_words_per_burst) : undefined,
+    });
+    bursts = subs.bursts;
     subtitleInfo = { language: subs.language, segments: subs.segmentCount };
   }
 
@@ -678,7 +683,7 @@ async function toolRemixPublish(env: Env, args: Record<string, unknown>): Promis
     background: typeof args.subtitle_background === "string" ? args.subtitle_background : undefined,
   };
 
-  const remixUrl = `https://res.cloudinary.com/${cloud}/video/upload/${buildRemixTransform(opts, subtitlesPublicId, subtitleStyle)}/${publicId}.mp4`;
+  const remixUrl = `https://res.cloudinary.com/${cloud}/video/upload/${buildRemixTransform(opts, bursts, subtitleStyle)}/${publicId}.mp4`;
   // Warm the derived asset so it's ready before publishing.
   await fetch(remixUrl).catch(() => {});
 
@@ -1168,6 +1173,7 @@ async function toolAddSubtitlesToVideo(env: Env, args: Record<string, unknown>):
     fontFamily: typeof args.font_family === "string" ? args.font_family : undefined,
     color: typeof args.color === "string" ? args.color : undefined,
     background: typeof args.background === "string" ? args.background : undefined,
+    maxWords: args.words_per_burst !== undefined ? Number(args.words_per_burst) : undefined,
   };
 
   const result = await burnSubtitles({
@@ -1432,11 +1438,12 @@ const TOOLS = [
         burn_subtitles: {
           type: "boolean",
           description:
-            "Gerar e queimar legenda automática no vídeo (padrão false) — transcreve o áudio com Whisper e grava o texto na imagem. Mesmo recurso do interruptor 'Gerar e queimar legenda automática' da página Republicar Vídeo do app. Ative ao publicar vídeo falado em TikTok/Reels/Shorts.",
+            "Gerar e queimar legenda automática no vídeo (padrão false) — transcreve o áudio com Whisper e grava o texto na imagem em grupos pequenos de palavras (1-4), sincronizados com a fala, estilo TikTok/CapCut. Mesmo recurso do interruptor 'Gerar e queimar legenda automática' da página Republicar Vídeo do app. Ative ao publicar vídeo falado em TikTok/Reels/Shorts.",
         },
-        subtitle_font_size: { type: "number", description: "Tamanho da legenda (padrão 24; vertical costuma pedir 28-32). Só vale com burn_subtitles." },
-        subtitle_color: { type: "string", description: "Cor do texto da legenda, ex: white ou #ffcc00 (padrão white)." },
-        subtitle_background: { type: "string", description: "Cor da faixa atrás da legenda, ex: black (padrão)." },
+        subtitle_font_size: { type: "number", description: "Tamanho da legenda (padrão 44). Só vale com burn_subtitles." },
+        subtitle_color: { type: "string", description: "Cor de destaque do texto, ex: #FFD60A ou orange (padrão um amarelo vivo)." },
+        subtitle_background: { type: "string", description: "Cor da faixa atrás da legenda, ex: black. Padrão nenhuma — texto flutuando sobre o vídeo, sem caixa." },
+        subtitle_words_per_burst: { type: "number", description: "Quantas palavras aparecem juntas por vez (padrão 3, 1-4 é o normal)." },
       },
       required: ["video_url"],
       additionalProperties: false,
@@ -1666,15 +1673,16 @@ const TOOLS = [
   {
     name: "add_subtitles_to_video",
     description:
-      "Adiciona legendas QUEIMADAS num vídeo (o texto fica gravado na imagem, como nos Reels/TikTok). Transcreve o áudio automaticamente com Whisper e devolve a URL do vídeo já legendado — publique com create_post usando media_urls. Use sempre que for publicar um vídeo falado no TikTok/Reels/Shorts, onde legenda é praticamente obrigatória. Requer Cloudinary e OpenAI configurados em Configurações.",
+      "Adiciona legendas QUEIMADAS num vídeo (o texto fica gravado na imagem, como nos Reels/TikTok). Transcreve o áudio automaticamente com Whisper e devolve a URL do vídeo já legendado — publique com create_post usando media_urls. O texto aparece em grupos pequenos de palavras (1-4), sincronizados com a fala, no estilo TikTok/CapCut — não um bloco com a frase inteira. Use sempre que for publicar um vídeo falado no TikTok/Reels/Shorts, onde legenda é praticamente obrigatória. Requer Cloudinary e OpenAI configurados em Configurações.",
     inputSchema: {
       type: "object",
       properties: {
         video_url: { type: "string", description: "URL pública do vídeo (link direto .mp4 ou link do Google Drive)." },
-        font_size: { type: "number", description: "Tamanho da fonte (padrão: 24). Vídeos verticais costumam pedir 28-32." },
+        font_size: { type: "number", description: "Tamanho da fonte (padrão: 44 — legenda estilo manchete, não uma faixa discreta)." },
         font_family: { type: "string", description: "Fonte (padrão: arial). Ex: arial, verdana, impact." },
-        color: { type: "string", description: "Cor do texto — nome ou hex, ex: white, #ffcc00 (padrão: white)." },
-        background: { type: "string", description: "Cor da faixa atrás do texto, ex: black (padrão) — melhora a leitura sobre qualquer cena." },
+        color: { type: "string", description: "Cor de destaque do texto — nome ou hex, ex: #FFD60A, orange (padrão: um amarelo vivo)." },
+        background: { type: "string", description: "Cor da faixa atrás do texto, ex: black. Padrão nenhuma — texto flutuando sobre o vídeo, sem caixa, como o TikTok nativo." },
+        words_per_burst: { type: "number", description: "Quantas palavras aparecem juntas por vez, trocando em sincronia com a fala (padrão 3, 1-4 é o normal)." },
         segments: {
           type: "array",
           description: "Opcional: legendas prontas, com tempos. Se omitido, o áudio é transcrito automaticamente. Útil para legenda traduzida ou revisada.",
