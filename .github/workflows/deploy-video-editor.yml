@@ -1,0 +1,39 @@
+name: Deploy video-editor Worker
+
+# Separado do CI principal (que já testa este pacote em todo PR) porque
+# fazer deploy de verdade precisa de CLOUDFLARE_API_TOKEN/CLOUDFLARE_ACCOUNT_ID
+# — secrets que não existem até o usuário cadastrá-los (ver workers/video-editor/README.md).
+# Até lá este workflow falha na etapa de deploy, o que é esperado.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "workers/video-editor/**"
+      - ".github/workflows/deploy-video-editor.yml"
+  workflow_dispatch: {}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: workers/video-editor
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: workers/video-editor/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Deploy
+        run: npx wrangler deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

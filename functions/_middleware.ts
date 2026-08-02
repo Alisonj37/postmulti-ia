@@ -93,6 +93,7 @@ import {
   type SubtitleStyle,
   type SubtitleBurst,
 } from "../cf-shared/subtitles";
+import { startVideoEditJob } from "../cf-shared/videoEditor";
 
 interface StoredMetaAccount {
   id: string;
@@ -121,6 +122,10 @@ interface Env {
   PMIA_KV?: KVNamespace;
   /** Workers AI binding — free image engine. Absent until it's added in the Pages dashboard. */
   AI?: WorkersAiBinding;
+  /** Base URL of the standalone video-editor Worker (workers/video-editor) — a separate Cloudflare project, not a Pages Function. Absent until deployed and configured. */
+  VIDEO_EDITOR_URL?: string;
+  /** Shared secret authenticating this project's calls to the video-editor Worker. */
+  VIDEO_EDITOR_SECRET?: string;
 }
 
 // Read a key the app saved in Settings (Cloudflare KV "api_keys" blob).
@@ -1194,6 +1199,53 @@ async function toolAddSubtitlesToVideo(env: Env, args: Record<string, unknown>):
   };
 }
 
+async function toolEditVideo(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const videoUrl = String(args.video_url ?? "").trim();
+  const rawOps = Array.isArray(args.operations) ? args.operations : [];
+
+  const [cloudinaryCloud, cloudinaryPreset, openaiKey] = await Promise.all([
+    getStoredKey(env, "cloudinary_cloud"),
+    getStoredKey(env, "cloudinary_preset"),
+    getStoredKey(env, "openai"),
+  ]);
+
+  const { jobId } = await startVideoEditJob(
+    {
+      videoEditorUrl: env.VIDEO_EDITOR_URL || "",
+      videoEditorSecret: env.VIDEO_EDITOR_SECRET || "",
+      cloudinaryCloud,
+      cloudinaryPreset,
+      openaiKey,
+    },
+    videoUrl,
+    rawOps
+  );
+
+  return {
+    job_id: jobId,
+    status: "queued",
+    note: "A edição roda em segundo plano (pode levar de alguns segundos a alguns minutos, dependendo do vídeo). Use get_video_job com este job_id pra acompanhar e pegar a URL final quando terminar.",
+  };
+}
+
+async function toolGetVideoJob(env: Env, args: Record<string, unknown>, origin: string): Promise<unknown> {
+  const jobId = String(args.job_id ?? "").trim();
+  if (!jobId) throw new Error("O campo 'job_id' é obrigatório (devolvido por edit_video).");
+  if (!env.PMIA_KV) throw new Error("KV não configurado neste servidor.");
+
+  const raw = await env.PMIA_KV.get(`video_job:${jobId}`);
+  if (!raw) throw new Error("Job não encontrado — pode ter expirado (jobs somem depois de 24h) ou o id está errado.");
+
+  const record = JSON.parse(raw) as { status: string; step?: string; resultKey?: string; error?: string };
+  if (record.status === "done" && record.resultKey) {
+    return { job_id: jobId, status: record.status, video_url: `${origin}/media/${record.resultKey}` };
+  }
+  if (record.status === "error") {
+    return { job_id: jobId, status: record.status, error: record.error };
+  }
+  return { job_id: jobId, status: record.status, step: record.step };
+}
+
 async function toolGenerateTalkingVideo(env: Env, args: Record<string, unknown>): Promise<unknown> {
   const kieaiKey = await getStoredKey(env, "kieai");
   if (!kieaiKey) throw new Error("Kie.ai não configurado. Defina a chave em Configurações no app.");
@@ -1702,6 +1754,43 @@ const TOOLS = [
     },
   },
   {
+    name: "edit_video",
+    description:
+      "Edição de vídeo profissional via ffmpeg de verdade (Worker Cloudflare separado com Container) — corte, legenda com karaokê (.ass, timing por palavra confiável), marca d'água, transição entre clipes, faixa de áudio, ou um filtro ffmpeg cru pra qualquer coisa que as opções estruturadas não cubram. Roda em segundo plano: retorna um job_id na hora, use get_video_job pra acompanhar e pegar a URL final. Aplica as operações na ordem dada, uma depois da outra.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        video_url: { type: "string", description: "URL pública do vídeo de origem (link direto .mp4 ou Google Drive)." },
+        operations: {
+          type: "array",
+          description:
+            "Lista ORDENADA de operações. Cada item tem um campo 'type' e campos específicos: " +
+            "{type:'trim', start, end} corta o vídeo (segundos). " +
+            "{type:'burn_captions', style?} queima legenda estilo TikTok com karaokê real por palavra — não precisa passar timestamps, a fala é transcrita automaticamente; style aceita fontSize, fontFamily, color (cor base), highlightColor (cor de destaque), maxWords (palavras por vez, padrão 3), maxGapSeconds. " +
+            "{type:'watermark', imageUrl, position, opacity?} sobrepõe uma imagem; position é north/south/east/west/center/northeast/northwest/southeast/southwest. " +
+            "{type:'concat_transition', nextClipUrl, transition, durationSec?} junta outro clipe depois do atual; transition é cut/fade/wipeleft/wiperight (cut não precisa de durationSec). " +
+            "{type:'audio_track', audioUrl, mode, volume?} adiciona áudio; mode é mix (soma à trilha existente) ou replace (substitui). " +
+            "{type:'raw_filter', ffmpegArgs} passa argumentos de ffmpeg crus (avançado — pra qualquer efeito que as opções acima não cobrem).",
+          items: { type: "object" },
+        },
+      },
+      required: ["video_url", "operations"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_video_job",
+    description: "Consulta o andamento de uma edição iniciada com edit_video. Quando status='done', video_url traz o vídeo final pronto pra publicar com create_post.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        job_id: { type: "string", description: "O job_id devolvido por edit_video." },
+      },
+      required: ["job_id"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "generate_talking_video",
     description:
       "Combina uma imagem (personagem/objeto) com um áudio de narração num vídeo com lip-sync via Kie.ai InfiniteTalk — mesmo motor da página Talking Objects do app. Gere a imagem com generate_image e o áudio com generate_speech antes, se ainda não tiver URLs prontas. Pode levar de 1 a 3 minutos.",
@@ -1869,7 +1958,7 @@ const TOOLS = [
   },
 ];
 
-async function callTool(env: Env, name: string, args: Record<string, unknown>): Promise<unknown> {
+async function callTool(env: Env, name: string, args: Record<string, unknown>, origin: string): Promise<unknown> {
   switch (name) {
     case "list_accounts":
       return toolListAccounts(env, args);
@@ -1909,6 +1998,10 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>): 
       return toolGenerateSpeech(env, args);
     case "add_subtitles_to_video":
       return toolAddSubtitlesToVideo(env, args);
+    case "edit_video":
+      return toolEditVideo(env, args);
+    case "get_video_job":
+      return toolGetVideoJob(env, args, origin);
     case "generate_talking_video":
       return toolGenerateTalkingVideo(env, args);
     case "list_profiles":
@@ -1962,7 +2055,7 @@ function jsonResponse(payload: unknown, status = 200, extraHeaders: Record<strin
   });
 }
 
-async function handleRpc(env: Env, message: JsonRpcRequest): Promise<Response> {
+async function handleRpc(env: Env, message: JsonRpcRequest, origin: string): Promise<Response> {
   const id = message.id ?? null;
   if (message.id === undefined || message.method.startsWith("notifications/")) {
     return new Response(null, { status: 202, headers: corsHeaders });
@@ -1985,6 +2078,7 @@ async function handleRpc(env: Env, message: JsonRpcRequest): Promise<Response> {
             "Carrossel: generate_carousel gera as imagens dos slides (MarkupGo) — publique o resultado com create_post usando media_urls. " +
             "Mídia com IA (Cloudflare/Kie.ai/OpenAI): generate_image (engine=\"workers-ai\" é grátis pela cota diária da Cloudflare; engine=\"kieai\" é pago), generate_video (Veo 3.1), generate_speech (narração) e generate_talking_video (Talking Objects — combina imagem+áudio com lip-sync) — mesmos motores das páginas do app, sem precisar abrir a UI. " +
             "Legenda: add_subtitles_to_video queima legendas no vídeo (transcrição automática via Whisper) — use ANTES de create_post ao publicar vídeo falado no TikTok/Reels/Shorts, passando a URL retornada em media_urls. " +
+            "Edição profissional: edit_video roda ffmpeg de verdade (corte, legenda com karaokê real, marca d'água, transição entre clipes, faixa de áudio, ou filtro cru avançado) — é assíncrono, retorna job_id na hora; acompanhe e pegue a URL final com get_video_job. " +
             "Automações: list_automations/create_automation/set_automation_active/delete_automation — repost nativo ou webhook n8n disparado ao publicar. " +
             "Perfis: list_profiles/set_active_profile/create_profile/delete_profile/assign_accounts_to_profile — cada perfil agrupa as contas de um cliente/marca. O perfil ativo é COMPARTILHADO com o app e filtra list_accounts e as publicações; confira com list_profiles antes de publicar. " +
             "Métricas: get_analytics (via Zernio — pode voltar zerado se o plano não incluir analytics) e get_direct_analytics (lê Meta/YouTube/LinkedIn direto, sem depender da Zernio — prefira este quando os números vierem zerados). Central de Scraping: scrape_url, search_web.",
@@ -2000,7 +2094,7 @@ async function handleRpc(env: Env, message: JsonRpcRequest): Promise<Response> {
       const name = String(params.name ?? "");
       const args = (params.arguments ?? {}) as Record<string, unknown>;
       try {
-        const result = await callTool(env, name, args);
+        const result = await callTool(env, name, args, origin);
         return jsonResponse(rpcResult(id, { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] }));
       } catch (e) {
         const msg = e instanceof Error ? e.message : "Erro desconhecido";
@@ -2060,14 +2154,14 @@ async function handleMcp(request: Request, env: Env): Promise<Response> {
   if (Array.isArray(message)) {
     const responses: unknown[] = [];
     for (const m of message) {
-      const res = await handleRpc(env, m);
+      const res = await handleRpc(env, m, origin);
       if (res.status !== 202) responses.push(await res.json());
     }
     return responses.length > 0 ? jsonResponse(responses) : new Response(null, { status: 202, headers: corsHeaders });
   }
 
   try {
-    return await handleRpc(env, message);
+    return await handleRpc(env, message, origin);
   } catch (e) {
     const msg = e instanceof Error ? e.message : "Erro interno";
     return jsonResponse(rpcError(message.id ?? null, -32603, msg), 500);

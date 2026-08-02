@@ -1,0 +1,87 @@
+// Durable Object that owns one video-editing job and the Container running
+// ffmpeg for it. One DO instance per job (see index.ts's idFromName(jobId)),
+// so the Container's lifecycle is naturally scoped to a single job.
+//
+// @cloudflare/containers is a fast-moving beta package — the exact name of
+// the "proxy this request straight through to the container process" call
+// (here, `super.fetch(...)`) is the one piece of this file most likely to
+// need adjusting against whatever version ends up installed; the job
+// orchestration around it (KV status updates, R2 upload) doesn't depend on
+// which exact method that turns out to be.
+
+import { Container } from "@cloudflare/containers";
+import type { VideoJobRecord } from "./types.js";
+
+export interface Env {
+  PMIA_KV: KVNamespace;
+  PMIA_MEDIA: R2Bucket;
+}
+
+interface StartPayload {
+  jobId: string;
+  sourceUrl: string;
+  operations: unknown[];
+}
+
+const JOB_TTL_SECONDS = 60 * 60 * 24; // job records don't need to outlive a day
+
+async function setStatus(env: Env, jobId: string, patch: Partial<VideoJobRecord>): Promise<void> {
+  const key = `video_job:${jobId}`;
+  const raw = await env.PMIA_KV.get(key);
+  const current: Partial<VideoJobRecord> = raw ? JSON.parse(raw) : { createdAt: Date.now() };
+  const next: VideoJobRecord = {
+    status: "queued",
+    createdAt: Date.now(),
+    ...current,
+    ...patch,
+    updatedAt: Date.now(),
+  } as VideoJobRecord;
+  await env.PMIA_KV.put(key, JSON.stringify(next), { expirationTtl: JOB_TTL_SECONDS });
+}
+
+export class VideoJob extends Container<Env> {
+  defaultPort = 8080;
+  // Let the container spin down between jobs instead of staying resident —
+  // jobs are sporadic, not a steady stream, and idle containers still incur
+  // memory/disk billing while resident.
+  sleepAfter = "5m";
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (request.method === "POST" && url.pathname === "/start") {
+      const payload = await request.json<StartPayload>();
+      // Scheduled via waitUntil so it keeps running after this handler
+      // returns 202 — the caller (index.ts) doesn't wait for the job to finish.
+      this.ctx.waitUntil(this.runJob(payload));
+      return new Response(null, { status: 202 });
+    }
+    return new Response("not found", { status: 404 });
+  }
+
+  private async runJob(payload: StartPayload): Promise<void> {
+    const { jobId, sourceUrl, operations } = payload;
+    try {
+      await setStatus(this.env, jobId, { status: "processing", step: "iniciando" });
+
+      const containerRequest = new Request("http://container/run", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jobId, sourceUrl, operations }),
+      });
+      const result = await super.fetch(containerRequest);
+
+      if (!result.ok) {
+        const errorBody = await result.text().catch(() => "");
+        throw new Error(`Container falhou (${result.status}): ${errorBody}`);
+      }
+
+      const videoBuffer = await result.arrayBuffer();
+      const resultKey = `video-editor/${jobId}.mp4`;
+      await this.env.PMIA_MEDIA.put(resultKey, videoBuffer, { httpMetadata: { contentType: "video/mp4" } });
+
+      await setStatus(this.env, jobId, { status: "done", step: "concluído", resultKey });
+    } catch (e) {
+      await setStatus(this.env, jobId, { status: "error", error: e instanceof Error ? e.message : "Erro desconhecido" });
+    }
+  }
+}

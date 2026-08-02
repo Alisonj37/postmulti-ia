@@ -1,0 +1,78 @@
+// Starts a video-editor job from the app's own UI (VideoEditorPro.tsx) — the
+// same startVideoEditJob the MCP tool edit_video uses, so the manual builder
+// and an AI agent calling the MCP tool behave identically. Cloudinary
+// cloud/preset come from the same server-side "api_keys" KV blob Settings
+// writes to (functions/api/keys.ts) — not the request body — so a key saved
+// once in Settings just works here too, same as it already does for the MCP
+// tool. OpenAI's key still comes from the body: invokeEdgeFunction's
+// keysForBody() on the frontend auto-injects it into every call already.
+// Route: /api/video-edit-run   Body: { videoUrl, operations, openaiApiKey }
+
+import { requireSession } from "../../cf-shared/session";
+import { startVideoEditJob } from "../../cf-shared/videoEditor";
+
+interface KVNamespace {
+  get(key: string): Promise<string | null>;
+}
+interface Env {
+  APP_PASSWORD?: string;
+  PMIA_KV?: KVNamespace;
+  VIDEO_EDITOR_URL?: string;
+  VIDEO_EDITOR_SECRET?: string;
+}
+
+const cors: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers": "authorization, content-type",
+};
+
+function json(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
+}
+
+async function getStoredKey(env: Env, name: string): Promise<string | null> {
+  if (!env.PMIA_KV) return null;
+  try {
+    const blob = await env.PMIA_KV.get("api_keys");
+    if (!blob) return null;
+    const map = JSON.parse(blob) as Record<string, string>;
+    return map[name] || null;
+  } catch {
+    return null;
+  }
+}
+
+export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
+  const { request, env } = context;
+  if (request.method === "OPTIONS") return new Response(null, { headers: cors });
+  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+
+  try {
+    const body = await request.json();
+    const videoUrl: string = typeof body.videoUrl === "string" ? body.videoUrl : "";
+    const operations: unknown[] = Array.isArray(body.operations) ? body.operations : [];
+    const openaiKey = typeof body.openaiApiKey === "string" ? body.openaiApiKey : null;
+
+    const [cloudinaryCloud, cloudinaryPreset] = await Promise.all([
+      getStoredKey(env, "cloudinary_cloud"),
+      getStoredKey(env, "cloudinary_preset"),
+    ]);
+
+    const { jobId } = await startVideoEditJob(
+      {
+        videoEditorUrl: env.VIDEO_EDITOR_URL || "",
+        videoEditorSecret: env.VIDEO_EDITOR_SECRET || "",
+        cloudinaryCloud,
+        cloudinaryPreset,
+        openaiKey,
+      },
+      videoUrl,
+      operations,
+    );
+
+    return json({ jobId });
+  } catch (e) {
+    return json({ error: e instanceof Error ? e.message : "Erro desconhecido" }, 500);
+  }
+};
