@@ -1,0 +1,45 @@
+// Mirrors cf-shared/subtitles.ts's WordTimestamp shape. Duplicated rather than
+// imported: this Worker deploys independently (its own wrangler.toml/CI job)
+// from the Pages project, so it doesn't share a build graph with cf-shared.
+
+export interface WordTimestamp {
+  word: string;
+  start: number;
+  end: number;
+}
+
+export interface CaptionStyle {
+  /** Font size in points. Default 44. */
+  fontSize?: number;
+  /** Font family installed in the container image. Default "Arial". */
+  fontFamily?: string;
+  /** Colour of the word not currently being spoken, e.g. "&FFFFFF&" (ASS BGR hex) or a CSS-style "#rrggbb". Default white. */
+  color?: string;
+  /** Colour the current word switches to while it's being spoken (the karaoke sweep). Default a bright accent yellow. */
+  highlightColor?: string;
+  /** Words per burst shown on screen at once (1-4 typical). Default 3. */
+  maxWords?: number;
+  /** A pause this long or longer starts a new burst, even under maxWords. Default 0.6s. */
+  maxGapSeconds?: number;
+}
+
+export type VideoOperation =
+  | { type: "trim"; start: number; end: number }
+  | { type: "burn_captions"; words: WordTimestamp[]; style?: CaptionStyle }
+  | { type: "watermark"; imageUrl: string; position: "north" | "south" | "east" | "west" | "center" | "northeast" | "northwest" | "southeast" | "southwest"; opacity?: number }
+  | { type: "concat_transition"; nextClipUrl: string; transition: "fade" | "cut" | "wipeleft" | "wiperight"; durationSec?: number }
+  | { type: "audio_track"; audioUrl: string; mode: "mix" | "replace"; volume?: number }
+  /** Escape hatch: raw ffmpeg filtergraph/args for anything the structured operations don't cover. */
+  | { type: "raw_filter"; ffmpegArgs: string[] };
+
+export type JobStatus = "queued" | "processing" | "done" | "error";
+
+export interface VideoJobRecord {
+  status: JobStatus;
+  step?: string;
+  /** R2 object key under PMIA_MEDIA once done — not a full URL, since this Worker doesn't know the Pages project's public origin. The caller builds `${origin}/media/${resultKey}`. */
+  resultKey?: string;
+  error?: string;
+  createdAt: number;
+  updatedAt: number;
+}

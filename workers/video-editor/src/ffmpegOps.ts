@@ -1,0 +1,110 @@
+// Translates a VideoOperation into a single ffmpeg invocation's argument
+// list. Each operation runs as its OWN ffmpeg pass (previous op's output
+// file becomes the next op's input) rather than one giant filter_complex
+// graph — simpler to reason about, matches the per-step progress the
+// Durable Object reports back through KV, and a failure points at exactly
+// which operation broke instead of an opaque filtergraph error.
+
+import type { VideoOperation } from "./types.js";
+
+/** Local filesystem paths already resolved by the caller for any external asset an operation needs (subtitle file, watermark image, extra clip/audio) — kept out of this module so it stays pure and network-free. */
+export interface ResolvedOperation {
+  op: VideoOperation;
+  assetPath?: string;
+  /** concat_transition only: duration (seconds) of the clip already built so far, needed to time the xfade/acrossfade offset. */
+  currentDurationSec?: number;
+}
+
+/** ffmpeg filtergraph syntax treats `:`, `'` and `\` specially inside a filter option value (e.g. ass=path). */
+function escapeFilterPath(path: string): string {
+  return path.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'");
+}
+
+const OVERLAY_POSITION: Record<string, string> = {
+  north: "(W-w)/2:20",
+  south: "(W-w)/2:H-h-20",
+  east: "W-w-20:(H-h)/2",
+  west: "20:(H-h)/2",
+  center: "(W-w)/2:(H-h)/2",
+  northeast: "W-w-20:20",
+  northwest: "20:20",
+  southeast: "W-w-20:H-h-20",
+  southwest: "20:H-h-20",
+};
+
+/** Builds the ffmpeg argument list for one operation (excluding the `ffmpeg` binary name itself). */
+export function buildFfmpegArgsForOperation(inputPath: string, outputPath: string, resolved: ResolvedOperation): string[] {
+  const { op } = resolved;
+
+  switch (op.type) {
+    case "trim":
+      // Re-encoding (not -c copy) trades speed for frame-accurate cuts —
+      // stream-copy trims only land on keyframes, which is surprising for
+      // users picking an exact start/end.
+      return ["-y", "-i", inputPath, "-ss", String(op.start), "-to", String(op.end), "-c:v", "libx264", "-c:a", "aac", outputPath];
+
+    case "burn_captions": {
+      if (!resolved.assetPath) throw new Error("burn_captions precisa de um .ass já gravado (assetPath ausente)");
+      return ["-y", "-i", inputPath, "-vf", `ass=${escapeFilterPath(resolved.assetPath)}`, "-c:a", "copy", outputPath];
+    }
+
+    case "watermark": {
+      if (!resolved.assetPath) throw new Error("watermark precisa da imagem já baixada (assetPath ausente)");
+      const opacity = op.opacity ?? 1;
+      const pos = OVERLAY_POSITION[op.position] ?? OVERLAY_POSITION.southeast;
+      const filter = `[1:v]format=rgba,colorchannelmixer=aa=${opacity}[wm];[0:v][wm]overlay=${pos}`;
+      return ["-y", "-i", inputPath, "-i", resolved.assetPath, "-filter_complex", filter, "-c:a", "copy", outputPath];
+    }
+
+    case "concat_transition": {
+      if (!resolved.assetPath) throw new Error("concat_transition precisa do próximo clipe já baixado (assetPath ausente)");
+      if (op.transition === "cut") {
+        const filter = "[0:v][0:a][1:v][1:a]concat=n=2:v=1:a=1[v][a]";
+        return ["-y", "-i", inputPath, "-i", resolved.assetPath, "-filter_complex", filter, "-map", "[v]", "-map", "[a]", outputPath];
+      }
+      const duration = op.durationSec ?? 1;
+      const current = resolved.currentDurationSec;
+      if (current === undefined) throw new Error("concat_transition com transição precisa de currentDurationSec (duração do clipe atual)");
+      const offset = Math.max(0, current - duration);
+      const filter = `[0:v][1:v]xfade=transition=${op.transition}:duration=${duration}:offset=${offset}[v];[0:a][1:a]acrossfade=d=${duration}[a]`;
+      return ["-y", "-i", inputPath, "-i", resolved.assetPath, "-filter_complex", filter, "-map", "[v]", "-map", "[a]", outputPath];
+    }
+
+    case "audio_track": {
+      if (!resolved.assetPath) throw new Error("audio_track precisa do áudio já baixado (assetPath ausente)");
+      const volume = op.volume ?? 1;
+      if (op.mode === "replace") {
+        const args = ["-y", "-i", inputPath, "-i", resolved.assetPath, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-shortest"];
+        if (volume !== 1) args.push("-filter:a", `volume=${volume}`);
+        args.push(outputPath);
+        return args;
+      }
+      const filter = `[0:a][1:a]amix=inputs=2:duration=first:weights=1 ${volume}[a]`;
+      return ["-y", "-i", inputPath, "-i", resolved.assetPath, "-filter_complex", filter, "-map", "0:v", "-map", "[a]", "-c:v", "copy", outputPath];
+    }
+
+    case "raw_filter":
+      return ["-y", "-i", inputPath, ...op.ffmpegArgs, outputPath];
+
+    default: {
+      const exhaustive: never = op;
+      throw new Error(`Operação de vídeo desconhecida: ${JSON.stringify(exhaustive)}`);
+    }
+  }
+}
+
+/** Builds the full ordered pipeline: one ffmpeg arg list per operation, chaining `step-N.mp4` files. */
+export function planFfmpegPipeline(
+  sourcePath: string,
+  workDir: string,
+  resolvedOps: ResolvedOperation[],
+): { args: string[]; outputPath: string }[] {
+  const steps: { args: string[]; outputPath: string }[] = [];
+  let input = sourcePath;
+  resolvedOps.forEach((resolved, i) => {
+    const outputPath = `${workDir}/step-${i}.mp4`;
+    steps.push({ args: buildFfmpegArgsForOperation(input, outputPath, resolved), outputPath });
+    input = outputPath;
+  });
+  return steps;
+}

@@ -1,0 +1,31 @@
+name = "postmulti-ia-video-editor"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+# Requer o plano Workers Paid (US$5/mês) — Containers não existe no plano
+# grátis. Ver README.md deste diretório para os passos de configuração.
+[[containers]]
+class_name = "VideoJob"
+image = "./Dockerfile"
+max_instances = 5
+instance_type = "basic"
+
+[[durable_objects.bindings]]
+name = "VIDEO_JOB"
+class_name = "VideoJob"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["VideoJob"]
+
+# Mesmo namespace KV do projeto Pages (functions/_middleware.ts) — os IDs
+# abaixo são placeholders; substitua pelos IDs reais do dashboard Cloudflare
+# (Workers & Pages → o projeto Pages → Settings → Bindings → PMIA_KV, e o
+# bucket R2 → PMIA_MEDIA) antes do primeiro deploy.
+[[kv_namespaces]]
+binding = "PMIA_KV"
+id = "SUBSTITUA_PELO_ID_DO_KV_PMIA_KV"
+
+[[r2_buckets]]
+binding = "PMIA_MEDIA"
+bucket_name = "SUBSTITUA_PELO_NOME_DO_BUCKET_PMIA_MEDIA"
