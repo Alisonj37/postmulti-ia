@@ -5,6 +5,7 @@ import {
   audioUrlFor,
   buildSubtitledUrl,
   subtitleLayer,
+  uploadSrtToCloudinary,
   transcribeAndUploadSrt,
   burnSubtitles,
 } from "../../cf-shared/subtitles";
@@ -89,6 +90,29 @@ describe("subtitleLayer", () => {
   });
 });
 
+describe("uploadSrtToCloudinary", () => {
+  it("strips the .srt extension Cloudinary embeds into the returned public_id", async () => {
+    // Real Cloudinary behaviour for "raw" uploads: unlike image/video, raw
+    // assets have no separate format field, so the API folds the detected
+    // extension straight into public_id — it comes back as "...srt", not the
+    // bare id that was sent. This is exactly the bug report: the delivery
+    // URL ended up with "....srt.srt" and Cloudinary answered 400.
+    fetchMock.mockResolvedValueOnce(jsonRes({ public_id: "pmia_subs_123_abc.srt" }));
+
+    const id = await uploadSrtToCloudinary("c", "p", "1\n00:00:00,000 --> 00:00:01,000\noi\n");
+
+    expect(id).toBe("pmia_subs_123_abc");
+  });
+
+  it("leaves an already-bare id untouched", async () => {
+    fetchMock.mockResolvedValueOnce(jsonRes({ public_id: "myfolder/pmia_subs_123_abc" }));
+
+    const id = await uploadSrtToCloudinary("c", "p", "srt");
+
+    expect(id).toBe("myfolder/pmia_subs_123_abc");
+  });
+});
+
 describe("transcribeAndUploadSrt", () => {
   it("transcribes an already-uploaded video and returns the srt public id", async () => {
     fetchMock
@@ -96,10 +120,12 @@ describe("transcribeAndUploadSrt", () => {
       .mockResolvedValueOnce(
         jsonRes({ segments: [{ start: 0, end: 1, text: "oi" }], language: "portuguese", text: "oi" })
       )
-      .mockResolvedValueOnce(jsonRes({ public_id: "subsX" }));
+      .mockResolvedValueOnce(jsonRes({ public_id: "subsX.srt" }));
 
     const result = await transcribeAndUploadSrt("c", "p", "sk", "vidX");
 
+    // subtitlesPublicId must come back bare — subtitleLayer() appends ".srt"
+    // itself, and a public_id that already carries it would double up.
     expect(result).toMatchObject({ subtitlesPublicId: "subsX", language: "portuguese", segmentCount: 1 });
     // It must NOT re-upload the video — it was already uploaded by the caller.
     expect(fetchMock.mock.calls[0][0]).toBe("https://res.cloudinary.com/c/video/upload/vidX.mp3");
@@ -130,12 +156,16 @@ describe("burnSubtitles", () => {
       .mockResolvedValueOnce(
         jsonRes({ segments: [{ start: 0, end: 2, text: "oi" }], language: "portuguese", text: "oi" })
       ) // whisper
-      .mockResolvedValueOnce(jsonRes({ public_id: "subs1" })) // srt upload
+      // Cloudinary's real raw-upload response — public_id already carries
+      // the extension, which is the exact shape that produced the reported
+      // "....srt.srt" 400 before the fix.
+      .mockResolvedValueOnce(jsonRes({ public_id: "subs1.srt" })) // srt upload
       .mockResolvedValueOnce(jsonRes({})); // warm
 
     const result = await burnSubtitles(base);
 
     expect(result.videoUrl).toContain("l_subtitles:arial_24:subs1.srt");
+    expect(result.videoUrl).not.toContain(".srt.srt");
     expect(result.videoUrl).toContain("/vid1.mp4");
     expect(result.language).toBe("portuguese");
     expect(result.segmentCount).toBe(1);

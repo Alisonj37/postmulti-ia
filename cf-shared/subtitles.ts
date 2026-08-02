@@ -87,7 +87,17 @@ export async function uploadSrtToCloudinary(cloud: string, preset: string, srt: 
   const data = (await res.json()) as { public_id?: string; error?: { message?: string } };
   if (!res.ok) throw new Error(`Cloudinary não conseguiu carregar a legenda: ${data.error?.message || res.status}`);
   // Cloudinary may namespace the id (folder prefix); prefer what it returns.
-  return data.public_id || publicId;
+  //
+  // "raw" assets have no separate format field the way image/video do — the
+  // delivery URL is just /raw/upload/<public_id>, so Cloudinary embeds the
+  // extension it detected FROM THE FILENAME straight into the returned
+  // public_id (it comes back as "...srt", not the bare id we sent). This
+  // function's contract is a bare id — subtitleLayer() appends ".srt" itself
+  // — so an unstripped id here produced a duplicated ".srt.srt" in the final
+  // URL, which Cloudinary then rejected with a 400 (the layer's SRT
+  // reference resolved to a file that doesn't exist).
+  const returned = data.public_id || publicId;
+  return returned.replace(/\.srt$/i, "");
 }
 
 /** Cloudinary transcodes any uploaded video to audio on demand. */
