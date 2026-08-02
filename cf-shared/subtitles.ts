@@ -279,7 +279,16 @@ export function burstLayer(burst: SubtitleBurst, style: SubtitleStyle = {}): str
   const gravity = `g_${position}`;
   const positionParam = position === "center" ? "" : `,y_${offset}`;
   const backgroundParam = background ? `,b_${toColor(background)}` : "";
-  return `l_text:${fontFamily}_${fontSize}_bold:${text},co_${toColor(color)}${backgroundParam}${positionParam},${gravity},so_${burst.start.toFixed(2)},eo_${burst.end.toFixed(2)},fl_layer_apply`;
+  // du_ (duration), not eo_ (end offset): eo_ is Cloudinary's parameter for
+  // trimming a source clip that already has its own duration (video/audio
+  // overlays); a generated text layer has none, and Cloudinary documents
+  // du_ as the "how long to display" parameter for exactly that case. Two
+  // consecutive bursts rendered with eo_ showed the earlier burst's text
+  // still on screen after its window ended, overlapping the next burst's
+  // text at the same position — switching to du_ is the fix Cloudinary's
+  // own docs point at for this.
+  const duration = Math.max(0, burst.end - burst.start).toFixed(2);
+  return `l_text:${fontFamily}_${fontSize}_bold:${text},co_${toColor(color)}${backgroundParam}${positionParam},${gravity},so_${burst.start.toFixed(2)},du_${duration},fl_layer_apply`;
 }
 
 /** One layer per burst — meant to be spliced into a longer transformation chain (the remix flow stacks these after its own flip/zoom/speed steps). */
