@@ -249,7 +249,7 @@ describe("burstLayer", () => {
   it("builds an l_text layer timed to the burst, with the accent-yellow default and no background box", () => {
     const layer = burstLayer({ text: "e aí", start: 1.2, end: 1.9 });
 
-    expect(layer).toBe("l_text:arial_44_bold:e%20a%C3%AD,co_rgb:FFD60A,y_160,g_south,so_1.20,eo_1.90,fl_layer_apply");
+    expect(layer).toBe("l_text:arial_44_bold:e%20a%C3%AD,co_rgb:FFD60A,y_160,g_south,so_1.20,du_0.70,fl_layer_apply");
   });
 
   it("escapes commas and slashes in the burst text — both are transformation delimiters", () => {
@@ -283,8 +283,8 @@ describe("burstLayers / buildBurstSubtitledUrl", () => {
   it("produces one layer fragment per burst, in order", () => {
     const layers = burstLayers(bursts);
     expect(layers).toHaveLength(2);
-    expect(layers[0]).toContain("so_0.00,eo_0.50");
-    expect(layers[1]).toContain("so_0.50,eo_1.00");
+    expect(layers[0]).toContain("so_0.00,du_0.50");
+    expect(layers[1]).toContain("so_0.50,du_0.50");
   });
 
   it("stacks all burst layers into one delivery URL", () => {
