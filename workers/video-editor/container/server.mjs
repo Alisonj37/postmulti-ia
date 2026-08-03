@@ -14,10 +14,11 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 
-import { planFfmpegPipeline } from "../dist/ffmpegOps.js";
+import { buildFfmpegArgsForOperation } from "../dist/ffmpegOps.js";
 import { buildAssSubtitles } from "../dist/ass.js";
 import { assetUrlFor, toResolvedOperation } from "../dist/resolveJobOperation.js";
 import { fetchFileBuffer, looksLikeVideoContainer } from "../dist/download.js";
+import { durationProbeArgs, parseDuration, silenceDetectArgs, parseSilenceIntervals, computeKeepSegments } from "../dist/silenceDetect.js";
 
 const execFileAsync = promisify(execFile);
 const PORT = Number(process.env.PORT || 8080);
@@ -45,11 +46,32 @@ async function downloadSourceVideo(url, destPath) {
   return destPath;
 }
 
-async function resolveOperation(rawOp, workDir, index) {
+// silence_trim needs to inspect the ACTUAL current pipeline file (whatever
+// the previous operation produced), not just a remote URL — so resolution
+// can't happen for every operation up front like the other asset downloads
+// do; it needs to know what the pipeline's current input is at the point
+// each operation runs. That's why runJob below interleaves resolve → build
+// args → execute per operation instead of resolving the whole list first.
+async function resolveOperation(rawOp, workDir, index, currentInputPath) {
   if (rawOp.type === "burn_captions") {
     const assetPath = join(workDir, `captions-${index}.ass`);
     await writeFile(assetPath, buildAssSubtitles(rawOp.words, rawOp.style));
     return toResolvedOperation(rawOp, assetPath);
+  }
+
+  if (rawOp.type === "silence_trim") {
+    const { stdout } = await execFileAsync("ffprobe", durationProbeArgs(currentInputPath));
+    const totalDuration = parseDuration(stdout);
+    const { stderr } = await execFileAsync(
+      "ffmpeg",
+      silenceDetectArgs(currentInputPath, rawOp.thresholdDb ?? -30, rawOp.minSilenceDurationSec ?? 0.5),
+      { maxBuffer: 1024 * 1024 * 64 }
+    );
+    const segments = computeKeepSegments(totalDuration, parseSilenceIntervals(stderr), { paddingSec: rawOp.paddingSec ?? 0.15 });
+    if (segments.length === 0) {
+      throw new Error("O vídeo inteiro foi detectado como silêncio — ajuste os parâmetros de corte de silêncio (threshold/duração mínima).");
+    }
+    return toResolvedOperation(rawOp, undefined, segments);
   }
 
   const url = assetUrlFor(rawOp);
@@ -66,17 +88,14 @@ async function runJob(body, onStep) {
     const sourcePath = join(workDir, "source.mp4");
     await downloadSourceVideo(body.sourceUrl, sourcePath);
 
-    const resolvedOps = [];
-    for (let i = 0; i < body.operations.length; i++) {
-      resolvedOps.push(await resolveOperation(body.operations[i], workDir, i));
-    }
-
-    const steps = planFfmpegPipeline(sourcePath, workDir, resolvedOps);
     let lastOutput = sourcePath;
-    for (let i = 0; i < steps.length; i++) {
-      onStep?.(`operação ${i + 1}/${steps.length}: ${body.operations[i].type}`);
-      await execFileAsync("ffmpeg", steps[i].args, { maxBuffer: 1024 * 1024 * 64 });
-      lastOutput = steps[i].outputPath;
+    for (let i = 0; i < body.operations.length; i++) {
+      const rawOp = body.operations[i];
+      onStep?.(`operação ${i + 1}/${body.operations.length}: ${rawOp.type}`);
+      const resolved = await resolveOperation(rawOp, workDir, i, lastOutput);
+      const outputPath = join(workDir, `step-${i}.mp4`);
+      await execFileAsync("ffmpeg", buildFfmpegArgsForOperation(lastOutput, outputPath, resolved), { maxBuffer: 1024 * 1024 * 64 });
+      lastOutput = outputPath;
     }
 
     return await readFile(lastOutput);
@@ -110,7 +129,10 @@ const server = createServer(async (req, res) => {
         if (body.progressCallbackUrl) {
           fetch(body.progressCallbackUrl, {
             method: "POST",
-            headers: { "content-type": "application/json" },
+            headers: {
+              "content-type": "application/json",
+              ...(body.progressCallbackSecret ? { authorization: `Bearer ${body.progressCallbackSecret}` } : {}),
+            },
             body: JSON.stringify({ jobId: body.jobId, step }),
           }).catch(() => {});
         }

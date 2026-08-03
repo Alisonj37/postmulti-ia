@@ -29,6 +29,12 @@ export type VideoOperation =
   | { type: "watermark"; imageUrl: string; position: "north" | "south" | "east" | "west" | "center" | "northeast" | "northwest" | "southeast" | "southwest"; opacity?: number }
   | { type: "concat_transition"; nextClipUrl: string; transition: "fade" | "cut" | "wipeleft" | "wiperight"; durationSec?: number }
   | { type: "audio_track"; audioUrl: string; mode: "mix" | "replace"; volume?: number }
+  /** Removes a static logo/watermark by blur-interpolating it from surrounding pixels (ffmpeg's delogo) — NOT AI inpainting, only works for a fixed rectangular region. Coordinates are pixel ints in the SOURCE video's native resolution. */
+  | { type: "delogo"; x: number; y: number; width: number; height: number }
+  /** Green/blue-screen key, composited over a solid color. Arbitrary background images are out of scope for this operation — see backgroundColor only. */
+  | { type: "chromakey"; keyColor?: string; similarity?: number; blend?: number; backgroundColor?: string }
+  /** Detects silent stretches (ffmpeg silencedetect) and cuts them out. `segments` isn't part of the wire format — the Container's own detection pass fills it in against the actual current pipeline file right before this op runs; see resolveJobOperation.ts. */
+  | { type: "silence_trim"; thresholdDb?: number; minSilenceDurationSec?: number; paddingSec?: number }
   /** Escape hatch: raw ffmpeg filtergraph/args for anything the structured operations don't cover. */
   | { type: "raw_filter"; ffmpegArgs: string[] };
 

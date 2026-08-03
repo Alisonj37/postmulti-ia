@@ -35,7 +35,17 @@ const config = {
 
 describe("VIDEO_OPERATION_TYPES", () => {
   it("matches the types the Worker's VideoOperation union supports", () => {
-    expect(VIDEO_OPERATION_TYPES).toEqual(["trim", "burn_captions", "watermark", "concat_transition", "audio_track", "raw_filter"]);
+    expect(VIDEO_OPERATION_TYPES).toEqual([
+      "trim",
+      "burn_captions",
+      "watermark",
+      "concat_transition",
+      "audio_track",
+      "delogo",
+      "chromakey",
+      "silence_trim",
+      "raw_filter",
+    ]);
   });
 });
 

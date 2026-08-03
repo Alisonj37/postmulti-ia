@@ -26,12 +26,19 @@ export function assetUrlFor(rawOp: RawJobOperation): string | undefined {
     case "concat_transition":
       return typeof rawOp.nextClipUrl === "string" ? rawOp.nextClipUrl : undefined;
     default:
+      // trim, raw_filter, delogo, chromakey, silence_trim carry no remote asset.
       return undefined;
   }
 }
 
-/** Builds the ResolvedOperation planFfmpegPipeline expects from a raw wire operation, given the local path (if any) its asset was already downloaded/written to. */
-export function toResolvedOperation(rawOp: RawJobOperation, assetPath?: string): ResolvedOperation {
+/**
+ * Builds the ResolvedOperation planFfmpegPipeline expects from a raw wire
+ * operation, given the local path (if any) its asset was already
+ * downloaded/written to, and — silence_trim only — the keep-segments the
+ * caller computed by inspecting the actual current pipeline file (this data
+ * doesn't exist on the wire; it can't be downloaded like an asset URL).
+ */
+export function toResolvedOperation(rawOp: RawJobOperation, assetPath?: string, segments?: { start: number; end: number }[]): ResolvedOperation {
   switch (rawOp.type) {
     case "burn_captions":
       return {
@@ -71,6 +78,30 @@ export function toResolvedOperation(rawOp: RawJobOperation, assetPath?: string):
       };
     case "trim":
       return { op: { type: "trim", start: rawOp.start as number, end: rawOp.end as number } };
+    case "delogo":
+      return {
+        op: { type: "delogo", x: Number(rawOp.x), y: Number(rawOp.y), width: Number(rawOp.width), height: Number(rawOp.height) },
+      };
+    case "chromakey":
+      return {
+        op: {
+          type: "chromakey",
+          keyColor: rawOp.keyColor as string | undefined,
+          similarity: rawOp.similarity as number | undefined,
+          blend: rawOp.blend as number | undefined,
+          backgroundColor: rawOp.backgroundColor as string | undefined,
+        },
+      };
+    case "silence_trim":
+      return {
+        op: {
+          type: "silence_trim",
+          thresholdDb: rawOp.thresholdDb as number | undefined,
+          minSilenceDurationSec: rawOp.minSilenceDurationSec as number | undefined,
+          paddingSec: rawOp.paddingSec as number | undefined,
+        },
+        segments,
+      };
     case "raw_filter":
       return { op: { type: "raw_filter", ffmpegArgs: rawOp.ffmpegArgs as string[] } };
     default:

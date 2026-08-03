@@ -29,6 +29,12 @@ describe("assetUrlFor", () => {
   it("returns undefined instead of a made-up field name when the URL is missing", () => {
     expect(assetUrlFor({ type: "watermark" })).toBeUndefined();
   });
+
+  it("returns undefined for the new operations that carry no remote asset", () => {
+    expect(assetUrlFor({ type: "delogo", x: 0, y: 0, width: 10, height: 10 })).toBeUndefined();
+    expect(assetUrlFor({ type: "chromakey" })).toBeUndefined();
+    expect(assetUrlFor({ type: "silence_trim" })).toBeUndefined();
+  });
 });
 
 describe("toResolvedOperation", () => {
@@ -69,5 +75,33 @@ describe("toResolvedOperation", () => {
 
   it("throws for an unknown operation type", () => {
     expect(() => toResolvedOperation({ type: "sparkles" })).toThrow(/desconhecida/);
+  });
+
+  it("maps delogo's numeric fields, coercing string wire values to numbers", () => {
+    expect(toResolvedOperation({ type: "delogo", x: "10", y: "20", width: "100", height: "50" })).toEqual({
+      op: { type: "delogo", x: 10, y: 20, width: 100, height: 50 },
+    });
+  });
+
+  it("maps chromakey's optional fields through untouched", () => {
+    expect(toResolvedOperation({ type: "chromakey", keyColor: "0x00FF00", similarity: 0.3, blend: 0.1, backgroundColor: "black" })).toEqual({
+      op: { type: "chromakey", keyColor: "0x00FF00", similarity: 0.3, blend: 0.1, backgroundColor: "black" },
+    });
+  });
+
+  it("carries silence_trim's segments through the third parameter, not from the raw wire operation", () => {
+    const rawOp = { type: "silence_trim", thresholdDb: -35, minSilenceDurationSec: 0.4, paddingSec: 0.2, segments: [{ start: 99, end: 100 }] };
+    const resolved = toResolvedOperation(rawOp, undefined, [{ start: 0, end: 5 }]);
+    expect(resolved).toEqual({
+      op: { type: "silence_trim", thresholdDb: -35, minSilenceDurationSec: 0.4, paddingSec: 0.2 },
+      segments: [{ start: 0, end: 5 }],
+    });
+  });
+
+  it("leaves silence_trim's segments undefined when the caller doesn't pass any", () => {
+    expect(toResolvedOperation({ type: "silence_trim" })).toEqual({
+      op: { type: "silence_trim", thresholdDb: undefined, minSilenceDurationSec: undefined, paddingSec: undefined },
+      segments: undefined,
+    });
   });
 });

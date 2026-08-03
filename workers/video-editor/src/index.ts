@@ -47,10 +47,32 @@ export default {
       await stub.fetch("https://video-job/start", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jobId, sourceUrl: body.sourceUrl, operations: body.operations }),
+        // selfOrigin lets the Container ping real per-step progress back at
+        // this same Worker (see the /jobs/:jobId/progress route below) —
+        // without it VideoJob.ts has no public URL to hand the Container.
+        body: JSON.stringify({ jobId, sourceUrl: body.sourceUrl, operations: body.operations, selfOrigin: url.origin }),
       });
 
       return json({ jobId }, 202);
+    }
+
+    // Per-step progress ping from the Container, relayed through the
+    // Durable Object's containerRequest — see VideoJob.ts's runJob(). Only
+    // patches `step`; final status (done/error) is still set exclusively by
+    // the Durable Object itself once the Container's response resolves.
+    const progressMatch = url.pathname.match(/^\/jobs\/([^/]+)\/progress$/);
+    if (request.method === "POST" && progressMatch) {
+      const jobId = progressMatch[1];
+      const payload = await request.json<{ step?: string }>();
+      const key = `video_job:${jobId}`;
+      const raw = await env.PMIA_KV.get(key);
+      if (raw) {
+        const record = JSON.parse(raw);
+        if (record.status !== "done" && record.status !== "error") {
+          await env.PMIA_KV.put(key, JSON.stringify({ ...record, step: payload.step, updatedAt: Date.now() }), { expirationTtl: 60 * 60 * 24 });
+        }
+      }
+      return new Response(null, { status: 204 });
     }
 
     if (request.method === "GET" && url.pathname.startsWith("/jobs/")) {
