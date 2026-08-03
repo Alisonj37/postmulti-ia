@@ -10,5 +10,5 @@
     "declaration": false,
     "outDir": "dist"
   },
-  "include": ["src/types.ts", "src/ass.ts", "src/ffmpegOps.ts", "src/resolveJobOperation.ts"]
+  "include": ["src/types.ts", "src/ass.ts", "src/ffmpegOps.ts", "src/resolveJobOperation.ts", "src/download.ts"]
 }

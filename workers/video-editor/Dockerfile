@@ -1,6 +1,6 @@
-# Build stage: compile the pure TS logic (ass.ts/ffmpegOps.ts/types.ts) shared
-# with the Durable Object's own bundle, so there's exactly one source of truth
-# for how operations turn into ffmpeg commands.
+# Build stage: compile the pure TS logic (ass.ts/ffmpegOps.ts/types.ts/download.ts)
+# shared with the Durable Object's own bundle, so there's exactly one source
+# of truth for how operations turn into ffmpeg commands.
 FROM node:22-bookworm-slim AS build
 WORKDIR /app
 COPY package.json tsconfig.container.json ./
