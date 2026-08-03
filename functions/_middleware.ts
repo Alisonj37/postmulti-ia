@@ -87,6 +87,7 @@ import {
 } from "../cf-shared/directAnalytics";
 import { wordsFromSegments, type SubtitleSegment } from "../cf-shared/subtitles";
 import { startVideoEditJob, runVideoEditJobAndWait } from "../cf-shared/videoEditor";
+import { SMART_CROP_FORMATS, buildSmartCropUrl } from "../cf-shared/smartCrop";
 
 interface StoredMetaAccount {
   id: string;
@@ -1030,6 +1031,34 @@ async function toolGenerateSocialCard(env: Env, args: Record<string, unknown>): 
   };
 }
 
+async function toolReformatImage(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const cloud = await getStoredKey(env, "cloudinary_cloud");
+  if (!cloud) throw new Error("Cloudinary não configurado. Defina Cloud name em Configurações no app.");
+
+  const imageUrl = String(args.image_url ?? "").trim();
+  if (!imageUrl) throw new Error("O campo 'image_url' é obrigatório.");
+
+  // Sem 'formats', gera todos — a mesma foto adaptada pra cada proporção de
+  // uma vez, sem uma chamada por formato.
+  const requested = Array.isArray(args.formats)
+    ? (args.formats as unknown[]).filter((f): f is string => typeof f === "string")
+    : Object.keys(SMART_CROP_FORMATS);
+  const badFormat = requested.filter((id) => !SMART_CROP_FORMATS[id]);
+  if (badFormat.length > 0) {
+    throw new Error(`Formato desconhecido: ${badFormat.join(", ")}. Opções: ${Object.keys(SMART_CROP_FORMATS).join(", ")}`);
+  }
+
+  const images = requested.map((id) => {
+    const spec = SMART_CROP_FORMATS[id];
+    return { format: id, width: spec.width, height: spec.height, url: buildSmartCropUrl(cloud, imageUrl, id) };
+  });
+
+  return {
+    images,
+    note: "Recorte com IA (g_auto) — a Cloudinary escolhe o que fica no quadro em vez de cortar sempre do centro. Publique com create_post usando media_urls.",
+  };
+}
+
 // ---- AI media generation (Kie.ai + OpenAI TTS) — same engines behind the
 // app's "Vídeo com IA", "Gerar Imagem com IA" and "Talking Objects" pages, so
 // an MCP client can create the same media without going through the UI. ----
@@ -1658,6 +1687,26 @@ const TOOLS = [
     },
   },
   {
+    name: "reformat_image",
+    description:
+      "Adapta uma foto já existente pra proporção de cada rede usando recorte com IA da Cloudinary (g_auto) — a IA identifica o que é importante na imagem (rosto, produto, objeto principal) e ajusta o recorte pra cada formato, em vez de cortar sempre do centro. Não gera imagem nova, só reenquadra a que você já tem. Devolve as URLs — publique com create_post usando media_urls. Requer Cloudinary (Cloud name) configurado em Configurações.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        image_url: { type: "string", description: "URL pública da imagem a reformatar." },
+        formats: {
+          type: "array",
+          items: { type: "string", enum: Object.keys(SMART_CROP_FORMATS) },
+          description: `Formatos a gerar. ${Object.entries(SMART_CROP_FORMATS)
+            .map(([id, f]) => `${id} = ${f.label} (${f.width}x${f.height})`)
+            .join("; ")}. Omitir gera todos.`,
+        },
+      },
+      required: ["image_url"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "generate_image",
     description:
       "Gera uma imagem com IA (mesmo motor da página 'Gerar Imagem com IA' do app) a partir de um prompt em texto. Devolve a URL já hospedada — publique com create_post usando media_urls. Dois motores: engine=\"workers-ai\" usa a cota grátis diária da Cloudflare (FLUX.1 schnell, sem custo, ~20-50 imagens/dia) e engine=\"kieai\" usa os modelos pagos (GPT Image 2, Nano Banana). Prefira o grátis quando o usuário não pedir um modelo específico.",
@@ -1986,6 +2035,8 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, o
       return toolGenerateCarousel(env, args);
     case "generate_social_card":
       return toolGenerateSocialCard(env, args);
+    case "reformat_image":
+      return toolReformatImage(env, args);
     case "generate_image":
       return toolGenerateImage(env, args);
     case "generate_video":
@@ -2072,6 +2123,7 @@ async function handleRpc(env: Env, message: JsonRpcRequest, origin: string): Pro
             "Servidor MCP do PostMulti IA. Zernio: list_accounts, create_post (publicar/agendar), list_posts (pesquisa), delete_post (despublicar/cancelar), get_analytics, remix_and_publish_video. " +
             "Direto (sem Zernio): list_meta_accounts/publish_to_meta (Facebook/Instagram), list_youtube_accounts/publish_to_youtube, list_linkedin_accounts/publish_to_linkedin. " +
             "Carrossel: generate_carousel gera as imagens dos slides (MarkupGo) — publique o resultado com create_post usando media_urls. " +
+            "Reformatar foto: reformat_image adapta uma foto já existente pra proporção de cada rede via recorte com IA da Cloudinary (g_auto) — não gera imagem nova, só reenquadra. " +
             "Mídia com IA (Cloudflare/Kie.ai/OpenAI): generate_image (engine=\"workers-ai\" é grátis pela cota diária da Cloudflare; engine=\"kieai\" é pago), generate_video (Veo 3.1), generate_speech (narração) e generate_talking_video (Talking Objects — combina imagem+áudio com lip-sync) — mesmos motores das páginas do app, sem precisar abrir a UI. " +
             "Legenda: add_subtitles_to_video queima legendas no vídeo (transcrição automática via Whisper) — use ANTES de create_post ao publicar vídeo falado no TikTok/Reels/Shorts, passando a URL retornada em media_urls. " +
             "Edição profissional: edit_video roda ffmpeg de verdade (corte, legenda com karaokê real, marca d'água, transição entre clipes, faixa de áudio, ou filtro cru avançado) — é assíncrono, retorna job_id na hora; acompanhe e pegue a URL final com get_video_job. " +
