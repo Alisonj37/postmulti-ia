@@ -16,14 +16,12 @@ import { randomUUID } from "node:crypto";
 
 import { planFfmpegPipeline } from "../dist/ffmpegOps.js";
 import { buildAssSubtitles } from "../dist/ass.js";
+import { assetUrlFor, toResolvedOperation } from "../dist/resolveJobOperation.js";
 
 const execFileAsync = promisify(execFile);
 const PORT = Number(process.env.PORT || 8080);
 
-/** One job's operation as sent over the wire — remote references instead of the local paths planFfmpegPipeline expects. */
-// { type: "burn_captions", words, style } — no asset to download, ass text is generated locally
-// { type: "watermark", ..., assetUrl } / { type: "audio_track", ..., assetUrl } / { type: "concat_transition", ..., assetUrl, currentDurationSec }
-// { type: "trim" } / { type: "raw_filter" } — no asset
+const ASSET_EXTENSION = { watermark: "png", audio_track: "mp3", concat_transition: "mp4" };
 
 async function downloadTo(url, destPath) {
   const res = await fetch(url);
@@ -34,38 +32,18 @@ async function downloadTo(url, destPath) {
 }
 
 async function resolveOperation(rawOp, workDir, index) {
-  switch (rawOp.type) {
-    case "burn_captions": {
-      const assPath = join(workDir, `captions-${index}.ass`);
-      await writeFile(assPath, buildAssSubtitles(rawOp.words, rawOp.style));
-      return { op: { type: "burn_captions", words: rawOp.words, style: rawOp.style }, assetPath: assPath };
-    }
-    case "watermark": {
-      const assetPath = join(workDir, `watermark-${index}.png`);
-      await downloadTo(rawOp.assetUrl, assetPath);
-      return { op: { type: "watermark", imageUrl: rawOp.assetUrl, position: rawOp.position, opacity: rawOp.opacity }, assetPath };
-    }
-    case "audio_track": {
-      const assetPath = join(workDir, `audio-${index}.mp3`);
-      await downloadTo(rawOp.assetUrl, assetPath);
-      return { op: { type: "audio_track", audioUrl: rawOp.assetUrl, mode: rawOp.mode, volume: rawOp.volume }, assetPath };
-    }
-    case "concat_transition": {
-      const assetPath = join(workDir, `next-${index}.mp4`);
-      await downloadTo(rawOp.assetUrl, assetPath);
-      return {
-        op: { type: "concat_transition", nextClipUrl: rawOp.assetUrl, transition: rawOp.transition, durationSec: rawOp.durationSec },
-        assetPath,
-        currentDurationSec: rawOp.currentDurationSec,
-      };
-    }
-    case "trim":
-      return { op: { type: "trim", start: rawOp.start, end: rawOp.end } };
-    case "raw_filter":
-      return { op: { type: "raw_filter", ffmpegArgs: rawOp.ffmpegArgs } };
-    default:
-      throw new Error(`Operação desconhecida: ${rawOp.type}`);
+  if (rawOp.type === "burn_captions") {
+    const assetPath = join(workDir, `captions-${index}.ass`);
+    await writeFile(assetPath, buildAssSubtitles(rawOp.words, rawOp.style));
+    return toResolvedOperation(rawOp, assetPath);
   }
+
+  const url = assetUrlFor(rawOp);
+  if (!url) return toResolvedOperation(rawOp);
+
+  const assetPath = join(workDir, `${rawOp.type}-${index}.${ASSET_EXTENSION[rawOp.type]}`);
+  await downloadTo(url, assetPath);
+  return toResolvedOperation(rawOp, assetPath);
 }
 
 async function runJob(body, onStep) {
