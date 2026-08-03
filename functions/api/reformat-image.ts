@@ -1,10 +1,10 @@
 // Adapts an existing photo to each platform's aspect ratio via Cloudinary's
 // content-aware crop (g_auto) — same feature the MCP tool reformat_image
 // exposes, wired here for the app's own Biblioteca de Mídia.
-// Route: /api/reformat-image   Body: { imageUrl, formats? }
+// Route: /api/reformat-image   Body: { imageUrl, formats }
 
 import { requireSession } from "../../cf-shared/session";
-import { SMART_CROP_FORMATS, buildSmartCropUrl } from "../../cf-shared/smartCrop";
+import { reformatImage } from "../../cf-shared/smartCrop";
 
 interface KVNamespace {
   get(key: string): Promise<string | null>;
@@ -46,20 +46,13 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const imageUrl: string = typeof body.imageUrl === "string" ? body.imageUrl.trim() : "";
     if (!imageUrl) return json({ error: "Campo obrigatório: imageUrl" }, 400);
 
-    const requested: string[] = Array.isArray(body.formats) && body.formats.length > 0 ? body.formats : Object.keys(SMART_CROP_FORMATS);
-    const badFormat = requested.filter((id) => !SMART_CROP_FORMATS[id]);
-    if (badFormat.length > 0) {
-      return json({ error: `Formato desconhecido: ${badFormat.join(", ")}` }, 400);
-    }
+    const formats: string[] = Array.isArray(body.formats) && body.formats.length > 0 ? body.formats : [];
+    if (formats.length === 0) return json({ error: "Escolha ao menos um formato." }, 400);
 
-    const cloud = await getStoredKey(env, "cloudinary_cloud");
-    if (!cloud) return json({ error: "Cloudinary não configurado. Defina Cloud name em Configurações." }, 400);
+    const [cloud, preset] = await Promise.all([getStoredKey(env, "cloudinary_cloud"), getStoredKey(env, "cloudinary_preset")]);
+    if (!cloud || !preset) return json({ error: "Cloudinary não configurado. Defina Cloud name + Upload preset em Configurações." }, 400);
 
-    const images = requested.map((id) => {
-      const spec = SMART_CROP_FORMATS[id];
-      return { format: id, label: spec.label, width: spec.width, height: spec.height, url: buildSmartCropUrl(cloud, imageUrl, id) };
-    });
-
+    const images = await reformatImage(cloud, preset, imageUrl, formats);
     return json({ images });
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : "Erro desconhecido" }, 500);

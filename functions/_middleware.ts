@@ -87,7 +87,7 @@ import {
 } from "../cf-shared/directAnalytics";
 import { wordsFromSegments, type SubtitleSegment } from "../cf-shared/subtitles";
 import { startVideoEditJob, runVideoEditJobAndWait } from "../cf-shared/videoEditor";
-import { SMART_CROP_FORMATS, buildSmartCropUrl } from "../cf-shared/smartCrop";
+import { SMART_CROP_FORMATS, reformatImage } from "../cf-shared/smartCrop";
 
 interface StoredMetaAccount {
   id: string;
@@ -1032,8 +1032,8 @@ async function toolGenerateSocialCard(env: Env, args: Record<string, unknown>): 
 }
 
 async function toolReformatImage(env: Env, args: Record<string, unknown>): Promise<unknown> {
-  const cloud = await getStoredKey(env, "cloudinary_cloud");
-  if (!cloud) throw new Error("Cloudinary não configurado. Defina Cloud name em Configurações no app.");
+  const [cloud, preset] = await Promise.all([getStoredKey(env, "cloudinary_cloud"), getStoredKey(env, "cloudinary_preset")]);
+  if (!cloud || !preset) throw new Error("Cloudinary não configurado. Defina Cloud name + Upload preset em Configurações no app.");
 
   const imageUrl = String(args.image_url ?? "").trim();
   if (!imageUrl) throw new Error("O campo 'image_url' é obrigatório.");
@@ -1043,15 +1043,8 @@ async function toolReformatImage(env: Env, args: Record<string, unknown>): Promi
   const requested = Array.isArray(args.formats)
     ? (args.formats as unknown[]).filter((f): f is string => typeof f === "string")
     : Object.keys(SMART_CROP_FORMATS);
-  const badFormat = requested.filter((id) => !SMART_CROP_FORMATS[id]);
-  if (badFormat.length > 0) {
-    throw new Error(`Formato desconhecido: ${badFormat.join(", ")}. Opções: ${Object.keys(SMART_CROP_FORMATS).join(", ")}`);
-  }
 
-  const images = requested.map((id) => {
-    const spec = SMART_CROP_FORMATS[id];
-    return { format: id, width: spec.width, height: spec.height, url: buildSmartCropUrl(cloud, imageUrl, id) };
-  });
+  const images = await reformatImage(cloud, preset, imageUrl, requested);
 
   return {
     images,
@@ -1689,7 +1682,7 @@ const TOOLS = [
   {
     name: "reformat_image",
     description:
-      "Adapta uma foto já existente pra proporção de cada rede usando recorte com IA da Cloudinary (g_auto) — a IA identifica o que é importante na imagem (rosto, produto, objeto principal) e ajusta o recorte pra cada formato, em vez de cortar sempre do centro. Não gera imagem nova, só reenquadra a que você já tem. Devolve as URLs — publique com create_post usando media_urls. Requer Cloudinary (Cloud name) configurado em Configurações.",
+      "Adapta uma foto já existente pra proporção de cada rede usando recorte com IA da Cloudinary (g_auto) — a IA identifica o que é importante na imagem (rosto, produto, objeto principal) e ajusta o recorte pra cada formato, em vez de cortar sempre do centro. Não gera imagem nova, só reenquadra a que você já tem. Devolve as URLs — publique com create_post usando media_urls. Requer Cloudinary (Cloud name + Upload preset) configurado em Configurações.",
     inputSchema: {
       type: "object",
       properties: {
