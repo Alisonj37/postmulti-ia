@@ -6,6 +6,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import {
@@ -19,7 +21,7 @@ import {
   type MediaKind,
 } from "@/services/mediaLibraryService";
 import { formatBytes } from "../../cf-shared/mediaStore";
-import { reformatImage } from "@/services/smartCropService";
+import { reformatImage, SMART_CROP_FORMATS } from "@/services/smartCropService";
 
 /**
  * Acervo de tudo que o aplicativo gerou ou recebeu.
@@ -68,7 +70,11 @@ export default function MediaLibrary() {
   const [broken, setBroken] = useState<Set<string>>(new Set());
   const [storageReady, setStorageReady] = useState(true);
   const [copying, setCopying] = useState(false);
-  const [reformatting, setReformatting] = useState<Set<string>>(new Set());
+  // O diálogo de formatos guarda o item alvo e quais formatos ficam marcados —
+  // um clique só gerando os 5 de uma vez surpreendia quem só queria um ou dois.
+  const [reformatTarget, setReformatTarget] = useState<MediaItem | null>(null);
+  const [reformatFormats, setReformatFormats] = useState<Set<string>>(new Set(Object.keys(SMART_CROP_FORMATS)));
+  const [reformatBusy, setReformatBusy] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -154,15 +160,33 @@ export default function MediaLibrary() {
     }
   };
 
-  const handleReformat = async (item: MediaItem) => {
-    setReformatting((prev) => new Set(prev).add(item.id));
+  const openReformatDialog = (item: MediaItem) => {
+    setReformatTarget(item);
+    setReformatFormats(new Set(Object.keys(SMART_CROP_FORMATS)));
+  };
+
+  const toggleReformatFormat = (id: string) =>
+    setReformatFormats((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
+  const handleReformat = async () => {
+    if (!reformatTarget) return;
+    if (reformatFormats.size === 0) {
+      toast.error("Escolha ao menos um formato");
+      return;
+    }
+    setReformatBusy(true);
     try {
-      const images = await reformatImage(bestUrl(item));
+      const images = await reformatImage(bestUrl(reformatTarget), [...reformatFormats]);
       const saved = await saveMedia(
         images.map((img) => ({
           url: img.url,
           kind: "image",
-          title: `${item.title || "Imagem"} — ${img.label}`,
+          title: `${reformatTarget.title || "Imagem"} — ${img.label}`,
           source: "reformat_image",
           width: img.width,
           height: img.height,
@@ -170,14 +194,11 @@ export default function MediaLibrary() {
       );
       setItems(saved);
       toast.success(`${images.length} formato(s) adicionado(s) à biblioteca — recorte com IA (g_auto).`);
+      setReformatTarget(null);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao reformatar a imagem", { duration: 9000 });
     } finally {
-      setReformatting((prev) => {
-        const next = new Set(prev);
-        next.delete(item.id);
-        return next;
-      });
+      setReformatBusy(false);
     }
   };
 
@@ -414,12 +435,11 @@ export default function MediaLibrary() {
                     </button>
                     {item.kind === "image" && (
                       <button
-                        onClick={() => handleReformat(item)}
-                        disabled={reformatting.has(item.id)}
-                        className="p-1.5 rounded bg-accent/40 hover:bg-accent text-muted-foreground transition disabled:opacity-50"
+                        onClick={() => openReformatDialog(item)}
+                        className="p-1.5 rounded bg-accent/40 hover:bg-accent text-muted-foreground transition"
                         title="Adaptar pra cada formato de rede (recorte com IA)"
                       >
-                        {reformatting.has(item.id) ? <Loader2 className="w-3 h-3 animate-spin" /> : <Crop className="w-3 h-3" />}
+                        <Crop className="w-3 h-3" />
                       </button>
                     )}
                     <button
@@ -451,6 +471,35 @@ export default function MediaLibrary() {
         mesmo depois de o link do gerador expirar — é essa cópia que o botão "Usar" leva para o post.
         Itens marcados como "Só o link" dependem do serviço de origem.
       </p>
+
+      <Dialog open={!!reformatTarget} onOpenChange={(open) => !open && !reformatBusy && setReformatTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Adaptar pra cada formato</DialogTitle>
+          </DialogHeader>
+          <p className="text-xs text-muted-foreground -mt-2">
+            Recorte com IA (g_auto) — a Cloudinary escolhe o que fica no quadro em vez de cortar sempre do centro. Escolha os formatos que quer gerar.
+          </p>
+          <div className="space-y-2 py-2">
+            {Object.entries(SMART_CROP_FORMATS).map(([id, format]) => (
+              <label key={id} className="flex items-center gap-2 text-sm text-foreground cursor-pointer">
+                <Checkbox checked={reformatFormats.has(id)} onCheckedChange={() => toggleReformatFormat(id)} />
+                {format.label}
+                <span className="text-xs text-muted-foreground ml-auto">{format.width}×{format.height}</span>
+              </label>
+            ))}
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setReformatTarget(null)} disabled={reformatBusy}>
+              Cancelar
+            </Button>
+            <Button onClick={handleReformat} disabled={reformatBusy || reformatFormats.size === 0} className="gap-2">
+              {reformatBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Crop className="w-4 h-4" />}
+              Gerar {reformatFormats.size > 0 ? `(${reformatFormats.size})` : ""}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
