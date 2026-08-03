@@ -7,9 +7,11 @@ import { toDirectDownloadUrl, fetchFileBuffer, looksLikeVideoContainer } from ".
 // binary. A plain fetch() saves that HTML as if it were the video, and
 // ffmpeg then fails with an opaque "moov atom not found" error.
 
-function mp4Buffer(): Buffer {
-  const buf = Buffer.alloc(16);
-  buf.write("ftyp", 4, "ascii");
+const textEncoder = new TextEncoder();
+
+function mp4Buffer(): Uint8Array {
+  const buf = new Uint8Array(16);
+  buf.set(textEncoder.encode("ftyp"), 4);
   return buf;
 }
 
@@ -20,7 +22,7 @@ function htmlResponse(body: string, extraHeaders: Record<string, string> = {}) {
   });
 }
 
-function binaryResponse(buf: Buffer) {
+function binaryResponse(buf: Uint8Array) {
   return new Response(buf, { status: 200, headers: { "content-type": "video/mp4" } });
 }
 
@@ -105,21 +107,21 @@ describe("looksLikeVideoContainer", () => {
   });
 
   it("accepts a Matroska/WebM signature", () => {
-    expect(looksLikeVideoContainer(Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0, 0, 0, 0, 0]))).toBe(true);
+    expect(looksLikeVideoContainer(new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0, 0, 0, 0, 0]))).toBe(true);
   });
 
   it("accepts an AVI RIFF container", () => {
-    const buf = Buffer.alloc(12);
-    buf.write("RIFF", 0, "ascii");
-    buf.write("AVI ", 8, "ascii");
+    const buf = new Uint8Array(12);
+    buf.set(textEncoder.encode("RIFF"), 0);
+    buf.set(textEncoder.encode("AVI "), 8);
     expect(looksLikeVideoContainer(buf)).toBe(true);
   });
 
   it("rejects an HTML page mistakenly saved as the video", () => {
-    expect(looksLikeVideoContainer(Buffer.from("<!doctype html><html>nope</html>"))).toBe(false);
+    expect(looksLikeVideoContainer(textEncoder.encode("<!doctype html><html>nope</html>"))).toBe(false);
   });
 
   it("rejects a too-short buffer", () => {
-    expect(looksLikeVideoContainer(Buffer.from([1, 2, 3]))).toBe(false);
+    expect(looksLikeVideoContainer(new Uint8Array([1, 2, 3]))).toBe(false);
   });
 });

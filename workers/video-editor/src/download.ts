@@ -5,8 +5,15 @@
 // and a plain fetch() would otherwise save that HTML page as if it were the
 // requested file, which then makes ffmpeg fail with an opaque error like
 // "moov atom not found" on the resulting garbage file.
+//
+// Uses only Web-standard types (Uint8Array/TextDecoder), not Node's Buffer —
+// this file is compiled both by the container's Node build
+// (tsconfig.container.json) and swept into the Worker/Durable Object
+// typecheck (tsconfig.json, which only declares @cloudflare/workers-types),
+// so it needs to type-check in both without assuming Node's ambient globals.
 
 const DRIVE_HOSTNAME = /(^|\.)drive\.google\.com$/;
+const textDecoder = new TextDecoder("utf-8");
 
 function driveFileId(url: URL): string | null {
   const viewMatch = url.pathname.match(/\/file\/d\/([\w-]+)/);
@@ -49,20 +56,20 @@ function extractFormAction(html: string): string | null {
   return match ? match[1].replace(/&amp;/g, "&") : null;
 }
 
-function looksLikeHtml(contentType: string | null, buf: Buffer): boolean {
+function looksLikeHtml(contentType: string | null, buf: Uint8Array): boolean {
   if (contentType && contentType.includes("text/html")) return true;
-  const head = buf.subarray(0, 512).toString("utf-8").trimStart().toLowerCase();
+  const head = textDecoder.decode(buf.subarray(0, 512)).trimStart().toLowerCase();
   return head.startsWith("<!doctype html") || head.startsWith("<html");
 }
 
 /**
- * Downloads a URL into a Buffer, following Google Drive's large-file
+ * Downloads a URL into a Uint8Array, following Google Drive's large-file
  * confirmation flow when the first response turns out to be the "can't
  * scan for viruses" HTML page rather than the file itself: extracts the
  * confirm token (or the page's own download form action) and its cookies,
  * then retries with those attached.
  */
-export async function fetchFileBuffer(rawUrl: string): Promise<{ buffer: Buffer; contentType: string | null }> {
+export async function fetchFileBuffer(rawUrl: string): Promise<{ buffer: Uint8Array; contentType: string | null }> {
   let url = toDirectDownloadUrl(rawUrl);
   let cookie: string | undefined;
 
@@ -74,13 +81,13 @@ export async function fetchFileBuffer(rawUrl: string): Promise<{ buffer: Buffer;
     if (setCookie) cookie = [cookie, setCookie.split(";")[0]].filter(Boolean).join("; ");
 
     const contentType = res.headers.get("content-type");
-    const buffer = Buffer.from(await res.arrayBuffer());
+    const buffer = new Uint8Array(await res.arrayBuffer());
 
     if (!isGoogleDriveUrl(url) || !looksLikeHtml(contentType, buffer)) {
       return { buffer, contentType };
     }
 
-    const html = buffer.toString("utf-8");
+    const html = textDecoder.decode(buffer);
     const formAction = extractFormAction(html);
     const token = extractConfirmToken(html);
     if (formAction) {
@@ -100,11 +107,11 @@ export async function fetchFileBuffer(rawUrl: string): Promise<{ buffer: Buffer;
 }
 
 /** Checks the first bytes for a recognizable video container signature (mp4/mov, WebM/Matroska, AVI, MPEG-TS). */
-export function looksLikeVideoContainer(buf: Buffer): boolean {
+export function looksLikeVideoContainer(buf: Uint8Array): boolean {
   if (buf.length < 12) return false;
-  if (buf.subarray(4, 8).toString("ascii") === "ftyp") return true;
+  if (textDecoder.decode(buf.subarray(4, 8)) === "ftyp") return true;
   if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return true;
-  if (buf.subarray(0, 4).toString("ascii") === "RIFF" && buf.subarray(8, 12).toString("ascii") === "AVI ") return true;
+  if (textDecoder.decode(buf.subarray(0, 4)) === "RIFF" && textDecoder.decode(buf.subarray(8, 12)) === "AVI ") return true;
   if (buf[0] === 0x47) return true;
   return false;
 }
