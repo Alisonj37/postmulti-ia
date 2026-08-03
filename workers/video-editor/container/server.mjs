@@ -17,6 +17,7 @@ import { randomUUID } from "node:crypto";
 import { planFfmpegPipeline } from "../dist/ffmpegOps.js";
 import { buildAssSubtitles } from "../dist/ass.js";
 import { assetUrlFor, toResolvedOperation } from "../dist/resolveJobOperation.js";
+import { fetchFileBuffer, looksLikeVideoContainer } from "../dist/download.js";
 
 const execFileAsync = promisify(execFile);
 const PORT = Number(process.env.PORT || 8080);
@@ -24,10 +25,23 @@ const PORT = Number(process.env.PORT || 8080);
 const ASSET_EXTENSION = { watermark: "png", audio_track: "mp3", concat_transition: "mp4" };
 
 async function downloadTo(url, destPath) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`Falha ao baixar ${url}: ${res.status}`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  await writeFile(destPath, buf);
+  const { buffer } = await fetchFileBuffer(url);
+  await writeFile(destPath, buffer);
+  return destPath;
+}
+
+// The source video gets an extra check the other assets don't: a bad
+// download here (e.g. Google Drive's HTML interstitial slipping through, or
+// a truncated file) would otherwise reach ffmpeg as a bare "moov atom not
+// found"/"invalid data" crash instead of a message that says what happened.
+async function downloadSourceVideo(url, destPath) {
+  const { buffer } = await fetchFileBuffer(url);
+  if (!looksLikeVideoContainer(buffer)) {
+    throw new Error(
+      `O arquivo baixado de ${url} não é um vídeo válido (formato não reconhecido). Confirme que o link aponta direto para o arquivo de vídeo e que ele está acessível publicamente.`
+    );
+  }
+  await writeFile(destPath, buffer);
   return destPath;
 }
 
@@ -50,7 +64,7 @@ async function runJob(body, onStep) {
   const workDir = await mkdtemp(join(tmpdir(), "vjob-"));
   try {
     const sourcePath = join(workDir, "source.mp4");
-    await downloadTo(body.sourceUrl, sourcePath);
+    await downloadSourceVideo(body.sourceUrl, sourcePath);
 
     const resolvedOps = [];
     for (let i = 0; i < body.operations.length; i++) {

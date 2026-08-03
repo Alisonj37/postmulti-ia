@@ -23,7 +23,7 @@ import { publishToMetaTargets } from "../cf-shared/metaGraph";
 import { extractAuto, searchAuto, extractUrl, searchQuery, PROVIDERS, type Provider, type ScrapeKeys, type SearchTopic } from "../cf-shared/scraping";
 import { publishToYouTube, type YouTubeAccount as YouTubeApiAccount } from "../cf-shared/youtubeApi";
 import { publishToLinkedIn } from "../cf-shared/linkedinApi";
-import { readList, type KVNamespace } from "../cf-shared/kvStore";
+import { readList, writeList, type KVNamespace } from "../cf-shared/kvStore";
 import {
   loadProfiles,
   createProfile,
@@ -357,6 +357,31 @@ async function toolDeleteAutomation(env: Env, args: Record<string, unknown>): Pr
   return { automations };
 }
 
+interface RemixFailureRecord {
+  id: string;
+  content: string;
+  platforms: string[];
+  createdAt: string;
+  error: string;
+}
+
+const REMIX_FAILURES_KEY = "remix_failures";
+const MAX_REMIX_FAILURES = 50;
+
+/**
+ * remix_and_publish_video only creates a trackable Zernio post at the very
+ * end of its chain (Cloudinary upload → optional burn_subtitles ffmpeg job
+ * → create_post) — a failure anywhere before that point used to just throw
+ * and disappear, since no post record ever existed for list_posts to show.
+ * This keeps a small local log of those attempts so toolListPosts can
+ * surface them with status "failed" instead.
+ */
+async function recordRemixFailure(kv: KVNamespace | undefined, record: RemixFailureRecord): Promise<void> {
+  if (!kv) return;
+  const existing = await readList<RemixFailureRecord>(kv, REMIX_FAILURES_KEY);
+  await writeList(kv, REMIX_FAILURES_KEY, [record, ...existing].slice(0, MAX_REMIX_FAILURES));
+}
+
 async function toolCreatePost(env: Env, args: Record<string, unknown>): Promise<unknown> {
   const content = String(args.content ?? "").trim();
   if (!content) throw new Error("O campo 'content' é obrigatório");
@@ -514,9 +539,35 @@ async function toolListPosts(env: Env, args: Record<string, unknown>): Promise<u
     }
   }
 
+  // remix_and_publish_video attempts that failed before a Zernio post ever
+  // got created (see recordRemixFailure) — Zernio has no record of these, so
+  // they'd otherwise never appear here even as "failed".
+  const failures = await readList<RemixFailureRecord>(env.PMIA_KV, REMIX_FAILURES_KEY);
+  for (const f of failures) {
+    for (const platform of f.platforms.length > 0 ? f.platforms : [""]) {
+      rows.push({
+        id: f.id,
+        content: f.content,
+        platform,
+        account: "",
+        status: "failed",
+        published_at: f.createdAt,
+        url: null,
+        error: f.error,
+      });
+    }
+  }
+
+  const parseTime = (s: string | null) => {
+    if (!s) return 0;
+    const t = new Date(s).getTime();
+    return Number.isNaN(t) ? 0 : t;
+  };
+
   const posts = rows
     .filter((r) => !query || r.content.toLowerCase().includes(query))
     .filter((r) => !status || r.status.toLowerCase() === status)
+    .sort((a, b) => parseTime(b.published_at) - parseTime(a.published_at))
     .slice(0, limit);
 
   return { total: posts.length, posts };
@@ -629,72 +680,90 @@ async function toolRemixPublish(env: Env, args: Record<string, unknown>, origin:
   const videoUrl = String(args.video_url ?? "").trim();
   if (!videoUrl) throw new Error("O campo 'video_url' é obrigatório (link do vídeo).");
 
-  const cloud = await getStoredKey(env, "cloudinary_cloud");
-  const preset = await getStoredKey(env, "cloudinary_preset");
-  if (!cloud || !preset) {
-    throw new Error("Cloudinary não configurado. Defina Cloud name + Upload preset em Configurações no app.");
-  }
-
-  const opts = {
-    mirror: args.mirror !== undefined ? Boolean(args.mirror) : true,
-    zoom: args.zoom !== undefined ? Boolean(args.zoom) : true,
-    speed: args.speed !== undefined ? Boolean(args.speed) : true,
-    color: args.color !== undefined ? Boolean(args.color) : true,
-  };
-
-  // Upload the source video to Cloudinary (unsigned).
-  const form = new FormData();
-  form.append("file", toDirectUrl(videoUrl));
-  form.append("upload_preset", preset);
-  const upRes = await fetch(`https://api.cloudinary.com/v1_1/${cloud}/video/upload`, { method: "POST", body: form });
-  const upData = await upRes.json();
-  if (!upRes.ok) throw new Error(`Cloudinary: ${upData.error?.message || upRes.status}`);
-  const publicId = upData.public_id as string;
-
-  const remixUrl = `https://res.cloudinary.com/${cloud}/video/upload/${buildRemixTransform(opts)}/${publicId}.mp4`;
-  // Warm the derived asset so it's ready before publishing (or before the
-  // video editor fetches it as the source for burned-in captions, below).
-  await fetch(remixUrl).catch(() => {});
-
-  // Optional burned-in subtitles — via the real ffmpeg editor (real karaoke
-  // timing, see workers/video-editor), applied ON TOP of the cosmetic remix:
-  // its URL is just another video source, so mirror/zoom/speed/color still
-  // land in the final asset, captions burned in after.
-  let subtitleInfo: { language: string; segments: number } | undefined;
-  let finalUrl = remixUrl;
-  if (args.burn_subtitles === true) {
-    if (!env.PMIA_KV) throw new Error("KV não configurado neste servidor.");
-    const openaiKey = await getStoredKey(env, "openai");
-    const style = {
-      fontSize: args.subtitle_font_size !== undefined ? Number(args.subtitle_font_size) : undefined,
-      highlightColor: typeof args.subtitle_color === "string" ? args.subtitle_color : undefined,
-      maxWords: args.subtitle_words_per_burst !== undefined ? Number(args.subtitle_words_per_burst) : undefined,
-    };
-    const editResult = await runVideoEditJobAndWait(
-      { videoEditorUrl: env.VIDEO_EDITOR_URL || "", videoEditorSecret: env.VIDEO_EDITOR_SECRET || "", cloudinaryCloud: cloud, cloudinaryPreset: preset, openaiKey },
-      env.PMIA_KV,
-      origin,
-      remixUrl,
-      [{ type: "burn_captions", style }]
-    );
-    finalUrl = editResult.videoUrl;
-    if (editResult.transcription) {
-      subtitleInfo = { language: editResult.transcription.language, segments: editResult.transcription.segmentCount };
+  // create_post (below) is the only thing that makes a post trackable via
+  // list_posts, and it only runs at the very end of this chain — so a
+  // failure anywhere before it (Cloudinary upload, the burn_subtitles ffmpeg
+  // job) used to just throw and vanish: no post record ever existed, so
+  // nothing showed up in list_posts, not even as "failed". Recording the
+  // attempt here means toolListPosts can surface it instead.
+  try {
+    const cloud = await getStoredKey(env, "cloudinary_cloud");
+    const preset = await getStoredKey(env, "cloudinary_preset");
+    if (!cloud || !preset) {
+      throw new Error("Cloudinary não configurado. Defina Cloud name + Upload preset em Configurações no app.");
     }
+
+    const opts = {
+      mirror: args.mirror !== undefined ? Boolean(args.mirror) : true,
+      zoom: args.zoom !== undefined ? Boolean(args.zoom) : true,
+      speed: args.speed !== undefined ? Boolean(args.speed) : true,
+      color: args.color !== undefined ? Boolean(args.color) : true,
+    };
+
+    // Upload the source video to Cloudinary (unsigned).
+    const form = new FormData();
+    form.append("file", toDirectUrl(videoUrl));
+    form.append("upload_preset", preset);
+    const upRes = await fetch(`https://api.cloudinary.com/v1_1/${cloud}/video/upload`, { method: "POST", body: form });
+    const upData = await upRes.json();
+    if (!upRes.ok) throw new Error(`Cloudinary: ${upData.error?.message || upRes.status}`);
+    const publicId = upData.public_id as string;
+
+    const remixUrl = `https://res.cloudinary.com/${cloud}/video/upload/${buildRemixTransform(opts)}/${publicId}.mp4`;
+    // Warm the derived asset so it's ready before publishing (or before the
+    // video editor fetches it as the source for burned-in captions, below).
+    await fetch(remixUrl).catch(() => {});
+
+    // Optional burned-in subtitles — via the real ffmpeg editor (real karaoke
+    // timing, see workers/video-editor), applied ON TOP of the cosmetic remix:
+    // its URL is just another video source, so mirror/zoom/speed/color still
+    // land in the final asset, captions burned in after.
+    let subtitleInfo: { language: string; segments: number } | undefined;
+    let finalUrl = remixUrl;
+    if (args.burn_subtitles === true) {
+      if (!env.PMIA_KV) throw new Error("KV não configurado neste servidor.");
+      const openaiKey = await getStoredKey(env, "openai");
+      const style = {
+        fontSize: args.subtitle_font_size !== undefined ? Number(args.subtitle_font_size) : undefined,
+        highlightColor: typeof args.subtitle_color === "string" ? args.subtitle_color : undefined,
+        maxWords: args.subtitle_words_per_burst !== undefined ? Number(args.subtitle_words_per_burst) : undefined,
+      };
+      const editResult = await runVideoEditJobAndWait(
+        { videoEditorUrl: env.VIDEO_EDITOR_URL || "", videoEditorSecret: env.VIDEO_EDITOR_SECRET || "", cloudinaryCloud: cloud, cloudinaryPreset: preset, openaiKey },
+        env.PMIA_KV,
+        origin,
+        remixUrl,
+        [{ type: "burn_captions", style }]
+      );
+      finalUrl = editResult.videoUrl;
+      if (editResult.transcription) {
+        subtitleInfo = { language: editResult.transcription.language, segments: editResult.transcription.segmentCount };
+      }
+    }
+
+    // Publish via the existing create_post path (media_urls → video).
+    const result = await toolCreatePost(env, {
+      content: args.caption ?? "",
+      platforms: args.platforms,
+      account_ids: args.account_ids,
+      media_urls: [finalUrl],
+      scheduled_at: args.scheduled_at,
+      timezone: args.timezone,
+      publish_now: args.publish_now,
+    });
+
+    return { remixed_video_url: finalUrl, ...(subtitleInfo ? { subtitles: subtitleInfo } : {}), publish: result };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    await recordRemixFailure(env.PMIA_KV, {
+      id: crypto.randomUUID(),
+      content: String(args.caption ?? ""),
+      platforms: Array.isArray(args.platforms) ? args.platforms.map(String) : [],
+      createdAt: new Date().toISOString(),
+      error: message,
+    }).catch(() => {});
+    throw err;
   }
-
-  // Publish via the existing create_post path (media_urls → video).
-  const result = await toolCreatePost(env, {
-    content: args.caption ?? "",
-    platforms: args.platforms,
-    account_ids: args.account_ids,
-    media_urls: [finalUrl],
-    scheduled_at: args.scheduled_at,
-    timezone: args.timezone,
-    publish_now: args.publish_now,
-  });
-
-  return { remixed_video_url: finalUrl, ...(subtitleInfo ? { subtitles: subtitleInfo } : {}), publish: result };
 }
 
 // ---- Direct Meta (Facebook/Instagram) Business Manager — separate from Zernio ----
