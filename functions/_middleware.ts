@@ -1863,7 +1863,7 @@ const TOOLS = [
   {
     name: "edit_video",
     description:
-      "Edição de vídeo profissional via ffmpeg de verdade (Worker Cloudflare separado com Container) — corte, legenda com karaokê (.ass, timing por palavra confiável), marca d'água, transição entre clipes, faixa de áudio, ou um filtro ffmpeg cru pra qualquer coisa que as opções estruturadas não cubram. Roda em segundo plano: retorna um job_id na hora, use get_video_job pra acompanhar e pegar a URL final. Aplica as operações na ordem dada, uma depois da outra.",
+      "Edição de vídeo profissional via ffmpeg de verdade (Worker Cloudflare separado com Container) — corte, legenda com karaokê (.ass, timing por palavra confiável), marca d'água, remoção de marca d'água fixa, chroma key (fundo verde), corte automático de silêncio, transição entre clipes, faixa de áudio, ou um filtro ffmpeg cru pra qualquer coisa que as opções estruturadas não cubram. Roda em segundo plano: retorna um job_id na hora, use get_video_job pra acompanhar e pegar a URL final. Aplica as operações na ordem dada, uma depois da outra.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1875,6 +1875,9 @@ const TOOLS = [
             "{type:'trim', start, end} corta o vídeo (segundos). " +
             "{type:'burn_captions', style?} queima legenda estilo TikTok com karaokê real por palavra — não precisa passar timestamps, a fala é transcrita automaticamente; style aceita fontSize, fontFamily, color (cor base), highlightColor (cor de destaque), maxWords (palavras por vez, padrão 3), maxGapSeconds. " +
             "{type:'watermark', imageUrl, position, opacity?} sobrepõe uma imagem; position é north/south/east/west/center/northeast/northwest/southeast/southwest. " +
+            "{type:'delogo', x, y, width, height} remove uma marca d'água/logotipo fixo borrando a região indicada (pixels da resolução original do vídeo) — é interpolação, não reconstrução por IA, só funciona bem pra logo estático numa posição fixa. " +
+            "{type:'chromakey', keyColor?, similarity?, blend?, backgroundColor?} remove fundo verde/azul (chroma key) e compõe sobre uma cor sólida (backgroundColor); todos os campos são opcionais. " +
+            "{type:'silence_trim', thresholdDb?, minSilenceDurationSec?, paddingSec?} detecta e corta automaticamente trechos silenciosos do vídeo; todos os campos são opcionais (padrão sensato). " +
             "{type:'concat_transition', nextClipUrl, transition, durationSec?} junta outro clipe depois do atual; transition é cut/fade/wipeleft/wiperight (cut não precisa de durationSec). " +
             "{type:'audio_track', audioUrl, mode, volume?} adiciona áudio; mode é mix (soma à trilha existente) ou replace (substitui). " +
             "{type:'raw_filter', ffmpegArgs} passa argumentos de ffmpeg crus (avançado — pra qualquer efeito que as opções acima não cobrem).",

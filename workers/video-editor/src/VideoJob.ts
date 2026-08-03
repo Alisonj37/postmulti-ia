@@ -15,12 +15,15 @@ import type { VideoJobRecord } from "./types.js";
 export interface Env {
   PMIA_KV: KVNamespace;
   PMIA_MEDIA: R2Bucket;
+  VIDEO_EDITOR_SECRET?: string;
 }
 
 interface StartPayload {
   jobId: string;
   sourceUrl: string;
   operations: unknown[];
+  /** This Worker's own public origin, so the Container can ping real per-step progress back at /jobs/:jobId/progress. Omitted (progress just won't be pinged) rather than required, since the Worker still works without it. */
+  selfOrigin?: string;
 }
 
 const JOB_TTL_SECONDS = 60 * 60 * 24; // job records don't need to outlive a day
@@ -59,14 +62,21 @@ export class VideoJob extends Container<Env> {
   }
 
   private async runJob(payload: StartPayload): Promise<void> {
-    const { jobId, sourceUrl, operations } = payload;
+    const { jobId, sourceUrl, operations, selfOrigin } = payload;
     try {
       await setStatus(this.env, jobId, { status: "processing", step: "iniciando" });
 
       const containerRequest = new Request("http://container/run", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ jobId, sourceUrl, operations }),
+        body: JSON.stringify({
+          jobId,
+          sourceUrl,
+          operations,
+          ...(selfOrigin
+            ? { progressCallbackUrl: `${selfOrigin}/jobs/${jobId}/progress`, progressCallbackSecret: this.env.VIDEO_EDITOR_SECRET }
+            : {}),
+        }),
       });
       const result = await super.fetch(containerRequest);
 

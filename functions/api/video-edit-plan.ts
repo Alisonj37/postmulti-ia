@@ -6,6 +6,7 @@
 
 import { requireSession } from "../../cf-shared/session";
 import { chatCompletionBody } from "../../cf-shared/openaiChat";
+import { VIDEO_OPERATION_TYPES } from "../../cf-shared/videoEditor";
 
 interface Env {
   APP_PASSWORD?: string;
@@ -21,8 +22,6 @@ function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
 }
 
-const VIDEO_OPERATION_TYPES = ["trim", "burn_captions", "watermark", "concat_transition", "audio_track", "raw_filter"];
-
 const SYSTEM_PROMPT = `Você traduz um pedido de edição de vídeo em português (ou qualquer idioma) para uma lista JSON de operações ffmpeg estruturadas.
 
 Responda APENAS com um objeto JSON no formato {"operations": [...]}, sem texto fora do JSON.
@@ -33,6 +32,9 @@ Cada operação tem um campo "type" e campos específicos:
 - {"type":"watermark","imageUrl":string,"position":"north"|"south"|"east"|"west"|"center"|"northeast"|"northwest"|"southeast"|"southwest","opacity":number} — marca d'água; se o usuário não deu uma URL de imagem, deixe imageUrl como "" e avise no campo "notes" da resposta.
 - {"type":"concat_transition","nextClipUrl":string,"transition":"cut"|"fade"|"wipeleft"|"wiperight","durationSec":number} — junta outro clipe.
 - {"type":"audio_track","audioUrl":string,"mode":"mix"|"replace","volume":number} — adiciona/troca áudio.
+- {"type":"delogo","x":number,"y":number,"width":number,"height":number} — remove um logotipo/marca d'água fixa borrando a região (interpolação de pixels vizinhos, não é reconstrução por IA); se o usuário não especificou a região exata, deixe os campos como 0 e avise em "notes".
+- {"type":"chromakey","keyColor":"0x00FF00","similarity":number,"blend":number,"backgroundColor":"#hex ou nome de cor"} — remove fundo verde/azul (chroma key) e troca por uma cor sólida; todos os campos são opcionais (tem padrão sensato).
+- {"type":"silence_trim","thresholdDb":number,"minSilenceDurationSec":number,"paddingSec":number} — detecta e corta trechos silenciosos automaticamente; todos os campos são opcionais (tem padrão sensato).
 - {"type":"raw_filter","ffmpegArgs":string[]} — só para pedidos muito específicos que não se encaixam nas opções acima.
 
 Só inclua os campos que fazem sentido pro pedido; não invente valores para coisas que o usuário não mencionou. Se o pedido for ambíguo ou faltar uma URL necessária (imagem, próximo clipe, áudio), ainda monte a operação com o campo vazio e explique o que falta em um campo "notes" (string) no nível raiz do JSON, junto de "operations".`;

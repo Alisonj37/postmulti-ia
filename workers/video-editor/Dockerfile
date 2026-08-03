@@ -1,6 +1,8 @@
-# Build stage: compile the pure TS logic (ass.ts/ffmpegOps.ts/types.ts/download.ts)
-# shared with the Durable Object's own bundle, so there's exactly one source
-# of truth for how operations turn into ffmpeg commands.
+# Build stage: compile the pure TS logic (ass.ts/ffmpegOps.ts/types.ts/
+# download.ts/silenceDetect.ts) shared with the Durable Object's own bundle,
+# so there's exactly one source of truth for how operations turn into ffmpeg
+# commands. Debian's ffmpeg apt package below also ships ffprobe, used by
+# silence_trim to read a clip's duration.
 FROM node:22-bookworm-slim AS build
 WORKDIR /app
 COPY package.json tsconfig.container.json ./

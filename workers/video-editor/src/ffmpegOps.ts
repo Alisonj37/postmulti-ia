@@ -13,6 +13,8 @@ export interface ResolvedOperation {
   assetPath?: string;
   /** concat_transition only: duration (seconds) of the clip already built so far, needed to time the xfade/acrossfade offset. */
   currentDurationSec?: number;
+  /** silence_trim only: the segments to KEEP, computed by the Container's own silencedetect pass against the actual current pipeline file — can't be resolved ahead of time like a downloaded asset. */
+  segments?: { start: number; end: number }[];
 }
 
 /** ffmpeg filtergraph syntax treats `:`, `'` and `\` specially inside a filter option value (e.g. ass=path). */
@@ -81,6 +83,34 @@ export function buildFfmpegArgsForOperation(inputPath: string, outputPath: strin
       }
       const filter = `[0:a][1:a]amix=inputs=2:duration=first:weights=1 ${volume}[a]`;
       return ["-y", "-i", inputPath, "-i", resolved.assetPath, "-filter_complex", filter, "-map", "0:v", "-map", "[a]", "-c:v", "copy", outputPath];
+    }
+
+    case "delogo":
+      return ["-y", "-i", inputPath, "-vf", `delogo=x=${op.x}:y=${op.y}:w=${op.width}:h=${op.height}`, "-c:a", "copy", outputPath];
+
+    case "chromakey": {
+      const keyColor = op.keyColor ?? "0x00FF00";
+      const similarity = op.similarity ?? 0.3;
+      const blend = op.blend ?? 0.1;
+      const backgroundColor = op.backgroundColor ?? "black";
+      // color= is a filter-graph *source* (no extra -i needed); scale2ref
+      // sizes the solid-color background to match the real video's
+      // dimensions without a separate ffprobe dimension lookup.
+      const filter =
+        `color=c=${backgroundColor}:s=16x16[bgsrc];[bgsrc][0:v]scale2ref[bgs][main];` +
+        `[main]chromakey=color=${keyColor}:similarity=${similarity}:blend=${blend}[keyed];` +
+        `[bgs][keyed]overlay=format=auto[v]`;
+      return ["-y", "-i", inputPath, "-filter_complex", filter, "-map", "[v]", "-map", "0:a", "-c:a", "copy", outputPath];
+    }
+
+    case "silence_trim": {
+      const segments = resolved.segments;
+      if (!segments || segments.length === 0) {
+        throw new Error("silence_trim precisa de segments já detectados (segments ausente) — isso é preenchido pelo Container, não pelo chamador.");
+      }
+      const expr = segments.map((s) => `between(t,${s.start},${s.end})`).join("+");
+      const filter = `[0:v]select='${expr}',setpts=N/FRAME_RATE/TB[v];[0:a]aselect='${expr}',asetpts=N/SR/TB[a]`;
+      return ["-y", "-i", inputPath, "-filter_complex", filter, "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-c:a", "aac", outputPath];
     }
 
     case "raw_filter":

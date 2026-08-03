@@ -6,7 +6,25 @@
 
 import { uploadVideoToCloudinary, audioUrlFor, transcribeAudio } from "./subtitles";
 
-export const VIDEO_OPERATION_TYPES = ["trim", "burn_captions", "watermark", "concat_transition", "audio_track", "raw_filter"];
+// Adding a new operation type touches ALL of:
+//  1. workers/video-editor/src/types.ts             (VideoOperation union)
+//  2. workers/video-editor/src/ffmpegOps.ts          (buildFfmpegArgsForOperation case)
+//  3. workers/video-editor/src/resolveJobOperation.ts (assetUrlFor + toResolvedOperation cases)
+//  4. this array (the one actually enforced at runtime, imported by video-edit-plan.ts)
+//  5. functions/api/video-edit-plan.ts's SYSTEM_PROMPT (prose, for the free-text AI planner)
+//  6. functions/_middleware.ts's edit_video tool inputSchema.description (prose, for MCP agents)
+//  7. src/pages/VideoEditorPro.tsx's OPERATION_LABELS / OpDraft / buildOperationsPayload (frontend form)
+export const VIDEO_OPERATION_TYPES = [
+  "trim",
+  "burn_captions",
+  "watermark",
+  "concat_transition",
+  "audio_track",
+  "delogo",
+  "chromakey",
+  "silence_trim",
+  "raw_filter",
+];
 
 export interface VideoEditorConfig {
   videoEditorUrl: string;

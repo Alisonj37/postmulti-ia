@@ -144,6 +144,82 @@ describe("buildFfmpegArgsForOperation — audio_track", () => {
   });
 });
 
+describe("buildFfmpegArgsForOperation — delogo", () => {
+  it("builds the delogo filter from the pixel rectangle", () => {
+    const args = buildFfmpegArgsForOperation(IN, OUT, {
+      op: { type: "delogo", x: 10, y: 20, width: 100, height: 50 },
+    });
+    expect(args).toEqual(["-y", "-i", IN, "-vf", "delogo=x=10:y=20:w=100:h=50", "-c:a", "copy", OUT]);
+  });
+});
+
+describe("buildFfmpegArgsForOperation — chromakey", () => {
+  it("keys out the default green and composites over black with default similarity/blend", () => {
+    const args = buildFfmpegArgsForOperation(IN, OUT, { op: { type: "chromakey" } });
+    expect(args).toEqual([
+      "-y",
+      "-i",
+      IN,
+      "-filter_complex",
+      "color=c=black:s=16x16[bgsrc];[bgsrc][0:v]scale2ref[bgs][main];" +
+        "[main]chromakey=color=0x00FF00:similarity=0.3:blend=0.1[keyed];" +
+        "[bgs][keyed]overlay=format=auto[v]",
+      "-map",
+      "[v]",
+      "-map",
+      "0:a",
+      "-c:a",
+      "copy",
+      OUT,
+    ]);
+  });
+
+  it("uses a custom key color, similarity, blend and background color", () => {
+    const args = buildFfmpegArgsForOperation(IN, OUT, {
+      op: { type: "chromakey", keyColor: "0x0000FF", similarity: 0.2, blend: 0.05, backgroundColor: "#ffffff" },
+    });
+    expect(args).toContain(
+      "color=c=#ffffff:s=16x16[bgsrc];[bgsrc][0:v]scale2ref[bgs][main];" +
+        "[main]chromakey=color=0x0000FF:similarity=0.2:blend=0.05[keyed];" +
+        "[bgs][keyed]overlay=format=auto[v]",
+    );
+  });
+});
+
+describe("buildFfmpegArgsForOperation — silence_trim", () => {
+  it("builds a select/aselect filter that keeps only the resolved segments", () => {
+    const args = buildFfmpegArgsForOperation(IN, OUT, {
+      op: { type: "silence_trim" },
+      segments: [{ start: 0, end: 2 }, { start: 3.5, end: 8 }],
+    });
+    expect(args).toEqual([
+      "-y",
+      "-i",
+      IN,
+      "-filter_complex",
+      "[0:v]select='between(t,0,2)+between(t,3.5,8)',setpts=N/FRAME_RATE/TB[v];" +
+        "[0:a]aselect='between(t,0,2)+between(t,3.5,8)',asetpts=N/SR/TB[a]",
+      "-map",
+      "[v]",
+      "-map",
+      "[a]",
+      "-c:v",
+      "libx264",
+      "-c:a",
+      "aac",
+      OUT,
+    ]);
+  });
+
+  it("throws when segments weren't resolved (detection pass didn't run)", () => {
+    expect(() => buildFfmpegArgsForOperation(IN, OUT, { op: { type: "silence_trim" } })).toThrow(/segments/);
+  });
+
+  it("throws when segments is an empty array", () => {
+    expect(() => buildFfmpegArgsForOperation(IN, OUT, { op: { type: "silence_trim" }, segments: [] })).toThrow(/segments/);
+  });
+});
+
 describe("buildFfmpegArgsForOperation — raw_filter", () => {
   it("passes the raw ffmpeg args straight through between -i and the output path", () => {
     const args = buildFfmpegArgsForOperation(IN, OUT, {
