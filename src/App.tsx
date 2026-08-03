@@ -25,7 +25,6 @@ const Profiles = lazy(() => import("@/pages/Profiles"));
 const Settings = lazy(() => import("@/pages/Settings"));
 const TalkingObjects = lazy(() => import("@/pages/TalkingObjects"));
 const CreateFullVideo = lazy(() => import("@/pages/CreateFullVideo"));
-const ImportSubtitleVideo = lazy(() => import("@/pages/ImportSubtitleVideo"));
 const RemixVideo = lazy(() => import("@/pages/RemixVideo"));
 const VideoEditorPro = lazy(() => import("@/pages/VideoEditorPro"));
 const MetaBusiness = lazy(() => import("@/pages/MetaBusiness"));
@@ -98,7 +97,6 @@ export default function App() {
                   <Route path="/accounts" element={<Accounts />} />
                   <Route path="/talking-objects" element={<TalkingObjects />} />
                   <Route path="/create-video" element={<CreateFullVideo />} />
-                  <Route path="/import-subtitle" element={<ImportSubtitleVideo />} />
                   <Route path="/remix" element={<RemixVideo />} />
                   <Route path="/editor-video" element={<VideoEditorPro />} />
                   <Route path="/publicar-direto" element={<DirectCompose />} />
