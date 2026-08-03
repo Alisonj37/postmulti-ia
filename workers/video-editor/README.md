@@ -1,6 +1,6 @@
 # video-editor-worker
 
-Worker Cloudflare separado (não é uma Pages Function) que roda ffmpeg de verdade dentro de um Container, pra edição de vídeo (legenda `.ass` com karaokê real, corte, marca d'água, transição, faixa de áudio). Chamado pelo projeto principal (Pages Functions, `functions/_middleware.ts`) via HTTP autenticado — ver `docs/video-editor.md` na raiz do projeto pra visão geral da arquitetura.
+Worker Cloudflare separado (não é uma Pages Function) que roda ffmpeg de verdade dentro de um Container, pra edição de vídeo (legenda `.ass` com karaokê real, corte, marca d'água, transição, faixa de áudio). Chamado pelo projeto principal (Pages Functions, `functions/_middleware.ts` e `cf-shared/videoEditor.ts`) via HTTP autenticado — as ferramentas MCP `add_subtitles_to_video`, `remix_and_publish_video` e `edit_video`/`get_video_job` são os pontos de entrada.
 
 Existe como projeto Cloudflare separado (não Pages) porque Containers exigem um Durable Object + `wrangler.toml` — o projeto principal é 100% configurado pelo dashboard, sem nenhum arquivo de infra, e misturar os dois arriscava quebrar esse deploy que já funciona.
 

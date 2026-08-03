@@ -85,15 +85,8 @@ import {
   aggregateDirect,
   type DirectAccountAnalytics,
 } from "../cf-shared/directAnalytics";
-import {
-  burnSubtitles,
-  transcribeAndBuildBursts,
-  burstLayers,
-  type SubtitleSegment,
-  type SubtitleStyle,
-  type SubtitleBurst,
-} from "../cf-shared/subtitles";
-import { startVideoEditJob } from "../cf-shared/videoEditor";
+import { wordsFromSegments, type SubtitleSegment } from "../cf-shared/subtitles";
+import { startVideoEditJob, runVideoEditJobAndWait } from "../cf-shared/videoEditor";
 
 interface StoredMetaAccount {
   id: string;
@@ -613,11 +606,7 @@ async function toolGetDirectAnalytics(env: Env, args: Record<string, unknown>): 
 
 // ---- Cloudinary remix + republish ----
 
-function buildRemixTransform(
-  o: { mirror: boolean; zoom: boolean; speed: boolean; color: boolean },
-  bursts?: SubtitleBurst[],
-  subtitleStyle?: SubtitleStyle
-): string {
+function buildRemixTransform(o: { mirror: boolean; zoom: boolean; speed: boolean; color: boolean }): string {
   const geo: string[] = [];
   if (o.mirror) geo.push("a_hflip");
   if (o.zoom) geo.push("c_crop,w_0.92,h_0.92,g_center");
@@ -625,10 +614,6 @@ function buildRemixTransform(
   if (geo.length) chain.push(geo.join(","));
   if (o.speed) chain.push("e_accelerate:8");
   if (o.color) chain.push("e_brightness:6,e_saturation:12");
-  // Burn the subtitles AFTER the geometry steps, so the text isn't flipped or
-  // cropped along with the footage. One layer per burst — small word groups
-  // timed to the voice, not a single block for the whole sentence.
-  if (bursts && bursts.length > 0) chain.push(...burstLayers(bursts, subtitleStyle));
   chain.push("q_auto");
   return chain.join("/");
 }
@@ -639,7 +624,7 @@ function toDirectUrl(url: string): string {
   return url;
 }
 
-async function toolRemixPublish(env: Env, args: Record<string, unknown>): Promise<unknown> {
+async function toolRemixPublish(env: Env, args: Record<string, unknown>, origin: string): Promise<unknown> {
   const videoUrl = String(args.video_url ?? "").trim();
   if (!videoUrl) throw new Error("O campo 'video_url' é obrigatório (link do vídeo).");
 
@@ -665,45 +650,50 @@ async function toolRemixPublish(env: Env, args: Record<string, unknown>): Promis
   if (!upRes.ok) throw new Error(`Cloudinary: ${upData.error?.message || upRes.status}`);
   const publicId = upData.public_id as string;
 
-  // Optional burned-in subtitles — same feature as the "Gerar e queimar
-  // legenda automática" switch on the app's Republicar Vídeo page. Bursts of
-  // 1-4 words timed to the voice, not one block for the whole sentence.
-  let subtitleInfo: { language: string; segments: number } | undefined;
-  let bursts: SubtitleBurst[] | undefined;
-  if (args.burn_subtitles === true) {
-    const openaiKey = await getStoredKey(env, "openai");
-    if (!openaiKey) {
-      throw new Error("OpenAI não configurado — é a chave usada para transcrever o áudio da legenda. Defina em Configurações no app.");
-    }
-    const subs = await transcribeAndBuildBursts(openaiKey, cloud, publicId, {
-      maxWords: args.subtitle_words_per_burst !== undefined ? Number(args.subtitle_words_per_burst) : undefined,
-    });
-    bursts = subs.bursts;
-    subtitleInfo = { language: subs.language, segments: subs.segmentCount };
-  }
-
-  const subtitleStyle: SubtitleStyle = {
-    fontSize: args.subtitle_font_size !== undefined ? Number(args.subtitle_font_size) : undefined,
-    color: typeof args.subtitle_color === "string" ? args.subtitle_color : undefined,
-    background: typeof args.subtitle_background === "string" ? args.subtitle_background : undefined,
-  };
-
-  const remixUrl = `https://res.cloudinary.com/${cloud}/video/upload/${buildRemixTransform(opts, bursts, subtitleStyle)}/${publicId}.mp4`;
-  // Warm the derived asset so it's ready before publishing.
+  const remixUrl = `https://res.cloudinary.com/${cloud}/video/upload/${buildRemixTransform(opts)}/${publicId}.mp4`;
+  // Warm the derived asset so it's ready before publishing (or before the
+  // video editor fetches it as the source for burned-in captions, below).
   await fetch(remixUrl).catch(() => {});
+
+  // Optional burned-in subtitles — via the real ffmpeg editor (real karaoke
+  // timing, see workers/video-editor), applied ON TOP of the cosmetic remix:
+  // its URL is just another video source, so mirror/zoom/speed/color still
+  // land in the final asset, captions burned in after.
+  let subtitleInfo: { language: string; segments: number } | undefined;
+  let finalUrl = remixUrl;
+  if (args.burn_subtitles === true) {
+    if (!env.PMIA_KV) throw new Error("KV não configurado neste servidor.");
+    const openaiKey = await getStoredKey(env, "openai");
+    const style = {
+      fontSize: args.subtitle_font_size !== undefined ? Number(args.subtitle_font_size) : undefined,
+      highlightColor: typeof args.subtitle_color === "string" ? args.subtitle_color : undefined,
+      maxWords: args.subtitle_words_per_burst !== undefined ? Number(args.subtitle_words_per_burst) : undefined,
+    };
+    const editResult = await runVideoEditJobAndWait(
+      { videoEditorUrl: env.VIDEO_EDITOR_URL || "", videoEditorSecret: env.VIDEO_EDITOR_SECRET || "", cloudinaryCloud: cloud, cloudinaryPreset: preset, openaiKey },
+      env.PMIA_KV,
+      origin,
+      remixUrl,
+      [{ type: "burn_captions", style }]
+    );
+    finalUrl = editResult.videoUrl;
+    if (editResult.transcription) {
+      subtitleInfo = { language: editResult.transcription.language, segments: editResult.transcription.segmentCount };
+    }
+  }
 
   // Publish via the existing create_post path (media_urls → video).
   const result = await toolCreatePost(env, {
     content: args.caption ?? "",
     platforms: args.platforms,
     account_ids: args.account_ids,
-    media_urls: [remixUrl],
+    media_urls: [finalUrl],
     scheduled_at: args.scheduled_at,
     timezone: args.timezone,
     publish_now: args.publish_now,
   });
 
-  return { remixed_video_url: remixUrl, ...(subtitleInfo ? { subtitles: subtitleInfo } : {}), publish: result };
+  return { remixed_video_url: finalUrl, ...(subtitleInfo ? { subtitles: subtitleInfo } : {}), publish: result };
 }
 
 // ---- Direct Meta (Facebook/Instagram) Business Manager — separate from Zernio ----
@@ -1148,53 +1138,61 @@ async function toolGenerateSpeech(env: Env, args: Record<string, unknown>): Prom
   return { audioUrl: presign.publicUrl };
 }
 
-async function toolAddSubtitlesToVideo(env: Env, args: Record<string, unknown>): Promise<unknown> {
+async function toolAddSubtitlesToVideo(env: Env, args: Record<string, unknown>, origin: string): Promise<unknown> {
   const videoUrl = String(args.video_url ?? "").trim();
   if (!videoUrl) throw new Error("O campo 'video_url' é obrigatório (link do vídeo a legendar).");
+  if (!env.PMIA_KV) throw new Error("KV não configurado neste servidor.");
 
-  const [cloud, preset, openaiKey] = await Promise.all([
+  const [cloudinaryCloud, cloudinaryPreset, openaiKey] = await Promise.all([
     getStoredKey(env, "cloudinary_cloud"),
     getStoredKey(env, "cloudinary_preset"),
     getStoredKey(env, "openai"),
   ]);
-  if (!cloud || !preset) {
-    throw new Error("Cloudinary não configurado. Defina Cloud name + Upload preset em Configurações no app.");
-  }
 
-  // Callers may pass their own segments (e.g. a translated transcript); only
-  // then is OpenAI optional, since Whisper is what needs the key.
+  // Callers may pass their own segments (e.g. a translated transcript) — then
+  // no transcription happens at all, so Cloudinary/OpenAI stay optional.
   const rawSegments = Array.isArray(args.segments) ? (args.segments as Record<string, unknown>[]) : undefined;
   const segments: SubtitleSegment[] | undefined = rawSegments?.map((s) => ({
     start: Number(s.start) || 0,
     end: Number(s.end) || 0,
     text: String(s.text ?? ""),
   }));
-  if ((!segments || segments.length === 0) && !openaiKey) {
-    throw new Error("OpenAI não configurado — é a chave usada para transcrever o áudio. Defina em Configurações no app.");
-  }
 
-  const style: SubtitleStyle = {
+  const style = {
     fontSize: args.font_size !== undefined ? Number(args.font_size) : undefined,
     fontFamily: typeof args.font_family === "string" ? args.font_family : undefined,
-    color: typeof args.color === "string" ? args.color : undefined,
-    background: typeof args.background === "string" ? args.background : undefined,
+    highlightColor: typeof args.color === "string" ? args.color : undefined,
     maxWords: args.words_per_burst !== undefined ? Number(args.words_per_burst) : undefined,
   };
 
-  const result = await burnSubtitles({
-    cloud,
-    preset,
-    openaiKey: openaiKey || "",
+  const operation: Record<string, unknown> = { type: "burn_captions", style };
+  let language = "fornecido";
+  let transcript = "";
+  let segmentCount = 0;
+  if (segments && segments.length > 0) {
+    operation.words = wordsFromSegments(segments);
+    transcript = segments.map((s) => s.text.trim()).join(" ");
+    segmentCount = segments.length;
+  }
+
+  const result = await runVideoEditJobAndWait(
+    { videoEditorUrl: env.VIDEO_EDITOR_URL || "", videoEditorSecret: env.VIDEO_EDITOR_SECRET || "", cloudinaryCloud, cloudinaryPreset, openaiKey },
+    env.PMIA_KV,
+    origin,
     videoUrl,
-    style,
-    segments,
-  });
+    [operation]
+  );
+  if (result.transcription) {
+    language = result.transcription.language;
+    transcript = result.transcription.transcript;
+    segmentCount = result.transcription.segmentCount;
+  }
 
   return {
     subtitled_video_url: result.videoUrl,
-    language: result.language,
-    segments: result.segmentCount,
-    transcript: result.transcript,
+    language,
+    segments: segmentCount,
+    transcript,
     note: "Publique com create_post usando media_urls=[subtitled_video_url].",
   };
 }
@@ -1473,7 +1471,7 @@ const TOOLS = [
   {
     name: "remix_and_publish_video",
     description:
-      "Reaproveita um vídeo pronto (por link) aplicando pequenas mudanças para reduzir a detecção de conteúdo duplicado, e publica/agenda nas redes. Pode também gerar e queimar legenda automática (burn_subtitles). Requer o link do vídeo (URL direta ou Google Drive) e o Cloudinary configurado nas Configurações do app.",
+      "Reaproveita um vídeo pronto (por link) aplicando pequenas mudanças para reduzir a detecção de conteúdo duplicado, e publica/agenda nas redes. Pode também gerar e queimar legenda automática com karaokê real via ffmpeg (burn_subtitles). Requer o link do vídeo (URL direta ou Google Drive) e o Cloudinary configurado nas Configurações do app.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1490,11 +1488,10 @@ const TOOLS = [
         burn_subtitles: {
           type: "boolean",
           description:
-            "Gerar e queimar legenda automática no vídeo (padrão false) — transcreve o áudio com Whisper e grava o texto na imagem em grupos pequenos de palavras (1-4), sincronizados com a fala, estilo TikTok/CapCut. Mesmo recurso do interruptor 'Gerar e queimar legenda automática' da página Republicar Vídeo do app. Ative ao publicar vídeo falado em TikTok/Reels/Shorts.",
+            "Gerar e queimar legenda automática no vídeo via ffmpeg de verdade (padrão false) — transcreve o áudio com Whisper e grava o texto na imagem em grupos pequenos de palavras (1-4) com karaokê real, sincronizados com a fala. Mesmo recurso do interruptor 'Gerar e queimar legenda automática' da página Republicar Vídeo do app. Ative ao publicar vídeo falado em TikTok/Reels/Shorts. Requer o editor de vídeo (Worker ffmpeg) configurado; pode levar de alguns segundos a alguns minutos.",
         },
         subtitle_font_size: { type: "number", description: "Tamanho da legenda (padrão 44). Só vale com burn_subtitles." },
-        subtitle_color: { type: "string", description: "Cor de destaque do texto, ex: #FFD60A ou orange (padrão um amarelo vivo)." },
-        subtitle_background: { type: "string", description: "Cor da faixa atrás da legenda, ex: black. Padrão nenhuma — texto flutuando sobre o vídeo, sem caixa." },
+        subtitle_color: { type: "string", description: "Cor de destaque da palavra sendo falada, ex: #FFD60A ou orange (padrão um amarelo vivo). O restante do texto fica branco." },
         subtitle_words_per_burst: { type: "number", description: "Quantas palavras aparecem juntas por vez (padrão 3, 1-4 é o normal)." },
       },
       required: ["video_url"],
@@ -1725,15 +1722,14 @@ const TOOLS = [
   {
     name: "add_subtitles_to_video",
     description:
-      "Adiciona legendas QUEIMADAS num vídeo (o texto fica gravado na imagem, como nos Reels/TikTok). Transcreve o áudio automaticamente com Whisper e devolve a URL do vídeo já legendado — publique com create_post usando media_urls. O texto aparece em grupos pequenos de palavras (1-4), sincronizados com a fala, no estilo TikTok/CapCut — não um bloco com a frase inteira. Use sempre que for publicar um vídeo falado no TikTok/Reels/Shorts, onde legenda é praticamente obrigatória. Requer Cloudinary e OpenAI configurados em Configurações.",
+      "Adiciona legendas QUEIMADAS num vídeo via ffmpeg de verdade (karaokê real por palavra, tags .ass \\k — não overlay do Cloudinary). Transcreve o áudio automaticamente com Whisper e devolve a URL do vídeo já legendado — publique com create_post usando media_urls. O texto aparece em grupos pequenos de palavras (1-4), com a palavra sendo falada destacada em cor diferente, sincronizado com a fala — não um bloco com a frase inteira. Use sempre que for publicar um vídeo falado no TikTok/Reels/Shorts, onde legenda é praticamente obrigatória. Pode levar de alguns segundos a alguns minutos (espera o ffmpeg terminar antes de responder). Requer o editor de vídeo (Worker ffmpeg) configurado, e Cloudinary + OpenAI em Configurações.",
     inputSchema: {
       type: "object",
       properties: {
         video_url: { type: "string", description: "URL pública do vídeo (link direto .mp4 ou link do Google Drive)." },
         font_size: { type: "number", description: "Tamanho da fonte (padrão: 44 — legenda estilo manchete, não uma faixa discreta)." },
-        font_family: { type: "string", description: "Fonte (padrão: arial). Ex: arial, verdana, impact." },
-        color: { type: "string", description: "Cor de destaque do texto — nome ou hex, ex: #FFD60A, orange (padrão: um amarelo vivo)." },
-        background: { type: "string", description: "Cor da faixa atrás do texto, ex: black. Padrão nenhuma — texto flutuando sobre o vídeo, sem caixa, como o TikTok nativo." },
+        font_family: { type: "string", description: "Fonte (padrão: Arial). Ex: Arial, Impact." },
+        color: { type: "string", description: "Cor de destaque da palavra sendo falada — nome ou hex, ex: #FFD60A, orange (padrão: um amarelo vivo). O restante do texto fica branco." },
         words_per_burst: { type: "number", description: "Quantas palavras aparecem juntas por vez, trocando em sincronia com a fala (padrão 3, 1-4 é o normal)." },
         segments: {
           type: "array",
@@ -1973,7 +1969,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, o
     case "get_direct_analytics":
       return toolGetDirectAnalytics(env, args);
     case "remix_and_publish_video":
-      return toolRemixPublish(env, args);
+      return toolRemixPublish(env, args, origin);
     case "list_meta_accounts":
       return toolListMetaAccounts(env);
     case "publish_to_meta":
@@ -1997,7 +1993,7 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, o
     case "generate_speech":
       return toolGenerateSpeech(env, args);
     case "add_subtitles_to_video":
-      return toolAddSubtitlesToVideo(env, args);
+      return toolAddSubtitlesToVideo(env, args, origin);
     case "edit_video":
       return toolEditVideo(env, args);
     case "get_video_job":
