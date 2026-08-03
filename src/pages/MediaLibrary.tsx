@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Images, Loader2, RefreshCw, Trash2, Search, Download, Copy, Send,
-  Film, Music, ImageIcon, CheckSquare, Square, X, ImageOff, HardDrive, CloudOff, ShieldCheck,
+  Film, Music, ImageIcon, CheckSquare, Square, X, ImageOff, HardDrive, CloudOff, ShieldCheck, Crop,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,12 +12,14 @@ import {
   listMedia,
   deleteMedia,
   copyToStorage,
+  saveMedia,
   bestUrl,
   withoutCopy,
   type MediaItem,
   type MediaKind,
 } from "@/services/mediaLibraryService";
 import { formatBytes } from "../../cf-shared/mediaStore";
+import { reformatImage } from "@/services/smartCropService";
 
 /**
  * Acervo de tudo que o aplicativo gerou ou recebeu.
@@ -66,6 +68,7 @@ export default function MediaLibrary() {
   const [broken, setBroken] = useState<Set<string>>(new Set());
   const [storageReady, setStorageReady] = useState(true);
   const [copying, setCopying] = useState(false);
+  const [reformatting, setReformatting] = useState<Set<string>>(new Set());
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -148,6 +151,33 @@ export default function MediaLibrary() {
       toast.error(err instanceof Error ? err.message : "Erro ao guardar as cópias");
     } finally {
       setCopying(false);
+    }
+  };
+
+  const handleReformat = async (item: MediaItem) => {
+    setReformatting((prev) => new Set(prev).add(item.id));
+    try {
+      const images = await reformatImage(bestUrl(item));
+      const saved = await saveMedia(
+        images.map((img) => ({
+          url: img.url,
+          kind: "image",
+          title: `${item.title || "Imagem"} — ${img.label}`,
+          source: "reformat_image",
+          width: img.width,
+          height: img.height,
+        }))
+      );
+      setItems(saved);
+      toast.success(`${images.length} formato(s) adicionado(s) à biblioteca — recorte com IA (g_auto).`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao reformatar a imagem", { duration: 9000 });
+    } finally {
+      setReformatting((prev) => {
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
+      });
     }
   };
 
@@ -382,6 +412,16 @@ export default function MediaLibrary() {
                     >
                       <Send className="w-3 h-3" /> Usar
                     </button>
+                    {item.kind === "image" && (
+                      <button
+                        onClick={() => handleReformat(item)}
+                        disabled={reformatting.has(item.id)}
+                        className="p-1.5 rounded bg-accent/40 hover:bg-accent text-muted-foreground transition disabled:opacity-50"
+                        title="Adaptar pra cada formato de rede (recorte com IA)"
+                      >
+                        {reformatting.has(item.id) ? <Loader2 className="w-3 h-3 animate-spin" /> : <Crop className="w-3 h-3" />}
+                      </button>
+                    )}
                     <button
                       onClick={() => copyUrl(bestUrl(item))}
                       className="p-1.5 rounded bg-accent/40 hover:bg-accent text-muted-foreground transition"
