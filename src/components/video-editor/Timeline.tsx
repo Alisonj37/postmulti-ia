@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { Plus, X, GripVertical } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ThumbnailStrip } from "./ThumbnailStrip";
-import { OPERATION_META, OPERATION_TYPES, CATEGORY_ACCENT, type OperationType } from "./operationChips";
+import { OPERATION_META, MANUAL_ADD_OPERATION_TYPES, CATEGORY_ACCENT, type OperationType } from "./operationChips";
 import { clamp, dragTrimStart, dragTrimEnd, formatTimecode } from "./timelineMath";
 
 export interface TimelineChip {
@@ -188,7 +188,7 @@ export function Timeline({
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
-            {OPERATION_TYPES.map((type) => {
+            {MANUAL_ADD_OPERATION_TYPES.map((type) => {
               const meta = OPERATION_META[type];
               const Icon = meta.icon;
               return (

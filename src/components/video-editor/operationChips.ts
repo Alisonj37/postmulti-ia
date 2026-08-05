@@ -45,3 +45,6 @@ export const OPERATION_META: Record<OperationType, { label: string; icon: Lucide
 };
 
 export const OPERATION_TYPES = Object.keys(OPERATION_META) as OperationType[];
+
+/** Types offered in the manual "add operation" menu — excludes concat_transition, which is now driven entirely by the clip pool (ClipStrip) instead of a hand-typed nextClipUrl field. concat_transition chips can still exist (e.g. from the AI text planner) and render fine via OPERATION_META; they're just not offered as a manual add. */
+export const MANUAL_ADD_OPERATION_TYPES = OPERATION_TYPES.filter((t) => t !== "concat_transition");

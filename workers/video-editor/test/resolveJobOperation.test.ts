@@ -60,10 +60,26 @@ describe("toResolvedOperation", () => {
       "/tmp/next-0.mp4",
     );
     expect(resolved).toEqual({
-      op: { type: "concat_transition", nextClipUrl: "https://x/next.mp4", transition: "fade", durationSec: 1 },
+      op: {
+        type: "concat_transition",
+        nextClipUrl: "https://x/next.mp4",
+        transition: "fade",
+        durationSec: 1,
+        currentDurationSec: 10,
+        nextClipIsImage: undefined,
+        nextClipImageDurationSec: undefined,
+      },
       assetPath: "/tmp/next-0.mp4",
       currentDurationSec: 10,
     });
+  });
+
+  it("carries nextClipIsImage/nextClipImageDurationSec through for concat_transition", () => {
+    const resolved = toResolvedOperation(
+      { type: "concat_transition", nextClipUrl: "https://x/photo.jpg", transition: "cut", nextClipIsImage: true, nextClipImageDurationSec: 4 },
+      "/tmp/concat-0.mp4",
+    );
+    expect(resolved.op).toMatchObject({ nextClipIsImage: true, nextClipImageDurationSec: 4 });
   });
 
   it("passes trim and raw_filter through with no assetPath", () => {

@@ -13,7 +13,9 @@ import { Timeline, type TimelineChip } from "@/components/video-editor/Timeline"
 import { ScrubberPreview } from "@/components/video-editor/ScrubberPreview";
 import { OperationInspector } from "@/components/video-editor/OperationInspector";
 import { DelogoRegionPicker } from "@/components/video-editor/DelogoRegionPicker";
+import { ClipStrip } from "@/components/video-editor/ClipStrip";
 import { newDraft, buildOperationsPayload, type OpDraft } from "@/components/video-editor/opDraft";
+import { buildClipJoinOperations, type ClipItem } from "@/components/video-editor/ClipItem";
 import type { OperationType } from "@/components/video-editor/operationChips";
 import { computeContainRect } from "@/components/video-editor/timelineMath";
 
@@ -44,6 +46,7 @@ export default function VideoEditorPro() {
   const [trimStart, setTrimStart] = useState(0);
   const [trimEnd, setTrimEnd] = useState(0);
 
+  const [clips, setClips] = useState<ClipItem[]>([]);
   const [chips, setChips] = useState<OpDraft[]>([]);
   const [selectedChipId, setSelectedChipId] = useState<string | null>(null);
   const [description, setDescription] = useState("");
@@ -83,6 +86,7 @@ export default function VideoEditorPro() {
       setVideoFile(file);
       setVideoUrl(uploaded.originalUrl);
       resetTimelineState();
+      setClips([{ id: `${Date.now()}`, url: uploaded.originalUrl, type: "video", name: file.name }]);
       toast.success("Vídeo importado!");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao importar vídeo", { duration: 9000 });
@@ -109,9 +113,11 @@ export default function VideoEditorPro() {
     }
     // A direct link is already a usable public URL — no need to round-trip
     // through Cloudinary the way a local file upload does.
-    setVideoUrl(toDirectUrl(url));
+    const direct = toDirectUrl(url);
+    setVideoUrl(direct);
     setVideoFile(null);
     resetTimelineState();
+    setClips([{ id: `${Date.now()}`, url: direct, type: "video", name: url.split("/").pop()?.split("?")[0] || "vídeo" }]);
     toast.success("Link pronto!");
   };
 
@@ -119,6 +125,7 @@ export default function VideoEditorPro() {
     setDuration(loadedDuration);
     setTrimEnd(loadedDuration);
     setNativeSize({ width, height });
+    setClips((prev) => (prev.length > 0 && prev[0].durationSec === undefined ? [{ ...prev[0], durationSec: loadedDuration }, ...prev.slice(1)] : prev));
     const el = videoBoxRef.current;
     if (el) setDisplayedBoxSize({ width: el.clientWidth, height: el.clientHeight });
   };
@@ -258,9 +265,14 @@ export default function VideoEditorPro() {
       toast.error("Importe um vídeo primeiro (upload ou link)");
       return;
     }
+    if (clips.length > 0 && clips[0].type !== "video") {
+      toast.error("O primeiro clipe precisa ser um vídeo — arraste um vídeo pra primeira posição na lista de clipes.");
+      return;
+    }
     const trimmed = trimStart > TRIM_EPSILON || trimEnd < duration - TRIM_EPSILON;
-    if (chips.length === 0 && !trimmed) {
-      toast.error("Adicione ao menos uma operação (corte, legenda, marca d'água...)");
+    const joinOps = buildClipJoinOperations(clips, trimmed ? trimEnd - trimStart : duration);
+    if (chips.length === 0 && !trimmed && joinOps.length === 0) {
+      toast.error("Adicione ao menos uma operação (corte, legenda, marca d'água, outro clipe...)");
       return;
     }
     setRunning(true);
@@ -270,6 +282,7 @@ export default function VideoEditorPro() {
     try {
       const operations: Record<string, unknown>[] = [];
       if (trimmed) operations.push({ type: "trim", start: trimStart, end: trimEnd });
+      operations.push(...joinOps);
       operations.push(...buildOperationsPayload(chips));
 
       const { data, error } = await invokeEdgeFunction<{ jobId?: string; error?: string }>("video-edit-run", { videoUrl, operations });
@@ -404,6 +417,12 @@ export default function VideoEditorPro() {
                 }
               />
             </div>
+          </div>
+
+          {/* Clip pool — join more videos/images, CapCut-style */}
+          <div className="glass rounded-xl p-5">
+            <h3 className="text-sm font-semibold text-foreground mb-3">Clipes (junte vários vídeos e imagens)</h3>
+            <ClipStrip clips={clips} onChange={setClips} />
           </div>
 
           {/* Timeline, full width */}

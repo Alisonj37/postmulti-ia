@@ -17,13 +17,14 @@ import { randomUUID } from "node:crypto";
 import { buildFfmpegArgsForOperation } from "../dist/ffmpegOps.js";
 import { buildAssSubtitles } from "../dist/ass.js";
 import { assetUrlFor, toResolvedOperation } from "../dist/resolveJobOperation.js";
-import { fetchFileBuffer, looksLikeVideoContainer } from "../dist/download.js";
+import { fetchFileBuffer, looksLikeVideoContainer, looksLikeImage } from "../dist/download.js";
 import { durationProbeArgs, parseDuration, silenceDetectArgs, parseSilenceIntervals, computeKeepSegments } from "../dist/silenceDetect.js";
+import { dimensionProbeArgs, parseDimensions, imageToVideoClipArgs } from "../dist/imageClip.js";
 
 const execFileAsync = promisify(execFile);
 const PORT = Number(process.env.PORT || 8080);
 
-const ASSET_EXTENSION = { watermark: "png", audio_track: "mp3", concat_transition: "mp4" };
+const ASSET_EXTENSION = { watermark: "png", audio_track: "mp3" };
 
 async function downloadTo(url, destPath) {
   const { buffer } = await fetchFileBuffer(url);
@@ -72,6 +73,37 @@ async function resolveOperation(rawOp, workDir, index, currentInputPath) {
       throw new Error("O vídeo inteiro foi detectado como silêncio — ajuste os parâmetros de corte de silêncio (threshold/duração mínima).");
     }
     return toResolvedOperation(rawOp, undefined, segments);
+  }
+
+  // concat_transition's nextClipUrl can point at a still image instead of a
+  // video — detect that from the actual downloaded bytes (not the URL/
+  // extension, which lies) and convert it into a short silent video clip
+  // matching the current pipeline's own resolution before the normal
+  // concat/xfade filter ever runs. ffmpegOps.ts's concat_transition case
+  // stays untouched: it only ever sees a valid video assetPath.
+  if (rawOp.type === "concat_transition") {
+    const url = assetUrlFor(rawOp);
+    if (!url) return toResolvedOperation(rawOp);
+
+    const { buffer } = await fetchFileBuffer(url);
+    const rawAssetPath = join(workDir, `concat-raw-${index}`);
+    await writeFile(rawAssetPath, buffer);
+
+    let assetPath = rawAssetPath;
+    if (looksLikeImage(buffer)) {
+      const { stdout } = await execFileAsync("ffprobe", dimensionProbeArgs(currentInputPath));
+      const { width, height } = parseDimensions(stdout);
+      assetPath = join(workDir, `concat-${index}.mp4`);
+      await execFileAsync(
+        "ffmpeg",
+        imageToVideoClipArgs(rawAssetPath, assetPath, { width, height, durationSec: rawOp.nextClipImageDurationSec ?? 3 }),
+        { maxBuffer: 1024 * 1024 * 64 }
+      );
+    } else if (!looksLikeVideoContainer(buffer)) {
+      throw new Error(`O arquivo baixado de ${url} não é um vídeo nem uma imagem reconhecida. Confirme que o link do próximo clipe está correto e acessível publicamente.`);
+    }
+
+    return toResolvedOperation(rawOp, assetPath);
   }
 
   const url = assetUrlFor(rawOp);
