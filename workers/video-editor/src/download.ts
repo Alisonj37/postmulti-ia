@@ -14,6 +14,8 @@
 
 const DRIVE_HOSTNAME = /(^|\.)drive\.google\.com$/;
 const textDecoder = new TextDecoder("utf-8");
+/** A stalled/hanging download (dead connection, unresponsive host) used to leave a job stuck in "processing" forever — nothing ever timed out to trip the catch block that marks it "error". */
+const DOWNLOAD_TIMEOUT_MS = 45_000;
 
 function driveFileId(url: URL): string | null {
   const viewMatch = url.pathname.match(/\/file\/d\/([\w-]+)/);
@@ -74,14 +76,26 @@ export async function fetchFileBuffer(rawUrl: string): Promise<{ buffer: Uint8Ar
   let cookie: string | undefined;
 
   for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await fetch(url, { headers: cookie ? { cookie } : undefined });
+    let res: Response;
+    try {
+      res = await fetch(url, { headers: cookie ? { cookie } : undefined, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+    } catch (e) {
+      const timedOut = e instanceof Error && e.name === "TimeoutError";
+      throw new Error(timedOut ? `Download travou (sem resposta em ${DOWNLOAD_TIMEOUT_MS / 1000}s): ${url}` : `Falha ao baixar ${url}: ${e instanceof Error ? e.message : e}`);
+    }
     if (!res.ok) throw new Error(`Falha ao baixar ${url}: ${res.status}`);
 
     const setCookie = res.headers.get("set-cookie");
     if (setCookie) cookie = [cookie, setCookie.split(";")[0]].filter(Boolean).join("; ");
 
     const contentType = res.headers.get("content-type");
-    const buffer = new Uint8Array(await res.arrayBuffer());
+    let buffer: Uint8Array;
+    try {
+      buffer = new Uint8Array(await res.arrayBuffer());
+    } catch (e) {
+      const timedOut = e instanceof Error && e.name === "TimeoutError";
+      throw new Error(timedOut ? `Download travou lendo o corpo da resposta (sem terminar em ${DOWNLOAD_TIMEOUT_MS / 1000}s): ${url}` : `Falha ao ler o corpo de ${url}: ${e instanceof Error ? e.message : e}`);
+    }
 
     if (!isGoogleDriveUrl(url) || !looksLikeHtml(contentType, buffer)) {
       return { buffer, contentType };

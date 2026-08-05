@@ -27,6 +27,13 @@ interface StartPayload {
 }
 
 const JOB_TTL_SECONDS = 60 * 60 * 24; // job records don't need to outlive a day
+// Without a ceiling, a Container that hangs (stuck ffmpeg process, dead
+// network connection) left the job at "processing" in KV forever — nothing
+// ever tripped runJob's catch block, so it never flipped to "error". The UI
+// gives up polling after ~10 minutes either way; timing out server-side a
+// bit before that turns a silent stall into a real, visible failure instead
+// of a job that just never finishes.
+const CONTAINER_TIMEOUT_MS = 8 * 60 * 1000;
 
 async function setStatus(env: Env, jobId: string, patch: Partial<VideoJobRecord>): Promise<void> {
   const key = `video_job:${jobId}`;
@@ -66,6 +73,8 @@ export class VideoJob extends Container<Env> {
     try {
       await setStatus(this.env, jobId, { status: "processing", step: "iniciando" });
 
+      const abortController = new AbortController();
+      const timeoutId = setTimeout(() => abortController.abort(), CONTAINER_TIMEOUT_MS);
       const containerRequest = new Request("http://container/run", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -77,8 +86,20 @@ export class VideoJob extends Container<Env> {
             ? { progressCallbackUrl: `${selfOrigin}/jobs/${jobId}/progress`, progressCallbackSecret: this.env.VIDEO_EDITOR_SECRET }
             : {}),
         }),
+        signal: abortController.signal,
       });
-      const result = await super.fetch(containerRequest);
+
+      let result: Response;
+      try {
+        result = await super.fetch(containerRequest);
+      } catch (e) {
+        if (abortController.signal.aborted) {
+          throw new Error(`O Container não respondeu em ${CONTAINER_TIMEOUT_MS / 1000}s — o vídeo pode ser grande demais ou a edição pode ter travado. Tente novamente com um vídeo menor ou menos operações.`);
+        }
+        throw e;
+      } finally {
+        clearTimeout(timeoutId);
+      }
 
       if (!result.ok) {
         const errorBody = await result.text().catch(() => "");
