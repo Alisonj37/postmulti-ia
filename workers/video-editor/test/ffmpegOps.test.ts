@@ -84,13 +84,24 @@ describe("buildFfmpegArgsForOperation — concat_transition", () => {
     ]);
   });
 
-  it("uses xfade/acrossfade for a fade, offset by the current clip's duration minus the transition length", () => {
+  it("uses xfade/acrossfade for a fade, offset by the current clip's duration minus the transition length minus a safety margin", () => {
     const args = buildFfmpegArgsForOperation(IN, OUT, {
       op: { type: "concat_transition", nextClipUrl: "https://x/next.mp4", transition: "fade", durationSec: 1 },
       assetPath: "/tmp/next.mp4",
       currentDurationSec: 10,
     });
-    expect(args).toContain("[0:v][1:v]xfade=transition=fade:duration=1:offset=9[v];[0:a][1:a]acrossfade=d=1[a]");
+    // offset = 10 - 1 - 0.3 safety margin = 8.7, not a bare 9 — see the
+    // xfade-hang comment in ffmpegOps.ts for why the margin exists.
+    expect(args).toContain("[0:v][1:v]xfade=transition=fade:duration=1:offset=8.7[v];[0:a][1:a]acrossfade=d=1[a]");
+  });
+
+  it("clamps the xfade offset to 0 instead of going negative when the margin would push it below the clip start", () => {
+    const args = buildFfmpegArgsForOperation(IN, OUT, {
+      op: { type: "concat_transition", nextClipUrl: "https://x/next.mp4", transition: "fade", durationSec: 1 },
+      assetPath: "/tmp/next.mp4",
+      currentDurationSec: 1.1,
+    });
+    expect(args).toContain("[0:v][1:v]xfade=transition=fade:duration=1:offset=0[v];[0:a][1:a]acrossfade=d=1[a]");
   });
 
   it("throws when a transition (not a cut) is missing currentDurationSec", () => {
