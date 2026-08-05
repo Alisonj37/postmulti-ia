@@ -67,7 +67,15 @@ export function buildFfmpegArgsForOperation(inputPath: string, outputPath: strin
       const duration = op.durationSec ?? 1;
       const current = resolved.currentDurationSec;
       if (current === undefined) throw new Error("concat_transition com transição precisa de currentDurationSec (duração do clipe atual)");
-      const offset = Math.max(0, current - duration);
+      // xfade needs its crossfade window (offset..offset+duration) to land
+      // strictly inside the first input's actual decodable frames. A
+      // browser-reported duration (what currentDurationSec is computed
+      // from client-side) is frequently a few frames longer than the real
+      // last timestamp — common with variable-frame-rate mobile recordings
+      // — and without this margin xfade waits forever for frames past
+      // end-of-stream instead of erroring, hanging the whole job.
+      const XFADE_SAFETY_MARGIN_SEC = 0.3;
+      const offset = Math.max(0, current - duration - XFADE_SAFETY_MARGIN_SEC);
       const filter = `[0:v][1:v]xfade=transition=${op.transition}:duration=${duration}:offset=${offset}[v];[0:a][1:a]acrossfade=d=${duration}[a]`;
       return ["-y", "-i", inputPath, "-i", resolved.assetPath, "-filter_complex", filter, "-map", "[v]", "-map", "[a]", outputPath];
     }

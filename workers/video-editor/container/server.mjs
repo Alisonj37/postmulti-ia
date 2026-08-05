@@ -26,6 +26,38 @@ const PORT = Number(process.env.PORT || 8080);
 
 const ASSET_EXTENSION = { watermark: "png", audio_track: "mp3" };
 
+// Without a per-process ceiling, a genuinely stuck ffmpeg invocation (e.g.
+// the xfade filter waiting forever for frames past end-of-stream on a
+// malformed/edge-case input) silently burns the WHOLE 8-minute Worker-side
+// container timeout (see VideoJob.ts's CONTAINER_TIMEOUT_MS) before the job
+// ever reports an error — from the UI it just looks like "operação i/N"
+// never advancing. Killing the specific hung ffmpeg call fast surfaces a
+// clear, specific error instead.
+const FFMPEG_TIMEOUT_MS = 6 * 60 * 1000;
+const FFPROBE_TIMEOUT_MS = 30 * 1000;
+
+async function runFfmpeg(args, label) {
+  try {
+    return await execFileAsync("ffmpeg", args, { maxBuffer: 1024 * 1024 * 64, timeout: FFMPEG_TIMEOUT_MS, killSignal: "SIGKILL" });
+  } catch (e) {
+    if (e && e.killed) {
+      throw new Error(`ffmpeg travou (${label}) e foi encerrado após ${FFMPEG_TIMEOUT_MS / 1000}s sem terminar. Tente clipes menores ou uma transição mais simples (corte seco).`);
+    }
+    throw e;
+  }
+}
+
+async function runFfprobe(args, label) {
+  try {
+    return await execFileAsync("ffprobe", args, { timeout: FFPROBE_TIMEOUT_MS, killSignal: "SIGKILL" });
+  } catch (e) {
+    if (e && e.killed) {
+      throw new Error(`ffprobe travou (${label}) e foi encerrado após ${FFPROBE_TIMEOUT_MS / 1000}s sem terminar — o arquivo pode estar corrompido.`);
+    }
+    throw e;
+  }
+}
+
 async function downloadTo(url, destPath) {
   const { buffer } = await fetchFileBuffer(url);
   await writeFile(destPath, buffer);
@@ -61,12 +93,11 @@ async function resolveOperation(rawOp, workDir, index, currentInputPath) {
   }
 
   if (rawOp.type === "silence_trim") {
-    const { stdout } = await execFileAsync("ffprobe", durationProbeArgs(currentInputPath));
+    const { stdout } = await runFfprobe(durationProbeArgs(currentInputPath), "silence_trim: duração");
     const totalDuration = parseDuration(stdout);
-    const { stderr } = await execFileAsync(
-      "ffmpeg",
+    const { stderr } = await runFfmpeg(
       silenceDetectArgs(currentInputPath, rawOp.thresholdDb ?? -30, rawOp.minSilenceDurationSec ?? 0.5),
-      { maxBuffer: 1024 * 1024 * 64 }
+      "silence_trim: detecção de silêncio"
     );
     const segments = computeKeepSegments(totalDuration, parseSilenceIntervals(stderr), { paddingSec: rawOp.paddingSec ?? 0.15 });
     if (segments.length === 0) {
@@ -91,13 +122,12 @@ async function resolveOperation(rawOp, workDir, index, currentInputPath) {
 
     let assetPath = rawAssetPath;
     if (looksLikeImage(buffer)) {
-      const { stdout } = await execFileAsync("ffprobe", dimensionProbeArgs(currentInputPath));
+      const { stdout } = await runFfprobe(dimensionProbeArgs(currentInputPath), "concat_transition: dimensões");
       const { width, height } = parseDimensions(stdout);
       assetPath = join(workDir, `concat-${index}.mp4`);
-      await execFileAsync(
-        "ffmpeg",
+      await runFfmpeg(
         imageToVideoClipArgs(rawAssetPath, assetPath, { width, height, durationSec: rawOp.nextClipImageDurationSec ?? 3 }),
-        { maxBuffer: 1024 * 1024 * 64 }
+        "concat_transition: converter imagem em clipe"
       );
     } else if (!looksLikeVideoContainer(buffer)) {
       throw new Error(`O arquivo baixado de ${url} não é um vídeo nem uma imagem reconhecida. Confirme que o link do próximo clipe está correto e acessível publicamente.`);
@@ -126,7 +156,7 @@ async function runJob(body, onStep) {
       onStep?.(`operação ${i + 1}/${body.operations.length}: ${rawOp.type}`);
       const resolved = await resolveOperation(rawOp, workDir, i, lastOutput);
       const outputPath = join(workDir, `step-${i}.mp4`);
-      await execFileAsync("ffmpeg", buildFfmpegArgsForOperation(lastOutput, outputPath, resolved), { maxBuffer: 1024 * 1024 * 64 });
+      await runFfmpeg(buildFfmpegArgsForOperation(lastOutput, outputPath, resolved), rawOp.type);
       lastOutput = outputPath;
     }
 
