@@ -1878,7 +1878,7 @@ const TOOLS = [
             "{type:'delogo', x, y, width, height} remove uma marca d'água/logotipo fixo borrando a região indicada (pixels da resolução original do vídeo) — é interpolação, não reconstrução por IA, só funciona bem pra logo estático numa posição fixa. " +
             "{type:'chromakey', keyColor?, similarity?, blend?, backgroundColor?} remove fundo verde/azul (chroma key) e compõe sobre uma cor sólida (backgroundColor); todos os campos são opcionais. " +
             "{type:'silence_trim', thresholdDb?, minSilenceDurationSec?, paddingSec?} detecta e corta automaticamente trechos silenciosos do vídeo; todos os campos são opcionais (padrão sensato). " +
-            "{type:'concat_transition', nextClipUrl, transition, durationSec?} junta outro clipe depois do atual; transition é cut/fade/wipeleft/wiperight (cut não precisa de durationSec). " +
+            "{type:'concat_transition', nextClipUrl, transition, durationSec?, currentDurationSec?, nextClipIsImage?, nextClipImageDurationSec?} junta outro clipe (ou uma imagem, se nextClipIsImage for true — vira um clipe parado de nextClipImageDurationSec segundos, padrão 3) depois do atual; transition é cut/fade/wipeleft/wiperight (cut não precisa de durationSec/currentDurationSec; as outras precisam de currentDurationSec = duração em segundos do resultado acumulado até este ponto do pipeline). " +
             "{type:'audio_track', audioUrl, mode, volume?} adiciona áudio; mode é mix (soma à trilha existente) ou replace (substitui). " +
             "{type:'raw_filter', ffmpegArgs} passa argumentos de ffmpeg crus (avançado — pra qualquer efeito que as opções acima não cobrem).",
           items: { type: "object" },

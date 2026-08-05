@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { toDirectDownloadUrl, fetchFileBuffer, looksLikeVideoContainer } from "../src/download";
+import { toDirectDownloadUrl, fetchFileBuffer, looksLikeVideoContainer, looksLikeImage } from "../src/download";
 
 // Regression coverage for the Google Drive large-file bug: for files above
 // some size threshold, drive.google.com/uc?export=download returns an HTML
@@ -140,5 +140,40 @@ describe("looksLikeVideoContainer", () => {
 
   it("rejects a too-short buffer", () => {
     expect(looksLikeVideoContainer(new Uint8Array([1, 2, 3]))).toBe(false);
+  });
+});
+
+describe("looksLikeImage", () => {
+  it("accepts a JPEG signature", () => {
+    expect(looksLikeImage(new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0, 0, 0, 0]))).toBe(true);
+  });
+
+  it("accepts a PNG signature", () => {
+    expect(looksLikeImage(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]))).toBe(true);
+  });
+
+  it("accepts a GIF signature", () => {
+    const buf = new Uint8Array(12);
+    buf.set(textEncoder.encode("GIF89a"), 0);
+    expect(looksLikeImage(buf)).toBe(true);
+  });
+
+  it("accepts a WebP RIFF container", () => {
+    const buf = new Uint8Array(12);
+    buf.set(textEncoder.encode("RIFF"), 0);
+    buf.set(textEncoder.encode("WEBP"), 8);
+    expect(looksLikeImage(buf)).toBe(true);
+  });
+
+  it("rejects an mp4 video", () => {
+    expect(looksLikeImage(mp4Buffer())).toBe(false);
+  });
+
+  it("rejects an HTML page", () => {
+    expect(looksLikeImage(textEncoder.encode("<!doctype html><html>nope</html>"))).toBe(false);
+  });
+
+  it("rejects a too-short buffer", () => {
+    expect(looksLikeImage(new Uint8Array([1, 2, 3]))).toBe(false);
   });
 });

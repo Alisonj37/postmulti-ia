@@ -27,7 +27,8 @@ export type VideoOperation =
   | { type: "trim"; start: number; end: number }
   | { type: "burn_captions"; words: WordTimestamp[]; style?: CaptionStyle }
   | { type: "watermark"; imageUrl: string; position: "north" | "south" | "east" | "west" | "center" | "northeast" | "northwest" | "southeast" | "southwest"; opacity?: number }
-  | { type: "concat_transition"; nextClipUrl: string; transition: "fade" | "cut" | "wipeleft" | "wiperight"; durationSec?: number }
+  /** currentDurationSec (transitions other than "cut" only) is the duration in seconds of the pipeline's output so far, needed to time the crossfade offset — the caller computes it since it isn't known until this op runs. nextClipIsImage marks nextClipUrl as a still image rather than a video; the Container converts it into a short silent video clip (nextClipImageDurationSec, default 3s) before running the normal concat/xfade filter, so this operation's own filtergraph never has to special-case images. */
+  | { type: "concat_transition"; nextClipUrl: string; transition: "fade" | "cut" | "wipeleft" | "wiperight"; durationSec?: number; currentDurationSec?: number; nextClipIsImage?: boolean; nextClipImageDurationSec?: number }
   | { type: "audio_track"; audioUrl: string; mode: "mix" | "replace"; volume?: number }
   /** Removes a static logo/watermark by blur-interpolating it from surrounding pixels (ffmpeg's delogo) — NOT AI inpainting, only works for a fixed rectangular region. Coordinates are pixel ints in the SOURCE video's native resolution. */
   | { type: "delogo"; x: number; y: number; width: number; height: number }
