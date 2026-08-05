@@ -99,6 +99,23 @@ describe("fetchFileBuffer", () => {
 
     await expect(fetchFileBuffer("https://res.cloudinary.com/demo/video/upload/x.mp4")).rejects.toThrow(/404/);
   });
+
+  it("throws a clear timeout error instead of hanging forever when the connection stalls", async () => {
+    const timeoutError = new DOMException("The operation timed out.", "TimeoutError");
+    const fetchMock = vi.fn().mockRejectedValue(timeoutError);
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(fetchFileBuffer("https://res.cloudinary.com/demo/video/upload/x.mp4")).rejects.toThrow(/travou/);
+  });
+
+  it("passes an AbortSignal to fetch so a stalled request actually gets cut off", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(binaryResponse(mp4Buffer()));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fetchFileBuffer("https://res.cloudinary.com/demo/video/upload/x.mp4");
+    const signal = fetchMock.mock.calls[0][1]?.signal;
+    expect(signal).toBeInstanceOf(AbortSignal);
+  });
 });
 
 describe("looksLikeVideoContainer", () => {
