@@ -3,11 +3,15 @@ import { buildFfmpegArgsForOperation, planFfmpegPipeline } from "../src/ffmpegOp
 
 const IN = "/tmp/in.mp4";
 const OUT = "/tmp/out.mp4";
+// Espelha o ENCODE de src/ffmpegOps.ts: sem -preset o libx264 usa "medium",
+// que medimos custar 2,3x mais CPU — caro num Container onde cada operação é
+// um processo ffmpeg inteiro.
+const ENCODE = ["-c:v", "libx264", "-preset", "veryfast", "-threads", "0"];
 
 describe("buildFfmpegArgsForOperation — trim", () => {
   it("re-encodes for a frame-accurate cut between start and end", () => {
     const args = buildFfmpegArgsForOperation(IN, OUT, { op: { type: "trim", start: 1.5, end: 3.2 } });
-    expect(args).toEqual(["-y", "-i", IN, "-ss", "1.5", "-to", "3.2", "-c:v", "libx264", "-c:a", "aac", OUT]);
+    expect(args).toEqual(["-y", "-i", IN, "-ss", "1.5", "-to", "3.2", ...ENCODE, "-c:a", "aac", OUT]);
   });
 });
 
@@ -17,7 +21,7 @@ describe("buildFfmpegArgsForOperation — burn_captions", () => {
       op: { type: "burn_captions", words: [] },
       assetPath: "/tmp/captions.ass",
     });
-    expect(args).toEqual(["-y", "-i", IN, "-vf", "ass=/tmp/captions.ass", "-c:a", "copy", OUT]);
+    expect(args).toEqual(["-y", "-i", IN, "-vf", "ass=/tmp/captions.ass", ...ENCODE, "-c:a", "copy", OUT]);
   });
 
   it("escapes colons in the .ass path, since ffmpeg filter syntax treats : as an option separator", () => {
@@ -47,6 +51,7 @@ describe("buildFfmpegArgsForOperation — watermark", () => {
       "/tmp/wm.png",
       "-filter_complex",
       "[1:v]format=rgba,colorchannelmixer=aa=1[wm];[0:v][wm]overlay=(W-w)/2:H-h-20",
+      ...ENCODE,
       "-c:a",
       "copy",
       OUT,
@@ -80,6 +85,9 @@ describe("buildFfmpegArgsForOperation — concat_transition", () => {
       "[v]",
       "-map",
       "[a]",
+      ...ENCODE,
+      "-c:a",
+      "aac",
       OUT,
     ]);
   });
@@ -165,7 +173,7 @@ describe("buildFfmpegArgsForOperation — delogo", () => {
     const args = buildFfmpegArgsForOperation(IN, OUT, {
       op: { type: "delogo", x: 10, y: 20, width: 100, height: 50 },
     });
-    expect(args).toEqual(["-y", "-i", IN, "-vf", "delogo=x=10:y=20:w=100:h=50", "-c:a", "copy", OUT]);
+    expect(args).toEqual(["-y", "-i", IN, "-vf", "delogo=x=10:y=20:w=100:h=50", ...ENCODE, "-c:a", "copy", OUT]);
   });
 });
 
@@ -184,6 +192,7 @@ describe("buildFfmpegArgsForOperation — chromakey", () => {
       "[v]",
       "-map",
       "0:a",
+      ...ENCODE,
       "-c:a",
       "copy",
       OUT,
@@ -219,8 +228,7 @@ describe("buildFfmpegArgsForOperation — silence_trim", () => {
       "[v]",
       "-map",
       "[a]",
-      "-c:v",
-      "libx264",
+      ...ENCODE,
       "-c:a",
       "aac",
       OUT,
