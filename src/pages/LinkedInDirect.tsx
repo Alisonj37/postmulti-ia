@@ -58,7 +58,7 @@ export default function LinkedInDirect() {
       .then((data) => {
         setAccounts(data.accounts);
         setKvConfigured(data.kvConfigured);
-        if (data.accounts.length > 0 && !selectedId) setSelectedId(data.accounts[0].id);
+        setSelectedId((current) => current || data.accounts[0]?.id || "");
       })
       .catch(() => toast.error("Erro ao carregar contas do LinkedIn"))
       .finally(() => setLoading(false));

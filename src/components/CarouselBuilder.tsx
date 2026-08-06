@@ -1,7 +1,7 @@
 import { useState, useCallback } from "react";
 import {
   Loader2, RefreshCw, Palette, Type, Hash, ImagePlus, Wand2,
-  ChevronLeft, ChevronRight, GripVertical, Trash2, Plus, X, Images, Sparkles
+  ChevronLeft, ChevronRight, GripVertical, Trash2, Plus, X, Images, Sparkles, ScanSearch
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

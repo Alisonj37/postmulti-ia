@@ -3,7 +3,12 @@ import { Loader2, RefreshCw, ImagePlus, Check, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import { invokeEdgeFunction, fetchApiKeysForEdge } from "@/services/edgeFunctionDebug";
+import {
+  edgeErrorMessage,
+  fetchApiKeysForEdge,
+  invokeEdgeFunction,
+  type GenerateImageResponse,
+} from "@/services/edgeFunctionDebug";
 
 interface CarouselSlotsPanelProps {
   content: string;
@@ -59,7 +64,7 @@ export default function CarouselSlotsPanel({
         prompt = `Create a call-to-action Instagram carousel final slide. Display the text "${randomCta}" as the main element. Use engaging design, arrows or icons pointing to action. Bold typography, modern social media style. Match a professional brand identity.`;
       }
 
-      const { data, error } = await invokeEdgeFunction("generate-image", {
+      const { data, error } = await invokeEdgeFunction<GenerateImageResponse>("generate-image", {
           prompt,
           rawPrompt: true,
           quantity: 1,
@@ -67,7 +72,7 @@ export default function CarouselSlotsPanel({
           ...(await fetchApiKeysForEdge()),
       });
 
-      if (error) throw new Error(error.message);
+      if (error) throw new Error(edgeErrorMessage(error, "Erro ao gerar imagem"));
       if (data?.error) throw new Error(data.error);
 
       const url = data?.imageUrl || data?.imageUrls?.[0];

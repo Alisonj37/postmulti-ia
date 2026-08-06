@@ -8,7 +8,12 @@ import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
 import { Link } from "react-router-dom";
 import { generateTalkingVideo, isKieConfigured } from "@/services/kieai";
-import { invokeEdgeFunction, fetchApiKeysForEdge } from "@/services/edgeFunctionDebug";
+import {
+  edgeErrorMessage,
+  fetchApiKeysForEdge,
+  invokeEdgeFunction,
+  type GenerateImageResponse,
+} from "@/services/edgeFunctionDebug";
 import { apiFetch } from "@/lib/apiClient";
 import { uploadMedia } from "@/services/lateService";
 import { dataUrlToBlob } from "@/lib/dataUrl";
@@ -96,14 +101,14 @@ export default function KieAiTalkingSection() {
     setAiImageUrl(null);
     try {
       const apiKeys = await fetchApiKeysForEdge();
-      const { data, error: err } = await invokeEdgeFunction("generate-image", {
+      const { data, error: err } = await invokeEdgeFunction<GenerateImageResponse>("generate-image", {
         prompt: getStylePrompt(objectDesc, style, emotion),
         rawPrompt: true,
         quantity: 1,
         aspectRatio: "1:1",
         ...apiKeys,
       });
-      if (err) throw new Error(typeof err === "object" && err !== null && "message" in err ? String((err as { message: unknown }).message) : "Falha ao gerar imagem");
+      if (err) throw new Error(edgeErrorMessage(err, "Falha ao gerar imagem"));
       const raw = data?.imageUrl || data?.images?.[0];
       if (!raw) throw new Error("Nenhuma imagem foi retornada. Configure sua API Key do Kie.ai em Configurações.");
       const hosted = await ensureHostedUrl(raw, `talking-object-${Date.now()}.png`);

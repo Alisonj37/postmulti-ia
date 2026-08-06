@@ -4,7 +4,12 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import { invokeEdgeFunction, fetchApiKeysForEdge } from "@/services/edgeFunctionDebug";
+import {
+  edgeErrorMessage,
+  fetchApiKeysForEdge,
+  invokeEdgeFunction,
+  type GenerateImageResponse,
+} from "@/services/edgeFunctionDebug";
 import { uploadMedia } from "@/services/lateService";
 import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
 import SocialCardDialog from "@/components/SocialCardDialog";
@@ -108,7 +113,7 @@ export default function ImageGeneratorPanel({
     setGenerating(true);
     try {
       const apiKeys = await fetchApiKeysForEdge();
-      const { data, error } = await invokeEdgeFunction("generate-image", {
+      const { data, error } = await invokeEdgeFunction<GenerateImageResponse>("generate-image", {
           prompt: content.trim().slice(0, 500),
           quantity: effectiveQuantity,
           aspectRatio: effectiveRatio,
@@ -116,7 +121,7 @@ export default function ImageGeneratorPanel({
           model: isFree(engine) ? engine : undefined,
           ...apiKeys,
       });
-      if (error) throw new Error(error.message || "Erro ao gerar imagem");
+      if (error) throw new Error(edgeErrorMessage(error, "Erro ao gerar imagem"));
       if (data?.error) throw new Error(data.error);
 
       if (data?.imageUrls?.length) {
@@ -148,7 +153,7 @@ export default function ImageGeneratorPanel({
     setRegeneratingIdx(idx);
     try {
       const apiKeys = await fetchApiKeysForEdge();
-      const { data, error } = await invokeEdgeFunction("generate-image", {
+      const { data, error } = await invokeEdgeFunction<GenerateImageResponse>("generate-image", {
           prompt: content.trim().slice(0, 500),
           quantity: 1,
           aspectRatio: effectiveRatio,
@@ -158,7 +163,7 @@ export default function ImageGeneratorPanel({
           model: isFree(engine) ? engine : undefined,
           ...apiKeys,
       });
-      if (error) throw new Error(error.message);
+      if (error) throw new Error(edgeErrorMessage(error, "Erro ao regenerar imagem"));
       if (data?.error) throw new Error(data.error);
       const newUrl = data?.imageUrl || data?.imageUrls?.[0];
       if (newUrl) {
