@@ -8,7 +8,7 @@
 // containers are processed async, so we poll status before publishing.
 
 import { requireSession } from "../../cf-shared/session";
-import { publishToMetaTargets, type MetaPublishBody } from "../../cf-shared/metaGraph";
+import { publishToMetaTargets, type MetaPublishBody, type MetaPostType } from "../../cf-shared/metaGraph";
 import { readList, type KVNamespace } from "../../cf-shared/kvStore";
 import { recordHistory as appendHistory } from "../../cf-shared/historyStore";
 
@@ -37,6 +37,12 @@ interface HistoryEntry {
   message: string;
   targets: ("facebook" | "instagram")[];
   mediaType?: "image" | "video";
+  /** Formato realmente usado (feed/reel/story) — sem isto o histórico não distingue um Story de um post de feed. */
+  postType?: MetaPostType;
+  /** Provedor usado. Esta rota é sempre "meta"; fica explícito para o histórico não depender de adivinhação. */
+  provider?: "meta" | "zernio";
+  /** URLs publicadas, para permitir tentar de novo só o destino que falhou sem remontar o post. */
+  mediaUrls?: { url: string; type: "image" | "video" }[];
   scheduledAt?: string;
   success: Record<string, boolean>;
   errors?: Record<string, string>;
@@ -101,6 +107,9 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       message: (body.message || "").slice(0, 280),
       targets,
       mediaType: body.mediaType,
+      postType: body.postType ?? "feed",
+      provider: "meta",
+      mediaUrls: body.mediaUrls ?? (body.mediaUrl ? [{ url: body.mediaUrl, type: body.mediaType ?? "image" }] : undefined),
       scheduledAt: body.scheduledAt,
       success: Object.fromEntries(targets.map((t) => [t, !!results[t]])),
       errors: hasErrors ? errors : undefined,

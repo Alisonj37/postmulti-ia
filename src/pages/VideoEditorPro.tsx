@@ -22,6 +22,18 @@ import { computeContainRect } from "@/components/video-editor/timelineMath";
 const ACCEPTED = ".mp4,.mov,.avi,.webm,.mkv";
 const TRIM_EPSILON = 0.05;
 
+/** Etapas persistidas no job — o que a UI mostra enquanto processa, e onde falhou quando falha. */
+const STAGE_LABEL: Record<string, string> = {
+  queued: "Na fila...",
+  downloading: "Baixando o vídeo...",
+  transcribing: "Transcrevendo a fala (legenda automática)...",
+  rendering: "Renderizando com ffmpeg...",
+  uploading: "Salvando o vídeo...",
+  completed: "Concluído",
+  failed: "Falhou",
+  cancelled: "Cancelado",
+};
+
 function parseStepProgress(step: string): { index: number; total: number } | null {
   const match = step.match(/operação (\d+)\/(\d+)/);
   if (!match) return null;
@@ -111,14 +123,36 @@ export default function VideoEditorPro() {
       toast.error("Cole o link do vídeo");
       return;
     }
-    // A direct link is already a usable public URL — no need to round-trip
-    // through Cloudinary the way a local file upload does.
-    const direct = toDirectUrl(url);
-    setVideoUrl(direct);
-    setVideoFile(null);
-    resetTimelineState();
-    setClips([{ id: `${Date.now()}`, url: direct, type: "video", name: url.split("/").pop()?.split("?")[0] || "vídeo" }]);
-    toast.success("Link pronto!");
+    // Antes, o link ia CRU para o <video> do preview. Com Google Drive isso
+    // resulta em tela preta: o Drive devolve uma página HTML de confirmação
+    // em vez do arquivo, não manda Content-Type de vídeo, não atende
+    // requisição Range e é bloqueado por CORS — o <video> falha em silêncio.
+    // Passar pelo /api/fetch-video (que já sabe seguir a confirmação do
+    // Drive) e reenviar para o CDN devolve uma URL que realmente toca, e é o
+    // mesmo caminho que o pool de clipes já usa.
+    setImporting(true);
+    try {
+      const res = await apiFetch(`/api/fetch-video?url=${encodeURIComponent(toDirectUrl(url))}`);
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: `Erro ${res.status}` }));
+        throw new Error(err.error || `Erro ${res.status}`);
+      }
+      const blob = await res.blob();
+      if (!blob.type.startsWith("video/") && blob.size < 1024) {
+        throw new Error("O link não devolveu um arquivo de vídeo. Confirme que ele aponta direto para o arquivo e que o compartilhamento é público.");
+      }
+      const name = url.split("/").pop()?.split("?")[0] || "video.mp4";
+      const uploaded = await uploadFile(new File([blob], name, { type: blob.type || "video/mp4" }));
+      setVideoUrl(uploaded.originalUrl);
+      setVideoFile(null);
+      resetTimelineState();
+      setClips([{ id: `${Date.now()}`, url: uploaded.originalUrl, type: "video", name }]);
+      toast.success("Vídeo importado do link!");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao importar o link", { duration: 9000 });
+    } finally {
+      setImporting(false);
+    }
   };
 
   const handleLoadedMetadata = (loadedDuration: number, width: number, height: number) => {
@@ -248,9 +282,12 @@ export default function VideoEditorPro() {
           return;
         }
         if (data.status === "error") {
-          throw new Error(data.error || "A edição falhou");
+          // A etapa vem do job, então o erro diz ONDE quebrou em vez de só
+          // "falhou" — e o return encerra o polling (antes, um job travado
+          // deixava a tela girando até o limite de tentativas).
+          throw new Error(data.failedStage ? `${STAGE_LABEL[data.failedStage] ?? data.failedStage}: ${data.error || "falhou"}` : data.error || "A edição falhou");
         }
-        setStep(data.step || (data.status === "processing" ? "Processando..." : "Na fila..."));
+        setStep(data.step || STAGE_LABEL[data.stage] || (data.status === "processing" ? "Processando..." : "Na fila..."));
         setProgress(Math.min(10 + Math.round((i / maxAttempts) * 85), 95));
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "Erro ao acompanhar a edição", { duration: 9000 });

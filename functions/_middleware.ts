@@ -19,7 +19,7 @@
 
 import { zernioProxy, unpublishPostRaw, deletePostRaw } from "../cf-shared/zernio";
 import { fetchAnalytics } from "../cf-shared/analytics";
-import { publishToMetaTargets } from "../cf-shared/metaGraph";
+import { publishToMetaTargets, type MetaPostType } from "../cf-shared/metaGraph";
 import { extractAuto, searchAuto, extractUrl, searchQuery, PROVIDERS, type Provider, type ScrapeKeys, type SearchTopic } from "../cf-shared/scraping";
 import { publishToYouTube, type YouTubeAccount as YouTubeApiAccount } from "../cf-shared/youtubeApi";
 import { publishToLinkedIn } from "../cf-shared/linkedinApi";
@@ -808,21 +808,38 @@ async function toolPublishMeta(env: Env, args: Record<string, unknown>): Promise
 
   const mediaUrl = args.media_url ? String(args.media_url) : undefined;
   const mediaType = mediaUrl ? (detectMediaType(mediaUrl) as "image" | "video") : undefined;
+  // Várias mídias: carrossel no feed, um card por mídia no Story.
+  const mediaUrls = Array.isArray(args.media_urls)
+    ? args.media_urls.map((u) => ({ url: String(u), type: detectMediaType(String(u)) as "image" | "video" }))
+    : undefined;
+
+  const postTypeArg = args.post_type ? String(args.post_type) : "feed";
+  if (!["feed", "reel", "story"].includes(postTypeArg)) {
+    throw new Error("O campo 'post_type' aceita 'feed', 'reel' ou 'story'.");
+  }
+  const postType = postTypeArg as MetaPostType;
 
   const { results, errors } = await publishToMetaTargets(
     {
       pageId: account.pageId,
       pageAccessToken: account.pageAccessToken,
       igUserId: account.igUserId,
+      // Sem isto, uma conta cujo token do Instagram difere do da Página
+      // falhava com "Invalid OAuth 2.0 Access Token" só pelo MCP — a UI já
+      // mandava o campo, a ferramenta MCP é que o estava perdendo.
+      igAccessToken: account.igAccessToken,
       message: args.message ? String(args.message) : undefined,
       mediaUrl,
       mediaType,
+      mediaUrls,
+      postType,
       scheduledAt: args.scheduled_at ? String(args.scheduled_at) : undefined,
+      label: account.label,
     },
     targets
   );
 
-  return { account: account.label, results, errors: Object.keys(errors).length > 0 ? errors : undefined };
+  return { account: account.label, postType, results, errors: Object.keys(errors).length > 0 ? errors : undefined };
 }
 
 // ---- Direct YouTube — separate from Zernio ----
@@ -1598,19 +1615,30 @@ const TOOLS = [
   {
     name: "publish_to_meta",
     description:
-      "Publica/agenda diretamente via Graph API do Meta, usando uma conta cadastrada em list_meta_accounts (token de página próprio do cliente) — não usa o Zernio. Facebook suporta agendamento nativo; Instagram não suporta agendamento pela API (só publica na hora) e exige mídia (imagem ou vídeo).",
+      "Publica/agenda diretamente via Graph API do Meta, usando uma conta cadastrada em list_meta_accounts (token de página próprio do cliente) — não usa o Zernio. Publica feed, reel ou STORY (post_type). Agendamento nativo só existe para post de feed no Facebook: o Instagram não agenda nada pela API, e Story não agenda em nenhuma das duas redes (nesse caso use a ferramenta create_post, que agenda pelo Zernio). Instagram exige mídia (imagem ou vídeo).",
     inputSchema: {
       type: "object",
       properties: {
         account_id: { type: "string", description: "ID da conta Meta (via list_meta_accounts)." },
-        message: { type: "string", description: "Texto/legenda da publicação." },
+        message: { type: "string", description: "Texto/legenda da publicação. Story não usa legenda." },
         media_url: { type: "string", description: "URL pública de imagem ou vídeo (tipo detectado pela extensão)." },
+        media_urls: {
+          type: "array",
+          items: { type: "string" },
+          description: "Várias mídias: carrossel no feed do Instagram / post de várias fotos no Facebook; em post_type=story, cada mídia vira um card de Story.",
+        },
+        post_type: {
+          type: "string",
+          enum: ["feed", "reel", "story"],
+          description:
+            "Formato (padrão: feed). 'story' usa os endpoints de Stories (/photo_stories e /video_stories no Facebook, media_type=STORIES no Instagram) e exige mídia. Story de vídeo: até 60s no Instagram, 120s no Facebook.",
+        },
         targets: {
           type: "array",
           items: { type: "string", enum: ["facebook", "instagram"] },
-          description: "Destinos: facebook e/ou instagram (padrão: facebook).",
+          description: "Destinos: facebook e/ou instagram (padrão: facebook). Os dois juntos são permitidos, inclusive para Story.",
         },
-        scheduled_at: { type: "string", description: "Data/hora ISO 8601 para agendar (somente Facebook). Omitir = publicar agora." },
+        scheduled_at: { type: "string", description: "Data/hora ISO 8601 para agendar (somente post de feed no Facebook). Omitir = publicar agora." },
       },
       required: ["account_id"],
       additionalProperties: false,

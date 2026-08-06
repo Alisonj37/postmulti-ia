@@ -45,14 +45,21 @@ export async function deleteMetaAccount(id: string): Promise<void> {
   if (!res.ok) throw new Error(`Erro ao remover conta: ${res.status}`);
 }
 
+/** Formato do post, igual nos dois provedores (Meta direta e Zernio) e no MCP. */
+export type PostFormat = "feed" | "reel" | "story";
+/** Quem publica: a Graph API da Meta direto, ou a fila do Zernio. */
+export type PublishProvider = "meta" | "zernio";
+
 export interface MetaPublishParams {
   accountId: string;
   message?: string;
   mediaUrl?: string;
   mediaType?: "image" | "video";
-  /** Várias mídias — carrossel no Instagram, post de várias fotos no Facebook. */
+  /** Várias mídias — carrossel no Instagram, post de várias fotos no Facebook, ou um card por mídia no Story. */
   mediaUrls?: { url: string; type: "image" | "video" }[];
   targets: ("facebook" | "instagram")[];
+  /** Padrão "feed" — mantém o comportamento anterior a este campo existir. */
+  postType?: PostFormat;
   scheduledAt?: string;
 }
 
@@ -83,6 +90,10 @@ export interface MetaHistoryEntry {
   message: string;
   targets: ("facebook" | "instagram")[];
   mediaType?: "image" | "video";
+  /** Ausente em registros gravados antes deste campo existir — trate como "feed". */
+  postType?: PostFormat;
+  provider?: PublishProvider;
+  mediaUrls?: { url: string; type: "image" | "video" }[];
   scheduledAt?: string;
   success: Record<string, boolean>;
   errors?: Record<string, string>;

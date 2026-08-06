@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { fetchMetaAccounts, publishToMeta, type MetaAccount } from "@/services/metaService";
+import { fetchMetaAccounts, publishToMeta, type MetaAccount, type PostFormat } from "@/services/metaService";
 import { fetchYouTubeAccounts, publishToYouTube, type YouTubeAccount } from "@/services/youtubeService";
 import { fetchLinkedInAccounts, publishToLinkedIn, type LinkedInAccount } from "@/services/linkedinService";
 import { uploadMedia, getCloudinaryConfig, toDirectUrl } from "@/services/cloudinaryService";
@@ -21,6 +21,12 @@ interface ResultRow {
   ok: boolean;
   detail: string;
 }
+
+const FORMATS: { value: PostFormat; label: string; hint: string }[] = [
+  { value: "feed", label: "Feed", hint: "Post normal no feed (foto, vídeo ou carrossel)." },
+  { value: "reel", label: "Reel/Vídeo", hint: "Vídeo vertical. No Instagram já sai como Reel." },
+  { value: "story", label: "Story", hint: "Story de 24h. Exige mídia e publica na hora." },
+];
 
 export default function DirectCompose() {
   const [metaAccounts, setMetaAccounts] = useState<MetaAccount[]>([]);
@@ -38,6 +44,7 @@ export default function DirectCompose() {
   const [uploading, setUploading] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
   const [importingLink, setImportingLink] = useState(false);
+  const [postFormat, setPostFormat] = useState<PostFormat>("feed");
   const [scheduleAt, setScheduleAt] = useState("");
   const [publishing, setPublishing] = useState(false);
   const [progress, setProgress] = useState("");
@@ -56,6 +63,7 @@ export default function DirectCompose() {
   const hasAnyAccount = metaAccounts.length > 0 || youtubeAccounts.length > 0 || linkedinAccounts.length > 0;
   const hasYouTubeSelected = [...selected].some((k) => k.startsWith("youtube:"));
   const hasLinkedInSelected = [...selected].some((k) => k.startsWith("linkedin:"));
+  const hasMetaAccountSelected = [...selected].some((k) => k.startsWith("meta:"));
 
   const toggleAccount = (platform: Platform, id: string) => {
     const key: SelKey = `${platform}:${id}`;
@@ -154,6 +162,23 @@ export default function DirectCompose() {
       toast.error("Escreva um texto ou anexe uma mídia");
       return;
     }
+    // Limitações reais das APIs, checadas antes de gastar uma chamada — e
+    // sem "consertar" nada por conta própria: nada de virar post de feed,
+    // nada de publicar agora quando o usuário pediu agendamento.
+    const hasMetaSelected = [...selected].some((k) => k.startsWith("meta:"));
+    if (postFormat === "story" && hasMetaSelected) {
+      if (mediaItems.length === 0) {
+        toast.error("Story precisa de uma imagem ou vídeo — não existe Story só de texto.");
+        return;
+      }
+      if (scheduleAt) {
+        toast.error(
+          "A API oficial da Meta não agenda Stories (nem Facebook nem Instagram). Publique agora, ou use a página Compor (Zernio), que mantém o agendamento na fila dela.",
+          { duration: 12000 },
+        );
+        return;
+      }
+    }
 
     setPublishing(true);
     setResults(null);
@@ -169,10 +194,19 @@ export default function DirectCompose() {
         setProgress(`Publicando em ${acc.label} (${i + 1}/${keys.length})...`);
         const targets = [...(metaTargets[id] || new Set(["facebook"]))];
         try {
-          const r = await publishToMeta({ accountId: id, message, mediaUrls: mediaItems.length > 0 ? mediaItems : undefined, targets, scheduledAt: scheduleAt || undefined });
+          const r = await publishToMeta({
+            accountId: id,
+            message,
+            mediaUrls: mediaItems.length > 0 ? mediaItems : undefined,
+            targets,
+            postType: postFormat,
+            scheduledAt: scheduleAt || undefined,
+          });
+          const formatLabel = postFormat === "story" ? "Story" : postFormat === "reel" ? "Reel" : "Feed";
           targets.forEach((t) => {
-            if (r.results?.[t]) rows.push({ label: `${acc.label} (${t === "facebook" ? "Facebook" : "Instagram"})`, ok: true, detail: "Publicado" });
-            else rows.push({ label: `${acc.label} (${t === "facebook" ? "Facebook" : "Instagram"})`, ok: false, detail: r.errors?.[t] || "Erro desconhecido" });
+            const label = `${acc.label} (${t === "facebook" ? "Facebook" : "Instagram"} · ${formatLabel})`;
+            if (r.results?.[t]) rows.push({ label, ok: true, detail: "Publicado" });
+            else rows.push({ label, ok: false, detail: r.errors?.[t] || "Erro desconhecido" });
           });
         } catch (err) {
           rows.push({ label: acc.label, ok: false, detail: err instanceof Error ? err.message : "Erro desconhecido" });
@@ -315,6 +349,43 @@ export default function DirectCompose() {
 
           <div className="glass rounded-xl p-5 space-y-4">
             <h3 className="text-lg font-semibold text-foreground flex items-center gap-2"><Send className="w-4 h-4 text-primary" /> Conteúdo</h3>
+
+            {hasMetaAccountSelected && (
+              <div>
+                <Label className="text-xs mb-1.5 block">Formato da publicação (Facebook/Instagram)</Label>
+                <div className="flex gap-2 flex-wrap">
+                  {FORMATS.map((f) => {
+                    const on = postFormat === f.value;
+                    return (
+                      <button
+                        key={f.value}
+                        onClick={() => setPostFormat(f.value)}
+                        title={f.hint}
+                        className={`px-3 py-1.5 rounded-lg border text-xs transition ${on ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:border-primary/50"}`}
+                      >
+                        {f.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {/* Só limitação real e documentada da API — nada inventado aqui. */}
+                {postFormat === "story" && (
+                  <p className="text-[11px] text-muted-foreground mt-2 flex items-start gap-1">
+                    <Info className="w-3 h-3 mt-0.5 shrink-0" />
+                    <span>
+                      Story exige imagem ou vídeo (9:16 recomendado; vídeo até 60s no Instagram e 120s no Facebook) e é publicado na hora — a API oficial da Meta
+                      não agenda Stories. Para agendar um Story, use a página <strong>Compor</strong>, que publica pelo Zernio. Cada mídia anexada vira um card.
+                    </span>
+                  </p>
+                )}
+                {postFormat === "reel" && (
+                  <p className="text-[11px] text-muted-foreground mt-2 flex items-start gap-1">
+                    <Info className="w-3 h-3 mt-0.5 shrink-0" />
+                    <span>No Instagram, vídeo já é publicado como Reel. No Facebook, sai como vídeo da Página.</span>
+                  </p>
+                )}
+              </div>
+            )}
 
             {hasYouTubeSelected && (
               <div>

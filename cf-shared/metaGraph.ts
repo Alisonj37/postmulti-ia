@@ -29,9 +29,20 @@ export interface MetaPublishBody {
    */
   mediaUrls?: { url: string; type: "image" | "video" }[];
   scheduledAt?: string; // ISO — Facebook only
+  /**
+   * Formato do post. "feed" (padrão) mantém exatamente o comportamento
+   * anterior a este campo existir; "story" usa os endpoints de Stories
+   * (/photo_stories e /video_stories no Facebook, media_type=STORIES no
+   * Instagram); "reel" hoje é tratado como vídeo de feed — no Instagram isso
+   * já É um Reel (a Meta unificou vídeo de feed e Reels em media_type=REELS),
+   * no Facebook publica como vídeo normal da Página.
+   */
+  postType?: MetaPostType;
   /** Nome da conta, só para a mensagem de erro dizer qual página reconectar. */
   label?: string;
 }
+
+export type MetaPostType = "feed" | "reel" | "story";
 
 async function graphPost(path: string, params: Record<string, string>): Promise<Record<string, unknown>> {
   const res = await fetch(`${GRAPH}/${path}`, {
@@ -47,7 +58,170 @@ async function graphPost(path: string, params: Record<string, string>): Promise<
   return data;
 }
 
+// Limites reais e documentados das duas redes para Stories. Só o que a
+// própria API/rede recusa entra aqui — nada de restrição inventada pelo
+// PostMulti IA (ex.: publicar Story em Facebook E Instagram ao mesmo tempo é
+// permitido, então não há checagem que impeça isso).
+export const STORY_LIMITS = {
+  /** Instagram: 1s a 60s por card de Story. O Facebook aceita até 120s. */
+  maxVideoSeconds: { instagram: 60, facebook: 120 },
+  /** Ambas recomendam 9:16; fora disso a rede adiciona bordas (não rejeita). */
+  recommendedAspect: "9:16",
+  maxImageBytes: 8 * 1024 * 1024,
+  maxVideoBytes: 4 * 1024 * 1024 * 1024,
+  imageContentTypes: ["image/jpeg", "image/jpg", "image/png"],
+  videoContentTypes: ["video/mp4", "video/quicktime"],
+};
+
+/**
+ * Confere o que dá pra conferir sem baixar o arquivo inteiro: que a URL
+ * responde, que devolve mídia (e não a página HTML de login/interstitial que
+ * links do Drive costumam devolver) e que o tamanho cabe no limite da rede.
+ * Falha de rede aqui NÃO bloqueia a publicação — só a checagem que deu
+ * resposta clara e negativa bloqueia, pra não inventar limitação onde a rede
+ * não impõe nenhuma.
+ */
+export async function validateStoryMedia(
+  url: string,
+  type: "image" | "video",
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  let res: Response;
+  try {
+    res = await fetch(url, { method: "HEAD" });
+  } catch {
+    return { ok: true }; // sem resposta clara: deixa a Meta decidir
+  }
+  if (!res.ok) {
+    return { ok: false, reason: `a URL da mídia respondeu ${res.status} — confirme que o link é público e direto para o arquivo.` };
+  }
+
+  const contentType = (res.headers.get("content-type") || "").toLowerCase().split(";")[0].trim();
+  if (contentType.startsWith("text/html")) {
+    return {
+      ok: false,
+      reason:
+        "a URL devolveu uma página HTML em vez do arquivo de mídia (típico de link do Google Drive sem compartilhamento público). Use um link direto para o arquivo.",
+    };
+  }
+  if (contentType && type === "image" && !STORY_LIMITS.imageContentTypes.includes(contentType)) {
+    return { ok: false, reason: `o Story aceita JPEG ou PNG; esta URL devolveu "${contentType}".` };
+  }
+  if (contentType && type === "video" && !STORY_LIMITS.videoContentTypes.includes(contentType)) {
+    return { ok: false, reason: `o Story aceita MP4 ou MOV (H.264); esta URL devolveu "${contentType}".` };
+  }
+
+  const length = Number(res.headers.get("content-length") || 0);
+  const maxBytes = type === "image" ? STORY_LIMITS.maxImageBytes : STORY_LIMITS.maxVideoBytes;
+  if (length > maxBytes) {
+    return { ok: false, reason: `o arquivo tem ${(length / 1024 / 1024).toFixed(1)} MB e o limite para Story é ${(maxBytes / 1024 / 1024).toFixed(0)} MB.` };
+  }
+  return { ok: true };
+}
+
+/**
+ * Story de foto no Facebook: a foto é enviada como não publicada (não vira
+ * post no feed) e o id resultante é promovido a Story.
+ */
+async function publishFacebookPhotoStory(pageId: string, token: string, imageUrl: string): Promise<Record<string, unknown>> {
+  const photo = await graphPost(`${pageId}/photos`, { access_token: token, url: imageUrl, published: "false" });
+  return graphPost(`${pageId}/photo_stories`, { access_token: token, photo_id: String(photo.id) });
+}
+
+/**
+ * Story de vídeo no Facebook: upload em 3 fases (start → transfer → finish).
+ * O `/video_stories` não aceita uma URL remota como o `/videos` aceita, então
+ * os bytes passam por aqui mesmo — por isso o limite de duração de Story
+ * (≤120s) é o que mantém isso viável dentro de um Worker.
+ */
+async function publishFacebookVideoStory(pageId: string, token: string, videoUrl: string): Promise<Record<string, unknown>> {
+  const start = await graphPost(`${pageId}/video_stories`, { access_token: token, upload_phase: "start" });
+  const videoId = String(start.video_id || "");
+  const uploadUrl = String(start.upload_url || "");
+  if (!videoId || !uploadUrl) {
+    throw new Error("O Facebook não devolveu a sessão de upload do Story (video_id/upload_url ausentes).");
+  }
+
+  const mediaRes = await fetch(videoUrl);
+  if (!mediaRes.ok) throw new Error(`Não consegui baixar o vídeo do Story (${mediaRes.status}) em ${videoUrl}`);
+  const bytes = new Uint8Array(await mediaRes.arrayBuffer());
+
+  const transfer = await fetch(uploadUrl, {
+    method: "POST",
+    headers: {
+      Authorization: `OAuth ${token}`,
+      offset: "0",
+      file_size: String(bytes.byteLength),
+      "Content-Type": "application/octet-stream",
+    },
+    body: bytes,
+  });
+  if (!transfer.ok) {
+    throw new Error(`Falha ao enviar o vídeo do Story para o Facebook (${transfer.status}): ${await transfer.text().catch(() => "")}`);
+  }
+
+  return graphPost(`${pageId}/video_stories`, { access_token: token, video_id: videoId, upload_phase: "finish" });
+}
+
+/** Story no Instagram: mesmo fluxo de container das outras mídias, com media_type=STORIES. */
+async function publishInstagramStory(
+  igUserId: string,
+  token: string,
+  mediaUrl: string,
+  mediaType: "image" | "video",
+): Promise<Record<string, unknown>> {
+  const params: Record<string, string> = { access_token: token, media_type: "STORIES" };
+  if (mediaType === "video") params.video_url = mediaUrl;
+  else params.image_url = mediaUrl;
+
+  const container = await graphPost(`${igUserId}/media`, params);
+  const creationId = String(container.id);
+  // Vídeo é processado de forma assíncrona; publicar antes de FINISHED falha.
+  if (mediaType === "video") await waitForContainer(creationId, token);
+  return graphPost(`${igUserId}/media_publish`, { access_token: token, creation_id: creationId });
+}
+
+/** Cada mídia vira um card de Story — publicados em ordem, um por vez. */
+function storyItems(body: MetaPublishBody): { url: string; type: "image" | "video" }[] {
+  if (body.mediaUrls && body.mediaUrls.length > 0) return body.mediaUrls;
+  if (body.mediaUrl) return [{ url: body.mediaUrl, type: body.mediaType ?? "image" }];
+  return [];
+}
+
+export async function publishFacebookStory(body: MetaPublishBody): Promise<Record<string, unknown>> {
+  const { pageId, pageAccessToken } = body;
+  const items = storyItems(body);
+  if (items.length === 0) throw new Error("Um Story precisa de uma imagem ou vídeo — não existe Story só de texto.");
+
+  const posts: Record<string, unknown>[] = [];
+  for (const item of items) {
+    const check = await validateStoryMedia(item.url, item.type);
+    if (!check.ok) throw new Error(`Story do Facebook: ${check.reason}`);
+    posts.push(
+      item.type === "video"
+        ? await publishFacebookVideoStory(pageId!, pageAccessToken!, item.url)
+        : await publishFacebookPhotoStory(pageId!, pageAccessToken!, item.url),
+    );
+  }
+  return posts.length === 1 ? posts[0] : { stories: posts };
+}
+
+export async function publishInstagramStories(body: MetaPublishBody): Promise<Record<string, unknown>> {
+  const igToken = body.igAccessToken || body.pageAccessToken;
+  const items = storyItems(body);
+  if (items.length === 0) throw new Error("Um Story precisa de uma imagem ou vídeo — não existe Story só de texto.");
+
+  const posts: Record<string, unknown>[] = [];
+  for (const item of items) {
+    const check = await validateStoryMedia(item.url, item.type);
+    if (!check.ok) throw new Error(`Story do Instagram: ${check.reason}`);
+    posts.push(await publishInstagramStory(body.igUserId!, igToken!, item.url, item.type));
+  }
+  return posts.length === 1 ? posts[0] : { stories: posts };
+}
+
 export async function publishFacebook(body: MetaPublishBody): Promise<Record<string, unknown>> {
+  if (body.postType === "story") return publishFacebookStory(body);
+
   const { pageId, pageAccessToken, message, scheduledAt } = body;
   // Um item na lista se comporta como o campo único de sempre — só a partir
   // de dois é que vira post de várias fotos.
@@ -116,6 +290,7 @@ async function waitForContainer(containerId: string, accessToken: string, maxAtt
 const CAROUSEL_MAX = 10;
 
 export async function publishInstagram(body: MetaPublishBody): Promise<Record<string, unknown>> {
+  if (body.postType === "story") return publishInstagramStories(body);
   const { igUserId, message } = body;
   const igToken = body.igAccessToken || body.pageAccessToken;
   const items = body.mediaUrls && body.mediaUrls.length > 1 ? body.mediaUrls : undefined;
@@ -200,9 +375,21 @@ export async function publishToMetaTargets(
   const results: Record<string, unknown> = {};
   const errors: Record<string, string> = {};
 
+  // Nenhuma das duas redes agenda Story pela API oficial (o
+  // scheduled_publish_time do Facebook vale para post de feed, não para
+  // /photo_stories nem /video_stories). Dizer isso na hora é melhor do que
+  // publicar na hora errada — e o app NÃO converte o Story em post de feed
+  // pra "dar um jeito".
+  const storyScheduleError =
+    body.postType === "story" && body.scheduledAt
+      ? "Stories não podem ser agendados pela API oficial da Meta (nem Facebook nem Instagram) — publique agora, ou use o provedor Zernio, que mantém o agendamento na fila dele."
+      : null;
+
   if (targets.includes("facebook")) {
     if (!body.pageId) {
       errors.facebook = "pageId não configurado";
+    } else if (storyScheduleError) {
+      errors.facebook = storyScheduleError;
     } else {
       try {
         results.facebook = await publishFacebook(body);
@@ -216,6 +403,8 @@ export async function publishToMetaTargets(
   if (targets.includes("instagram")) {
     if (!body.igUserId) {
       errors.instagram = "igUserId não configurado";
+    } else if (storyScheduleError) {
+      errors.instagram = storyScheduleError;
     } else if (body.scheduledAt) {
       errors.instagram = "O Instagram não suporta agendamento nativo pela API. Publique manualmente na hora certa, ou use só o Facebook para agendar.";
     } else {

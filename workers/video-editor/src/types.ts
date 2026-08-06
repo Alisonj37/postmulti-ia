@@ -41,8 +41,28 @@ export type VideoOperation =
 
 export type JobStatus = "queued" | "processing" | "done" | "error";
 
+/**
+ * Etapa concreta em que o job está. `status` continua sendo o estado grosso
+ * que a UI antiga já entende (não muda nada para quem só olha ele); `stage`
+ * diz ONDE dentro do processamento o job está — e, quando algo falha, em que
+ * etapa falhou. Sem isto, um job travado era indistinguível de um job lento:
+ * os dois apareciam como "processing" para sempre.
+ */
+export type JobStage =
+  | "queued"
+  | "downloading"
+  | "transcribing"
+  | "rendering"
+  | "uploading"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
 export interface VideoJobRecord {
   status: JobStatus;
+  stage?: JobStage;
+  /** Etapa em que o job falhou — preenchida junto com `error`, para o relato dizer onde quebrou. */
+  failedStage?: JobStage;
   step?: string;
   /** R2 object key under PMIA_MEDIA once done — not a full URL, since this Worker doesn't know the Pages project's public origin. The caller builds `${origin}/media/${resultKey}`. */
   resultKey?: string;

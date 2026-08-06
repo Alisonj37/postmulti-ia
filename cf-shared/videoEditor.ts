@@ -4,7 +4,9 @@
 // so the validation and the burn_captions auto-transcribe convenience live
 // here once instead of twice.
 
-import { uploadVideoToCloudinary, audioUrlFor, transcribeAudio } from "./subtitles";
+// A transcrição do burn_captions migrou para o Container (workers/video-editor),
+// que extrai o áudio com ffmpeg local — por isso nada de ./subtitles é
+// importado aqui. O add_subtitles_to_video continua usando ./subtitles direto.
 
 // Adding a new operation type touches ALL of:
 //  1. workers/video-editor/src/types.ts             (VideoOperation union)
@@ -53,9 +55,11 @@ export interface ResolveOperationsResult {
  * field) can just ask for captions without knowing about word timestamps.
  */
 export async function resolveOperations(config: VideoEditorConfig, videoUrl: string, rawOps: unknown[]): Promise<ResolveOperationsResult> {
-  let cloudinaryVideoPublicId: string | null = null;
   const operations: Record<string, unknown>[] = [];
-  let transcription: TranscriptionInfo | undefined;
+  // A transcrição agora acontece no Container (job assíncrono), então esta
+  // função não tem mais o texto para devolver aqui. O campo continua no tipo
+  // para não quebrar quem já o lê — só vem sempre indefinido.
+  const transcription: TranscriptionInfo | undefined = undefined;
 
   for (const raw of rawOps) {
     if (typeof raw !== "object" || raw === null || typeof (raw as Record<string, unknown>).type !== "string") {
@@ -67,19 +71,20 @@ export async function resolveOperations(config: VideoEditorConfig, videoUrl: str
     }
 
     if (op.type === "burn_captions" && !Array.isArray(op.words)) {
-      if (!config.cloudinaryCloud || !config.cloudinaryPreset) {
-        throw new Error("Cloudinary não configurado (usado só para extrair o áudio a transcrever). Defina Cloud name + Upload preset em Configurações.");
-      }
+      // A transcrição NÃO acontece mais aqui.
+      //
+      // Antes, esta função subia o vídeo inteiro para o Cloudinary e rodava o
+      // Whisper de forma síncrona, dentro do request HTTP que só deveria
+      // CRIAR o job. Em vídeo grande isso estoura o limite da Cloudflare: o
+      // request morre, o navegador nunca recebe o jobId, e a tela fica
+      // "carregando" para sempre — o travamento relatado. Agora só validamos
+      // a chave e deixamos a operação seguir sem `words`; o Container
+      // (que tem ffmpeg para extrair o áudio localmente, sem Cloudinary)
+      // transcreve dentro do job assíncrono, na etapa "transcribing".
       if (!config.openaiKey) {
         throw new Error("OpenAI não configurado — é a chave usada pra transcrever a fala do vídeo. Defina em Configurações.");
       }
-      if (!cloudinaryVideoPublicId) {
-        cloudinaryVideoPublicId = await uploadVideoToCloudinary(config.cloudinaryCloud, config.cloudinaryPreset, videoUrl);
-      }
-      const { segments, words, language, text } = await transcribeAudio(config.openaiKey, audioUrlFor(config.cloudinaryCloud, cloudinaryVideoPublicId));
-      if (words.length === 0) throw new Error("Nenhuma fala foi detectada no vídeo — não há o que legendar.");
-      transcription = { language, transcript: text, segmentCount: segments.length };
-      operations.push({ ...op, words });
+      operations.push(op);
     } else {
       operations.push(op);
     }
@@ -104,10 +109,18 @@ export async function startVideoEditJob(
 
   const { operations, transcription } = await resolveOperations(config, videoUrl, rawOps);
 
+  // A chave da OpenAI segue junto só quando há legenda automática pendente —
+  // é o Container que transcreve agora, dentro do job.
+  const needsTranscription = operations.some((op) => op.type === "burn_captions" && !Array.isArray(op.words));
+
   const res = await fetch(`${config.videoEditorUrl.replace(/\/$/, "")}/jobs`, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${config.videoEditorSecret}` },
-    body: JSON.stringify({ sourceUrl: videoUrl, operations }),
+    body: JSON.stringify({
+      sourceUrl: videoUrl,
+      operations,
+      ...(needsTranscription && config.openaiKey ? { openaiKey: config.openaiKey } : {}),
+    }),
   });
   const data = (await res.json()) as { jobId?: string; error?: string };
   if (!res.ok || !data.jobId) {

@@ -20,6 +20,45 @@ import { assetUrlFor, toResolvedOperation } from "../dist/resolveJobOperation.js
 import { fetchFileBuffer, looksLikeVideoContainer, looksLikeImage } from "../dist/download.js";
 import { durationProbeArgs, parseDuration, silenceDetectArgs, parseSilenceIntervals, computeKeepSegments } from "../dist/silenceDetect.js";
 import { dimensionProbeArgs, parseDimensions, imageToVideoClipArgs } from "../dist/imageClip.js";
+import { probeStreamsArgs, parseStreamInfo, needsNormalization, normalizeClipArgs } from "../dist/normalize.js";
+import { audioExtractArgs, WHISPER_MAX_BYTES, NO_AUDIO_MESSAGE } from "../dist/audioExtract.js";
+
+/**
+ * Transcreve a fala do vídeo aqui dentro, no job assíncrono. Extrai o áudio
+ * com o ffmpeg local (sem subir nada para o Cloudinary) e manda só ele para o
+ * Whisper — é o que tira essa etapa pesada de dentro da Pages Function, onde
+ * ela estourava o limite da Cloudflare e travava o job antes mesmo de existir.
+ */
+async function transcribeWords(videoPath, workDir, openaiKey) {
+  const info = parseStreamInfo((await runFfprobe(probeStreamsArgs(videoPath), "legenda: checar áudio")).stdout);
+  if (!info.hasAudio) throw new Error(NO_AUDIO_MESSAGE);
+
+  const audioPath = join(workDir, "transcribe.mp3");
+  await runFfmpeg(audioExtractArgs(videoPath, audioPath), "legenda: extrair áudio");
+
+  const audio = await readFile(audioPath);
+  if (audio.byteLength > WHISPER_MAX_BYTES) {
+    throw new Error(`O áudio extraído tem ${(audio.byteLength / 1024 / 1024).toFixed(1)} MB e o limite do Whisper é 25 MB. Use um vídeo mais curto.`);
+  }
+
+  const form = new FormData();
+  form.append("file", new Blob([audio], { type: "audio/mpeg" }), "audio.mp3");
+  form.append("model", "whisper-1");
+  form.append("response_format", "verbose_json");
+  form.append("timestamp_granularities[]", "word");
+
+  const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${openaiKey}` },
+    body: form,
+  });
+  if (!res.ok) throw new Error(`Whisper falhou ao transcrever: ${res.status} – ${await res.text().catch(() => "")}`);
+
+  const data = await res.json();
+  const words = (data.words ?? []).map((w) => ({ word: w.word, start: w.start, end: w.end }));
+  if (words.length === 0) throw new Error("Nenhuma fala foi detectada no vídeo — não há o que legendar.");
+  return words;
+}
 
 const execFileAsync = promisify(execFile);
 const PORT = Number(process.env.PORT || 8080);
@@ -85,11 +124,22 @@ async function downloadSourceVideo(url, destPath) {
 // do; it needs to know what the pipeline's current input is at the point
 // each operation runs. That's why runJob below interleaves resolve → build
 // args → execute per operation instead of resolving the whole list first.
-async function resolveOperation(rawOp, workDir, index, currentInputPath) {
+async function resolveOperation(rawOp, workDir, index, currentInputPath, openaiKey, onStage) {
   if (rawOp.type === "burn_captions") {
+    // Sem `words`, a transcrição acontece AQUI (etapa "transcribing"), em
+    // cima do arquivo real do pipeline — não mais dentro do request HTTP que
+    // só deveria criar o job.
+    let words = rawOp.words;
+    if (!Array.isArray(words) || words.length === 0) {
+      if (!openaiKey) {
+        throw new Error("Legenda automática precisa da chave da OpenAI (Whisper) configurada em Configurações.");
+      }
+      onStage?.("transcribing", "transcrevendo a fala do vídeo");
+      words = await transcribeWords(currentInputPath, workDir, openaiKey);
+    }
     const assetPath = join(workDir, `captions-${index}.ass`);
-    await writeFile(assetPath, buildAssSubtitles(rawOp.words, rawOp.style));
-    return toResolvedOperation(rawOp, assetPath);
+    await writeFile(assetPath, buildAssSubtitles(words, rawOp.style));
+    return { resolved: toResolvedOperation({ ...rawOp, words }, assetPath) };
   }
 
   if (rawOp.type === "silence_trim") {
@@ -103,60 +153,92 @@ async function resolveOperation(rawOp, workDir, index, currentInputPath) {
     if (segments.length === 0) {
       throw new Error("O vídeo inteiro foi detectado como silêncio — ajuste os parâmetros de corte de silêncio (threshold/duração mínima).");
     }
-    return toResolvedOperation(rawOp, undefined, segments);
+    return { resolved: toResolvedOperation(rawOp, undefined, segments) };
   }
 
-  // concat_transition's nextClipUrl can point at a still image instead of a
-  // video — detect that from the actual downloaded bytes (not the URL/
-  // extension, which lies) and convert it into a short silent video clip
-  // matching the current pipeline's own resolution before the normal
-  // concat/xfade filter ever runs. ffmpegOps.ts's concat_transition case
-  // stays untouched: it only ever sees a valid video assetPath.
+  // concat_transition é o único caso que combina DUAS entradas no mesmo
+  // filtergraph, e os filtros concat/xfade exigem que elas casem em
+  // resolução, SAR, frame rate, pixel format, timebase e presença de áudio.
+  // Juntar um vídeo de celular com um baixado da web falha exatamente por
+  // isso (e um clipe sem faixa de áudio faz o [1:a] apontar pra um stream
+  // inexistente, abortando o ffmpeg). Então aqui: baixa, converte imagem em
+  // clipe se for o caso, e normaliza os dois lados para os mesmos parâmetros
+  // antes de deixar o filtro rodar. ffmpegOps.ts não muda — ele só vê dois
+  // arquivos já compatíveis.
   if (rawOp.type === "concat_transition") {
     const url = assetUrlFor(rawOp);
-    if (!url) return toResolvedOperation(rawOp);
+    if (!url) return { resolved: toResolvedOperation(rawOp) };
 
     const { buffer } = await fetchFileBuffer(url);
     const rawAssetPath = join(workDir, `concat-raw-${index}`);
     await writeFile(rawAssetPath, buffer);
 
+    // Parâmetros de referência: o que já está no pipeline manda.
+    let target = parseStreamInfo((await runFfprobe(probeStreamsArgs(currentInputPath), "concat_transition: parâmetros do clipe atual")).stdout);
+    let inputPath = currentInputPath;
+
+    // Se o próprio clipe atual não tem áudio, o [0:a] do filtro também
+    // quebra — então ele precisa ganhar uma trilha silenciosa antes.
+    if (!target.hasAudio) {
+      const fixedInput = join(workDir, `concat-base-${index}.mp4`);
+      await runFfmpeg(normalizeClipArgs(currentInputPath, fixedInput, { ...target, hasAudio: true }, target), "concat_transition: normalizar clipe atual");
+      inputPath = fixedInput;
+      target = { ...target, hasAudio: true };
+    }
+
     let assetPath = rawAssetPath;
     if (looksLikeImage(buffer)) {
-      const { stdout } = await runFfprobe(dimensionProbeArgs(currentInputPath), "concat_transition: dimensões");
-      const { width, height } = parseDimensions(stdout);
       assetPath = join(workDir, `concat-${index}.mp4`);
       await runFfmpeg(
-        imageToVideoClipArgs(rawAssetPath, assetPath, { width, height, durationSec: rawOp.nextClipImageDurationSec ?? 3 }),
+        imageToVideoClipArgs(rawAssetPath, assetPath, {
+          width: target.width,
+          height: target.height,
+          durationSec: rawOp.nextClipImageDurationSec ?? 3,
+          fps: target.fps,
+        }),
         "concat_transition: converter imagem em clipe"
       );
     } else if (!looksLikeVideoContainer(buffer)) {
       throw new Error(`O arquivo baixado de ${url} não é um vídeo nem uma imagem reconhecida. Confirme que o link do próximo clipe está correto e acessível publicamente.`);
     }
 
-    return toResolvedOperation(rawOp, assetPath);
+    const clip = parseStreamInfo((await runFfprobe(probeStreamsArgs(assetPath), "concat_transition: parâmetros do próximo clipe")).stdout);
+    if (needsNormalization(target, clip)) {
+      const normalized = join(workDir, `concat-norm-${index}.mp4`);
+      await runFfmpeg(normalizeClipArgs(assetPath, normalized, target, clip), "concat_transition: normalizar próximo clipe");
+      assetPath = normalized;
+    }
+
+    return { resolved: toResolvedOperation(rawOp, assetPath), inputPath };
   }
 
   const url = assetUrlFor(rawOp);
-  if (!url) return toResolvedOperation(rawOp);
+  if (!url) return { resolved: toResolvedOperation(rawOp) };
 
   const assetPath = join(workDir, `${rawOp.type}-${index}.${ASSET_EXTENSION[rawOp.type]}`);
   await downloadTo(url, assetPath);
-  return toResolvedOperation(rawOp, assetPath);
+  return { resolved: toResolvedOperation(rawOp, assetPath) };
 }
 
 async function runJob(body, onStep) {
   const workDir = await mkdtemp(join(tmpdir(), "vjob-"));
+  const onStage = (stage, step) => onStep?.(step, stage);
   try {
+    onStage("downloading", "baixando o vídeo");
     const sourcePath = join(workDir, "source.mp4");
     await downloadSourceVideo(body.sourceUrl, sourcePath);
 
     let lastOutput = sourcePath;
     for (let i = 0; i < body.operations.length; i++) {
       const rawOp = body.operations[i];
-      onStep?.(`operação ${i + 1}/${body.operations.length}: ${rawOp.type}`);
-      const resolved = await resolveOperation(rawOp, workDir, i, lastOutput);
+      onStep?.(`operação ${i + 1}/${body.operations.length}: ${rawOp.type}`, "rendering");
+      // `inputPath` pode diferir de `lastOutput` quando a resolução da
+      // operação precisou reescrever o próprio arquivo de entrada (ex.:
+      // concat_transition adicionando trilha de áudio silenciosa a um clipe
+      // mudo, sem a qual o filtergraph aborta).
+      const { resolved, inputPath } = await resolveOperation(rawOp, workDir, i, lastOutput, body.openaiKey, onStage);
       const outputPath = join(workDir, `step-${i}.mp4`);
-      await runFfmpeg(buildFfmpegArgsForOperation(lastOutput, outputPath, resolved), rawOp.type);
+      await runFfmpeg(buildFfmpegArgsForOperation(inputPath ?? lastOutput, outputPath, resolved), rawOp.type);
       lastOutput = outputPath;
     }
 
@@ -186,7 +268,7 @@ const server = createServer(async (req, res) => {
     }
 
     try {
-      const resultBuffer = await runJob(body, (step) => {
+      const resultBuffer = await runJob(body, (step, stage) => {
         // Best-effort progress ping — a failed callback shouldn't abort the job.
         if (body.progressCallbackUrl) {
           fetch(body.progressCallbackUrl, {
@@ -195,7 +277,7 @@ const server = createServer(async (req, res) => {
               "content-type": "application/json",
               ...(body.progressCallbackSecret ? { authorization: `Bearer ${body.progressCallbackSecret}` } : {}),
             },
-            body: JSON.stringify({ jobId: body.jobId, step }),
+            body: JSON.stringify({ jobId: body.jobId, step, stage }),
           }).catch(() => {});
         }
       });

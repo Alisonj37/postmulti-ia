@@ -10,7 +10,7 @@
 // which exact method that turns out to be.
 
 import { Container } from "@cloudflare/containers";
-import type { VideoJobRecord } from "./types.js";
+import type { VideoJobRecord, JobStage } from "./types.js";
 
 export interface Env {
   PMIA_KV: KVNamespace;
@@ -24,6 +24,8 @@ interface StartPayload {
   operations: unknown[];
   /** This Worker's own public origin, so the Container can ping real per-step progress back at /jobs/:jobId/progress. Omitted (progress just won't be pinged) rather than required, since the Worker still works without it. */
   selfOrigin?: string;
+  /** Só presente quando há burn_captions sem `words`: a transcrição roda no Container (que tem ffmpeg para extrair o áudio), não na Pages Function. */
+  openaiKey?: string;
 }
 
 const JOB_TTL_SECONDS = 60 * 60 * 24; // job records don't need to outlive a day
@@ -69,9 +71,13 @@ export class VideoJob extends Container<Env> {
   }
 
   private async runJob(payload: StartPayload): Promise<void> {
-    const { jobId, sourceUrl, operations, selfOrigin } = payload;
+    const { jobId, sourceUrl, operations, selfOrigin, openaiKey } = payload;
+    // A etapa em que estamos, para o erro poder dizer ONDE quebrou em vez de
+    // deixar o job parado num "processing" indistinguível de lentidão.
+    let stage: JobStage = "queued";
     try {
-      await setStatus(this.env, jobId, { status: "processing", step: "iniciando" });
+      stage = "downloading";
+      await setStatus(this.env, jobId, { status: "processing", stage, step: "iniciando" });
 
       const abortController = new AbortController();
       const timeoutId = setTimeout(() => abortController.abort(), CONTAINER_TIMEOUT_MS);
@@ -82,6 +88,7 @@ export class VideoJob extends Container<Env> {
           jobId,
           sourceUrl,
           operations,
+          openaiKey,
           ...(selfOrigin
             ? { progressCallbackUrl: `${selfOrigin}/jobs/${jobId}/progress`, progressCallbackSecret: this.env.VIDEO_EDITOR_SECRET }
             : {}),
@@ -106,13 +113,23 @@ export class VideoJob extends Container<Env> {
         throw new Error(`Container falhou (${result.status}): ${errorBody}`);
       }
 
+      stage = "uploading";
+      await setStatus(this.env, jobId, { status: "processing", stage, step: "salvando o vídeo" });
       const videoBuffer = await result.arrayBuffer();
       const resultKey = `video-editor/${jobId}.mp4`;
       await this.env.PMIA_MEDIA.put(resultKey, videoBuffer, { httpMetadata: { contentType: "video/mp4" } });
 
-      await setStatus(this.env, jobId, { status: "done", step: "concluído", resultKey });
+      await setStatus(this.env, jobId, { status: "done", stage: "completed", step: "concluído", resultKey });
     } catch (e) {
-      await setStatus(this.env, jobId, { status: "error", error: e instanceof Error ? e.message : "Erro desconhecido" });
+      // `failedStage` é o que transforma "falhou" em "falhou baixando o
+      // vídeo" / "falhou transcrevendo" — e o status final encerra o polling
+      // da UI em vez de deixá-la girando para sempre.
+      await setStatus(this.env, jobId, {
+        status: "error",
+        stage: "failed",
+        failedStage: stage,
+        error: e instanceof Error ? e.message : "Erro desconhecido",
+      });
     }
   }
 }
