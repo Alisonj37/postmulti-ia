@@ -234,14 +234,14 @@ describe("validateStoryMedia", () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, headers: new Headers({ "content-type": "text/html; charset=utf-8" }) })));
     const result = await validateStoryMedia("https://drive.google.com/x", "video");
     expect(result.ok).toBe(false);
-    expect((result as { reason: string }).reason).toMatch(/HTML/);
+    expect(result.reason ?? "").toMatch(/HTML/);
   });
 
   it("recusa um formato que a rede não aceita em Story", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, headers: new Headers({ "content-type": "image/gif" }) })));
     const result = await validateStoryMedia("https://cdn/a.gif", "image");
     expect(result.ok).toBe(false);
-    expect((result as { reason: string }).reason).toMatch(/JPEG ou PNG/);
+    expect(result.reason ?? "").toMatch(/JPEG ou PNG/);
   });
 
   it("não bloqueia quando a checagem em si falha (não inventa limitação)", async () => {

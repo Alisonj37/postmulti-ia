@@ -84,7 +84,7 @@ export const STORY_LIMITS = {
 export async function validateStoryMedia(
   url: string,
   type: "image" | "video",
-): Promise<{ ok: true } | { ok: false; reason: string }> {
+): Promise<{ ok: boolean; reason?: string }> {
   let res: Response;
   try {
     res = await fetch(url, { method: "HEAD" });
