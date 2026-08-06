@@ -7,7 +7,12 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import { generateContent } from "@/services/aiService";
-import { invokeEdgeFunction, fetchApiKeysForEdge } from "@/services/edgeFunctionDebug";
+import {
+  edgeErrorMessage,
+  fetchApiKeysForEdge,
+  invokeEdgeFunction,
+  type GenerateImageResponse,
+} from "@/services/edgeFunctionDebug";
 import { listMedia, rememberMedia, bestUrl, type MediaItem } from "@/services/mediaLibraryService";
 import SocialCardDialog from "@/components/SocialCardDialog";
 
@@ -75,7 +80,7 @@ export default function AiMediaToolbar({
     setDrawing(true);
     try {
       const apiKeys = await fetchApiKeysForEdge();
-      const { data, error } = await invokeEdgeFunction("generate-image", {
+      const { data, error } = await invokeEdgeFunction<GenerateImageResponse>("generate-image", {
         prompt: base.slice(0, 500),
         quantity: 1,
         aspectRatio: "1:1",
@@ -84,7 +89,7 @@ export default function AiMediaToolbar({
         engine: "workers-ai",
         ...apiKeys,
       });
-      if (error) throw new Error(error.message || "Erro ao gerar imagem");
+      if (error) throw new Error(edgeErrorMessage(error, "Erro ao gerar imagem"));
       if (data?.error) throw new Error(data.error);
       const url = data?.imageUrl || data?.imageUrls?.[0];
       if (!url) throw new Error("Nenhuma imagem foi gerada. Tente outro texto.");
