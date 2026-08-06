@@ -8,7 +8,9 @@
 
 import { createServer } from "node:http";
 import { execFile } from "node:child_process";
-import { mkdtemp, writeFile, readFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, rm, stat } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -21,7 +23,7 @@ import { fetchFileBuffer, looksLikeVideoContainer, looksLikeImage } from "../dis
 import { durationProbeArgs, parseDuration, silenceDetectArgs, parseSilenceIntervals, computeKeepSegments } from "../dist/silenceDetect.js";
 import { dimensionProbeArgs, parseDimensions, imageToVideoClipArgs } from "../dist/imageClip.js";
 import { probeStreamsArgs, parseStreamInfo, needsNormalization, normalizeClipArgs } from "../dist/normalize.js";
-import { audioExtractArgs, WHISPER_MAX_BYTES, NO_AUDIO_MESSAGE } from "../dist/audioExtract.js";
+import { audioExtractArgs, WHISPER_MAX_BYTES, NO_AUDIO_MESSAGE, parseWhisperWords } from "../dist/audioExtract.js";
 
 /**
  * Transcreve a fala do vídeo aqui dentro, no job assíncrono. Extrai o áudio
@@ -54,8 +56,7 @@ async function transcribeWords(videoPath, workDir, openaiKey) {
   });
   if (!res.ok) throw new Error(`Whisper falhou ao transcrever: ${res.status} – ${await res.text().catch(() => "")}`);
 
-  const data = await res.json();
-  const words = (data.words ?? []).map((w) => ({ word: w.word, start: w.start, end: w.end }));
+  const words = parseWhisperWords(await res.json());
   if (words.length === 0) throw new Error("Nenhuma fala foi detectada no vídeo — não há o que legendar.");
   return words;
 }
@@ -242,9 +243,14 @@ async function runJob(body, onStep) {
       lastOutput = outputPath;
     }
 
-    return await readFile(lastOutput);
-  } finally {
+    // Devolve o CAMINHO, não os bytes. Ler o vídeo inteiro para a memória
+    // aqui (readFile) somava mais uma cópia do arquivo à RAM do Container e
+    // era um dos caminhos para o "Container suddenly disconnected" (OOM) —
+    // quem chama transmite o arquivo em streaming e só então apaga o workDir.
+    return { resultPath: lastOutput, workDir };
+  } catch (e) {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
+    throw e;
   }
 }
 
@@ -268,7 +274,7 @@ const server = createServer(async (req, res) => {
     }
 
     try {
-      const resultBuffer = await runJob(body, (step, stage) => {
+      const { resultPath, workDir } = await runJob(body, (step, stage) => {
         // Best-effort progress ping — a failed callback shouldn't abort the job.
         if (body.progressCallbackUrl) {
           fetch(body.progressCallbackUrl, {
@@ -281,8 +287,12 @@ const server = createServer(async (req, res) => {
           }).catch(() => {});
         }
       });
-      res.writeHead(200, { "content-type": "video/mp4", "content-length": String(resultBuffer.length) });
-      res.end(resultBuffer);
+      // Streaming em vez de carregar o mp4 inteiro na RAM: o pico de memória
+      // passa a ser o tamanho do buffer do stream (64 KB), não o do vídeo.
+      const { size } = await stat(resultPath);
+      res.writeHead(200, { "content-type": "video/mp4", "content-length": String(size) });
+      await pipeline(createReadStream(resultPath), res);
+      await rm(workDir, { recursive: true, force: true }).catch(() => {});
     } catch (e) {
       res.writeHead(500, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: e instanceof Error ? e.message : "Erro desconhecido", jobId: body.jobId ?? randomUUID() }));

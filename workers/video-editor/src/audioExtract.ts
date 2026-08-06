@@ -32,6 +32,36 @@ export function audioExtractArgs(inputPath: string, outputPath: string): string[
   ];
 }
 
+export interface TranscribedWord {
+  word: string;
+  start: number;
+  end: number;
+}
+
+/**
+ * Converte a resposta verbose_json do Whisper na lista de palavras que o
+ * gerador de .ass espera. Fica separado da chamada HTTP porque este era o
+ * único trecho do caminho de legenda automática que não dava para exercitar
+ * sem uma chave real da OpenAI — como função pura, passa a ter teste.
+ *
+ * Descarta entradas sem tempo válido: o Whisper ocasionalmente devolve
+ * palavras sem start/end, e um NaN aqui vira um timestamp inválido no .ass,
+ * que o libass ignora silenciosamente (legenda "some" sem erro nenhum).
+ */
+export function parseWhisperWords(data: unknown): TranscribedWord[] {
+  const raw = (data as { words?: unknown })?.words;
+  if (!Array.isArray(raw)) return [];
+  // `Number(null)` é 0 — finito — então null/undefined precisam ser barrados
+  // ANTES da conversão, senão uma palavra sem tempo vira uma legenda em 0s.
+  const toTime = (v: unknown): number => (typeof v === "number" ? v : NaN);
+  return raw
+    .map((w) => {
+      const item = w as { word?: unknown; start?: unknown; end?: unknown };
+      return { word: String(item.word ?? ""), start: toTime(item.start), end: toTime(item.end) };
+    })
+    .filter((w) => w.word !== "" && Number.isFinite(w.start) && Number.isFinite(w.end) && w.end >= w.start);
+}
+
 /** Mensagem única para o caso de o vídeo simplesmente não ter fala/áudio. */
 export const NO_AUDIO_MESSAGE =
   "O vídeo não tem faixa de áudio — não há fala para transcrever. Remova a operação de legenda automática ou use um vídeo com áudio.";

@@ -17,6 +17,15 @@ export interface ResolvedOperation {
   segments?: { start: number; end: number }[];
 }
 
+// Sem `-preset`, o libx264 usa "medium" — medido aqui, isso custa 2,3x mais
+// tempo de CPU que "veryfast" E ainda gera arquivo MAIOR (586 KB vs 525 KB no
+// mesmo clipe). Como cada operação é um processo ffmpeg completo, esse
+// multiplicador incide em toda a cadeia. "ultrafast" seria mais rápido ainda,
+// mas quadruplica o tamanho do arquivo (2,2 MB), o que só empurra o custo pro
+// upload e pro R2. `-threads 0` deixa o ffmpeg usar todos os núcleos
+// disponíveis do Container.
+const ENCODE = ["-c:v", "libx264", "-preset", "veryfast", "-threads", "0"];
+
 /** ffmpeg filtergraph syntax treats `:`, `'` and `\` specially inside a filter option value (e.g. ass=path). */
 function escapeFilterPath(path: string): string {
   return path.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'");
@@ -43,11 +52,11 @@ export function buildFfmpegArgsForOperation(inputPath: string, outputPath: strin
       // Re-encoding (not -c copy) trades speed for frame-accurate cuts —
       // stream-copy trims only land on keyframes, which is surprising for
       // users picking an exact start/end.
-      return ["-y", "-i", inputPath, "-ss", String(op.start), "-to", String(op.end), "-c:v", "libx264", "-c:a", "aac", outputPath];
+      return ["-y", "-i", inputPath, "-ss", String(op.start), "-to", String(op.end), ...ENCODE, "-c:a", "aac", outputPath];
 
     case "burn_captions": {
       if (!resolved.assetPath) throw new Error("burn_captions precisa de um .ass já gravado (assetPath ausente)");
-      return ["-y", "-i", inputPath, "-vf", `ass=${escapeFilterPath(resolved.assetPath)}`, "-c:a", "copy", outputPath];
+      return ["-y", "-i", inputPath, "-vf", `ass=${escapeFilterPath(resolved.assetPath)}`, ...ENCODE, "-c:a", "copy", outputPath];
     }
 
     case "watermark": {
@@ -55,7 +64,7 @@ export function buildFfmpegArgsForOperation(inputPath: string, outputPath: strin
       const opacity = op.opacity ?? 1;
       const pos = OVERLAY_POSITION[op.position] ?? OVERLAY_POSITION.southeast;
       const filter = `[1:v]format=rgba,colorchannelmixer=aa=${opacity}[wm];[0:v][wm]overlay=${pos}`;
-      return ["-y", "-i", inputPath, "-i", resolved.assetPath, "-filter_complex", filter, "-c:a", "copy", outputPath];
+      return ["-y", "-i", inputPath, "-i", resolved.assetPath, "-filter_complex", filter, ...ENCODE, "-c:a", "copy", outputPath];
     }
 
     case "concat_transition": {
@@ -70,7 +79,7 @@ export function buildFfmpegArgsForOperation(inputPath: string, outputPath: strin
       const prep = (i: number) => `[${i}:v]settb=AVTB,setsar=1,format=yuv420p[v${i}]`;
       if (op.transition === "cut") {
         const filter = `${prep(0)};${prep(1)};[v0][0:a][v1][1:a]concat=n=2:v=1:a=1[v][a]`;
-        return ["-y", "-i", inputPath, "-i", resolved.assetPath, "-filter_complex", filter, "-map", "[v]", "-map", "[a]", outputPath];
+        return ["-y", "-i", inputPath, "-i", resolved.assetPath, "-filter_complex", filter, "-map", "[v]", "-map", "[a]", ...ENCODE, "-c:a", "aac", outputPath];
       }
       const duration = op.durationSec ?? 1;
       const current = resolved.currentDurationSec;
@@ -88,7 +97,7 @@ export function buildFfmpegArgsForOperation(inputPath: string, outputPath: strin
         `${prep(0)};${prep(1)};` +
         `[v0][v1]xfade=transition=${op.transition}:duration=${duration}:offset=${offset}[v];` +
         `[0:a][1:a]acrossfade=d=${duration}[a]`;
-      return ["-y", "-i", inputPath, "-i", resolved.assetPath, "-filter_complex", filter, "-map", "[v]", "-map", "[a]", outputPath];
+      return ["-y", "-i", inputPath, "-i", resolved.assetPath, "-filter_complex", filter, "-map", "[v]", "-map", "[a]", ...ENCODE, "-c:a", "aac", outputPath];
     }
 
     case "audio_track": {
@@ -105,7 +114,7 @@ export function buildFfmpegArgsForOperation(inputPath: string, outputPath: strin
     }
 
     case "delogo":
-      return ["-y", "-i", inputPath, "-vf", `delogo=x=${op.x}:y=${op.y}:w=${op.width}:h=${op.height}`, "-c:a", "copy", outputPath];
+      return ["-y", "-i", inputPath, "-vf", `delogo=x=${op.x}:y=${op.y}:w=${op.width}:h=${op.height}`, ...ENCODE, "-c:a", "copy", outputPath];
 
     case "chromakey": {
       const keyColor = op.keyColor ?? "0x00FF00";
@@ -119,7 +128,7 @@ export function buildFfmpegArgsForOperation(inputPath: string, outputPath: strin
         `color=c=${backgroundColor}:s=16x16[bgsrc];[bgsrc][0:v]scale2ref[bgs][main];` +
         `[main]chromakey=color=${keyColor}:similarity=${similarity}:blend=${blend}[keyed];` +
         `[bgs][keyed]overlay=format=auto[v]`;
-      return ["-y", "-i", inputPath, "-filter_complex", filter, "-map", "[v]", "-map", "0:a", "-c:a", "copy", outputPath];
+      return ["-y", "-i", inputPath, "-filter_complex", filter, "-map", "[v]", "-map", "0:a", ...ENCODE, "-c:a", "copy", outputPath];
     }
 
     case "silence_trim": {
@@ -129,7 +138,7 @@ export function buildFfmpegArgsForOperation(inputPath: string, outputPath: strin
       }
       const expr = segments.map((s) => `between(t,${s.start},${s.end})`).join("+");
       const filter = `[0:v]select='${expr}',setpts=N/FRAME_RATE/TB[v];[0:a]aselect='${expr}',asetpts=N/SR/TB[a]`;
-      return ["-y", "-i", inputPath, "-filter_complex", filter, "-map", "[v]", "-map", "[a]", "-c:v", "libx264", "-c:a", "aac", outputPath];
+      return ["-y", "-i", inputPath, "-filter_complex", filter, "-map", "[v]", "-map", "[a]", ...ENCODE, "-c:a", "aac", outputPath];
     }
 
     case "raw_filter":

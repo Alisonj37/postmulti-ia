@@ -8,7 +8,14 @@ compatibility_date = "2026-01-01"
 class_name = "VideoJob"
 image = "./Dockerfile"
 max_instances = 5
-instance_type = "basic"
+# POR QUE standard-4 E NÃO "basic":
+# "basic" = 1/4 de vCPU e 1 GiB de RAM. Codificar vídeo com libx264 em um
+# quarto de núcleo é ordens de magnitude mais lento que numa máquina normal —
+# era a causa da tela de edição demorar minutos — e 1 GiB de RAM não suporta
+# um vídeo inteiro em memória, o que derrubava o Container com
+# "Container suddenly disconnected" (OOM) antes de qualquer resultado.
+# standard-4 = 4 vCPU + 12 GiB: 16x a CPU e 12x a memória.
+instance_type = "standard-4"
 
 [[durable_objects.bindings]]
 name = "VIDEO_JOB"
