@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { audioExtractArgs, WHISPER_MAX_BYTES, NO_AUDIO_MESSAGE } from "../src/audioExtract";
+import { audioExtractArgs, WHISPER_MAX_BYTES, NO_AUDIO_MESSAGE, parseWhisperWords } from "../src/audioExtract";
 
 // A extração roda no Container justamente para tirar a transcrição de dentro
 // da Pages Function, onde ela estourava o limite da Cloudflare e deixava o
@@ -42,5 +42,36 @@ describe("NO_AUDIO_MESSAGE", () => {
   it("explica o que fazer em vez de só dizer que falhou", () => {
     expect(NO_AUDIO_MESSAGE).toMatch(/não tem faixa de áudio/);
     expect(NO_AUDIO_MESSAGE).toMatch(/legenda automática|vídeo com áudio/);
+  });
+});
+
+describe("parseWhisperWords", () => {
+  it("mapeia a resposta verbose_json do Whisper para a lista de palavras", () => {
+    const data = { words: [{ word: "Olá", start: 0, end: 0.4 }, { word: "mundo", start: 0.4, end: 0.9 }] };
+    expect(parseWhisperWords(data)).toEqual([
+      { word: "Olá", start: 0, end: 0.4 },
+      { word: "mundo", start: 0.4, end: 0.9 },
+    ]);
+  });
+
+  it("devolve lista vazia quando não há campo words (fala não detectada)", () => {
+    expect(parseWhisperWords({ text: "" })).toEqual([]);
+    expect(parseWhisperWords({})).toEqual([]);
+    expect(parseWhisperWords(null)).toEqual([]);
+  });
+
+  // Um NaN aqui vira timestamp inválido no .ass e o libass ignora a linha em
+  // silêncio — a legenda "sumiria" sem nenhum erro para investigar.
+  it("descarta palavras com tempo ausente ou inválido em vez de gerar NaN no .ass", () => {
+    const data = {
+      words: [
+        { word: "boa", start: 0, end: 0.3 },
+        { word: "quebrada", start: null, end: 1 },
+        { word: "semFim", start: 1 },
+        { word: "invertida", start: 2, end: 1 },
+        { word: "", start: 3, end: 4 },
+      ],
+    };
+    expect(parseWhisperWords(data)).toEqual([{ word: "boa", start: 0, end: 0.3 }]);
   });
 });

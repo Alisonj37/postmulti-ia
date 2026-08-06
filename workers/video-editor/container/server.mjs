@@ -23,7 +23,7 @@ import { fetchFileBuffer, looksLikeVideoContainer, looksLikeImage } from "../dis
 import { durationProbeArgs, parseDuration, silenceDetectArgs, parseSilenceIntervals, computeKeepSegments } from "../dist/silenceDetect.js";
 import { dimensionProbeArgs, parseDimensions, imageToVideoClipArgs } from "../dist/imageClip.js";
 import { probeStreamsArgs, parseStreamInfo, needsNormalization, normalizeClipArgs } from "../dist/normalize.js";
-import { audioExtractArgs, WHISPER_MAX_BYTES, NO_AUDIO_MESSAGE } from "../dist/audioExtract.js";
+import { audioExtractArgs, WHISPER_MAX_BYTES, NO_AUDIO_MESSAGE, parseWhisperWords } from "../dist/audioExtract.js";
 
 /**
  * Transcreve a fala do vídeo aqui dentro, no job assíncrono. Extrai o áudio
@@ -56,8 +56,7 @@ async function transcribeWords(videoPath, workDir, openaiKey) {
   });
   if (!res.ok) throw new Error(`Whisper falhou ao transcrever: ${res.status} – ${await res.text().catch(() => "")}`);
 
-  const data = await res.json();
-  const words = (data.words ?? []).map((w) => ({ word: w.word, start: w.start, end: w.end }));
+  const words = parseWhisperWords(await res.json());
   if (words.length === 0) throw new Error("Nenhuma fala foi detectada no vídeo — não há o que legendar.");
   return words;
 }
