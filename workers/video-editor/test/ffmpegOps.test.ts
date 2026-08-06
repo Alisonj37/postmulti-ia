@@ -75,7 +75,7 @@ describe("buildFfmpegArgsForOperation — concat_transition", () => {
       "-i",
       "/tmp/next.mp4",
       "-filter_complex",
-      "[0:v][0:a][1:v][1:a]concat=n=2:v=1:a=1[v][a]",
+      "[0:v]settb=AVTB,setsar=1,format=yuv420p[v0];[1:v]settb=AVTB,setsar=1,format=yuv420p[v1];[v0][0:a][v1][1:a]concat=n=2:v=1:a=1[v][a]",
       "-map",
       "[v]",
       "-map",
@@ -91,8 +91,13 @@ describe("buildFfmpegArgsForOperation — concat_transition", () => {
       currentDurationSec: 10,
     });
     // offset = 10 - 1 - 0.3 safety margin = 8.7, not a bare 9 — see the
-    // xfade-hang comment in ffmpegOps.ts for why the margin exists.
-    expect(args).toContain("[0:v][1:v]xfade=transition=fade:duration=1:offset=8.7[v];[0:a][1:a]acrossfade=d=1[a]");
+    // xfade-hang comment in ffmpegOps.ts for why a margem existe. O settb=AVTB
+    // nos dois lados é o que impede o "Error reinitializing filters!" quando
+    // os arquivos têm timebase diferente (verificado com ffmpeg real).
+    expect(args).toContain(
+      "[0:v]settb=AVTB,setsar=1,format=yuv420p[v0];[1:v]settb=AVTB,setsar=1,format=yuv420p[v1];" +
+        "[v0][v1]xfade=transition=fade:duration=1:offset=8.7[v];[0:a][1:a]acrossfade=d=1[a]",
+    );
   });
 
   it("clamps the xfade offset to 0 instead of going negative when the margin would push it below the clip start", () => {
@@ -101,7 +106,7 @@ describe("buildFfmpegArgsForOperation — concat_transition", () => {
       assetPath: "/tmp/next.mp4",
       currentDurationSec: 1.1,
     });
-    expect(args).toContain("[0:v][1:v]xfade=transition=fade:duration=1:offset=0[v];[0:a][1:a]acrossfade=d=1[a]");
+    expect(args.join(" ")).toContain("xfade=transition=fade:duration=1:offset=0[v]");
   });
 
   it("throws when a transition (not a cut) is missing currentDurationSec", () => {

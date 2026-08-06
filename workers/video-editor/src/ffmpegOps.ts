@@ -60,8 +60,16 @@ export function buildFfmpegArgsForOperation(inputPath: string, outputPath: strin
 
     case "concat_transition": {
       if (!resolved.assetPath) throw new Error("concat_transition precisa do próximo clipe já baixado (assetPath ausente)");
+      // Mesmo com os dois clipes já normalizados em resolução/fps/pixel
+      // format, o concat e principalmente o xfade ainda quebram
+      // ("Error reinitializing filters!", saída corrompida sem moov atom)
+      // quando os arquivos têm TIMEBASE diferente — 1/15360 num e 1/90000
+      // no outro é o suficiente. `settb=AVTB` iguala o timebase dentro do
+      // próprio filtergraph, que é a única forma de garantir isso
+      // independentemente de como cada arquivo foi codificado.
+      const prep = (i: number) => `[${i}:v]settb=AVTB,setsar=1,format=yuv420p[v${i}]`;
       if (op.transition === "cut") {
-        const filter = "[0:v][0:a][1:v][1:a]concat=n=2:v=1:a=1[v][a]";
+        const filter = `${prep(0)};${prep(1)};[v0][0:a][v1][1:a]concat=n=2:v=1:a=1[v][a]`;
         return ["-y", "-i", inputPath, "-i", resolved.assetPath, "-filter_complex", filter, "-map", "[v]", "-map", "[a]", outputPath];
       }
       const duration = op.durationSec ?? 1;
@@ -76,7 +84,10 @@ export function buildFfmpegArgsForOperation(inputPath: string, outputPath: strin
       // end-of-stream instead of erroring, hanging the whole job.
       const XFADE_SAFETY_MARGIN_SEC = 0.3;
       const offset = Math.max(0, current - duration - XFADE_SAFETY_MARGIN_SEC);
-      const filter = `[0:v][1:v]xfade=transition=${op.transition}:duration=${duration}:offset=${offset}[v];[0:a][1:a]acrossfade=d=${duration}[a]`;
+      const filter =
+        `${prep(0)};${prep(1)};` +
+        `[v0][v1]xfade=transition=${op.transition}:duration=${duration}:offset=${offset}[v];` +
+        `[0:a][1:a]acrossfade=d=${duration}[a]`;
       return ["-y", "-i", inputPath, "-i", resolved.assetPath, "-filter_complex", filter, "-map", "[v]", "-map", "[a]", outputPath];
     }
 

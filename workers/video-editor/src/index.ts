@@ -30,7 +30,7 @@ export default {
     const url = new URL(request.url);
 
     if (request.method === "POST" && url.pathname === "/jobs") {
-      const body = await request.json<{ sourceUrl?: string; operations?: unknown[] }>();
+      const body = await request.json<{ sourceUrl?: string; operations?: unknown[]; openaiKey?: string }>();
       if (!body.sourceUrl || !Array.isArray(body.operations) || body.operations.length === 0) {
         return json({ error: "sourceUrl e operations (não vazio) são obrigatórios" }, 400);
       }
@@ -50,7 +50,16 @@ export default {
         // selfOrigin lets the Container ping real per-step progress back at
         // this same Worker (see the /jobs/:jobId/progress route below) —
         // without it VideoJob.ts has no public URL to hand the Container.
-        body: JSON.stringify({ jobId, sourceUrl: body.sourceUrl, operations: body.operations, selfOrigin: url.origin }),
+        // openaiKey só viaja quando alguma operação burn_captions veio sem
+        // `words` — é o que permite a transcrição acontecer AQUI, dentro do
+        // job assíncrono, em vez de bloquear a Pages Function que cria o job.
+        body: JSON.stringify({
+          jobId,
+          sourceUrl: body.sourceUrl,
+          operations: body.operations,
+          selfOrigin: url.origin,
+          openaiKey: body.openaiKey,
+        }),
       });
 
       return json({ jobId }, 202);
@@ -63,13 +72,17 @@ export default {
     const progressMatch = url.pathname.match(/^\/jobs\/([^/]+)\/progress$/);
     if (request.method === "POST" && progressMatch) {
       const jobId = progressMatch[1];
-      const payload = await request.json<{ step?: string }>();
+      const payload = await request.json<{ step?: string; stage?: string }>();
       const key = `video_job:${jobId}`;
       const raw = await env.PMIA_KV.get(key);
       if (raw) {
         const record = JSON.parse(raw);
         if (record.status !== "done" && record.status !== "error") {
-          await env.PMIA_KV.put(key, JSON.stringify({ ...record, step: payload.step, updatedAt: Date.now() }), { expirationTtl: 60 * 60 * 24 });
+          await env.PMIA_KV.put(
+            key,
+            JSON.stringify({ ...record, step: payload.step, ...(payload.stage ? { stage: payload.stage } : {}), updatedAt: Date.now() }),
+            { expirationTtl: 60 * 60 * 24 },
+          );
         }
       }
       return new Response(null, { status: 204 });

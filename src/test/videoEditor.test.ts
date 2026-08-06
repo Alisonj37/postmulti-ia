@@ -101,19 +101,37 @@ describe("startVideoEditJob — happy path", () => {
     await expect(startVideoEditJob(config, "https://x/v.mp4", [{ type: "trim", start: 0, end: 5 }])).rejects.toThrow(/quota excedida/);
   });
 
-  it("surfaces the transcription info gathered while auto-resolving burn_captions", async () => {
-    fetchMock
-      .mockResolvedValueOnce(jsonRes({ public_id: "vid1" })) // Cloudinary upload
-      .mockResolvedValueOnce(binaryRes(1024)) // audio download
-      .mockResolvedValueOnce(
-        jsonRes({ segments: [{ start: 0, end: 1, text: "oi" }], words: [{ word: "oi", start: 0, end: 1 }], language: "pt", text: "oi" }),
-      ) // Whisper
-      .mockResolvedValueOnce(jsonRes({ jobId: "job1" })); // /jobs
+  // A transcrição saiu daqui de propósito: fazê-la de forma síncrona neste
+  // ponto (subir o vídeo ao Cloudinary + Whisper) estourava o limite da
+  // Cloudflare em vídeos grandes, o request morria e o navegador nunca
+  // recebia o jobId — a legenda "carregava para sempre". Agora esta função
+  // só CRIA o job; quem transcreve é o Container, dentro do job.
+  it("cria o job imediatamente para burn_captions sem words, sem transcrever aqui", async () => {
+    fetchMock.mockResolvedValueOnce(jsonRes({ jobId: "job1" }));
 
     const result = await startVideoEditJob(config, "https://x/v.mp4", [{ type: "burn_captions" }]);
 
     expect(result.jobId).toBe("job1");
-    expect(result.transcription).toEqual({ language: "pt", transcript: "oi", segmentCount: 1 });
+    // Uma única chamada: a criação do job. Nada de Cloudinary nem OpenAI.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toMatch(/\/jobs$/);
+    const calls = fetchMock.mock.calls.map((c) => String(c[0]));
+    expect(calls.some((u) => u.includes("cloudinary"))).toBe(false);
+    expect(calls.some((u) => u.includes("openai"))).toBe(false);
+  });
+
+  it("manda a chave da OpenAI junto para o Container conseguir transcrever no job", async () => {
+    fetchMock.mockResolvedValueOnce(jsonRes({ jobId: "job1" }));
+    await startVideoEditJob(config, "https://x/v.mp4", [{ type: "burn_captions" }]);
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1].body));
+    expect(body.openaiKey).toBe(config.openaiKey);
+  });
+
+  it("não manda a chave quando não há legenda automática pendente", async () => {
+    fetchMock.mockResolvedValueOnce(jsonRes({ jobId: "job1" }));
+    await startVideoEditJob(config, "https://x/v.mp4", [{ type: "trim", start: 0, end: 5 }]);
+    const body = JSON.parse(String(fetchMock.mock.calls[0][1].body));
+    expect(body.openaiKey).toBeUndefined();
   });
 });
 
@@ -131,58 +149,28 @@ describe("resolveOperations — burn_captions auto-transcribe", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("uploads to Cloudinary, transcribes with Whisper, attaches the resulting words, and returns the transcription info", async () => {
-    fetchMock
-      .mockResolvedValueOnce(jsonRes({ public_id: "vid1" })) // Cloudinary upload
-      .mockResolvedValueOnce(binaryRes(1024)) // audio download
-      .mockResolvedValueOnce(
-        jsonRes({
-          segments: [{ start: 0, end: 1, text: "oi" }],
-          words: [{ word: "oi", start: 0, end: 1 }],
-          language: "pt",
-          text: "oi",
-        }),
-      ); // Whisper
-
+  it("deixa burn_captions sem words passar intacto — quem transcreve é o Container, não esta função", async () => {
     const result = await resolveOperations(config, "https://x/v.mp4", [{ type: "burn_captions" }]);
 
-    expect(result.operations).toEqual([{ type: "burn_captions", words: [{ word: "oi", start: 0, end: 1 }] }]);
-    expect(result.transcription).toEqual({ language: "pt", transcript: "oi", segmentCount: 1 });
-    expect(fetchMock.mock.calls[0][0]).toBe("https://api.cloudinary.com/v1_1/c/video/upload");
-    expect(fetchMock.mock.calls[1][0]).toBe("https://res.cloudinary.com/c/video/upload/vid1.mp3");
-    expect(fetchMock.mock.calls[2][0]).toBe("https://api.openai.com/v1/audio/transcriptions");
+    expect(result.operations).toEqual([{ type: "burn_captions" }]);
+    // O ponto do fix: nenhuma chamada de rede pesada acontece aqui dentro.
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("only uploads/transcribes once even with multiple burn_captions-less operations sharing the same video", async () => {
-    fetchMock
-      .mockResolvedValueOnce(jsonRes({ public_id: "vid1" }))
-      .mockResolvedValueOnce(binaryRes(1024))
-      .mockResolvedValueOnce(jsonRes({ segments: [{ start: 0, end: 1, text: "oi" }], words: [{ word: "oi", start: 0, end: 1 }], language: "pt", text: "oi" }));
-
-    // Two burn_captions ops with no words — should still only hit Cloudinary/Whisper once.
+  it("não sobe nada ao Cloudinary nem chama o Whisper, mesmo com várias operações", async () => {
     await resolveOperations(config, "https://x/v.mp4", [{ type: "burn_captions" }, { type: "trim", start: 0, end: 1 }]);
-    expect(fetchMock.mock.calls).toHaveLength(3);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("rejects burn_captions without words when Cloudinary isn't configured", async () => {
-    await expect(
-      resolveOperations({ ...config, cloudinaryCloud: null }, "https://x/v.mp4", [{ type: "burn_captions" }]),
-    ).rejects.toThrow(/Cloudinary/);
+  it("não exige mais o Cloudinary para legenda automática (o Container extrai o áudio com ffmpeg local)", async () => {
+    const result = await resolveOperations({ ...config, cloudinaryCloud: null }, "https://x/v.mp4", [{ type: "burn_captions" }]);
+    expect(result.operations).toEqual([{ type: "burn_captions" }]);
   });
 
-  it("rejects burn_captions without words when OpenAI isn't configured", async () => {
+  it("continua exigindo a chave da OpenAI, e falha cedo com mensagem clara", async () => {
     await expect(
       resolveOperations({ ...config, openaiKey: null }, "https://x/v.mp4", [{ type: "burn_captions" }]),
     ).rejects.toThrow(/OpenAI/);
-  });
-
-  it("rejects when Whisper detects no speech at all", async () => {
-    fetchMock
-      .mockResolvedValueOnce(jsonRes({ public_id: "vid1" }))
-      .mockResolvedValueOnce(binaryRes(1024))
-      .mockResolvedValueOnce(jsonRes({ segments: [], words: [], language: "pt", text: "" }));
-
-    await expect(resolveOperations(config, "https://x/v.mp4", [{ type: "burn_captions" }])).rejects.toThrow(/Nenhuma fala/);
   });
 });
 
