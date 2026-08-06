@@ -3,7 +3,7 @@
 Publique em todas as redes sociais com inteligência artificial.
 
 ## Stack
-React + Vite + TypeScript + Tailwind + shadcn/ui + Supabase
+React + Vite + TypeScript + Tailwind + shadcn/ui + Cloudflare Pages Functions
 
 ## Desenvolvimento local
 ```sh
@@ -20,9 +20,10 @@ Saída em `dist/`.
 ## Deploy (Cloudflare Pages)
 - Build command: `npm run build`
 - Output directory: `dist`
-- Variáveis de ambiente obrigatórias:
-  - `VITE_SUPABASE_URL`
-  - `VITE_SUPABASE_PUBLISHABLE_KEY`
+- O frontend usa as Pages Functions no mesmo domínio e não depende de variáveis
+  `VITE_SUPABASE_*`.
+- Configure no Cloudflare os bindings e secrets exigidos pelas integrações que
+  forem habilitadas (KV, R2, autenticação e provedores externos).
 
 ## Integração MCP — conectar IAs externas
 
@@ -31,9 +32,10 @@ Claude Code, Claude.ai, ChatGPT/Codex e Cursor criarem, agendarem e publicarem
 posts nas redes conectadas sem abrir o aplicativo.
 
 O servidor roda como uma **Cloudflare Pages Function** (`functions/_middleware.ts`),
-publicada automaticamente junto com o site a cada push — não depende do
-Supabase Dashboard. Ele reaproveita as edge functions já existentes
-(`late-proxy`, `fetch-analytics`) usando a chave pública (anon).
+publicada automaticamente junto com o site a cada push. Ele reaproveita as
+Pages Functions já existentes (`late-proxy`, `fetch-analytics`) no mesmo
+domínio, com credenciais configuradas em Settings e nos bindings/secrets do
+Cloudflare.
 
 **Endpoint:** `https://<seu-site>/mcp-server`
 
