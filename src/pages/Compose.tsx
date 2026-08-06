@@ -19,7 +19,7 @@ import AiHistoryPanel from "@/components/AiHistoryPanel";
 import { fetchAccounts, createPost, isLateConfigured, isCarouselPost, type ZernioAccount, type CarouselProgress } from "@/services/lateService";
 import { getApiKey } from "@/services/apiKeyService";
 import { Progress } from "@/components/ui/progress";
-import { invokeEdgeFunction } from "@/services/edgeFunctionDebug";
+import { invokeEdgeFunction, type GenerateHashtagsResponse } from "@/services/edgeFunctionDebug";
 import AccountSelector from "@/components/AccountSelector";
 import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit } from "@/components/PostTypeSelector";
 import ImageGeneratorPanel from "@/components/ImageGeneratorPanel";
@@ -100,7 +100,7 @@ export default function Compose() {
     hashtagTimeout.current = setTimeout(async () => {
       setLoadingHashtags(true);
       try {
-        const { data, error } = await invokeEdgeFunction("generate-hashtags", { content });
+        const { data, error } = await invokeEdgeFunction<GenerateHashtagsResponse>("generate-hashtags", { content });
         if (!error && data?.hashtags?.length) {
           setHashtags(data.hashtags);
         }
