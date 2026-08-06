@@ -9,6 +9,27 @@ interface InvokeResult<T = unknown> {
   error: unknown;
 }
 
+export interface GenerateImageResponse {
+  error?: string;
+  imageUrl?: string;
+  imageUrls?: string[];
+  images?: string[];
+}
+
+export interface GenerateHashtagsResponse {
+  hashtags?: string[];
+}
+
+export function edgeErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof Error) return error.message || fallback;
+  if (typeof error === "string") return error || fallback;
+  if (error && typeof error === "object" && "message" in error) {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === "string" && message) return message;
+  }
+  return fallback;
+}
+
 // Map the stored key names to the body fields the functions expect.
 function keysForBody(): Record<string, string> {
   const k = getAllApiKeys();
