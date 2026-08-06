@@ -72,7 +72,7 @@ export default function DirectCompose() {
 
   const toggleMetaTarget = (id: string, target: "facebook" | "instagram") => {
     setMetaTargets((prev) => {
-      const current = new Set(prev[id] || ["facebook"]);
+      const current = new Set<"facebook" | "instagram">(prev[id] || ["facebook"]);
       if (current.has(target)) current.delete(target);
       else current.add(target);
       return { ...prev, [id]: current };
@@ -139,7 +139,9 @@ export default function DirectCompose() {
     // Vários itens podem estar na fila; o YouTube só publica um vídeo por
     // vez, então usa o primeiro que encontrar entre eles.
     const videoItem = mediaItems.find((m) => m.type === "video");
-    const imageItems = mediaItems.filter((m) => m.type === "image");
+    const imageItems = mediaItems.filter(
+      (item): item is { url: string; type: "image" } => item.type === "image",
+    );
     if (hasYouTubeSelected && !videoItem) {
       toast.error("O YouTube exige um vídeo — envie ou importe um antes de publicar.");
       return;
