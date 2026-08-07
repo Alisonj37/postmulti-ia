@@ -1,19 +1,17 @@
 import { useState } from "react";
-import { Sparkles, ImagePlus, Images, Loader2, Check } from "lucide-react";
+import { Sparkles, ImagePlus, Images, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { cn } from "@/lib/utils";
 import { toast } from "sonner";
-import { generateContent } from "@/services/aiService";
+import { generateContent, AI_MODELS } from "@/services/aiService";
 import {
   edgeErrorMessage,
   fetchApiKeysForEdge,
   invokeEdgeFunction,
   type GenerateImageResponse,
 } from "@/services/edgeFunctionDebug";
-import { listMedia, rememberMedia, bestUrl, type MediaItem } from "@/services/mediaLibraryService";
+import { rememberMedia } from "@/services/mediaLibraryService";
+import MediaLibraryPicker from "@/components/MediaLibraryPicker";
 import SocialCardDialog from "@/components/SocialCardDialog";
 
 /**
@@ -43,15 +41,16 @@ export default function AiMediaToolbar({
   content,
   onText,
   onMedia,
-  modelId = "gpt-5.2",
+  // "gpt-5.2" ficou aqui de um catálogo antigo: o id não existe mais em
+  // AI_MODELS, então o aiService caía silenciosamente no primeiro da lista.
+  // Apontar para ele de propósito é o mesmo resultado, dito na cara.
+  modelId = AI_MODELS[0].id,
   platform = "Instagram",
 }: Props) {
   const [topic, setTopic] = useState("");
   const [writing, setWriting] = useState(false);
   const [drawing, setDrawing] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
-  const [libraryItems, setLibraryItems] = useState<MediaItem[]>([]);
-  const [loadingLibrary, setLoadingLibrary] = useState(false);
 
   const handleWrite = async () => {
     const base = topic.trim() || content.trim();
@@ -103,29 +102,6 @@ export default function AiMediaToolbar({
     }
   };
 
-  const openLibrary = async () => {
-    setLibraryOpen(true);
-    setLoadingLibrary(true);
-    try {
-      const state = await listMedia();
-      setLibraryItems(state.items);
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao carregar a biblioteca");
-    } finally {
-      setLoadingLibrary(false);
-    }
-  };
-
-  const pick = (item: MediaItem) => {
-    if (item.kind === "audio") {
-      toast.error("Áudio não pode ser publicado direto — use como narração de um vídeo.");
-      return;
-    }
-    onMedia(bestUrl(item), item.kind);
-    setLibraryOpen(false);
-    toast.success("Mídia escolhida da biblioteca");
-  };
-
   return (
     <div className="rounded-xl border border-border bg-accent/10 p-3 space-y-3">
       <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
@@ -161,7 +137,7 @@ export default function AiMediaToolbar({
           }}
         />
 
-        <Button onClick={openLibrary} variant="outline" size="sm">
+        <Button onClick={() => setLibraryOpen(true)} variant="outline" size="sm">
           <Images className="w-4 h-4 mr-1.5" />
           Da biblioteca
         </Button>
@@ -173,53 +149,14 @@ export default function AiMediaToolbar({
         <strong>Criar Post</strong>.
       </p>
 
-      <Dialog open={libraryOpen} onOpenChange={setLibraryOpen}>
-        <DialogContent className="max-w-3xl max-h-[85vh] p-0">
-          <DialogHeader className="px-6 pt-6">
-            <DialogTitle>Escolher da biblioteca</DialogTitle>
-          </DialogHeader>
-          <ScrollArea className="max-h-[70vh] px-6 pb-6">
-            {loadingLibrary ? (
-              <div className="flex items-center justify-center py-16 text-muted-foreground">
-                <Loader2 className="w-5 h-5 animate-spin mr-2" /> Carregando...
-              </div>
-            ) : libraryItems.length === 0 ? (
-              <p className="py-16 text-center text-sm text-muted-foreground">
-                A biblioteca está vazia. Gere uma imagem para começar.
-              </p>
-            ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                {libraryItems.map((item) => (
-                  <button
-                    key={item.id}
-                    onClick={() => pick(item)}
-                    className={cn(
-                      "group relative rounded-lg overflow-hidden border-2 border-border hover:border-primary transition-all",
-                      item.kind === "audio" && "opacity-50"
-                    )}
-                  >
-                    <div className="aspect-square bg-black/30 flex items-center justify-center">
-                      {item.kind === "video" ? (
-                        <video src={bestUrl(item)} className="w-full h-full object-cover" muted preload="metadata" />
-                      ) : item.kind === "image" ? (
-                        <img src={bestUrl(item)} alt="" loading="lazy" className="w-full h-full object-cover" />
-                      ) : (
-                        <span className="text-xs text-muted-foreground">áudio</span>
-                      )}
-                    </div>
-                    <p className="p-1.5 text-[10px] text-left text-muted-foreground line-clamp-2">
-                      {item.title || item.source || item.kind}
-                    </p>
-                    <span className="absolute top-1.5 right-1.5 opacity-0 group-hover:opacity-100 p-1 rounded bg-primary">
-                      <Check className="w-3 h-3 text-primary-foreground" />
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </ScrollArea>
-        </DialogContent>
-      </Dialog>
+      <MediaLibraryPicker
+        open={libraryOpen}
+        onOpenChange={setLibraryOpen}
+        onPick={(url, kind) => {
+          onMedia(url, kind as "image" | "video");
+          toast.success("Mídia escolhida da biblioteca");
+        }}
+      />
     </div>
   );
 }

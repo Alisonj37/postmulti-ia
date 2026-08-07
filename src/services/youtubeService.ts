@@ -50,9 +50,13 @@ export interface YouTubePublishParams {
   tags?: string[];
   privacyStatus?: "public" | "unlisted" | "private";
   scheduledAt?: string;
+  /** Capa 1280x720 aplicada depois que o vídeo sobe. Falhar aqui não invalida a publicação. */
+  thumbnailUrl?: string;
 }
 
-export async function publishToYouTube(params: YouTubePublishParams): Promise<{ ok: boolean; videoId?: string; url?: string; error?: string }> {
+export async function publishToYouTube(
+  params: YouTubePublishParams,
+): Promise<{ ok: boolean; videoId?: string; url?: string; error?: string; thumbnailError?: string }> {
   const res = await apiFetch("/api/youtube-publish", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

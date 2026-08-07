@@ -3,7 +3,7 @@
 // Native scheduling: privacyStatus "private" + publishAt.
 
 import { requireSession } from "../../cf-shared/session";
-import { publishToYouTube, type YouTubeAccount as YouTubeApiAccount } from "../../cf-shared/youtubeApi";
+import { publishToYouTube, setYouTubeThumbnail, type YouTubeAccount as YouTubeApiAccount } from "../../cf-shared/youtubeApi";
 import { readList, type KVNamespace } from "../../cf-shared/kvStore";
 import { recordHistory as appendHistory } from "../../cf-shared/historyStore";
 
@@ -41,6 +41,7 @@ interface PublishBody {
   tags?: string[];
   privacyStatus?: "public" | "unlisted" | "private";
   scheduledAt?: string;
+  thumbnailUrl?: string;
 }
 
 interface HistoryEntry {
@@ -92,6 +93,18 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       scheduledAt: body.scheduledAt,
     });
 
+    // A capa é um segundo pedido, depois do vídeo já existir. Uma falha aqui
+    // NÃO invalida a publicação: o vídeo está no ar e o usuário precisa saber
+    // disso, então o erro vira aviso em vez de derrubar a resposta inteira.
+    let thumbnailError: string | undefined;
+    if (body.thumbnailUrl) {
+      try {
+        await setYouTubeThumbnail(apiAccount, result.videoId, body.thumbnailUrl);
+      } catch (e) {
+        thumbnailError = e instanceof Error ? e.message : "Erro ao enviar a capa";
+      }
+    }
+
     await appendHistory(env.PMIA_KV, HISTORY_KEY, {
       id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       accountId: body.accountId,
@@ -103,7 +116,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       createdAt: new Date().toISOString(),
     });
 
-    return json({ ok: true, videoId: result.videoId, url: result.url });
+    return json({ ok: true, videoId: result.videoId, url: result.url, thumbnailError });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Erro desconhecido";
     await appendHistory(env.PMIA_KV, HISTORY_KEY, {

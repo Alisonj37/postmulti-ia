@@ -12,12 +12,13 @@
 // chip row.
 
 import { useRef, useState } from "react";
-import { Plus, X, GripVertical, Image as ImageIcon, Film, Loader2 } from "lucide-react";
+import { Plus, X, GripVertical, Image as ImageIcon, Film, Loader2, Images } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { uploadMedia, toDirectUrl } from "@/services/cloudinaryService";
 import { apiFetch } from "@/lib/apiClient";
+import MediaLibraryPicker from "@/components/MediaLibraryPicker";
 import type { ClipItem, ClipTransition } from "./ClipItem";
 
 const TRANSITIONS: { value: ClipTransition; label: string }[] = [
@@ -41,6 +42,7 @@ export function ClipStrip({ clips, onChange }: { clips: ClipItem[]; onChange: (c
   const fileRef = useRef<HTMLInputElement>(null);
   const [linkUrl, setLinkUrl] = useState("");
   const [importing, setImporting] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const draggedIndexRef = useRef<number | null>(null);
 
@@ -97,6 +99,24 @@ export function ClipStrip({ clips, onChange }: { clips: ClipItem[]; onChange: (c
     } finally {
       setImporting(false);
     }
+  };
+
+  // Da biblioteca o arquivo já está hospedado; só falta a duração, que o
+  // navegador lê do próprio vídeo (a imagem usa a duração editável do card).
+  const addClipFromLibrary = async (url: string, kind: "image" | "video" | "audio") => {
+    const type: "image" | "video" = kind === "video" ? "video" : "image";
+    const durationSec = type === "video" ? await readVideoDuration(url).catch(() => undefined) : undefined;
+    onChange([
+      ...clips,
+      {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        url,
+        type,
+        name: url.split("/").pop()?.split("?")[0] || "da biblioteca",
+        durationSec,
+      },
+    ]);
+    toast.success("Clipe adicionado da biblioteca!");
   };
 
   const removeClip = (index: number) => {
@@ -166,6 +186,15 @@ export function ClipStrip({ clips, onChange }: { clips: ClipItem[]; onChange: (c
           {importing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
           Adicionar clipe
         </button>
+        <button
+          onClick={() => setLibraryOpen(true)}
+          disabled={importing}
+          className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition hover:brightness-125 shrink-0 disabled:opacity-60"
+          style={{ border: "1px solid var(--border-subtle)", color: "var(--text-secondary)" }}
+        >
+          <Images className="w-3.5 h-3.5" />
+          Da biblioteca
+        </button>
         <input
           ref={fileRef}
           type="file"
@@ -191,6 +220,14 @@ export function ClipStrip({ clips, onChange }: { clips: ClipItem[]; onChange: (c
           Usar link
         </Button>
       </div>
+
+      <MediaLibraryPicker
+        open={libraryOpen}
+        onOpenChange={setLibraryOpen}
+        accept={["video", "image"]}
+        title="Adicionar clipe da biblioteca"
+        onPick={addClipFromLibrary}
+      />
     </div>
   );
 }

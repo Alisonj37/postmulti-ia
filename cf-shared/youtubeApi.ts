@@ -101,3 +101,58 @@ export async function publishToYouTube(account: YouTubeAccount, params: YouTubeP
 
   return { videoId: uploadData.id, url: `https://www.youtube.com/watch?v=${uploadData.id}` };
 }
+
+// Limites reais e documentados do thumbnails.set: 2 MB e só JPEG/PNG. Passar
+// disso devolve um 400 genérico do Google, então a checagem acontece aqui, onde
+// dá para dizer o que fazer.
+const THUMBNAIL_MAX_BYTES = 2 * 1024 * 1024;
+const THUMBNAIL_TYPES = ["image/jpeg", "image/png"];
+
+/**
+ * Define a capa (thumbnail) de um vídeo já publicado.
+ *
+ * Usa o mesmo escopo `youtube.upload` do envio do vídeo — não é preciso
+ * reautorizar o canal. O que a API exige além disso é que o canal tenha o
+ * recurso de capa personalizada liberado (verificação por telefone); sem isso
+ * ela responde 403 mesmo com o token perfeito, e é por isso que o erro abaixo
+ * cita a verificação em vez de mandar o usuário mexer nos escopos.
+ */
+export async function setYouTubeThumbnail(account: YouTubeAccount, videoId: string, imageUrl: string): Promise<void> {
+  const { accessToken } = await refreshGoogleAccessToken(account.clientId, account.clientSecret, account.refreshToken);
+
+  let imgRes: Response;
+  try {
+    imgRes = await fetch(imageUrl);
+  } catch (e) {
+    throw new Error(`Não foi possível baixar a capa: ${e instanceof Error ? e.message : "erro"}`);
+  }
+  if (!imgRes.ok) throw new Error(`Não foi possível baixar a capa: ${imgRes.status}`);
+
+  const contentType = (imgRes.headers.get("content-type") || "image/jpeg").split(";")[0].trim().toLowerCase();
+  if (!THUMBNAIL_TYPES.includes(contentType)) {
+    throw new Error(`A capa precisa ser JPEG ou PNG — esta é ${contentType}.`);
+  }
+  const bytes = await imgRes.arrayBuffer();
+  if (bytes.byteLength > THUMBNAIL_MAX_BYTES) {
+    throw new Error(`A capa tem ${(bytes.byteLength / 1024 / 1024).toFixed(1)} MB — o YouTube aceita no máximo 2 MB.`);
+  }
+
+  const res = await fetch(
+    `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(videoId)}&uploadType=media`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": contentType },
+      body: bytes,
+    },
+  );
+  if (!res.ok) {
+    const data = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+    const detail = data.error?.message || `erro ${res.status}`;
+    if (res.status === 403) {
+      throw new Error(
+        `${detail} — capa personalizada exige um canal verificado por telefone (youtube.com/verify). O vídeo foi publicado normalmente.`,
+      );
+    }
+    throw new Error(detail);
+  }
+}
