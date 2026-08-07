@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { CARD_FORMATS, CARD_THEMES, buildSocialCard, getCardFormat, getCardTheme } from "../../cf-shared/socialCard";
+import { CARD_FORMATS, CARD_THEMES, DEFAULT_CARD_FORMAT_IDS, buildSocialCard, getCardFormat, getCardTheme } from "../../cf-shared/socialCard";
 import {
   HIGHLIGHT_THEMES,
   buildHighlightSlide,
@@ -80,11 +80,28 @@ describe("buildHighlightSlide", () => {
 });
 
 describe("socialCard", () => {
-  it("cobre os quatro formatos pedidos, com proporções distintas", () => {
+  it("cobre os formatos pedidos, com proporções distintas", () => {
     const ids = CARD_FORMATS.map((f) => f.id);
-    expect(ids).toEqual(["feed", "story", "linkedin", "geral"]);
+    expect(ids).toEqual(["feed", "story", "linkedin", "geral", "youtube"]);
     const ratios = CARD_FORMATS.map((f) => (f.width / f.height).toFixed(2));
-    expect(new Set(ratios).size).toBe(4);
+    expect(new Set(ratios).size).toBe(CARD_FORMATS.length);
+  });
+
+  it("só marca por padrão os formatos de rede social — a capa do YouTube é sob demanda", () => {
+    // Gerar a capa 16:9 junto de todo post de feed seria uma renderização
+    // paga a mais que ninguém pediu.
+    expect(DEFAULT_CARD_FORMAT_IDS).toEqual(["feed", "story", "linkedin", "geral"]);
+    expect(DEFAULT_CARD_FORMAT_IDS).not.toContain("youtube");
+  });
+
+  it("a capa do YouTube usa o layout deitado, com a manchete maior que a do LinkedIn", () => {
+    // A miniatura é vista pequena na grade do YouTube: o texto precisa ser
+    // maior, e a regra que escolhe o layout é a proporção, não o id.
+    const yt = buildSocialCard({ title: "Teste", formatId: "youtube" });
+    const li = buildSocialCard({ title: "Teste", formatId: "linkedin" });
+    expect(yt).toContain("display:flex;height:100%");
+    expect(yt).toContain("font-size:76px");
+    expect(li).toContain("font-size:54px");
   });
 
   it("o deitado do LinkedIn usa uma estrutura diferente da vertical", () => {

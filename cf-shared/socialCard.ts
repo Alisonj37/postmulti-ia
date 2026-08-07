@@ -29,7 +29,17 @@ export const CARD_FORMATS: CardFormat[] = [
   { id: "story", name: "Stories", width: 1080, height: 1920, hint: "9:16 — Stories, Reels, TikTok" },
   { id: "linkedin", name: "LinkedIn", width: 1200, height: 627, hint: "1.91:1 — LinkedIn, prévia de link" },
   { id: "geral", name: "Geral", width: 1080, height: 1350, hint: "4:5 — serve em quase tudo" },
+  { id: "youtube", name: "Capa do YouTube", width: 1280, height: 720, hint: "16:9 — thumbnail de vídeo" },
 ];
+
+/**
+ * Formatos marcados por padrão no diálogo.
+ *
+ * Não é `CARD_FORMATS` inteiro de propósito: a capa do YouTube só faz sentido
+ * para quem está publicando um vídeo, e gerá-la junto com os outros quatro em
+ * toda publicação de feed seria uma renderização paga a mais sem pedido.
+ */
+export const DEFAULT_CARD_FORMAT_IDS = ["feed", "story", "linkedin", "geral"];
 
 export function getCardFormat(id?: string): CardFormat {
   return CARD_FORMATS.find((f) => f.id === id) || CARD_FORMATS[0];
@@ -234,17 +244,25 @@ export function buildSocialCard(o: SocialCardOptions): string {
   const f = getCardFormat(o.formatId);
 
   // O deitado é a exceção estrutural: texto à esquerda, gráfico à direita.
-  if (f.id === "linkedin") {
+  // Vale para qualquer proporção larga — hoje o LinkedIn (1.91:1) e a capa do
+  // YouTube (16:9). A regra é a forma, não o id: um formato largo novo entra
+  // aqui sozinho em vez de cair no layout vertical e sair com a tipografia
+  // espremida.
+  if (f.width / f.height >= 1.6) {
+    // A capa do YouTube é vista em miniatura na grade do site, então a
+    // manchete precisa ser maior do que a de uma prévia de link, que aparece
+    // em tamanho quase real no feed.
+    const thumb = f.id === "youtube";
     return shell(
       t,
       64,
       `<div style="display:flex;height:100%;gap:56px;align-items:center;">
         <div style="flex:1;min-width:0;display:flex;flex-direction:column;height:100%;justify-content:space-between;">
           <div>
-            ${o.kicker ? kickerLine(o.kicker, t, 16) : ""}
+            ${o.kicker ? kickerLine(o.kicker, t, thumb ? 19 : 16) : ""}
             <div style="margin-top:14px;">${waveform(760, 46, t.accent, 7, 0.9)}</div>
-            <div style="margin-top:22px;">${headline(o.title, t, 54)}</div>
-            ${o.body ? `<p style="margin:18px 0 0;font-family:${SANS};font-size:22px;line-height:1.44;color:${t.inkSoft};">${esc(o.body)}</p>` : ""}
+            <div style="margin-top:22px;">${headline(o.title, t, thumb ? 76 : 54)}</div>
+            ${o.body ? `<p style="margin:18px 0 0;font-family:${SANS};font-size:${thumb ? 26 : 22}px;line-height:1.44;color:${t.inkSoft};">${esc(o.body)}</p>` : ""}
           </div>
           ${footer(o, t, 0.7)}
         </div>

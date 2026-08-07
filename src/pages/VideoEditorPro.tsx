@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from "react";
-import { Clapperboard, Upload, Loader2, Wand2, Send, Clock, Check, Sparkles } from "lucide-react";
+import { Clapperboard, Upload, Loader2, Wand2, Send, Clock, Check, Sparkles, Images } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -14,6 +14,7 @@ import { ScrubberPreview } from "@/components/video-editor/ScrubberPreview";
 import { OperationInspector } from "@/components/video-editor/OperationInspector";
 import { DelogoRegionPicker } from "@/components/video-editor/DelogoRegionPicker";
 import { ClipStrip } from "@/components/video-editor/ClipStrip";
+import MediaLibraryPicker from "@/components/MediaLibraryPicker";
 import { newDraft, buildOperationsPayload, type OpDraft } from "@/components/video-editor/opDraft";
 import { buildClipJoinOperations, type ClipItem } from "@/components/video-editor/ClipItem";
 import type { OperationType } from "@/components/video-editor/operationChips";
@@ -49,6 +50,7 @@ export default function VideoEditorPro() {
   const [videoUrl, setVideoUrl] = useState("");
   const [linkUrl, setLinkUrl] = useState("");
   const [importing, setImporting] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
 
   const [duration, setDuration] = useState(0);
   const [nativeSize, setNativeSize] = useState({ width: 0, height: 0 });
@@ -105,6 +107,16 @@ export default function VideoEditorPro() {
     } finally {
       setImporting(false);
     }
+  };
+
+  // Vindo da biblioteca o arquivo já está hospedado — reenviá-lo ao CDN só
+  // gastaria tempo e uma cópia a mais para chegar na mesma URL.
+  const handlePickFromLibrary = (url: string) => {
+    setVideoUrl(url);
+    setVideoFile(null);
+    resetTimelineState();
+    setClips([{ id: `${Date.now()}`, url, type: "video", name: "Da biblioteca" }]);
+    toast.success("Vídeo carregado da biblioteca!");
   };
 
   const resetTimelineState = () => {
@@ -388,10 +400,16 @@ export default function VideoEditorPro() {
         <div className="glass rounded-xl p-8 space-y-4 max-w-xl mx-auto text-center">
           <Clapperboard className="w-10 h-10 mx-auto text-primary opacity-70" />
           <h3 className="text-lg font-semibold text-foreground">Importar vídeo</h3>
-          <Button onClick={() => inputRef.current?.click()} disabled={importing} className="gap-2 mx-auto">
-            {importing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-            {videoFile ? videoFile.name : "Upload do dispositivo"}
-          </Button>
+          <div className="flex flex-wrap gap-2 justify-center">
+            <Button onClick={() => inputRef.current?.click()} disabled={importing} className="gap-2">
+              {importing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+              {videoFile ? videoFile.name : "Upload do dispositivo"}
+            </Button>
+            <Button onClick={() => setLibraryOpen(true)} disabled={importing} variant="outline" className="gap-2">
+              <Images className="w-4 h-4" />
+              Da biblioteca
+            </Button>
+          </div>
           <input
             ref={inputRef}
             type="file"
@@ -596,6 +614,14 @@ export default function VideoEditorPro() {
           </div>
         </div>
       )}
+
+      <MediaLibraryPicker
+        open={libraryOpen}
+        onOpenChange={setLibraryOpen}
+        accept={["video"]}
+        title="Escolher um vídeo da biblioteca"
+        onPick={handlePickFromLibrary}
+      />
     </div>
   );
 }

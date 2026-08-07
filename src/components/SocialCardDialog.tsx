@@ -11,6 +11,7 @@ import { isMarkupGoConfigured, renderHtmlToImageUrl } from "@/services/markupgoS
 import {
   CARD_FORMATS,
   CARD_THEMES,
+  DEFAULT_CARD_FORMAT_IDS,
   buildSocialCard,
   type CardFormat,
 } from "../../cf-shared/socialCard";
@@ -29,6 +30,14 @@ interface Props {
   postTitle?: string;
   /** Recebe as URLs geradas, na ordem dos formatos escolhidos. */
   onCardsGenerated?: (urls: string[]) => void;
+  /**
+   * Restringe os formatos oferecidos. Sem isso, aparecem todos e vêm marcados
+   * os de rede social — a tela do YouTube passa só `["youtube"]`, porque ali
+   * o único formato que serve é a capa 16:9 do vídeo.
+   */
+  onlyFormatIds?: string[];
+  /** Rótulo do botão que abre o diálogo. */
+  triggerLabel?: string;
 }
 
 interface GeneratedCard {
@@ -36,7 +45,17 @@ interface GeneratedCard {
   url: string;
 }
 
-export default function SocialCardDialog({ postTitle = "", onCardsGenerated }: Props) {
+export default function SocialCardDialog({
+  postTitle = "",
+  onCardsGenerated,
+  onlyFormatIds,
+  triggerLabel = "Cartão multi-formato",
+}: Props) {
+  const availableFormats = onlyFormatIds
+    ? CARD_FORMATS.filter((f) => onlyFormatIds.includes(f.id))
+    : CARD_FORMATS;
+  const initialFormatIds = onlyFormatIds ?? DEFAULT_CARD_FORMAT_IDS;
+
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [kicker, setKicker] = useState("");
@@ -44,7 +63,7 @@ export default function SocialCardDialog({ postTitle = "", onCardsGenerated }: P
   const [brand, setBrand] = useState("");
   const [tagline, setTagline] = useState("");
   const [themeId, setThemeId] = useState(CARD_THEMES[0].id);
-  const [formatIds, setFormatIds] = useState<string[]>(CARD_FORMATS.map((f) => f.id));
+  const [formatIds, setFormatIds] = useState<string[]>(initialFormatIds);
   const [generating, setGenerating] = useState(false);
   const [progress, setProgress] = useState("");
   const [results, setResults] = useState<GeneratedCard[]>([]);
@@ -81,7 +100,7 @@ export default function SocialCardDialog({ postTitle = "", onCardsGenerated }: P
     try {
       // Um formato por vez, guardando o que já saiu: se o terceiro falhar, os
       // dois primeiros continuam valendo em vez de a tela voltar vazia.
-      const chosen = CARD_FORMATS.filter((f) => formatIds.includes(f.id));
+      const chosen = availableFormats.filter((f) => formatIds.includes(f.id));
       for (const f of chosen) {
         setProgress(`Gerando ${f.name} (${f.width}×${f.height})...`);
         const html = buildSocialCard({
@@ -113,20 +132,20 @@ export default function SocialCardDialog({ postTitle = "", onCardsGenerated }: P
       <DialogTrigger asChild>
         <Button variant="outline" size="sm" className="text-xs">
           <Layers className="w-3.5 h-3.5 mr-1.5" />
-          Cartão multi-formato
+          {triggerLabel}
         </Button>
       </DialogTrigger>
 
       <DialogContent className="max-w-2xl max-h-[88vh] p-0">
         <DialogHeader className="px-6 pt-6">
-          <DialogTitle>Cartão para todas as redes</DialogTitle>
+          <DialogTitle>{onlyFormatIds ? triggerLabel : "Cartão para todas as redes"}</DialogTitle>
         </DialogHeader>
 
         <ScrollArea className="max-h-[72vh] px-6 pb-6">
           <p className="text-xs text-muted-foreground mb-4">
-            O mesmo conteúdo em cada proporção — não é a arte esticada: o deitado do LinkedIn vira duas
-            colunas e o de stories ganha altura própria. A peça é vetorial, sem foto, então fica nítida
-            em qualquer tamanho.
+            {onlyFormatIds
+              ? "A peça é vetorial — tipografia e gráfico, sem foto —, então o texto sai nítido e legível mesmo na miniatura pequena da grade do YouTube."
+              : "O mesmo conteúdo em cada proporção — não é a arte esticada: o deitado do LinkedIn vira duas colunas e o de stories ganha altura própria. A peça é vetorial, sem foto, então fica nítida em qualquer tamanho."}
           </p>
 
           <div className="space-y-3">
@@ -211,7 +230,7 @@ export default function SocialCardDialog({ postTitle = "", onCardsGenerated }: P
             <div>
               <label className="text-xs text-muted-foreground mb-2 block">Formatos</label>
               <div className="grid grid-cols-2 gap-2">
-                {CARD_FORMATS.map((f) => {
+                {availableFormats.map((f) => {
                   const active = formatIds.includes(f.id);
                   return (
                     <button
