@@ -227,11 +227,20 @@ export default function YouTubeDirect() {
         <div className="text-xs text-muted-foreground space-y-1">
           <p><strong className="text-foreground">Como conseguir o Client ID, Client Secret e Refresh Token:</strong></p>
           <p>1. No <strong>Google Cloud Console</strong> (console.cloud.google.com), crie um projeto e ative a <strong>YouTube Data API v3</strong>.</p>
-          <p>2. Em "Credenciais", crie um <strong>OAuth Client ID</strong> do tipo "App para computador" (Desktop app) — anote o Client ID e o Client Secret.</p>
-          <p>3. Acesse o <strong>OAuth 2.0 Playground</strong> (developers.google.com/oauthplayground) → ⚙️ (canto superior direito) → marque "Use your own OAuth credentials" e cole seu Client ID/Secret.</p>
-          <p>4. No passo 1, selecione <strong>dois</strong> escopos: <code>https://www.googleapis.com/auth/youtube.upload</code> (publicar) e <code>https://www.googleapis.com/auth/youtube.readonly</code> (ler as métricas do canal). Autorize com a conta do canal e, no passo 2, clique em "Exchange authorization code for tokens" — copie o <strong>Refresh token</strong> gerado.</p>
+          <p>2. Em "Credenciais", crie um <strong>OAuth Client ID</strong> do tipo <strong>"Aplicativo da Web"</strong> (Web application) e, em "URIs de redirecionamento autorizados", adicione exatamente <code>https://developers.google.com/oauthplayground</code> — <strong>sem barra no final</strong>, o Google compara o endereço caractere por caractere. Anote o Client ID e o Client Secret.</p>
+          <p>3. Acesse o <strong>OAuth 2.0 Playground</strong> (developers.google.com/oauthplayground) → ⚙️ (canto superior direito) → marque "Use your own OAuth credentials", cole seu Client ID/Secret e confirme que <strong>Access type</strong> está em <strong>Offline</strong>.</p>
+          <p>4. No passo 1, use "Input your own scopes" e informe os <strong>dois</strong> escopos: <code>https://www.googleapis.com/auth/youtube.upload</code> (publicar) e <code>https://www.googleapis.com/auth/youtube.readonly</code> (ler as métricas do canal). Autorize com a conta do canal e, no passo 2, clique em "Exchange authorization code for tokens" — copie o <strong>Refresh token</strong> gerado.</p>
+          <p className="text-yellow-200/80">
+            ⚠️ Erro <code>400: redirect_uri_mismatch</code> ao autorizar tem três causas, nesta ordem de frequência: (a) o URI do passo 2 foi salvo com <strong>barra no final</strong> (<code>.../oauthplayground/</code>) — apague a barra; (b) o client é do tipo "App para computador" (Desktop app), que <strong>não funciona</strong> com o Playground desde que o Google desativou esse fluxo em 2022; (c) o URI ainda não foi salvo. Depois de salvar, a mudança leva cerca de um minuto para valer.
+          </p>
           <p className="text-yellow-200/80">
             ⚠️ Se você gerou o token antes com só o escopo de upload, ele publica mas <strong>não lê estatísticas</strong> — o Analytics vai mostrar erro 403 para este canal. Refaça o passo 4 com os dois escopos e cole o novo Refresh token aqui.
+          </p>
+          <p className="text-yellow-200/80">
+            ⚠️ Enquanto a tela de consentimento estiver como <strong>"Testing"</strong>, o Refresh token expira em 7 dias e o canal para de publicar sozinho. Publique o app ("In production") na tela de consentimento — mesmo sem verificação ele funciona, só mostra um aviso extra ao autorizar.
+          </p>
+          <p>
+            O mesmo Client ID/Secret serve para todos os canais: repita os passos 3 e 4 logado em cada canal e cadastre um Refresh token por conta aqui embaixo. Atenção à cota do projeto — cada publicação custa 1.600 das 10.000 unidades diárias (~6 vídeos/dia somando todos os canais).
           </p>
         </div>
       </div>
