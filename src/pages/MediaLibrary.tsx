@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Images, Loader2, RefreshCw, Trash2, Search, Download, Copy, Send,
   Film, Music, ImageIcon, CheckSquare, Square, X, ImageOff, HardDrive, CloudOff, ShieldCheck, Crop,
+  Upload, Pencil, Check,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,13 +16,16 @@ import {
   deleteMedia,
   copyToStorage,
   saveMedia,
+  renameMedia,
   bestUrl,
   withoutCopy,
   type MediaItem,
   type MediaKind,
 } from "@/services/mediaLibraryService";
+import { suggestFileName, TITLE_MAX } from "../../cf-shared/mediaLibrary";
 import { formatBytes } from "../../cf-shared/mediaStore";
 import { reformatImage, SMART_CROP_FORMATS } from "@/services/smartCropService";
+import { uploadMedia } from "@/services/cloudinaryService";
 
 /**
  * Acervo de tudo que o aplicativo gerou ou recebeu.
@@ -75,6 +79,14 @@ export default function MediaLibrary() {
   const [reformatTarget, setReformatTarget] = useState<MediaItem | null>(null);
   const [reformatFormats, setReformatFormats] = useState<Set<string>>(new Set(Object.keys(SMART_CROP_FORMATS)));
   const [reformatBusy, setReformatBusy] = useState(false);
+  const [uploading, setUploading] = useState(0);
+  const uploadRef = useRef<HTMLInputElement>(null);
+  // Renomear é inline: o card vira um campo de texto no lugar do próprio
+  // título, para ficar claro qual item está sendo editado.
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
+  const [savingTitle, setSavingTitle] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -202,6 +214,109 @@ export default function MediaLibrary() {
     }
   };
 
+  /** Tipo pelo MIME do próprio arquivo — mais confiável que adivinhar pela URL do CDN. */
+  const kindOfFile = (file: File): MediaKind => {
+    if (file.type.startsWith("video/")) return "video";
+    if (file.type.startsWith("audio/")) return "audio";
+    return "image";
+  };
+
+  const handleUploadFiles = async (files: FileList | File[]) => {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+    setUploading(list.length);
+    let ok = 0;
+    const failures: string[] = [];
+    try {
+      for (const file of list) {
+        try {
+          const uploaded = await uploadMedia(file);
+          // O nome do arquivo já é o rótulo que a pessoa reconhece — nasce como
+          // título em vez de mais um "Sem título" na grade.
+          const saved = await saveMedia([
+            {
+              url: uploaded.originalUrl,
+              kind: kindOfFile(file),
+              title: file.name.replace(/\.[^.]+$/, "").slice(0, TITLE_MAX),
+              source: "upload",
+            },
+          ]);
+          setItems(saved);
+          ok++;
+        } catch (err) {
+          failures.push(`${file.name}: ${err instanceof Error ? err.message : "falhou"}`);
+        }
+        setUploading((n) => n - 1);
+      }
+      if (ok > 0) toast.success(`${ok} arquivo(s) enviado(s) para a biblioteca`);
+      // Um arquivo que falhou não pode sumir em silêncio no meio de um lote.
+      if (failures.length > 0) toast.error(failures.join(" · "), { duration: 12000 });
+    } finally {
+      setUploading(0);
+    }
+  };
+
+  /**
+   * Salva de verdade no aparelho.
+   *
+   * O link direto abria a mídia numa aba — no celular isso mostra o vídeo em
+   * tela cheia em vez de guardá-lo. Buscar os bytes e entregá-los por um
+   * blob: local é o que faz o navegador tratar como download, com o nome certo.
+   * Quando o CORS da origem barra a leitura (acontece com alguns geradores),
+   * volta a abrir a aba, que é o comportamento antigo — pior, mas nunca nada.
+   */
+  const handleDownload = async (item: MediaItem) => {
+    const url = bestUrl(item);
+    const name = suggestFileName(item);
+    setDownloadingId(item.id);
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(String(res.status));
+      const blob = await res.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = objectUrl;
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(objectUrl);
+      toast.success(`Baixado como ${name}`);
+    } catch {
+      window.open(url, "_blank", "noopener");
+      toast.info("A origem não deixou baixar direto — abri numa aba nova para você salvar por lá.", {
+        duration: 9000,
+      });
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
+  const startRename = (item: MediaItem) => {
+    setEditingId(item.id);
+    setEditingTitle(item.title || "");
+  };
+
+  const commitRename = async () => {
+    if (!editingId) return;
+    const target = items.find((i) => i.id === editingId);
+    // Sem mudança não há por que gravar no KV.
+    if (!target || (target.title || "") === editingTitle.trim()) {
+      setEditingId(null);
+      return;
+    }
+    setSavingTitle(true);
+    try {
+      setItems(await renameMedia(editingId, editingTitle));
+      toast.success("Título salvo");
+      setEditingId(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao renomear");
+    } finally {
+      setSavingTitle(false);
+    }
+  };
+
   const markBroken = (id: string) =>
     setBroken((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
 
@@ -235,6 +350,21 @@ export default function MediaLibrary() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+        <Button size="sm" onClick={() => uploadRef.current?.click()} disabled={uploading > 0} className="gap-2">
+          {uploading > 0 ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+          {uploading > 0 ? `Enviando (${uploading})...` : "Enviar do dispositivo"}
+        </Button>
+        <input
+          ref={uploadRef}
+          type="file"
+          accept="image/*,video/*,audio/*"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files?.length) handleUploadFiles(e.target.files);
+            e.target.value = "";
+          }}
+        />
         {storageReady && withoutCopy(items).length > 0 && (
           <Button
             variant="outline"
@@ -396,9 +526,46 @@ export default function MediaLibrary() {
                 </div>
 
                 <div className="p-2.5 space-y-1.5">
-                  <p className="text-xs font-medium text-foreground line-clamp-2 min-h-[2rem]">
-                    {item.title || "Sem título"}
-                  </p>
+                  {editingId === item.id ? (
+                    <div className="flex items-center gap-1 min-h-[2rem]">
+                      <Input
+                        autoFocus
+                        value={editingTitle}
+                        maxLength={TITLE_MAX}
+                        onChange={(e) => setEditingTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") commitRename();
+                          if (e.key === "Escape") setEditingId(null);
+                        }}
+                        placeholder="Nome do arquivo"
+                        className="h-7 text-xs bg-background/60 border-border px-1.5"
+                      />
+                      <button
+                        onClick={commitRename}
+                        disabled={savingTitle}
+                        className="p-1 rounded bg-primary/20 text-primary hover:bg-primary/30 transition shrink-0"
+                        title="Salvar título"
+                      >
+                        {savingTitle ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => startRename(item)}
+                      className="group/title w-full text-left flex items-start gap-1 min-h-[2rem]"
+                      title="Clique para dar um nome a este arquivo"
+                    >
+                      <span
+                        className={cn(
+                          "text-xs font-medium line-clamp-2 flex-1",
+                          item.title ? "text-foreground" : "text-muted-foreground italic"
+                        )}
+                      >
+                        {item.title || "Sem título"}
+                      </span>
+                      <Pencil className="w-3 h-3 mt-0.5 shrink-0 text-muted-foreground opacity-0 group-hover/title:opacity-100 group-hover:opacity-60 transition" />
+                    </button>
+                  )}
                   <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
                     <Icon className="w-3 h-3 shrink-0" />
                     <span className="truncate">{item.source || item.kind}</span>
@@ -449,15 +616,18 @@ export default function MediaLibrary() {
                     >
                       <Copy className="w-3 h-3" />
                     </button>
-                    <a
-                      href={bestUrl(item)}
-                      target="_blank"
-                      rel="noreferrer"
+                    <button
+                      onClick={() => handleDownload(item)}
+                      disabled={downloadingId === item.id}
                       className="p-1.5 rounded bg-accent/40 hover:bg-accent text-muted-foreground transition"
-                      title="Abrir / baixar"
+                      title="Baixar para o dispositivo"
                     >
-                      <Download className="w-3 h-3" />
-                    </a>
+                      {downloadingId === item.id ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <Download className="w-3 h-3" />
+                      )}
+                    </button>
                   </div>
                 </div>
               </div>

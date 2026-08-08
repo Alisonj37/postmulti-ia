@@ -57,6 +57,18 @@ export async function saveMedia(items: MediaInput[]): Promise<MediaItem[]> {
   return Array.isArray(data.items) ? (data.items as MediaItem[]) : [];
 }
 
+/** Renomeia um item. Título vazio devolve o item ao estado "sem título". */
+export async function renameMedia(id: string, title: string): Promise<MediaItem[]> {
+  const res = await apiFetch("/api/media-library", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id, title }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error || `Não consegui renomear (${res.status})`);
+  return Array.isArray(data.items) ? (data.items as MediaItem[]) : [];
+}
+
 export async function deleteMedia(ids: string[]): Promise<MediaItem[]> {
   const res = await apiFetch("/api/media-library", {
     method: "DELETE",
