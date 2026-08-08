@@ -150,6 +150,27 @@ export function storedKeysOf(existing: MediaItem[], ids: string[]): string[] {
   return existing.filter((i) => wanted.has(i.id) && i.storedKey).map((i) => i.storedKey as string);
 }
 
+/**
+ * Teto do rótulo.
+ *
+ * O acervo inteiro é um único valor no KV; um título colado de um texto longo
+ * inflaria o registro de todo mundo. O card mostra duas linhas — passar disso
+ * não ajuda ninguém a identificar o arquivo.
+ */
+export const TITLE_MAX = 120;
+
+/**
+ * Troca o rótulo de um item.
+ *
+ * Título vazio volta a ser "sem título" (campo ausente) em vez de virar uma
+ * string vazia: é o mesmo estado de quem nunca nomeou, e a galeria já sabe
+ * mostrá-lo.
+ */
+export function renameItem(existing: MediaItem[], id: string, title: string): MediaItem[] {
+  const clean = title.trim().slice(0, TITLE_MAX);
+  return existing.map((i) => (i.id === id ? { ...i, title: clean || undefined } : i));
+}
+
 /** Aplica a cópia recém-guardada a um item já existente. */
 export function attachCopy(
   existing: MediaItem[],
@@ -157,6 +178,36 @@ export function attachCopy(
   copy: { storedKey: string; storedUrl: string; bytes: number },
 ): MediaItem[] {
   return existing.map((i) => (i.id === id ? { ...i, ...copy } : i));
+}
+
+const DEFAULT_EXT: Record<MediaKind, string> = { image: "png", video: "mp4", audio: "mp3" };
+
+/**
+ * Nome do arquivo ao salvar no aparelho.
+ *
+ * Sem isso o navegador usa o último pedaço da URL, que nos geradores é um hash
+ * ("1786043433559.png") — dez downloads viram dez nomes indecifráveis na pasta
+ * de Downloads. O título que a pessoa deu ao item é justamente o que ela usaria
+ * para achá-lo depois, então ele vira o nome.
+ */
+export function suggestFileName(item: MediaItem): string {
+  const path = (item.storedUrl || item.url).split(/[?#]/)[0];
+  const base = path.split("/").pop() || "";
+  const extMatch = base.match(/\.([a-z0-9]{1,5})$/i);
+  const ext = extMatch ? extMatch[1].toLowerCase() : DEFAULT_EXT[item.kind];
+
+  const fromTitle = (item.title || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60)
+    .toLowerCase();
+
+  // Sem título aproveitável, o nome do arquivo de origem ainda é melhor que
+  // nada — só cai no genérico quando nem isso existe.
+  const stem = fromTitle || base.replace(/\.[a-z0-9]{1,5}$/i, "") || item.kind;
+  return `${stem}.${ext}`;
 }
 
 /** Do mais novo para o mais antigo — a ordem em que o acervo é útil. */

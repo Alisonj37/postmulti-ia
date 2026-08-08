@@ -10,6 +10,9 @@ import {
   withoutCopy,
   storedKeysOf,
   attachCopy,
+  renameItem,
+  suggestFileName,
+  TITLE_MAX,
   type MediaItem,
 } from "../../cf-shared/mediaLibrary";
 import { extensionFor, formatBytes, makeObjectKey } from "../../cf-shared/mediaStore";
@@ -180,5 +183,67 @@ describe("mediaStore", () => {
     expect(formatBytes(2048)).toBe("2 KB");
     expect(formatBytes(3 * 1048576)).toBe("3.0 MB");
     expect(formatBytes(undefined)).toBe("");
+  });
+});
+
+// ─────────────────────────────────────────── renomear e baixar
+
+const item = (over: Partial<MediaItem> = {}): MediaItem => ({
+  id: "i1",
+  url: "https://cdn.exemplo/uploads/1786043433559.mp4",
+  kind: "video",
+  createdAt: "2026-08-07T00:00:00.000Z",
+  ...over,
+});
+
+describe("renameItem", () => {
+  it("troca o título só do item pedido", () => {
+    const list = [item(), item({ id: "i2", title: "outro" })];
+    const next = renameItem(list, "i1", "Depoimento do cliente");
+    expect(next[0].title).toBe("Depoimento do cliente");
+    expect(next[1].title).toBe("outro");
+  });
+
+  it("título vazio volta ao estado 'sem título' em vez de virar string vazia", () => {
+    const next = renameItem([item({ title: "tinha nome" })], "i1", "   ");
+    expect(next[0].title).toBeUndefined();
+  });
+
+  it("corta o título no limite, para não inflar o registro do acervo inteiro", () => {
+    const next = renameItem([item()], "i1", "a".repeat(300));
+    expect(next[0].title).toHaveLength(TITLE_MAX);
+  });
+
+  it("id desconhecido não mexe em nada", () => {
+    const list = [item({ title: "intacto" })];
+    expect(renameItem(list, "nao-existe", "x")[0].title).toBe("intacto");
+  });
+});
+
+describe("suggestFileName", () => {
+  it("usa o título como nome, mantendo a extensão do arquivo", () => {
+    expect(suggestFileName(item({ title: "Depoimento do cliente" }))).toBe("depoimento-do-cliente.mp4");
+  });
+
+  it("tira acento e pontuação — nome de arquivo não é frase", () => {
+    expect(suggestFileName(item({ title: "Promoção: 50% à vista!" }))).toBe("promocao-50-a-vista.mp4");
+  });
+
+  it("sem título, aproveita o nome do arquivo de origem", () => {
+    expect(suggestFileName(item())).toBe("1786043433559.mp4");
+  });
+
+  it("ignora query string ao ler a extensão", () => {
+    expect(suggestFileName(item({ url: "https://cdn/x/foto.png?v=2&t=abc", kind: "image" }))).toBe("foto.png");
+  });
+
+  it("sem extensão na URL, usa a padrão do tipo", () => {
+    expect(suggestFileName(item({ url: "https://cdn/x/abc", kind: "image", title: "Capa" }))).toBe("capa.png");
+    expect(suggestFileName(item({ url: "https://cdn/x/abc", kind: "audio", title: "Narração" }))).toBe("narracao.mp3");
+  });
+
+  it("prefere a cópia guardada — é dela que os bytes saem no download", () => {
+    const withCopy = item({ storedUrl: "https://app.exemplo/media/abc.webm", title: "Corte final" });
+    expect(suggestFileName(withCopy)).toBe("corte-final.webm");
   });
 });

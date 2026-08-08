@@ -3,6 +3,7 @@
 //   GET                            → { items, storageReady }
 //   POST   { items: [{url,…}] }    → guarda no acervo e copia os arquivos
 //   POST   { copyIds: [...] }      → copia arquivos de itens que só têm link
+//   PATCH  { id, title }           → renomeia um item do acervo
 //   DELETE { id } | { ids: [] }    → apaga do acervo e do bucket
 //
 // Fica no servidor, e não no navegador, porque a mídia precisa aparecer em
@@ -16,6 +17,7 @@ import {
   addItems,
   attachCopy,
   removeItems,
+  renameItem,
   sortByNewest,
   storedKeysOf,
   type MediaInput,
@@ -31,7 +33,7 @@ interface Env {
 
 const cors: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "authorization, content-type",
 };
 
@@ -146,6 +148,17 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     // Sem novidade (todas as URLs já estavam lá) não há por que escrever no KV.
     if (next !== current) await writeList(kv, MEDIA_KEY, next);
     return json({ items: sortByNewest(next), saved: next.length - current.length, storageReady: !!bucket });
+  }
+
+  if (request.method === "PATCH") {
+    const body = (await request.json().catch(() => ({}))) as { id?: unknown; title?: unknown };
+    if (typeof body.id !== "string" || !body.id) return json({ error: "Informe 'id'." }, 400);
+    if (typeof body.title !== "string") return json({ error: "Informe 'title'." }, 400);
+    if (!current.some((i) => i.id === body.id)) return json({ error: "Item não encontrado no acervo." }, 404);
+
+    const next = renameItem(current, body.id, body.title);
+    await writeList(kv, MEDIA_KEY, next);
+    return json({ items: sortByNewest(next), storageReady: !!bucket });
   }
 
   if (request.method === "DELETE") {
