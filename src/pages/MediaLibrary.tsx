@@ -81,6 +81,7 @@ export default function MediaLibrary() {
   const [reformatBusy, setReformatBusy] = useState(false);
   const [uploading, setUploading] = useState(0);
   const uploadRef = useRef<HTMLInputElement>(null);
+  const audioUploadRef = useRef<HTMLInputElement>(null);
   // Renomear é inline: o card vira um campo de texto no lugar do próprio
   // título, para ficar claro qual item está sendo editado.
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -354,10 +355,41 @@ export default function MediaLibrary() {
           {uploading > 0 ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
           {uploading > 0 ? `Enviando (${uploading})...` : "Enviar do dispositivo"}
         </Button>
+        {/* POR QUE SÃO DOIS INPUTS, E NÃO UM COM OS TRÊS TIPOS:
+            no celular, o `accept` é o que decide qual app o sistema abre.
+            Com "image/*,video/*" o Android e o iOS entregam a GALERIA, que é
+            onde estão as fotos e os vídeos da pessoa. Basta acrescentar
+            "audio/*" à mesma lista para nenhum app conseguir atender ao
+            pedido inteiro, e aí os dois caem no navegador de arquivos — que
+            era exatamente o incômodo. Áudio é o caso raro aqui (narração
+            pronta), então ele ganha o próprio botão em vez de estragar o
+            caminho comum. */}
         <input
           ref={uploadRef}
           type="file"
-          accept="image/*,video/*,audio/*"
+          accept="image/*,video/*"
+          multiple
+          className="hidden"
+          onChange={(e) => {
+            if (e.target.files?.length) handleUploadFiles(e.target.files);
+            e.target.value = "";
+          }}
+        />
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => audioUploadRef.current?.click()}
+          disabled={uploading > 0}
+          className="gap-2"
+          title="Enviar um áudio (abre os arquivos do aparelho, não a galeria)"
+        >
+          <Music className="w-4 h-4" />
+          Áudio
+        </Button>
+        <input
+          ref={audioUploadRef}
+          type="file"
+          accept="audio/*"
           multiple
           className="hidden"
           onChange={(e) => {
