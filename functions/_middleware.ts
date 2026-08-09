@@ -22,6 +22,12 @@ import { fetchAnalytics } from "../cf-shared/analytics";
 import { publishToMetaTargets, type MetaPostType } from "../cf-shared/metaGraph";
 import { extractAuto, searchAuto, extractUrl, searchQuery, PROVIDERS, type Provider, type ScrapeKeys, type SearchTopic } from "../cf-shared/scraping";
 import { publishToYouTube, type YouTubeAccount as YouTubeApiAccount } from "../cf-shared/youtubeApi";
+import { createPost, resolveTermIds, type WordPressSite, type WpPostStatus } from "../cf-shared/wordpress";
+import { assembleArticleHtml, buildContentPrompt, parseGeneratedContent, type ContentMode, type ExperienceType } from "../cf-shared/contentStudio";
+import { ensureDisclosure, resolveAffiliateUrl } from "../cf-shared/affiliate";
+import { runPreflight } from "../cf-shared/preflight";
+import { parseSearchResults, searchRequest } from "../cf-shared/productLookup";
+import { generateServerText } from "../cf-shared/serverAi";
 import { publishToLinkedIn } from "../cf-shared/linkedinApi";
 import { readList, writeList, type KVNamespace } from "../cf-shared/kvStore";
 import {
@@ -138,7 +144,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "2.6.0" };
+const SERVER_INFO = { name: "postmulti-ia", version: "2.7.0" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
@@ -882,6 +888,206 @@ async function toolPublishYouTube(env: Env, args: Record<string, unknown>): Prom
   });
 
   return { account: account.label, videoId: result.videoId, url: result.url };
+}
+
+// ---- Content Studio — artigos de review e artigos comuns nos sites do usuário ----
+//
+// As quatro ferramentas cobrem o ciclo inteiro sem passar pela tela: achar o
+// produto, escrever, conferir e publicar. A separação entre create_article e
+// publish_article é deliberada e não é burocracia — é a regra do §13 de que
+// publicação só acontece por ação explícita. Um agente que escreve e publica
+// no mesmo passo tira do dono a única chance de ler antes de o texto ir ao ar.
+
+async function getWordPressSites(env: Env): Promise<WordPressSite[]> {
+  return readList<WordPressSite>(env.PMIA_KV, "wordpress_sites");
+}
+
+async function toolListSites(env: Env): Promise<unknown> {
+  const all = await getWordPressSites(env);
+  const profileId = await resolveProfileId(env.PMIA_KV);
+  const assignments = await loadAssignments(env.PMIA_KV);
+  const sites = filterAccountsByProfile(all, "wordpress", (s) => s.id, profileId, assignments);
+  // Nunca a senha, nem mascarada: credencial não sai em resposta de MCP.
+  return {
+    total: sites.length,
+    sites: sites.map((s) => ({ id: s.id, label: s.label, url: s.baseUrl })),
+  };
+}
+
+async function toolSearchProducts(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const query = String(args.query ?? "").trim();
+  if (!query) throw new Error("O campo 'query' é obrigatório (o que procurar, ex.: 'fone bluetooth até 200 reais').");
+
+  const key = await getStoredKey(env, "rapidapi");
+  if (!key) {
+    throw new Error(
+      "Nenhuma chave de busca de produto configurada. Cadastre a chave do RapidAPI em Configurações — ou passe direto a URL do produto para create_article, que funciona sem chave.",
+    );
+  }
+  const host = (await getStoredKey(env, "rapidapi_host")) || undefined;
+  const { url, headers } = searchRequest({ key, host, country: "BR" }, query);
+  const res = await fetch(url, { headers });
+  if (!res.ok) throw new Error(`O provedor de dados respondeu ${res.status}.`);
+  const products = parseSearchResults(await res.json());
+
+  return {
+    total: products.length,
+    // priceLabel vem junto para escolher o produto, e o aviso existe para o
+    // agente não copiá-lo para dentro do artigo.
+    aviso: "Preço e imagem são referência do momento da consulta — NÃO devem ser escritos no artigo.",
+    products: products.slice(0, 10).map((p) => ({
+      asin: p.externalId,
+      title: p.title,
+      brand: p.brand,
+      url: p.url,
+      price_reference: p.priceLabel,
+      rating: p.rating,
+    })),
+  };
+}
+
+async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const mode: ContentMode = args.mode === "article" ? "article" : "review";
+  const topic = String(args.topic ?? "").trim();
+  if (!topic) throw new Error("O campo 'topic' é obrigatório (o produto, no modo review; o tema, no modo article).");
+
+  const productUrl = String(args.product_url ?? "").trim();
+  const experience: ExperienceType = args.experience === "hands_on" ? "hands_on" : "research";
+
+  const prompt = buildContentPrompt({
+    mode,
+    topic,
+    keyword: args.keyword ? String(args.keyword) : undefined,
+    audience: args.audience ? String(args.audience) : undefined,
+    experience,
+    sourceMaterial: args.source_material ? String(args.source_material) : undefined,
+    product:
+      mode === "review"
+        ? { name: topic, notes: args.product_facts ? String(args.product_facts) : undefined, productUrl: productUrl || undefined }
+        : undefined,
+  });
+
+  const raw = await generateServerText(
+    { openrouter: await getStoredKey(env, "openrouter"), openai: await getStoredKey(env, "openai") },
+    prompt,
+  );
+  const content = parseGeneratedContent(raw);
+
+  const amazonTag = (await getStoredKey(env, "amazon_associate_tag")) || undefined;
+  const disclosure = (await getStoredKey(env, "affiliate_disclosure")) || undefined;
+  const affiliate = productUrl
+    ? resolveAffiliateUrl(
+        { url: productUrl, affiliateUrl: args.affiliate_url ? String(args.affiliate_url) : undefined },
+        { amazonTag, disclosure },
+      )
+    : null;
+
+  const assembled = assembleArticleHtml(content, {
+    ctaUrl: affiliate?.url,
+    ctaLabel: affiliate?.marketplace === "amazon" ? "Ver preço atual na Amazon" : "Ver no Mercado Livre",
+    ctaProblem: affiliate?.problem,
+  });
+  const html = mode === "review" ? ensureDisclosure(assembled, disclosure) : assembled;
+
+  const issues = runPreflight({
+    mode,
+    experience,
+    title: content.title,
+    html,
+    // Sem site escolhido ainda: o bloqueio de site é do publish, não daqui.
+    siteId: "pendente",
+    affiliateProblem: affiliate?.problem,
+    monetized: mode === "review",
+    metaDescription: content.metaDescription,
+  });
+
+  return {
+    title: content.title,
+    meta_description: content.metaDescription,
+    slug: content.slug,
+    tags: content.tags,
+    quick_answer: content.quickAnswer,
+    html,
+    affiliate_url: affiliate?.url,
+    affiliate_problem: affiliate?.problem,
+    preflight: issues,
+    // O agente precisa saber que ainda não publicou nada.
+    proximo_passo:
+      issues.some((i) => i.level === "block")
+        ? "Há bloqueios no preflight — corrija o html e chame publish_article com o texto corrigido."
+        : "Revise o html e chame publish_article para enviar ao site (como rascunho por padrão).",
+  };
+}
+
+async function toolPublishArticle(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const siteId = String(args.site_id ?? "").trim();
+  if (!siteId) throw new Error("O campo 'site_id' é obrigatório (use list_sites para ver os sites).");
+  const title = String(args.title ?? "").trim();
+  if (!title) throw new Error("O campo 'title' é obrigatório.");
+  const html = String(args.html ?? "").trim();
+  if (!html) throw new Error("O campo 'html' é obrigatório (use o html devolvido por create_article).");
+
+  const sites = await getWordPressSites(env);
+  const site = sites.find((s) => s.id === siteId);
+  if (!site) throw new Error("Site não encontrado. Use list_sites para ver os sites disponíveis.");
+
+  const monetized = args.affiliate === true;
+  const disclosure = (await getStoredKey(env, "affiliate_disclosure")) || undefined;
+  const content = monetized ? ensureDisclosure(html, disclosure) : html;
+
+  // O preflight roda de novo aqui, e não só no create_article: um agente pode
+  // ter editado o html no meio do caminho, e as regras que ele protege
+  // (divulgação, afirmação de teste) valem para o texto que vai ao ar.
+  const issues = runPreflight({
+    mode: monetized ? "review" : "article",
+    experience: args.experience === "hands_on" ? "hands_on" : "research",
+    title,
+    html: content,
+    siteId,
+    monetized,
+    metaDescription: args.excerpt ? String(args.excerpt) : undefined,
+  });
+  const blockers = issues.filter((i) => i.level === "block");
+  if (blockers.length > 0) {
+    throw new Error(`Publicação bloqueada pelo preflight:\n${blockers.map((b) => `• ${b.message}`).join("\n")}`);
+  }
+
+  // Rascunho é o padrão, e publicar direto exige pedir: artigo escrito por IA
+  // precisa de uma leitura humana antes de virar a cara do site.
+  const status: WpPostStatus = args.status === "publish" ? "publish" : "draft";
+
+  let categoryIds: number[] | undefined;
+  let tagIds: number[] | undefined;
+  const warnings: string[] = [];
+  try {
+    if (Array.isArray(args.categories) && args.categories.length > 0) {
+      categoryIds = await resolveTermIds(site, "categories", args.categories.map(String));
+    }
+    if (Array.isArray(args.tags) && args.tags.length > 0) {
+      tagIds = await resolveTermIds(site, "tags", args.tags.map(String));
+    }
+  } catch (e) {
+    warnings.push(`Categorias/tags não aplicadas: ${e instanceof Error ? e.message : "erro"}`);
+  }
+
+  const post = await createPost(site, {
+    title,
+    content,
+    status,
+    excerpt: args.excerpt ? String(args.excerpt) : undefined,
+    slug: args.slug ? String(args.slug) : undefined,
+    categoryIds,
+    tagIds,
+  });
+
+  return {
+    site: site.label,
+    post_id: post.id,
+    url: post.link,
+    status: post.status,
+    warnings,
+    avisos_preflight: issues.filter((i) => i.level === "warn").map((i) => i.message),
+  };
 }
 
 // ---- Direct LinkedIn — separate from Zernio ----
@@ -1917,6 +2123,72 @@ const TOOLS = [
     },
   },
   {
+    name: "list_sites",
+    description:
+      "Lista os sites WordPress conectados do perfil ativo, para publicar artigos com publish_article. Devolve id, nome e endereço — nunca credenciais.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "search_products",
+    description:
+      "Procura produtos por palavra na Amazon (via provedor de dados configurado) para escrever um review. Devolve asin, título, marca e URL. O preço vem só como referência da consulta e NÃO deve ser escrito no artigo — o programa de Associados exige valor atual da fonte oficial. Sem chave configurada, passe a URL do produto direto para create_article.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "O que procurar, ex.: 'fone bluetooth com cancelamento de ruído'." },
+      },
+      required: ["query"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "create_article",
+    description:
+      "Escreve um artigo completo — review de produto ou artigo comum — otimizado para busca (SEO), resposta direta (AEO) e citação por IA (GEO). NÃO publica nada: devolve o html pronto, o link de afiliado e o resultado do preflight, para você revisar e então chamar publish_article. No modo review com product_url, o link de afiliado é montado com a tag configurada (Amazon) ou exige o link da Central de Afiliados (Mercado Livre), e a divulgação obrigatória entra no topo.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        mode: { type: "string", enum: ["review", "article"], description: "review = análise de produto com CTA de afiliado; article = artigo comum. Padrão: review." },
+        topic: { type: "string", description: "No modo review, o nome do produto. No modo article, o tema." },
+        keyword: { type: "string", description: "Palavra-chave principal para o SEO." },
+        audience: { type: "string", description: "Público-alvo, ex.: 'quem quer o primeiro fone sem fio'." },
+        experience: {
+          type: "string",
+          enum: ["research", "hands_on"],
+          description: "research (padrão) proíbe o texto de afirmar que você testou o produto — e isso é verificado no resultado. Use hands_on só se o produto foi mesmo testado.",
+        },
+        product_url: { type: "string", description: "URL do produto na Amazon ou Mercado Livre, para montar o link de afiliado." },
+        affiliate_url: { type: "string", description: "Link de afiliado já pronto. Obrigatório no Mercado Livre, que não permite montar o link a partir da URL." },
+        product_facts: { type: "string", description: "Ficha técnica e observações verificadas. É o que o texto tem direito de afirmar como fato." },
+        source_material: { type: "string", description: "Material de pesquisa (ex.: vindo de scrape_url) para embasar o artigo." },
+      },
+      required: ["topic"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "publish_article",
+    description:
+      "Publica no site WordPress o artigo devolvido por create_article. Cria como RASCUNHO por padrão — passe status='publish' só quando o texto já tiver sido revisado. O preflight roda de novo aqui e bloqueia divulgação ausente, afirmação de teste pessoal indevida e link de afiliado que não rastreia.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        title: { type: "string", description: "Título do artigo." },
+        html: { type: "string", description: "O html devolvido por create_article." },
+        excerpt: { type: "string", description: "Resumo/meta description." },
+        slug: { type: "string", description: "Slug da URL." },
+        status: { type: "string", enum: ["draft", "publish"], description: "Padrão draft." },
+        categories: { type: "array", items: { type: "string" }, description: "Nomes das categorias — são criadas se não existirem." },
+        tags: { type: "array", items: { type: "string" }, description: "Nomes das tags." },
+        affiliate: { type: "boolean", description: "true quando o artigo tem link de afiliado — força a divulgação obrigatória." },
+        experience: { type: "string", enum: ["research", "hands_on"], description: "O mesmo valor usado no create_article." },
+      },
+      required: ["site_id", "title", "html"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "get_video_job",
     description: "Consulta o andamento de uma edição iniciada com edit_video. Quando status='done', video_url traz o vídeo final pronto pra publicar com create_post.",
     inputSchema: {
@@ -2120,6 +2392,14 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, o
       return toolListYouTubeAccounts(env);
     case "publish_to_youtube":
       return toolPublishYouTube(env, args);
+    case "list_sites":
+      return toolListSites(env);
+    case "search_products":
+      return toolSearchProducts(env, args);
+    case "create_article":
+      return toolCreateArticle(env, args);
+    case "publish_article":
+      return toolPublishArticle(env, args);
     case "list_linkedin_accounts":
       return toolListLinkedInAccounts(env);
     case "publish_to_linkedin":
@@ -2215,6 +2495,7 @@ async function handleRpc(env: Env, message: JsonRpcRequest, origin: string): Pro
           instructions:
             "Servidor MCP do PostMulti IA. Zernio: list_accounts, create_post (publicar/agendar), list_posts (pesquisa), delete_post (despublicar/cancelar), get_analytics, remix_and_publish_video. " +
             "Direto (sem Zernio): list_meta_accounts/publish_to_meta (Facebook/Instagram), list_youtube_accounts/publish_to_youtube, list_linkedin_accounts/publish_to_linkedin. " +
+            "Sites e artigos (Content Studio): list_sites mostra os sites WordPress conectados; search_products acha produtos na Amazon para review (o preço volta só como referência e NÃO deve ir para o texto); create_article escreve o artigo — review com CTA de afiliado ou artigo comum — otimizado para SEO/AEO/GEO e devolve o html SEM publicar; publish_article envia ao site, como rascunho por padrão. A divulgação de afiliado e a proibição de fingir teste pessoal são verificadas antes de publicar e bloqueiam o envio. " +
             "Carrossel: generate_carousel gera as imagens dos slides (MarkupGo) — publique o resultado com create_post usando media_urls. " +
             "Reformatar foto: reformat_image adapta uma foto já existente pra proporção de cada rede via recorte com IA da Cloudinary (g_auto) — não gera imagem nova, só reenquadra. " +
             "Mídia com IA (Cloudflare/Kie.ai/OpenAI): generate_image (engine=\"workers-ai\" é grátis pela cota diária da Cloudflare; engine=\"kieai\" é pago), generate_video (Veo 3.1), generate_speech (narração) e generate_talking_video (Talking Objects — combina imagem+áudio com lip-sync) — mesmos motores das páginas do app, sem precisar abrir a UI. " +
