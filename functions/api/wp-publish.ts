@@ -15,6 +15,8 @@ import { readList, type KVNamespace } from "../../cf-shared/kvStore";
 import { recordHistory as appendHistory } from "../../cf-shared/historyStore";
 import { createPost, resolveTermIds, uploadFeaturedImage, type WordPressSite, type WpPostStatus } from "../../cf-shared/wordpress";
 import { ensureDisclosure } from "../../cf-shared/affiliate";
+import { buildSeoMeta, rankMathMetaMissing, REGISTER_META_HELP, REGISTER_META_SNIPPET } from "../../cf-shared/seoMeta";
+import { hasJsonLd, JSONLD_STRIPPED_HELP } from "../../cf-shared/schema";
 
 interface Env {
   APP_PASSWORD?: string;
@@ -48,6 +50,9 @@ interface PublishBody {
   /** Verdadeiro quando o texto contém link de afiliado — força a divulgação. */
   affiliate?: boolean;
   disclosure?: string;
+  /** Campos do plugin de SEO do site (Rank Math / Yoast). */
+  metaTitle?: string;
+  focusKeyword?: string;
 }
 
 const ALLOWED_STATUS: WpPostStatus[] = ["draft", "publish", "future", "pending", "private"];
@@ -102,6 +107,14 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       warnings.push(`Categorias/tags não aplicadas: ${e instanceof Error ? e.message : "erro"}`);
     }
 
+    // Os campos que o plugin de SEO lê. Não é o mesmo que `excerpt`: o
+    // WordPress guarda um resumo, o Rank Math guarda a meta description.
+    const seoMeta = buildSeoMeta({
+      metaTitle: body.metaTitle,
+      metaDescription: body.excerpt,
+      focusKeyword: body.focusKeyword,
+    });
+
     const post = await createPost(site, {
       title: body.title.trim(),
       content,
@@ -112,7 +125,24 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       categoryIds,
       tagIds,
       featuredMediaId,
+      meta: seoMeta,
     });
+
+    // Conferir o que de fato grudou, em vez de supor. As duas perdas silenciosas
+    // desta integração acontecem AQUI: meta não registrada no REST é descartada
+    // sem erro, e <script> é apagado do conteúdo pelo kses.
+    let rankMathSnippet: string | undefined;
+    const faltando = rankMathMetaMissing(seoMeta, post.meta);
+    if (faltando.length > 0) {
+      warnings.push(`${REGISTER_META_HELP} Campos perdidos: ${faltando.join(", ")}.`);
+      rankMathSnippet = REGISTER_META_SNIPPET;
+    }
+    if (hasJsonLd(content) && post.contentRaw && !hasJsonLd(post.contentRaw)) {
+      warnings.push(JSONLD_STRIPPED_HELP);
+    }
+    if (body.featuredImageUrl && !featuredMediaId) {
+      warnings.push("O artigo foi publicado SEM imagem destacada.");
+    }
 
     await appendHistory(env.PMIA_KV, HISTORY_KEY, {
       id: `wp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -126,7 +156,16 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       createdAt: new Date().toISOString(),
     });
 
-    return json({ ok: true, postId: post.id, url: post.link, status: post.status, warnings });
+    return json({
+      ok: true,
+      postId: post.id,
+      url: post.link,
+      status: post.status,
+      warnings,
+      featuredMediaId,
+      seoMetaAplicada: faltando.length === 0 && Object.keys(seoMeta).length > 0,
+      rank_math_snippet: rankMathSnippet,
+    });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Erro desconhecido";
     await appendHistory(env.PMIA_KV, HISTORY_KEY, {

@@ -22,8 +22,18 @@ import { fetchAnalytics } from "../cf-shared/analytics";
 import { publishToMetaTargets, type MetaPostType } from "../cf-shared/metaGraph";
 import { extractAuto, searchAuto, extractUrl, searchQuery, PROVIDERS, type Provider, type ScrapeKeys, type SearchTopic } from "../cf-shared/scraping";
 import { publishToYouTube, type YouTubeAccount as YouTubeApiAccount } from "../cf-shared/youtubeApi";
-import { createPost, resolveTermIds, type WordPressSite, type WpPostStatus } from "../cf-shared/wordpress";
+import { createPost, resolveTermIds, searchPosts, uploadFeaturedImage, type WordPressSite, type WpPostStatus } from "../cf-shared/wordpress";
 import { assembleArticleHtml, buildContentPrompt, parseGeneratedContent, type ContentMode, type ExperienceType } from "../cf-shared/contentStudio";
+import { buildArticleJsonLd, hasJsonLd, JSONLD_STRIPPED_HELP } from "../cf-shared/schema";
+import { buildSeoMeta, rankMathMetaMissing, REGISTER_META_HELP, REGISTER_META_SNIPPET } from "../cf-shared/seoMeta";
+import {
+  applyLinkPolicy,
+  buildRelatedBlock,
+  hostOf,
+  hostsFromSources,
+  injectContextualLinks,
+  scoreRelated,
+} from "../cf-shared/internalLinks";
 import { ensureDisclosure, resolveAffiliateUrl } from "../cf-shared/affiliate";
 import { runPreflight } from "../cf-shared/preflight";
 import { VIDEO_URL_HELP, buildVideoEmbed } from "../cf-shared/videoEmbed";
@@ -992,14 +1002,92 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
     throw new Error(`${VIDEO_URL_HELP} Recebi: ${videoUrl}`);
   }
 
-  const assembled = assembleArticleHtml(content, {
-    ctaUrl: affiliate?.url,
-    ctaLabel: affiliate?.marketplace === "amazon" ? "Ver preço atual na Amazon" : "Ver no Mercado Livre",
-    ctaProblem: affiliate?.problem,
-    videoHtml: videoEmbed?.html,
-    videoPending: args.video_pending === true,
-  });
-  const html = mode === "review" ? ensureDisclosure(assembled, disclosure) : assembled;
+  // ── Artigos relacionados: só existem se o site for conhecido agora.
+  const siteId = String(args.site_id ?? "").trim();
+  const site = siteId ? (await getWordPressSites(env)).find((s) => s.id === siteId) : undefined;
+  const avisos: string[] = [];
+
+  let relatedHtml = "";
+  let internos: { anchor: string; url: string }[] = [];
+  if (site) {
+    try {
+      const candidatos = await searchPosts(site, content.focusKeyword || topic, 20);
+      const relacionados = scoreRelated(
+        candidatos.map((p) => ({ title: p.title, url: p.url })),
+        { title: content.title, keyword: content.focusKeyword, tags: content.tags },
+      ).slice(0, 4);
+      relatedHtml = buildRelatedBlock(relacionados);
+      // O link dentro do texto vale mais que o da lista no fim: ele tem
+      // contexto em volta. A âncora é o título do outro artigo quando ele
+      // aparece no corpo — nunca uma frase inventada.
+      internos = relacionados.map((r) => ({ anchor: r.title, url: r.url }));
+    } catch (e) {
+      avisos.push(`Não consegui buscar artigos relacionados: ${e instanceof Error ? e.message : "erro"}`);
+    }
+  } else {
+    avisos.push("Passe site_id para o artigo já sair com links internos e artigos relacionados do seu site.");
+  }
+
+  // ── Capa: gerada de graça pela Cloudflare quando há Cloudinary configurado.
+  let featuredImageUrl = String(args.featured_image_url ?? "").trim();
+  if (!featuredImageUrl && args.generate_image !== false && content.imagePrompt) {
+    try {
+      const cloud = await getStoredKey(env, "cloudinary_cloud");
+      const preset = await getStoredKey(env, "cloudinary_preset");
+      featuredImageUrl = await generateFreeImage(
+        env.AI,
+        { cloud: cloud || "", preset: preset || "" },
+        { prompt: content.imagePrompt, aspectRatio: "16:9" },
+      );
+    } catch (e) {
+      // Capa é melhoria: sem ela o artigo ainda vale. Mas o motivo precisa
+      // aparecer, senão "saiu sem imagem" vira mistério de novo.
+      avisos.push(`Capa não gerada: ${e instanceof Error ? e.message : "erro"}`);
+    }
+  }
+
+  const bodyComLinks = internos.length > 0 ? injectContextualLinks(content.bodyHtml, internos) : content.bodyHtml;
+
+  const assembled = assembleArticleHtml(
+    { ...content, bodyHtml: bodyComLinks },
+    {
+      ctaUrl: affiliate?.url,
+      ctaLabel: affiliate?.marketplace === "amazon" ? "Ver preço atual na Amazon" : "Ver no Mercado Livre",
+      ctaProblem: affiliate?.problem,
+      videoHtml: videoEmbed?.html,
+      videoPending: args.video_pending === true,
+      relatedHtml,
+      jsonLd: buildArticleJsonLd({
+        headline: content.title,
+        description: content.metaDescription,
+        imageUrl: featuredImageUrl || undefined,
+        datePublished: new Date().toISOString(),
+        siteName: site?.label,
+        siteUrl: site?.baseUrl,
+        keywords: content.tags,
+        faq: content.faq,
+        wordCount: content.bodyHtml.replace(/<[^>]+>/g, " ").split(/\s+/).filter(Boolean).length,
+      }),
+    },
+  );
+
+  const comDisclosure = mode === "review" ? ensureDisclosure(assembled, disclosure) : assembled;
+
+  // ── Política de link externo: sobrevive só o domínio que veio do material
+  // de pesquisa, do produto ou do próprio site. URL que o modelo inventou
+  // perde a âncora aqui, antes de virar uma fonte falsa publicada.
+  const permitidos = hostsFromSources(
+    args.source_material ? String(args.source_material) : undefined,
+    productUrl,
+    affiliate?.url,
+  );
+  const politica = applyLinkPolicy(comDisclosure, permitidos, site ? hostOf(site.baseUrl) : undefined);
+  const html = politica.html;
+  if (politica.removed.length > 0) {
+    avisos.push(
+      `Removi link para ${politica.removed.join(", ")}: domínio não estava no material fornecido, e link inventado é pior do que nenhum.`,
+    );
+  }
 
   const issues = runPreflight({
     mode,
@@ -1015,13 +1103,20 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
 
   return {
     title: content.title,
+    meta_title: content.metaTitle,
     meta_description: content.metaDescription,
+    focus_keyword: content.focusKeyword,
     slug: content.slug,
     tags: content.tags,
     quick_answer: content.quickAnswer,
+    key_takeaways: content.keyTakeaways,
+    featured_image_url: featuredImageUrl || undefined,
+    featured_image_alt: content.imageAlt || undefined,
+    links_internos: internos.length,
     html,
     affiliate_url: affiliate?.url,
     affiliate_problem: affiliate?.problem,
+    avisos,
     preflight: issues,
     // O agente precisa saber que ainda não publicou nada.
     proximo_passo:
@@ -1082,6 +1177,26 @@ async function toolPublishArticle(env: Env, args: Record<string, unknown>): Prom
     warnings.push(`Categorias/tags não aplicadas: ${e instanceof Error ? e.message : "erro"}`);
   }
 
+  // Imagem destacada: é a miniatura no Google Discover, no compartilhamento e
+  // na página inicial do site. Sem ela o artigo sai com um espaço cinza.
+  let featuredMediaId: number | undefined;
+  const featuredImageUrl = String(args.featured_image_url ?? "").trim();
+  if (featuredImageUrl) {
+    try {
+      featuredMediaId = await uploadFeaturedImage(site, featuredImageUrl, `${args.slug || "capa"}.jpg`);
+    } catch (e) {
+      warnings.push(`Capa não enviada: ${e instanceof Error ? e.message : "erro"}`);
+    }
+  } else {
+    warnings.push("Publicado SEM imagem destacada — passe featured_image_url (o create_article devolve uma).");
+  }
+
+  const seoMeta = buildSeoMeta({
+    metaTitle: args.meta_title ? String(args.meta_title) : undefined,
+    metaDescription: args.excerpt ? String(args.excerpt) : undefined,
+    focusKeyword: args.focus_keyword ? String(args.focus_keyword) : undefined,
+  });
+
   const post = await createPost(site, {
     title,
     content,
@@ -1090,13 +1205,32 @@ async function toolPublishArticle(env: Env, args: Record<string, unknown>): Prom
     slug: args.slug ? String(args.slug) : undefined,
     categoryIds,
     tagIds,
+    featuredMediaId,
+    meta: seoMeta,
   });
+
+  // Conferir em vez de supor: as duas perdas silenciosas desta integração são
+  // meta descartada por não estar registrada no REST e <script> apagado pelo
+  // kses. As duas devolvem 201 como se tivesse dado certo.
+  let rankMathSnippet: string | undefined;
+  const faltando = rankMathMetaMissing(seoMeta, post.meta);
+  if (faltando.length > 0) {
+    warnings.push(`${REGISTER_META_HELP} Campos perdidos: ${faltando.join(", ")}.`);
+    rankMathSnippet = REGISTER_META_SNIPPET;
+  }
+  if (hasJsonLd(content) && post.contentRaw && !hasJsonLd(post.contentRaw)) {
+    warnings.push(JSONLD_STRIPPED_HELP);
+  }
 
   return {
     site: site.label,
     post_id: post.id,
     url: post.link,
     status: post.status,
+    imagem_destacada: featuredMediaId ? "aplicada" : "ausente",
+    seo_aplicado: Object.keys(seoMeta).length > 0 && faltando.length === 0,
+    dados_estruturados: hasJsonLd(post.contentRaw || content),
+    rank_math_snippet: rankMathSnippet,
     warnings,
     avisos_preflight: issues.filter((i) => i.level === "warn").map((i) => i.message),
   };
@@ -2156,7 +2290,7 @@ const TOOLS = [
   {
     name: "create_article",
     description:
-      "Escreve um artigo completo — review de produto ou artigo comum — otimizado para busca (SEO), resposta direta (AEO) e citação por IA (GEO). NÃO publica nada: devolve o html pronto, o link de afiliado e o resultado do preflight, para você revisar e então chamar publish_article. No modo review com product_url, o link de afiliado é montado com a tag configurada (Amazon) ou exige o link da Central de Afiliados (Mercado Livre), e a divulgação obrigatória entra no topo.",
+      "Escreve um artigo completo — review de produto ou artigo comum — otimizado para busca (SEO), resposta direta (AEO) e citação por IA (GEO). Já sai com: imagem de capa gerada, pontos-chave, FAQ, dados estruturados (Article + FAQPage + trilha), palavra-chave e meta title/description para o plugin de SEO, e — quando você passa site_id — artigos relacionados e links internos para o próprio site. Link para domínio que não veio do material fornecido é removido, porque URL inventada é pior do que nenhuma. NÃO publica nada: devolve o html e o preflight para você revisar e então chamar publish_article, repassando featured_image_url, meta_title e focus_keyword.",
     inputSchema: {
       type: "object",
       properties: {
@@ -2175,6 +2309,9 @@ const TOOLS = [
         source_material: { type: "string", description: "Material de pesquisa (ex.: vindo de scrape_url) para embasar o artigo." },
         video_url: { type: "string", description: "Link de um vídeo já existente (YouTube, Vimeo ou .mp4) para embutir logo abaixo da resposta rápida. Nenhum vídeo é gerado automaticamente." },
         video_pending: { type: "boolean", description: "true marca o artigo como 'vídeo vem depois', com um comentário invisível no HTML para achá-lo no editor. Ignorado quando video_url é informado." },
+        site_id: { type: "string", description: "Id do site de destino (use list_sites). Sem ele o artigo sai SEM artigos relacionados e SEM links internos — passe sempre que souber onde vai publicar." },
+        generate_image: { type: "boolean", description: "Padrão true: gera a imagem de capa pelo motor grátis da Cloudflare. Passe false para publicar sem capa ou usar uma sua." },
+        featured_image_url: { type: "string", description: "URL de uma capa já pronta. Quando informada, nenhuma imagem é gerada." },
       },
       required: ["topic"],
       additionalProperties: false,
@@ -2183,7 +2320,7 @@ const TOOLS = [
   {
     name: "publish_article",
     description:
-      "Publica no site WordPress o artigo devolvido por create_article. Cria como RASCUNHO por padrão — passe status='publish' só quando o texto já tiver sido revisado. O preflight roda de novo aqui e bloqueia divulgação ausente, afirmação de teste pessoal indevida e link de afiliado que não rastreia.",
+      "Publica no site WordPress o artigo devolvido por create_article. Repasse featured_image_url, meta_title e focus_keyword — sem eles o post sai sem capa e com os campos do Rank Math vazios. Cria como RASCUNHO por padrão. O preflight roda de novo aqui e bloqueia divulgação ausente, afirmação de teste pessoal indevida e link de afiliado que não rastreia. Depois de publicar, confere no próprio site se a capa, os campos de SEO e os dados estruturados sobreviveram, e avisa com o conserto quando algo foi descartado.",
     inputSchema: {
       type: "object",
       properties: {
@@ -2197,6 +2334,9 @@ const TOOLS = [
         tags: { type: "array", items: { type: "string" }, description: "Nomes das tags." },
         affiliate: { type: "boolean", description: "true quando o artigo tem link de afiliado — força a divulgação obrigatória." },
         experience: { type: "string", enum: ["research", "hands_on"], description: "O mesmo valor usado no create_article." },
+        featured_image_url: { type: "string", description: "URL da imagem de capa (o create_article devolve em featured_image_url). Vira a imagem destacada do post." },
+        meta_title: { type: "string", description: "Título de SEO (rank_math_title / Yoast). Diferente do título do artigo, e limitado a ~60 caracteres." },
+        focus_keyword: { type: "string", description: "Palavra-chave principal (rank_math_focus_keyword) — é o que o plugin usa para pontuar o texto." },
       },
       required: ["site_id", "title", "html"],
       additionalProperties: false,

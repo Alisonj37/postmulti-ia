@@ -111,8 +111,11 @@ describe("createPost", () => {
     const calls = stubFetch(() => ({ body: { id: 42, link: "https://meusite.com.br/?p=42", status: "draft" } }));
     const r = await createPost(site, { title: "Review do fone X", content: "<p>corpo</p>", status: "draft" });
 
-    expect(r).toEqual({ id: 42, link: "https://meusite.com.br/?p=42", status: "draft" });
-    expect(calls[0].url).toBe("https://meusite.com.br/wp-json/wp/v2/posts");
+    expect(r).toMatchObject({ id: 42, link: "https://meusite.com.br/?p=42", status: "draft" });
+    // context=edit é o que faz o WordPress devolver `meta` e `content.raw` —
+    // sem isso não há como saber se os campos de SEO foram aceitos nem se o
+    // <script> de dados estruturados sobreviveu ao kses. Os dois somem calados.
+    expect(calls[0].url).toBe("https://meusite.com.br/wp-json/wp/v2/posts?context=edit");
     const sent = JSON.parse(String(calls[0].init.body));
     expect(sent).toMatchObject({ title: "Review do fone X", status: "draft" });
     expect((calls[0].init.headers as Record<string, string>).Authorization).toContain("Basic ");

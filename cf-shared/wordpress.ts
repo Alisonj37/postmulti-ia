@@ -39,12 +39,19 @@ export interface WpPostInput {
   categoryIds?: number[];
   tagIds?: number[];
   featuredMediaId?: number;
+  /** Post meta (Rank Math / Yoast). Só grava se o site registrou no REST. */
+  meta?: Record<string, string>;
 }
 
 export interface WpPostResult {
   id: number;
   link: string;
   status: string;
+  /** A meta como o WordPress a devolveu — serve para conferir o que grudou. */
+  meta?: Record<string, unknown>;
+  /** O conteúdo como ficou salvo, para conferir o que foi removido. */
+  contentRaw?: string;
+  dateGmt?: string;
 }
 
 /**
@@ -241,11 +248,70 @@ export async function createPost(site: WordPressSite, input: WpPostInput): Promi
   if (input.categoryIds?.length) body.categories = input.categoryIds;
   if (input.tagIds?.length) body.tags = input.tagIds;
   if (input.featuredMediaId) body.featured_media = input.featuredMediaId;
+  if (input.meta && Object.keys(input.meta).length > 0) body.meta = input.meta;
 
-  const post = await wpRequest<{ id: number; link: string; status: string }>(site, "posts", {
+  // context=edit para o WordPress devolver `content.raw` e `meta`: sem isso não
+  // há como saber se o <script> de dados estruturados sobreviveu ao kses nem se
+  // a meta de SEO foi aceita — as duas coisas somem em silêncio.
+  const post = await wpRequest<{
+    id: number;
+    link: string;
+    status: string;
+    date_gmt?: string;
+    meta?: Record<string, unknown>;
+    content?: { raw?: string; rendered?: string };
+  }>(site, "posts?context=edit", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  return { id: post.id, link: post.link, status: post.status };
+
+  return {
+    id: post.id,
+    link: post.link,
+    status: post.status,
+    meta: post.meta,
+    contentRaw: post.content?.raw ?? post.content?.rendered,
+    dateGmt: post.date_gmt,
+  };
+}
+
+export interface SitePost {
+  id: number;
+  title: string;
+  url: string;
+  terms?: string[];
+}
+
+/**
+ * Posts já publicados no site, para virarem links internos.
+ *
+ * `search` vazio devolve os mais recentes — que é o comportamento certo quando
+ * o assunto é novo no site e nada casa por palavra.
+ */
+export async function searchPosts(site: WordPressSite, search: string, perPage = 20): Promise<SitePost[]> {
+  const q = search.trim() ? `&search=${encodeURIComponent(search.trim())}` : "";
+  const posts = await wpRequest<
+    { id: number; link: string; title?: { rendered?: string } }[]
+  >(site, `posts?status=publish&per_page=${Math.min(perPage, 50)}&orderby=date&order=desc${q}`);
+
+  return posts.map((p) => ({
+    id: p.id,
+    // O WordPress devolve o título com entidades HTML ("&#8211;"): deixá-las
+    // cruas faria o link interno sair com lixo no texto.
+    title: decodeEntities(p.title?.rendered || "").trim(),
+    url: p.link,
+  }));
+}
+
+function decodeEntities(value: string): string {
+  return value
+    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, code) => String.fromCharCode(parseInt(code, 16)))
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#0?39;|&apos;/g, "'")
+    .replace(/&nbsp;/g, " ");
 }

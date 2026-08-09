@@ -60,6 +60,10 @@ export interface WpPublishParams {
   /** Conteúdo com link de afiliado — o servidor força a divulgação. */
   affiliate?: boolean;
   disclosure?: string;
+  /** Título de SEO do plugin do site (Rank Math / Yoast) — não é o título do post. */
+  metaTitle?: string;
+  /** Palavra-chave principal, que é o que o plugin usa para pontuar o texto. */
+  focusKeyword?: string;
 }
 
 export interface WpPublishResult {

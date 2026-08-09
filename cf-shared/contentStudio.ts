@@ -66,6 +66,13 @@ export interface GeneratedContent {
   bodyHtml: string;
   faq: FaqItem[];
   tags: string[];
+  /** A palavra-chave que o plugin de SEO usa para pontuar o texto. */
+  focusKeyword: string;
+  /** Pontos que respondem à busca sem precisar ler o artigo (AEO). */
+  keyTakeaways: string[];
+  /** Descrição da imagem de capa, para gerar e para o alt. */
+  imagePrompt: string;
+  imageAlt: string;
 }
 
 export const META_TITLE_MAX = 60;
@@ -78,16 +85,30 @@ export { VIDEO_PENDING_MARKER } from "./videoEmbed";
 
 // ─────────────────────────────────────────── prompts
 
-const OPTIMIZATION_RULES = `Otimize o texto para três coisas ao mesmo tempo:
-1. SEO — palavra-chave principal no título, no primeiro parágrafo e em pelo menos um cabeçalho; termos relacionados distribuídos com naturalidade; nunca repetição forçada.
-2. AEO — logo após a introdução, uma resposta direta e completa de 40 a 60 palavras, que faça sentido sozinha se for lida fora da página. Cabeçalhos em forma de pergunta quando fizer sentido.
-3. GEO — afirmações específicas e verificáveis, com números, unidades e nomes próprios. Modelos de IA citam frases concretas e descartam texto genérico. Nada de "excelente qualidade" sem dizer o quê e quanto.
+const OPTIMIZATION_RULES = `Otimize o texto para três coisas ao mesmo tempo. Elas não são sinônimos e cada uma tem exigência própria:
+
+1. SEO — palavra-chave principal no título, nas primeiras 100 palavras e em pelo menos um <h2>; termos relacionados e variações distribuídos com naturalidade; nunca repetição forçada.
+
+2. AEO (aparecer como resposta direta) — exigências obrigatórias:
+   - A RESPOSTA_RAPIDA precisa responder à dúvida principal COMPLETAMENTE em 40 a 60 palavras e fazer sentido sozinha, fora da página, sem depender do título nem do parágrafo anterior. Nada de "como vimos acima" ou "neste artigo".
+   - Pelo menos METADE dos <h2> em forma de pergunta real de busca ("O que é X?", "Quanto custa X?", "X vale a pena para quem...?").
+   - A PRIMEIRA frase de cada seção responde direto à pergunta do cabeçalho. O contexto vem depois, nunca antes.
+   - PONTOS_CHAVE: de 3 a 5 frases autossuficientes que resumam as conclusões do artigo. Cada uma tem que poder ser lida isolada e continuar verdadeira.
+
+3. GEO (ser citado por IA) — exigências obrigatórias:
+   - Frases CITÁVEIS: sujeito explícito, dado concreto e período de tempo na mesma frase. Escreva "A DeepMind foi fundada em 2010 e comprada pelo Google em 2014", não "a empresa foi comprada há alguns anos".
+   - Nomes próprios completos na primeira menção (pessoa, empresa, produto, cargo, lugar), com o papel de cada um explicado.
+   - Números com unidade e com a data a que se referem. Sem data, o número envelhece e a IA descarta.
+   - Quando houver comparação, use uma <table> com cabeçalho — dado em tabela é extraído com muito mais confiança do que dado em prosa.
+   - Atribua cada afirmação a quem a fez ("segundo o comunicado da empresa", "de acordo com a ficha técnica"). Afirmação sem dono é a primeira coisa que um modelo descarta.
+   - PROIBIDO adjetivo sem medida: "excelente desempenho", "muito rápido", "grande impacto" só valem se vierem seguidos do quanto e comparado a quê.
 
 Regras de escrita:
 - Português do Brasil.
 - Sem introdução de enrolação. A primeira frase já entrega valor.
 - Parágrafos curtos, de 2 a 4 linhas.
-- Nada de inventar dado. Se um número não estiver nas informações fornecidas, não escreva número nenhum.`;
+- Nada de inventar dado. Se um número não estiver nas informações fornecidas, não escreva número nenhum.
+- NUNCA escreva uma URL que não esteja no material fornecido. Link inventado é pior do que nenhum link.`;
 
 const ARTICLE_STRUCTURE = `<h2> para as seções principais e <h3> para as subseções. Use <p>, <ul>, <li>, <strong> e <table> quando ajudar. Não use <h1> — o WordPress já usa o título.`;
 
@@ -116,9 +137,16 @@ const OUTPUT_FORMAT = `Responda EXATAMENTE neste formato, sem comentário antes 
 TITULO: <título do artigo, até 70 caracteres>
 META_TITLE: <até 60 caracteres>
 META_DESCRIPTION: <até 155 caracteres, com a palavra-chave>
+PALAVRA_CHAVE: <a palavra-chave principal, 2 a 5 palavras, exatamente como alguém digitaria na busca>
 SLUG: <slug-em-minusculas-com-hifens>
 TAGS: <de 4 a 8 tags separadas por vírgula>
-RESPOSTA_RAPIDA: <40 a 60 palavras respondendo direto à dúvida principal>
+RESPOSTA_RAPIDA: <40 a 60 palavras respondendo direto à dúvida principal, entendível fora da página>
+PONTOS_CHAVE:
+- <frase autossuficiente 1>
+- <frase autossuficiente 2>
+- <frase autossuficiente 3>
+IMAGEM_PROMPT: <descrição visual da capa em inglês, fotográfica e concreta, sem texto na imagem, sem logotipo e sem rosto de pessoa real>
+IMAGEM_ALT: <texto alternativo da capa em português, descrevendo o que se vê, até 125 caracteres>
 CORPO_HTML:
 <o artigo em HTML, começando por um parágrafo de introdução>
 FAQ:
@@ -261,6 +289,13 @@ export function parseGeneratedContent(raw: string): GeneratedContent {
   const metaDescription = pick(text, "META_DESCRIPTION").slice(0, META_DESCRIPTION_MAX);
   const slugRaw = pick(text, "SLUG");
 
+  // Os pontos-chave ficam entre o rótulo e o próximo rótulo em MAIÚSCULAS —
+  // recortar por linha em branco perderia a lista quando o modelo não pula
+  // linha, que é a metade das vezes.
+  const takeawaysBlock = (text.split(/^\s*PONTOS_CHAVE\s*:?\s*$/im)[1] ?? "").split(
+    /^\s*[A-Z_]{4,}\s*:/m,
+  )[0];
+
   return {
     title,
     metaTitle,
@@ -274,6 +309,16 @@ export function parseGeneratedContent(raw: string): GeneratedContent {
       .map((t) => t.trim().replace(/^#/, ""))
       .filter(Boolean)
       .slice(0, 8),
+    // Sem palavra-chave declarada, o plugin de SEO fica sem nada para pontuar;
+    // o título é o palpite menos errado.
+    focusKeyword: pick(text, "PALAVRA_CHAVE") || pick(text, "FOCUS_KEYWORD") || title,
+    keyTakeaways: takeawaysBlock
+      .split("\n")
+      .map((l) => l.replace(/^\s*[-*•]\s*/, "").trim())
+      .filter((l) => l.length > 15)
+      .slice(0, 5),
+    imagePrompt: pick(text, "IMAGEM_PROMPT"),
+    imageAlt: pick(text, "IMAGEM_ALT"),
   };
 }
 
@@ -320,6 +365,10 @@ export interface AssembleOptions {
   videoPending?: boolean;
   /** Script de registro de clique, montado por buildTrackingScript. */
   trackingScript?: string;
+  /** Bloco "Leia também", já montado por buildRelatedBlock. */
+  relatedHtml?: string;
+  /** JSON-LD completo do artigo, montado por buildArticleJsonLd. */
+  jsonLd?: string;
 }
 
 /** Junta resposta rápida, corpo, FAQ, CTA e dados estruturados no HTML final. */
@@ -330,6 +379,14 @@ export function assembleArticleHtml(content: GeneratedContent, options: Assemble
     blocks.push(
       `<div class="pmia-resposta-rapida"><p><strong>Resposta rápida:</strong> ${escapeHtml(content.quickAnswer)}</p></div>`,
     );
+  }
+
+  // Os pontos-chave vêm logo depois da resposta curta e antes do corpo: é o
+  // bloco que um mecanismo de resposta lê inteiro, e o que faz alguém decidir
+  // ficar na página. No fim do artigo ele não seria lido por quase ninguém.
+  if (content.keyTakeaways && content.keyTakeaways.length > 0) {
+    const itens = content.keyTakeaways.map((t) => `<li>${escapeHtml(t)}</li>`).join("\n");
+    blocks.push(`<div class="pmia-pontos-chave">\n<h2>Pontos-chave</h2>\n<ul>\n${itens}\n</ul>\n</div>`);
   }
 
   // O vídeo entra logo depois da resposta rápida e antes do corpo: é onde ele
@@ -357,12 +414,29 @@ export function assembleArticleHtml(content: GeneratedContent, options: Assemble
   }
 
   if (content.faq.length > 0) {
+    // As classes são as que o Rank Math reconhece na própria FAQ dele: num
+    // site com o plugin, a seção já sai com a aparência esperada, e num site
+    // sem ele são divs comuns que não atrapalham nada.
     const items = content.faq
-      .map((f) => `<h3>${escapeHtml(f.question)}</h3>\n<p>${escapeHtml(f.answer)}</p>`)
+      .map(
+        (f) =>
+          `<div class="rank-math-list-item">\n<h3 class="rank-math-question">${escapeHtml(f.question)}</h3>\n<div class="rank-math-answer"><p>${escapeHtml(f.answer)}</p></div>\n</div>`,
+      )
       .join("\n");
-    blocks.push(`<h2>Perguntas frequentes</h2>\n${items}`);
-    blocks.push(buildFaqJsonLd(content.faq));
+    blocks.push(
+      `<div id="rank-math-faq" class="rank-math-block">\n<h2>Perguntas frequentes</h2>\n<div class="rank-math-list">\n${items}\n</div>\n</div>`,
+    );
   }
+
+  // "Leia também" vai depois da FAQ: quem chegou até aqui já teve a dúvida
+  // resolvida e é justamente quem clica em outro artigo.
+  if (options.relatedHtml) blocks.push(options.relatedHtml);
+
+  // O JSON-LD é o último, e é o grafo inteiro (Article + FAQ + trilha) quando
+  // quem chamou montou um. O FAQPage sozinho fica como reserva para quem ainda
+  // não passa o schema completo.
+  if (options.jsonLd) blocks.push(options.jsonLd);
+  else if (content.faq.length > 0) blocks.push(buildFaqJsonLd(content.faq));
 
   return blocks.filter(Boolean).join("\n\n");
 }

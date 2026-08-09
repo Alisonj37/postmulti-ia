@@ -82,6 +82,10 @@ const CONTENT: GeneratedContent = {
   bodyHtml: "<p>Corpo do artigo</p>",
   faq: [],
   tags: [],
+  focusKeyword: "",
+  keyTakeaways: [],
+  imagePrompt: "",
+  imageAlt: "",
 };
 
 describe("vídeo dentro do artigo", () => {

@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Store, Loader2, Sparkles, Send, Globe, Link2, AlertTriangle, Check, Plus, Trash2, Info, ChevronDown, ScanSearch,
-  Search, ShieldAlert, Share2, Video, BarChart3,
+  Search, ShieldAlert, Share2, Video, BarChart3, Image as ImageIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -40,6 +40,9 @@ import {
 import { DEFAULT_DISCLOSURE, detectMarketplace, ensureDisclosure, resolveAffiliateUrl } from "../../cf-shared/affiliate";
 import { hasBlockers, runPreflight, type PreflightIssue } from "../../cf-shared/preflight";
 import { factsToNotes } from "../../cf-shared/productLookup";
+import { buildArticleJsonLd } from "../../cf-shared/schema";
+import { edgeErrorMessage, fetchApiKeysForEdge, invokeEdgeFunction, type GenerateImageResponse } from "@/services/edgeFunctionDebug";
+
 import { searchProducts, getProductDetails, type ProductCandidate } from "@/services/productLookupService";
 import { buildSocialPostPrompt, trimToChannel, type SocialChannel } from "../../cf-shared/socialPost";
 import { VIDEO_URL_HELP, buildVideoEmbed } from "../../cf-shared/videoEmbed";
@@ -81,6 +84,8 @@ export default function ContentStudio() {
   const [configOpen, setConfigOpen] = useState(false);
 
   // Sites
+  const [featuredImageUrl, setFeaturedImageUrl] = useState("");
+  const [generatingCover, setGeneratingCover] = useState(false);
   const [sites, setSites] = useState<WordPressSite[]>([]);
   const [siteId, setSiteId] = useState("");
   const [siteForm, setSiteForm] = useState(emptySite);
@@ -319,6 +324,39 @@ export default function ContentStudio() {
     [videoMode, videoUrl],
   );
 
+  /**
+   * Capa do artigo.
+   *
+   * Sem imagem destacada o post sai com um retângulo cinza no Discover, no
+   * compartilhamento e na home do site. O prompt vem do próprio artigo, então
+   * a capa fala do assunto em vez de ser um genérico bonito.
+   */
+  const handleGenerateCover = async () => {
+    if (!content) return;
+    const prompt = content.imagePrompt || content.title;
+    setGeneratingCover(true);
+    try {
+      const apiKeys = await fetchApiKeysForEdge();
+      const { data, error } = await invokeEdgeFunction<GenerateImageResponse>("generate-image", {
+        prompt,
+        quantity: 1,
+        aspectRatio: "16:9",
+        engine: "workers-ai",
+        ...apiKeys,
+      });
+      if (error) throw new Error(edgeErrorMessage(error, "Erro ao gerar a capa"));
+      if (data?.error) throw new Error(data.error);
+      const url = data?.imageUrls?.[0];
+      if (!url) throw new Error("A geração não devolveu imagem.");
+      setFeaturedImageUrl(url);
+      toast.success("Capa gerada. Ela vira a imagem destacada do post.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Erro ao gerar a capa", { duration: 12000 });
+    } finally {
+      setGeneratingCover(false);
+    }
+  };
+
   const finalHtml = useMemo(() => {
     if (!content) return "";
     // A divulgação entra JÁ na prévia, e não só no servidor: quem revisa
@@ -341,9 +379,23 @@ export default function ContentStudio() {
         productId: extractAsin(productUrl) || extractMlbId(productUrl) || undefined,
         marketplace: affiliate?.marketplace,
       }),
+      // O grafo completo (Article + FAQPage + trilha), e não só o FAQ solto:
+      // sem Article não há autor, data nem imagem declarada, que é o que a
+      // busca e os mecanismos de resposta leem antes do texto.
+      jsonLd: buildArticleJsonLd({
+        headline: content.title,
+        description: content.metaDescription,
+        imageUrl: featuredImageUrl || undefined,
+        datePublished: new Date().toISOString(),
+        siteName: sites.find((s) => s.id === siteId)?.label,
+        siteUrl: sites.find((s) => s.id === siteId)?.baseUrl,
+        keywords: content.tags,
+        faq: content.faq,
+        wordCount: content.bodyHtml.replace(/<[^>]+>/g, " ").split(/\s+/).filter(Boolean).length,
+      }),
     });
     return mode === "review" ? ensureDisclosure(html, disclosure) : html;
-  }, [content, affiliate, mode, disclosure, videoEmbed, videoMode, siteId, productUrl]);
+  }, [content, affiliate, mode, disclosure, videoEmbed, videoMode, siteId, productUrl, featuredImageUrl, sites]);
 
   const preflight: PreflightIssue[] = useMemo(() => {
     if (!content) return [];
@@ -414,6 +466,11 @@ export default function ContentStudio() {
         tags: content.tags,
         affiliate: mode === "review",
         disclosure,
+        featuredImageUrl: featuredImageUrl || undefined,
+        // Os campos do plugin de SEO: sem eles o Rank Math fica vazio e
+        // inventa título e descrição a partir do texto.
+        metaTitle: content.metaTitle,
+        focusKeyword: content.focusKeyword,
       });
       if (r.url) {
         setResult({ url: r.url, status: r.status || publishStatus });
@@ -857,9 +914,41 @@ export default function ContentStudio() {
 
           <div className="space-y-1 text-xs">
             <p className="text-foreground font-semibold text-sm">{content.title}</p>
+            <p className="text-muted-foreground">Título SEO: {content.metaTitle || "—"}</p>
             <p className="text-muted-foreground">Meta: {content.metaDescription || "—"}</p>
+            <p className="text-muted-foreground">Palavra-chave: {content.focusKeyword || "—"}</p>
             <p className="text-muted-foreground">Slug: /{content.slug}</p>
             {content.tags.length > 0 && <p className="text-muted-foreground">Tags: {content.tags.join(", ")}</p>}
+          </div>
+
+          {/* Capa: sem ela o post sai com um retângulo cinza no Discover, no
+              compartilhamento e na home do site. */}
+          <div className="rounded-lg border border-border p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div>
+                <p className="text-sm font-medium text-foreground">Imagem destacada</p>
+                <p className="text-xs text-muted-foreground">
+                  {featuredImageUrl ? "Vai como capa do post." : "Nenhuma — o post sairá sem imagem destacada."}
+                </p>
+              </div>
+              <Button variant="outline" size="sm" onClick={handleGenerateCover} disabled={generatingCover} className="gap-1.5">
+                {generatingCover ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImageIcon className="w-3.5 h-3.5" />}
+                {featuredImageUrl ? "Gerar outra" : "Gerar capa"}
+              </Button>
+            </div>
+            <Input
+              value={featuredImageUrl}
+              onChange={(e) => setFeaturedImageUrl(e.target.value)}
+              placeholder="ou cole a URL de uma imagem sua"
+              className="bg-accent/20 border-border text-xs"
+            />
+            {featuredImageUrl && (
+              <img
+                src={featuredImageUrl}
+                alt={content.imageAlt || content.title}
+                className="w-full max-h-52 object-cover rounded-md border border-border"
+              />
+            )}
           </div>
 
           <div
