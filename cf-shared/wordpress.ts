@@ -47,11 +47,32 @@ export interface WpPostResult {
   status: string;
 }
 
+/**
+ * Endereço do site, sempre em HTTPS.
+ *
+ * Forçar o esquema não é preferência — é o que faz a autenticação funcionar.
+ * Quem cadastra "http://meusite.com.br" cai numa armadilha silenciosa: o site
+ * redireciona para https, e o cabeçalho Authorization É DESCARTADO na troca de
+ * esquema. O WordPress recebe a requisição sem credencial nenhuma e responde
+ * `rest_not_logged_in` ("Você não está logado neste momento"), que parece erro
+ * de senha e não é. Batendo direto em https, não há redirecionamento e o
+ * cabeçalho chega inteiro.
+ *
+ * Não há caso legítimo de http aqui: o WordPress desativa Application Password
+ * fora de HTTPS, então um site que só atende http não funcionaria de qualquer
+ * forma — e aí o erro que aparece é o de verdade, não este disfarçado.
+ */
+export function normalizeSiteUrl(raw: string): string {
+  const value = raw.trim().replace(/\/+$/, "");
+  if (/^https:\/\//i.test(value)) return value;
+  if (/^http:\/\//i.test(value)) return value.replace(/^http:\/\//i, "https://");
+  return `https://${value}`;
+}
+
 /** Junta o endereço do site com o caminho da REST API, sem barra dobrada. */
 export function wpEndpoint(baseUrl: string, path: string): string {
-  const base = baseUrl.trim().replace(/\/+$/, "");
   const clean = path.replace(/^\/+/, "");
-  return `${base}/wp-json/wp/v2/${clean}`;
+  return `${normalizeSiteUrl(baseUrl)}/wp-json/wp/v2/${clean}`;
 }
 
 /**
@@ -81,12 +102,23 @@ export function describeWpError(status: number, body: string, baseUrl: string): 
   const detail = parsed?.message ? parsed.message.replace(/<[^>]+>/g, "") : "";
 
   if (status === 401) {
-    const https = baseUrl.trim().toLowerCase().startsWith("https://");
+    // Os dois 401 do WordPress querem consertos OPOSTOS, e a mensagem dele não
+    // distingue: `rest_not_logged_in` significa que NENHUMA credencial chegou
+    // ao PHP (quase sempre o servidor descartando o cabeçalho Authorization),
+    // enquanto senha errada devolve incorrect_password/invalid_username.
+    // Mandar quem tem o cabeçalho bloqueado gerar senha nova é a receita para
+    // a pessoa tentar cinco vezes e desistir.
+    if (parsed?.code === "rest_not_logged_in" || /não está logado|not logged in/i.test(detail)) {
+      return [
+        "O servidor do site recebeu a requisição SEM as credenciais — não é senha errada.",
+        "Isso quase sempre é a hospedagem descartando o cabeçalho Authorization. Adicione ao .htaccess, no topo:",
+        'SetEnvIf Authorization "(.*)" HTTP_AUTHORIZATION=$1',
+        "Se o site usa Nginx, peça ao suporte para repassar o cabeçalho Authorization ao PHP.",
+      ].join(" ");
+    }
     return [
-      "O WordPress recusou as credenciais.",
-      https
-        ? "Confira o usuário e gere uma Application Password nova no perfil dele. Se continuar, a hospedagem pode estar removendo o cabeçalho Authorization — nesse caso, adicione ao .htaccess: SetEnvIf Authorization \"(.*)\" HTTP_AUTHORIZATION=$1"
-        : "O endereço do site está em http://. Application Password só funciona em HTTPS — troque para https:// no cadastro do site.",
+      "O WordPress recusou o usuário ou a senha.",
+      "Use o nome de usuário do WordPress (não o e-mail) e gere uma Application Password nova em Usuários → seu perfil → Senhas de aplicativo.",
       detail,
     ]
       .filter(Boolean)

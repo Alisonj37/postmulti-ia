@@ -452,7 +452,7 @@ export default function ContentStudio() {
                     <Input value={siteForm.baseUrl} onChange={(e) => setSiteForm({ ...siteForm, baseUrl: e.target.value })} placeholder="https://meusite.com.br" className="text-sm bg-accent/20 border-border" />
                   </div>
                   <div>
-                    <Label className="text-xs">Usuário do WordPress</Label>
+                    <Label className="text-xs">Usuário do WordPress (não o e-mail)</Label>
                     <Input value={siteForm.username} onChange={(e) => setSiteForm({ ...siteForm, username: e.target.value })} placeholder="admin" className="text-sm bg-accent/20 border-border" />
                   </div>
                   <div>
@@ -462,8 +462,9 @@ export default function ContentStudio() {
                 </div>
                 <p className="text-[11px] text-muted-foreground flex gap-1.5">
                   <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-blue-400" />
-                  No WordPress: Usuários → seu perfil → "Senhas de aplicativo". Precisa ser um usuário com papel de Autor
-                  ou superior, e o site precisa estar em HTTPS.
+                  No WordPress: Usuários → seu perfil → "Senhas de aplicativo". Use o <strong>nome de usuário</strong>, não o
+                  e-mail, e um usuário com papel de Autor ou superior. O endereço é sempre salvo em <code>https://</code> —
+                  em <code>http://</code> o servidor perde as credenciais no redirecionamento.
                 </p>
                 <div className="flex gap-2">
                   <Button size="sm" onClick={handleSaveSite} disabled={savingSite} className="gap-2">

@@ -3,6 +3,7 @@ import {
   basicAuthHeader,
   createPost,
   describeWpError,
+  normalizeSiteUrl,
   resolveTermIds,
   wpEndpoint,
   type WordPressSite,
@@ -29,6 +30,29 @@ describe("wpEndpoint", () => {
   });
 });
 
+describe("normalizeSiteUrl", () => {
+  it("http:// vira https:// — o redirecionamento descarta o Authorization", () => {
+    // Foi exatamente o que aconteceu na prática: cadastro em http, o site
+    // redireciona para https, o cabeçalho some no caminho e o WordPress
+    // responde "não está logado" como se fosse senha errada.
+    expect(normalizeSiteUrl("http://noticiadigitaltec.com.br")).toBe("https://noticiadigitaltec.com.br");
+  });
+
+  it("sem esquema, assume https", () => {
+    expect(normalizeSiteUrl("meusite.com.br")).toBe("https://meusite.com.br");
+  });
+
+  it("tira a barra final e preserva subdiretório", () => {
+    expect(normalizeSiteUrl("https://meusite.com.br/blog/")).toBe("https://meusite.com.br/blog");
+  });
+
+  it("wpEndpoint já sai em https mesmo com um site antigo salvo em http", () => {
+    // Sites cadastrados antes desta correção continuam no KV com http; a
+    // normalização no endpoint conserta sem precisar recadastrar.
+    expect(wpEndpoint("http://meusite.com.br", "posts")).toBe("https://meusite.com.br/wp-json/wp/v2/posts");
+  });
+});
+
 describe("basicAuthHeader", () => {
   it("tira os espaços que o WordPress mostra na Application Password", () => {
     // Colar a senha como aparece na tela é o caminho normal de quem configura;
@@ -38,16 +62,20 @@ describe("basicAuthHeader", () => {
 });
 
 describe("describeWpError", () => {
-  it("401 em https aponta o cabeçalho Authorization removido pela hospedagem", () => {
-    const msg = describeWpError(401, '{"message":"Senha incorreta"}', "https://meusite.com.br");
-    expect(msg).toMatch(/Application Password nova|Authorization/i);
+  it('"não está logado" é cabeçalho descartado, NÃO senha errada', () => {
+    // Os dois 401 do WordPress pedem consertos opostos. rest_not_logged_in
+    // significa que nenhuma credencial chegou ao PHP — mandar a pessoa gerar
+    // senha nova aqui faz ela tentar cinco vezes e desistir.
+    const msg = describeWpError(401, '{"code":"rest_not_logged_in","message":"Você não está logado neste momento."}', "https://meusite.com.br");
+    expect(msg).toContain("SEM as credenciais");
     expect(msg).toContain("HTTP_AUTHORIZATION");
+    expect(msg).not.toMatch(/senha nova/i);
   });
 
-  it("401 em http aponta a causa certa: o recurso exige HTTPS", () => {
-    const msg = describeWpError(401, "{}", "http://meusite.com.br");
-    expect(msg).toMatch(/só funciona em HTTPS/i);
-    expect(msg).not.toContain("HTTP_AUTHORIZATION");
+  it("senha de fato incorreta manda gerar outra e avisa do e-mail", () => {
+    const msg = describeWpError(401, '{"code":"incorrect_password","message":"Senha incorreta"}', "https://meusite.com.br");
+    expect(msg).toMatch(/Application Password nova|Senhas de aplicativo/i);
+    expect(msg).toMatch(/não o e-mail/i);
   });
 
   it("403 fala de papel do usuário, não de senha", () => {
