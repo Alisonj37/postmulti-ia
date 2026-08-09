@@ -30,9 +30,10 @@ import { fetchAccounts } from "@/services/lateService";
 import { fetchMetaAccounts } from "@/services/metaService";
 import { fetchYouTubeAccounts } from "@/services/youtubeService";
 import { fetchLinkedInAccounts } from "@/services/linkedinService";
+import { fetchSites } from "@/services/wordpressService";
 
 /**
- * One flat shape for accounts coming from all four backends, so the grid
+ * One flat shape for accounts coming from all five backends, so the grid
  * below doesn't need a branch per source. `ref` is what the assignment map is
  * keyed by, and it already carries the source.
  */
@@ -50,13 +51,14 @@ const SOURCE_LABEL: Record<AccountSource, string> = {
   meta: "Meta Business Direto",
   youtube: "YouTube Direto",
   linkedin: "LinkedIn Direto",
+  wordpress: "Sites WordPress",
 };
 
 function build(source: AccountSource, id: string, name: string, platform: string): AssignableAccount {
   return { ref: accountRef(source, id), id, source, sourceLabel: SOURCE_LABEL[source], name, platform };
 }
 
-const SOURCE_ORDER: AccountSource[] = ["zernio", "meta", "youtube", "linkedin"];
+const SOURCE_ORDER: AccountSource[] = ["zernio", "meta", "youtube", "linkedin", "wordpress"];
 
 /**
  * Groups accounts under their backend. Two accounts can share a name across
@@ -71,17 +73,19 @@ function groupBySource(list: AssignableAccount[]): [AccountSource, AssignableAcc
 
 /** Loads every account from every backend, unfiltered — this page is where they get organised. */
 async function loadAllAccounts(): Promise<AssignableAccount[]> {
-  const [zernio, meta, youtube, linkedin] = await Promise.all([
+  const [zernio, meta, youtube, linkedin, sites] = await Promise.all([
     fetchAccounts(ALL_PROFILES).catch(() => []),
     fetchMetaAccounts(ALL_PROFILES).then((r) => r.accounts).catch(() => []),
     fetchYouTubeAccounts(ALL_PROFILES).then((r) => r.accounts).catch(() => []),
     fetchLinkedInAccounts(ALL_PROFILES).then((r) => r.accounts).catch(() => []),
+    fetchSites(ALL_PROFILES).then((r) => r.sites).catch(() => []),
   ]);
   return [
     ...zernio.map((a) => build("zernio", a._id, a.name || a.username || a.platform || "Conta", a.platform || "")),
     ...meta.map((a) => build("meta", a.id, a.label, a.igUserId ? "instagram" : "facebook")),
     ...youtube.map((a) => build("youtube", a.id, a.label, "youtube")),
     ...linkedin.map((a) => build("linkedin", a.id, a.label, "linkedin")),
+    ...sites.map((s) => build("wordpress", s.id, s.label, "wordpress")),
   ];
 }
 

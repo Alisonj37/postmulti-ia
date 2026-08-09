@@ -1,0 +1,596 @@
+// Content Studio — artigos de review e artigos comuns, do tema até o site.
+//
+// Nasceu de dois problemas do mesmo dono: reviews de afiliado que não vendem
+// e um site de AdSense com receita fraca. Os dois se resolvem com a mesma
+// coisa — volume de artigo bem estruturado e indexável —, então a página tem
+// DOIS MODOS em vez de duas páginas. O que muda entre eles é o que o texto
+// pode afirmar e se existe CTA de afiliado; o resto (otimização, publicação,
+// site de destino) é idêntico.
+//
+// Nada de motor novo: a pesquisa vem da Central de Scraping, o texto do
+// aiService, e a publicação do cliente WordPress. Esta tela é a costura.
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useLocation } from "react-router-dom";
+import {
+  Store, Loader2, Sparkles, Send, Globe, Link2, AlertTriangle, Check, Plus, Trash2, Info, ChevronDown, ScanSearch,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { toast } from "sonner";
+import ModelSelector, { getStoredModel } from "@/components/ModelSelector";
+import { generateRaw } from "@/services/aiService";
+import { extractFromUrl } from "@/services/scrapingService";
+import { fetchSites, saveSite, deleteSite, testSite, publishToWordPress, type WordPressSite } from "@/services/wordpressService";
+import { getApiKey, setApiKeyLocal } from "@/services/apiKeyService";
+import {
+  assembleArticleHtml,
+  buildContentPrompt,
+  findFirsthandClaims,
+  parseGeneratedContent,
+  type ContentMode,
+  type ExperienceType,
+  type GeneratedContent,
+} from "../../cf-shared/contentStudio";
+import { DEFAULT_DISCLOSURE, detectMarketplace, resolveAffiliateUrl } from "../../cf-shared/affiliate";
+
+const AMAZON_TAG_KEY = "amazon_associate_tag";
+const DISCLOSURE_KEY = "affiliate_disclosure";
+
+const emptySite = { id: "", label: "", baseUrl: "", username: "", appPassword: "" };
+
+export default function ContentStudio() {
+  const location = useLocation();
+
+  const [mode, setMode] = useState<ContentMode>("review");
+  const [modelId, setModelId] = useState(getStoredModel());
+  const [topic, setTopic] = useState("");
+  const [keyword, setKeyword] = useState("");
+  const [audience, setAudience] = useState("");
+  const [experience, setExperience] = useState<ExperienceType>("research");
+
+  // Produto (modo review)
+  const [productUrl, setProductUrl] = useState("");
+  const [mlAffiliateUrl, setMlAffiliateUrl] = useState("");
+  const [productNotes, setProductNotes] = useState("");
+  const [reading, setReading] = useState(false);
+
+  const [sourceMaterial, setSourceMaterial] = useState("");
+
+  // Configuração de afiliado
+  const [amazonTag, setAmazonTag] = useState("");
+  const [disclosure, setDisclosure] = useState("");
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [configOpen, setConfigOpen] = useState(false);
+
+  // Sites
+  const [sites, setSites] = useState<WordPressSite[]>([]);
+  const [siteId, setSiteId] = useState("");
+  const [siteForm, setSiteForm] = useState(emptySite);
+  const [showSiteForm, setShowSiteForm] = useState(false);
+  const [savingSite, setSavingSite] = useState(false);
+  const [testingSite, setTestingSite] = useState(false);
+  const [sitesOpen, setSitesOpen] = useState(false);
+
+  // Geração e publicação
+  const [generating, setGenerating] = useState(false);
+  const [content, setContent] = useState<GeneratedContent | null>(null);
+  const [claims, setClaims] = useState<string[]>([]);
+  const [categories, setCategories] = useState("");
+  const [publishing, setPublishing] = useState(false);
+  const [publishStatus, setPublishStatus] = useState<"draft" | "publish">("draft");
+  const [result, setResult] = useState<{ url: string; status: string } | null>(null);
+
+  const loadSites = useCallback(async () => {
+    try {
+      const r = await fetchSites();
+      setSites(r.sites);
+      setSiteId((current) => current || r.sites[0]?.id || "");
+    } catch {
+      /* sem sites cadastrados ainda é um estado normal */
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSites();
+    getApiKey(AMAZON_TAG_KEY).then((v) => setAmazonTag(v || ""));
+    getApiKey(DISCLOSURE_KEY).then((v) => setDisclosure(v || ""));
+  }, [loadSites]);
+
+  // A Central de Scraping manda a pesquisa pronta por aqui — mesmo caminho que
+  // ela já usa para o Criar Post.
+  useEffect(() => {
+    const state = location.state as { scrapedContent?: string; scrapedTitle?: string; scrapedUrl?: string } | null;
+    if (!state?.scrapedContent) return;
+    setSourceMaterial(state.scrapedContent);
+    if (state.scrapedTitle) setTopic((t) => t || state.scrapedTitle!);
+    if (state.scrapedUrl && detectMarketplace(state.scrapedUrl) !== "outro") {
+      setProductUrl((u) => u || state.scrapedUrl!);
+      setMode("review");
+    } else if (state.scrapedContent) {
+      setMode("article");
+    }
+    toast.success("Pesquisa carregada da Central de Scraping");
+  }, [location.state]);
+
+  const affiliate = useMemo(() => {
+    if (mode !== "review" || !productUrl.trim()) return null;
+    return resolveAffiliateUrl(
+      { url: productUrl.trim(), affiliateUrl: mlAffiliateUrl.trim() || undefined },
+      { amazonTag, disclosure },
+    );
+  }, [mode, productUrl, mlAffiliateUrl, amazonTag, disclosure]);
+
+  const saveConfig = async () => {
+    setSavingConfig(true);
+    try {
+      await setApiKeyLocal(AMAZON_TAG_KEY, amazonTag.trim());
+      await setApiKeyLocal(DISCLOSURE_KEY, disclosure.trim());
+      toast.success("Configuração de afiliado salva");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao salvar");
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handleSaveSite = async () => {
+    if (!siteForm.label || !siteForm.baseUrl || !siteForm.username) {
+      toast.error("Preencha nome, endereço e usuário do site");
+      return;
+    }
+    setSavingSite(true);
+    try {
+      const { warning } = await saveSite({
+        id: siteForm.id || undefined,
+        label: siteForm.label,
+        baseUrl: siteForm.baseUrl,
+        username: siteForm.username,
+        appPassword: siteForm.appPassword || undefined,
+      });
+      // Credencial que não conecta é salva assim mesmo, mas com o aviso na
+      // cara: descobrir isso só na hora de publicar é pior.
+      if (warning) toast.warning(warning, { duration: 12000 });
+      else toast.success("Site salvo e conectado!");
+      setSiteForm(emptySite);
+      setShowSiteForm(false);
+      loadSites();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao salvar o site", { duration: 12000 });
+    } finally {
+      setSavingSite(false);
+    }
+  };
+
+  const handleTestSite = async (id: string) => {
+    setTestingSite(true);
+    try {
+      const r = await testSite(id);
+      if (r.ok) toast.success(`Conectado como ${r.user}`);
+      else toast.error(r.error || "Falha ao conectar", { duration: 12000 });
+    } finally {
+      setTestingSite(false);
+    }
+  };
+
+  const handleReadProduct = async () => {
+    const url = productUrl.trim();
+    if (!url) {
+      toast.error("Cole o link do produto");
+      return;
+    }
+    setReading(true);
+    try {
+      const r = await extractFromUrl(url);
+      setProductNotes(r.content.slice(0, 6000));
+      if (r.title) setTopic((t) => t || r.title!);
+      toast.success("Página do produto lida. Revise as informações antes de gerar.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Não consegui ler a página do produto", { duration: 12000 });
+    } finally {
+      setReading(false);
+    }
+  };
+
+  const handleGenerate = async () => {
+    if (!topic.trim()) {
+      toast.error(mode === "review" ? "Informe o produto" : "Informe o tema do artigo");
+      return;
+    }
+    setGenerating(true);
+    setResult(null);
+    try {
+      const prompt = buildContentPrompt({
+        mode,
+        topic: topic.trim(),
+        keyword: keyword.trim() || undefined,
+        audience: audience.trim() || undefined,
+        experience,
+        sourceMaterial: sourceMaterial.trim() || undefined,
+        siteName: sites.find((s) => s.id === siteId)?.label,
+        product:
+          mode === "review"
+            ? {
+                name: topic.trim(),
+                notes: productNotes.trim() || undefined,
+                marketplace: productUrl ? detectMarketplace(productUrl) : undefined,
+                productUrl: productUrl.trim() || undefined,
+              }
+            : undefined,
+      });
+
+      const { content: raw } = await generateRaw(prompt, modelId);
+      const parsed = parseGeneratedContent(raw);
+      setContent(parsed);
+
+      // A trava do §5.4: análise por pesquisa não pode dizer que testou.
+      const found = findFirsthandClaims(`${parsed.bodyHtml} ${parsed.quickAnswer}`, experience);
+      setClaims(found);
+      if (found.length > 0) {
+        toast.warning(
+          `O texto afirma teste pessoal (${found.join(", ")}), mas o modo é análise por pesquisa. Gere de novo ou corrija antes de publicar.`,
+          { duration: 14000 },
+        );
+      } else {
+        toast.success("Artigo gerado! Revise antes de publicar.");
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao gerar o artigo", { duration: 12000 });
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const finalHtml = useMemo(() => {
+    if (!content) return "";
+    return assembleArticleHtml(content, {
+      ctaUrl: affiliate?.url,
+      ctaLabel: affiliate?.marketplace === "amazon" ? "Ver preço atual na Amazon" : "Ver no Mercado Livre",
+      ctaProblem: affiliate?.problem,
+    });
+  }, [content, affiliate]);
+
+  const handlePublish = async () => {
+    if (!content) return;
+    if (!siteId) {
+      toast.error("Escolha o site de destino");
+      return;
+    }
+    setPublishing(true);
+    try {
+      const r = await publishToWordPress({
+        siteId,
+        title: content.title,
+        contentHtml: finalHtml,
+        excerpt: content.metaDescription,
+        slug: content.slug,
+        status: publishStatus,
+        categories: categories.split(",").map((c) => c.trim()).filter(Boolean),
+        tags: content.tags,
+        affiliate: mode === "review",
+        disclosure,
+      });
+      if (r.url) {
+        setResult({ url: r.url, status: r.status || publishStatus });
+        toast.success(publishStatus === "draft" ? "Rascunho criado no site!" : "Artigo publicado!");
+      }
+      (r.warnings || []).forEach((w) => toast.warning(w, { duration: 10000 }));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao publicar", { duration: 14000 });
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  return (
+    <div className="p-4 sm:p-6 space-y-5 max-w-5xl">
+      <div>
+        <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
+          <Store className="w-6 h-6 text-primary" />
+          Content Studio
+        </h1>
+        <p className="text-muted-foreground text-sm">
+          Artigos de review com link de afiliado e artigos comuns para os seus sites — otimizados para busca (SEO),
+          resposta direta (AEO) e citação por IA (GEO).
+        </p>
+      </div>
+
+      {/* ── Sites WordPress */}
+      <Collapsible open={sitesOpen} onOpenChange={setSitesOpen}>
+        <CollapsibleTrigger asChild>
+          <Button variant="outline" size="sm" className="gap-2 text-xs">
+            <Globe className="w-4 h-4 text-primary" />
+            Sites WordPress ({sites.length})
+            <ChevronDown className={`w-4 h-4 transition-transform ${sitesOpen ? "rotate-180" : ""}`} />
+          </Button>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="mt-2">
+          <div className="glass rounded-xl p-4 space-y-3">
+            {sites.map((s) => (
+              <div key={s.id} className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-border">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-foreground truncate">{s.label}</p>
+                  <p className="text-[11px] text-muted-foreground truncate">{s.baseUrl} · {s.username}</p>
+                </div>
+                <div className="flex gap-1 shrink-0">
+                  <Button size="sm" variant="outline" disabled={testingSite} onClick={() => handleTestSite(s.id)}>
+                    {testingSite ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={async () => {
+                      await deleteSite(s.id);
+                      toast.success("Site removido");
+                      loadSites();
+                    }}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </Button>
+                </div>
+              </div>
+            ))}
+
+            {showSiteForm ? (
+              <div className="rounded-lg border border-border p-3 space-y-2">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  <div>
+                    <Label className="text-xs">Nome</Label>
+                    <Input value={siteForm.label} onChange={(e) => setSiteForm({ ...siteForm, label: e.target.value })} placeholder="Blog de Tecnologia" className="text-sm bg-accent/20 border-border" />
+                  </div>
+                  <div>
+                    <Label className="text-xs">Endereço</Label>
+                    <Input value={siteForm.baseUrl} onChange={(e) => setSiteForm({ ...siteForm, baseUrl: e.target.value })} placeholder="https://meusite.com.br" className="text-sm bg-accent/20 border-border" />
+                  </div>
+                  <div>
+                    <Label className="text-xs">Usuário do WordPress</Label>
+                    <Input value={siteForm.username} onChange={(e) => setSiteForm({ ...siteForm, username: e.target.value })} placeholder="admin" className="text-sm bg-accent/20 border-border" />
+                  </div>
+                  <div>
+                    <Label className="text-xs">Application Password</Label>
+                    <Input type="password" value={siteForm.appPassword} onChange={(e) => setSiteForm({ ...siteForm, appPassword: e.target.value })} placeholder="abcd EFGH ijkl MNOP" className="text-sm bg-accent/20 border-border" />
+                  </div>
+                </div>
+                <p className="text-[11px] text-muted-foreground flex gap-1.5">
+                  <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-blue-400" />
+                  No WordPress: Usuários → seu perfil → "Senhas de aplicativo". Precisa ser um usuário com papel de Autor
+                  ou superior, e o site precisa estar em HTTPS.
+                </p>
+                <div className="flex gap-2">
+                  <Button size="sm" onClick={handleSaveSite} disabled={savingSite} className="gap-2">
+                    {savingSite ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                    Salvar site
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => { setShowSiteForm(false); setSiteForm(emptySite); }}>
+                    Cancelar
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <Button size="sm" variant="outline" className="gap-1" onClick={() => setShowSiteForm(true)}>
+                <Plus className="w-4 h-4" /> Adicionar site
+              </Button>
+            )}
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
+
+      {/* ── Configuração de afiliado */}
+      <Collapsible open={configOpen} onOpenChange={setConfigOpen}>
+        <CollapsibleTrigger asChild>
+          <Button variant="outline" size="sm" className="gap-2 text-xs">
+            <Link2 className="w-4 h-4 text-primary" />
+            Configuração de afiliado
+            <ChevronDown className={`w-4 h-4 transition-transform ${configOpen ? "rotate-180" : ""}`} />
+          </Button>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="mt-2">
+          <div className="glass rounded-xl p-4 space-y-3">
+            <div>
+              <Label className="text-xs">Tag de associado da Amazon</Label>
+              <Input value={amazonTag} onChange={(e) => setAmazonTag(e.target.value)} placeholder="seusite-20" className="text-sm bg-accent/20 border-border" />
+            </div>
+            <div>
+              <Label className="text-xs">Texto de divulgação (obrigatório por lei e pelo programa)</Label>
+              <Textarea
+                value={disclosure}
+                onChange={(e) => setDisclosure(e.target.value)}
+                placeholder={DEFAULT_DISCLOSURE}
+                className="min-h-[70px] text-sm bg-accent/20 border-border"
+              />
+              <p className="text-[11px] text-muted-foreground mt-1">
+                Deixe vazio para usar o texto padrão. Ele é inserido no topo de todo artigo de review — não dá para
+                desligar, porque omitir é infração do programa de Associados e do CDC.
+              </p>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              O Mercado Livre não permite montar link de afiliado a partir da URL: gere o link na Central de Afiliados do
+              ML e cole no campo do produto, abaixo.
+            </p>
+            <Button size="sm" onClick={saveConfig} disabled={savingConfig} className="gap-2">
+              {savingConfig ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+              Salvar configuração
+            </Button>
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
+
+      {/* ── Briefing */}
+      <div className="glass rounded-xl p-5 space-y-4">
+        <div className="flex flex-wrap gap-2">
+          {(["review", "article"] as ContentMode[]).map((m) => (
+            <button
+              key={m}
+              onClick={() => setMode(m)}
+              className={`px-3 py-1.5 rounded-lg border text-xs transition ${mode === m ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground"}`}
+            >
+              {m === "review" ? "Review de produto" : "Artigo comum"}
+            </button>
+          ))}
+        </div>
+
+        {mode === "review" && (
+          <>
+            <div>
+              <Label className="text-xs">Link do produto (Amazon ou Mercado Livre)</Label>
+              <div className="flex gap-2">
+                <Input value={productUrl} onChange={(e) => setProductUrl(e.target.value)} placeholder="https://www.amazon.com.br/dp/..." className="text-sm bg-accent/20 border-border" />
+                <Button onClick={handleReadProduct} disabled={reading} variant="outline" className="gap-2 shrink-0">
+                  {reading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ScanSearch className="w-4 h-4" />}
+                  Ler página
+                </Button>
+              </div>
+            </div>
+
+            {affiliate?.marketplace === "mercadolivre" && (
+              <div>
+                <Label className="text-xs">Link de afiliado do Mercado Livre (gerado na Central de Afiliados)</Label>
+                <Input value={mlAffiliateUrl} onChange={(e) => setMlAffiliateUrl(e.target.value)} placeholder="https://mercadolivre.com/sec/..." className="text-sm bg-accent/20 border-border" />
+              </div>
+            )}
+
+            {affiliate?.problem && (
+              <div className="rounded-lg border border-amber-500/30 p-3 flex gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <p className="text-xs text-amber-300">{affiliate.problem}</p>
+              </div>
+            )}
+
+            <div>
+              <Label className="text-xs mb-1 block">Tipo de análise</Label>
+              <Select value={experience} onValueChange={(v) => setExperience(v as ExperienceType)}>
+                <SelectTrigger className="bg-accent/20 border-border"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="research">Análise baseada em pesquisa</SelectItem>
+                  <SelectItem value="hands_on">Produto testado por mim</SelectItem>
+                </SelectContent>
+              </Select>
+              <p className="text-[11px] text-muted-foreground mt-1">
+                Em "pesquisa", o texto é proibido de dizer que você testou — e isso é verificado no resultado.
+              </p>
+            </div>
+
+            <div>
+              <Label className="text-xs">Informações do produto (revise antes de gerar — é o que vira fato no texto)</Label>
+              <Textarea value={productNotes} onChange={(e) => setProductNotes(e.target.value)} placeholder="Ficha técnica, o que a página diz, o que usuários relatam..." className="min-h-[100px] text-sm bg-accent/20 border-border" />
+            </div>
+          </>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <Label className="text-xs">{mode === "review" ? "Nome do produto *" : "Tema do artigo *"}</Label>
+            <Input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder={mode === "review" ? "Fone Bluetooth XYZ Pro" : "Como economizar energia em casa"} className="text-sm bg-accent/20 border-border" />
+          </div>
+          <div>
+            <Label className="text-xs">Palavra-chave principal</Label>
+            <Input value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="fone bluetooth até 200 reais" className="text-sm bg-accent/20 border-border" />
+          </div>
+          <div>
+            <Label className="text-xs">Público-alvo</Label>
+            <Input value={audience} onChange={(e) => setAudience(e.target.value)} placeholder="quem quer o primeiro fone sem fio" className="text-sm bg-accent/20 border-border" />
+          </div>
+          <div>
+            <Label className="text-xs mb-1 block">Modelo de IA</Label>
+            <ModelSelector value={modelId} onChange={setModelId} />
+          </div>
+        </div>
+
+        {mode === "article" && (
+          <div>
+            <Label className="text-xs">Material de pesquisa (opcional — vem preenchido da Central de Scraping)</Label>
+            <Textarea value={sourceMaterial} onChange={(e) => setSourceMaterial(e.target.value)} placeholder="Cole aqui a pesquisa que embasa o artigo..." className="min-h-[90px] text-sm bg-accent/20 border-border" />
+          </div>
+        )}
+
+        <Button onClick={handleGenerate} disabled={generating} className="w-full gap-2">
+          {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+          {generating ? "Escrevendo..." : "Gerar artigo"}
+        </Button>
+      </div>
+
+      {/* ── Prévia e publicação */}
+      {content && (
+        <div className="glass rounded-xl p-5 space-y-4">
+          <h3 className="text-lg font-semibold text-foreground">Prévia</h3>
+
+          {claims.length > 0 && (
+            <div className="rounded-lg border border-red-500/40 p-3 flex gap-2">
+              <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+              <p className="text-xs text-red-300">
+                O texto afirma teste pessoal ({claims.join(", ")}) mas o modo escolhido é análise por pesquisa. Isso é
+                conteúdo enganoso — gere de novo ou corrija antes de publicar.
+              </p>
+            </div>
+          )}
+
+          <div className="space-y-1 text-xs">
+            <p className="text-foreground font-semibold text-sm">{content.title}</p>
+            <p className="text-muted-foreground">Meta: {content.metaDescription || "—"}</p>
+            <p className="text-muted-foreground">Slug: /{content.slug}</p>
+            {content.tags.length > 0 && <p className="text-muted-foreground">Tags: {content.tags.join(", ")}</p>}
+          </div>
+
+          <div
+            className="rounded-lg border border-border p-4 max-h-[420px] overflow-auto bg-background/40 text-sm prose-invert"
+            // O HTML aqui é o mesmo que vai para o site: mostrar renderizado é
+            // a única forma de revisar o que será publicado de fato.
+            dangerouslySetInnerHTML={{ __html: finalHtml }}
+          />
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <Label className="text-xs mb-1 block">Site de destino</Label>
+              <Select value={siteId} onValueChange={setSiteId}>
+                <SelectTrigger className="bg-accent/20 border-border"><SelectValue placeholder="Escolha um site" /></SelectTrigger>
+                <SelectContent>
+                  {sites.map((s) => <SelectItem key={s.id} value={s.id}>{s.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div>
+              <Label className="text-xs">Categorias (separadas por vírgula)</Label>
+              <Input value={categories} onChange={(e) => setCategories(e.target.value)} placeholder="Reviews, Áudio" className="text-sm bg-accent/20 border-border" />
+            </div>
+            <div>
+              <Label className="text-xs mb-1 block">Como publicar</Label>
+              <Select value={publishStatus} onValueChange={(v) => setPublishStatus(v as "draft" | "publish")}>
+                <SelectTrigger className="bg-accent/20 border-border"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="draft">Rascunho (revisar no site)</SelectItem>
+                  <SelectItem value="publish">Publicar agora</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <Button onClick={handlePublish} disabled={publishing || sites.length === 0} className="w-full gap-2">
+            {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+            {publishStatus === "draft" ? "Enviar rascunho para o site" : "Publicar no site"}
+          </Button>
+
+          {sites.length === 0 && (
+            <p className="text-[11px] text-muted-foreground text-center">
+              Cadastre um site WordPress acima para poder publicar.
+            </p>
+          )}
+
+          {result && (
+            <div className="rounded-lg border border-emerald-500/30 p-3">
+              <p className="text-xs text-emerald-400">
+                {result.status === "draft" ? "Rascunho criado" : "Publicado"} —{" "}
+                <a href={result.url} target="_blank" rel="noreferrer" className="underline">
+                  abrir no site
+                </a>
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

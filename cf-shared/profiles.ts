@@ -20,7 +20,11 @@ export const ACTIVE_PROFILE_KEY = "active_profile";
 /** Sentinel for "don't filter" — not a real profile id. */
 export const ALL_PROFILES = "all";
 
-export type AccountSource = "zernio" | "meta" | "youtube" | "linkedin";
+// "wordpress" entra como quinta fonte pelo mesmo motivo que as outras quatro
+// convivem aqui: um site de conteúdo pertence ao nicho tanto quanto as contas
+// sociais dele, e quem toca vários nichos precisa que trocar de perfil troque
+// as duas coisas de uma vez.
+export type AccountSource = "zernio" | "meta" | "youtube" | "linkedin" | "wordpress";
 
 export interface Profile {
   id: string;
