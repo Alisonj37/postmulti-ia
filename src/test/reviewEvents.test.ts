@@ -149,6 +149,10 @@ const CONTENT: GeneratedContent = {
   bodyHtml: "<p>Corpo</p>",
   faq: [],
   tags: [],
+  focusKeyword: "",
+  keyTakeaways: [],
+  imagePrompt: "",
+  imageAlt: "",
 };
 
 describe("script dentro do artigo", () => {

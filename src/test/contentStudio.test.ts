@@ -152,6 +152,10 @@ const CONTENT: GeneratedContent = {
   bodyHtml: "<p>Corpo</p>",
   faq: [{ question: "Pergunta?", answer: "Resposta." }],
   tags: [],
+  focusKeyword: "",
+  keyTakeaways: [],
+  imagePrompt: "",
+  imageAlt: "",
 };
 
 describe("assembleArticleHtml", () => {
