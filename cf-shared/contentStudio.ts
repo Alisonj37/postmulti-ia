@@ -367,6 +367,8 @@ export interface AssembleOptions {
   trackingScript?: string;
   /** Bloco "Leia também", já montado por buildRelatedBlock. */
   relatedHtml?: string;
+  /** Crédito da fonte primária (ex.: o vídeo que originou o artigo). */
+  sourceCreditHtml?: string;
   /** JSON-LD completo do artigo, montado por buildArticleJsonLd. */
   jsonLd?: string;
 }
@@ -431,6 +433,11 @@ export function assembleArticleHtml(content: GeneratedContent, options: Assemble
   // "Leia também" vai depois da FAQ: quem chegou até aqui já teve a dúvida
   // resolvida e é justamente quem clica em outro artigo.
   if (options.relatedHtml) blocks.push(options.relatedHtml);
+
+  // O crédito da fonte é a última coisa antes dos dados estruturados: é onde
+  // o leitor procura de onde veio a informação, e é o que evita que o artigo
+  // pareça apropriação do trabalho de quem produziu o original.
+  if (options.sourceCreditHtml) blocks.push(options.sourceCreditHtml);
 
   // O JSON-LD é o último, e é o grafo inteiro (Article + FAQ + trilha) quando
   // quem chamou montou um. O FAQPage sozinho fica como reserva para quem ainda

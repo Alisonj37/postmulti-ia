@@ -44,6 +44,8 @@ export interface ArticleSchemaInput {
   /** Contagem de palavras do corpo, quando conhecida. */
   wordCount?: number;
   language?: string;
+  /** Fonte primária declarada (ex.: o vídeo que originou o artigo). */
+  citation?: Record<string, unknown>;
 }
 
 /**
@@ -134,6 +136,9 @@ export function buildArticleJsonLd(input: ArticleSchemaInput): string {
       mainEntityOfPage: pageId ? { "@id": pageId } : undefined,
       keywords: input.keywords && input.keywords.length > 0 ? input.keywords.join(", ") : undefined,
       wordCount: input.wordCount,
+      // citation é o que diz, em linguagem de máquina, que este texto veio de
+      // outro trabalho — o mesmo que o crédito diz para o leitor.
+      citation: input.citation,
       inLanguage: input.language || "pt-BR",
     }),
   );

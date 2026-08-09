@@ -33,6 +33,7 @@ import {
   buildContentPrompt,
   findFirsthandClaims,
   parseGeneratedContent,
+  slugify,
   type ContentMode,
   type ExperienceType,
   type GeneratedContent,
@@ -41,6 +42,26 @@ import { DEFAULT_DISCLOSURE, detectMarketplace, ensureDisclosure, resolveAffilia
 import { hasBlockers, runPreflight, type PreflightIssue } from "../../cf-shared/preflight";
 import { factsToNotes } from "../../cf-shared/productLookup";
 import { buildArticleJsonLd } from "../../cf-shared/schema";
+import {
+  YOUTUBE_SOURCE_TOO_THIN,
+  buildSourceCredit,
+  buildSourceMaterial,
+  citationNode,
+  parseOembed,
+  parseYoutubeUrl,
+  thumbnailUrl,
+  type YoutubeSource,
+} from "../../cf-shared/youtubeSource";
+import {
+  LENGTH_LABELS,
+  LENGTH_TARGETS,
+  buildOutlinePrompt,
+  buildSectionPrompt,
+  cleanSectionHtml,
+  parseOutline,
+  planSectionBudget,
+  type ArticleLength,
+} from "../../cf-shared/longForm";
 import { edgeErrorMessage, fetchApiKeysForEdge, invokeEdgeFunction, type GenerateImageResponse } from "@/services/edgeFunctionDebug";
 
 import { searchProducts, getProductDetails, type ProductCandidate } from "@/services/productLookupService";
@@ -100,7 +121,12 @@ export default function ContentStudio() {
   const [claims, setClaims] = useState<string[]>([]);
   const [categories, setCategories] = useState("");
   const [publishing, setPublishing] = useState(false);
-  const [publishStatus, setPublishStatus] = useState<"draft" | "publish">("draft");
+  const [publishStatus, setPublishStatus] = useState<"draft" | "publish" | "future">("draft");
+  const [scheduledAt, setScheduledAt] = useState("");
+  const [length, setLength] = useState<ArticleLength>("padrao");
+  const [youtubeUrl, setYoutubeUrl] = useState("");
+  const [progress, setProgress] = useState("");
+  const [ytSourceUsed, setYtSourceUsed] = useState<YoutubeSource | null>(null);
   const [result, setResult] = useState<{ url: string; status: string } | null>(null);
   // Três modos, e a geração automática ainda não existe: ela custa tempo de
   // máquina e dinheiro por artigo, então não pode ser efeito colateral de
@@ -278,13 +304,28 @@ export default function ContentStudio() {
     setGenerating(true);
     setResult(null);
     try {
-      const prompt = buildContentPrompt({
+      // Vídeo como fonte: o material vira o texto, o vídeo entra no artigo e o
+      // crédito fecha a página. Sem transcrição colada, o app avisa em vez de
+      // escrever sobre um vídeo que ninguém leu.
+      let ytSource: YoutubeSource | null = null;
+      let materialFinal = sourceMaterial.trim() || undefined;
+      if (youtubeUrl.trim()) {
+        const videoId = parseYoutubeUrl(youtubeUrl.trim());
+        if (!videoId) throw new Error(`Não reconheci esse link do YouTube: ${youtubeUrl}`);
+        ytSource = parseOembed(videoId, null);
+        const montado = buildSourceMaterial(ytSource, materialFinal);
+        if (!montado.enough) throw new Error(YOUTUBE_SOURCE_TOO_THIN);
+        materialFinal = montado.material;
+      }
+      setYtSourceUsed(ytSource);
+
+      const brief = {
         mode,
         topic: topic.trim(),
         keyword: keyword.trim() || undefined,
         audience: audience.trim() || undefined,
         experience,
-        sourceMaterial: sourceMaterial.trim() || undefined,
+        sourceMaterial: materialFinal,
         siteName: sites.find((s) => s.id === siteId)?.label,
         product:
           mode === "review"
@@ -295,11 +336,55 @@ export default function ContentStudio() {
                 productUrl: productUrl.trim() || undefined,
               }
             : undefined,
-      });
+      };
+      const prompt = buildContentPrompt(brief);
 
-      const { content: raw } = await generateRaw(prompt, modelId);
-      const parsed = parseGeneratedContent(raw);
+      let parsed;
+      if (length === "curto") {
+        parsed = parseGeneratedContent((await generateRaw(prompt, modelId)).content);
+      } else {
+        // Pauta primeiro, seções depois: uma chamada só para 3.000 palavras é
+        // cortada no meio e as últimas seções repetem as primeiras.
+        const budget = planSectionBudget(LENGTH_TARGETS[length]);
+        setProgress("Montando a pauta...");
+        const plan = parseOutline(
+          (await generateRaw(buildOutlinePrompt(brief, LENGTH_TARGETS[length], budget.count), modelId)).content,
+          budget.wordsEach,
+        );
+
+        const partes: string[] = [];
+        for (let i = 0; i < plan.sections.length; i++) {
+          setProgress(`Escrevendo ${i + 1} de ${plan.sections.length}: ${plan.sections[i].heading}`);
+          try {
+            partes.push(cleanSectionHtml((await generateRaw(buildSectionPrompt(brief, plan, i), modelId)).content));
+          } catch (e) {
+            // Uma seção que falha não derruba o artigo, mas some do texto —
+            // então precisa aparecer, não sumir junto.
+            toast.warning(`Seção "${plan.sections[i].heading}" falhou: ${e instanceof Error ? e.message : "erro"}`);
+          }
+        }
+        if (partes.length === 0) throw new Error("Nenhuma seção foi escrita. Tente de novo ou troque o modelo.");
+
+        parsed = {
+          title: plan.title,
+          metaTitle: plan.metaTitle,
+          metaDescription: plan.metaDescription,
+          slug: plan.slug || slugify(plan.title),
+          quickAnswer: plan.quickAnswer,
+          bodyHtml: partes.join("\n\n"),
+          faq: plan.faq,
+          tags: plan.tags,
+          focusKeyword: plan.focusKeyword,
+          keyTakeaways: plan.keyTakeaways,
+          imagePrompt: plan.imagePrompt,
+          imageAlt: plan.imageAlt,
+        };
+      }
       setContent(parsed);
+      setProgress("");
+      // A capa do próprio vídeo é mais fiel do que uma ilustração gerada — e
+      // não gasta cota de geração.
+      if (ytSource && !featuredImageUrl) setFeaturedImageUrl(ytSource.thumbnailUrl || thumbnailUrl(ytSource.videoId));
 
       // A trava do §5.4: análise por pesquisa não pode dizer que testou.
       const found = findFirsthandClaims(`${parsed.bodyHtml} ${parsed.quickAnswer}`, experience);
@@ -316,6 +401,7 @@ export default function ContentStudio() {
       toast.error(err instanceof Error ? err.message : "Erro ao gerar o artigo", { duration: 12000 });
     } finally {
       setGenerating(false);
+      setProgress("");
     }
   };
 
@@ -368,8 +454,11 @@ export default function ContentStudio() {
       ctaUrl: affiliate?.url,
       ctaLabel: affiliate?.marketplace === "amazon" ? "Ver preço atual na Amazon" : "Ver no Mercado Livre",
       ctaProblem: affiliate?.problem,
-      videoHtml: videoEmbed?.html,
-      videoPending: videoMode === "later",
+      // O vídeo da fonte é o vídeo do artigo — pedir a URL duas vezes seria
+      // burocracia.
+      videoHtml: videoEmbed?.html || (ytSourceUsed ? buildVideoEmbed(ytSourceUsed.url)?.html : undefined),
+      videoPending: videoMode === "later" && !ytSourceUsed,
+      sourceCreditHtml: ytSourceUsed ? buildSourceCredit(ytSourceUsed) : undefined,
       // O endpoint é absoluto porque o script roda no site do usuário, fora
       // do domínio do app — caminho relativo bateria no WordPress dele.
       trackingScript: buildTrackingScript({
@@ -392,10 +481,11 @@ export default function ContentStudio() {
         keywords: content.tags,
         faq: content.faq,
         wordCount: content.bodyHtml.replace(/<[^>]+>/g, " ").split(/\s+/).filter(Boolean).length,
+        citation: ytSourceUsed ? citationNode(ytSourceUsed) : undefined,
       }),
     });
     return mode === "review" ? ensureDisclosure(html, disclosure) : html;
-  }, [content, affiliate, mode, disclosure, videoEmbed, videoMode, siteId, productUrl, featuredImageUrl, sites]);
+  }, [content, affiliate, mode, disclosure, videoEmbed, videoMode, siteId, productUrl, featuredImageUrl, sites, ytSourceUsed]);
 
   const preflight: PreflightIssue[] = useMemo(() => {
     if (!content) return [];
@@ -453,6 +543,17 @@ export default function ContentStudio() {
       toast.error("Resolva os bloqueios do preflight antes de publicar.");
       return;
     }
+    if (publishStatus === "future") {
+      const quando = new Date(scheduledAt);
+      if (!scheduledAt || Number.isNaN(quando.getTime())) {
+        toast.error("Escolha a data e a hora do agendamento.");
+        return;
+      }
+      if (quando.getTime() < Date.now() + 60_000) {
+        toast.error("Agende com pelo menos um minuto de antecedência — antes disso o WordPress publica na hora.");
+        return;
+      }
+    }
     setPublishing(true);
     try {
       const r = await publishToWordPress({
@@ -462,6 +563,7 @@ export default function ContentStudio() {
         excerpt: content.metaDescription,
         slug: content.slug,
         status: publishStatus,
+        scheduledAt: publishStatus === "future" && scheduledAt ? new Date(scheduledAt).toISOString() : undefined,
         categories: categories.split(",").map((c) => c.trim()).filter(Boolean),
         tags: content.tags,
         affiliate: mode === "review",
@@ -474,7 +576,13 @@ export default function ContentStudio() {
       });
       if (r.url) {
         setResult({ url: r.url, status: r.status || publishStatus });
-        toast.success(publishStatus === "draft" ? "Rascunho criado no site!" : "Artigo publicado!");
+        toast.success(
+          publishStatus === "draft"
+            ? "Rascunho criado no site!"
+            : publishStatus === "future"
+              ? "Artigo agendado no site! 🗓️"
+              : "Artigo publicado!",
+        );
       }
       (r.warnings || []).forEach((w) => toast.warning(w, { duration: 10000 }));
     } catch (err) {
@@ -830,12 +938,48 @@ export default function ContentStudio() {
           </div>
         </div>
 
-        {mode === "article" && (
+        {/* Material de pesquisa vale para os dois modos: é onde entra a
+            transcrição do vídeo, e um review também pode nascer de um vídeo. */}
+        <div>
           <div>
-            <Label className="text-xs">Material de pesquisa (opcional — vem preenchido da Central de Scraping)</Label>
-            <Textarea value={sourceMaterial} onChange={(e) => setSourceMaterial(e.target.value)} placeholder="Cole aqui a pesquisa que embasa o artigo..." className="min-h-[90px] text-sm bg-accent/20 border-border" />
+            <Label className="text-xs">Material de pesquisa (opcional — vem da Central de Scraping, ou cole a transcrição do vídeo)</Label>
+            <Textarea value={sourceMaterial} onChange={(e) => setSourceMaterial(e.target.value)} placeholder="Cole aqui a pesquisa que embasa o artigo — ou a transcrição, quando a fonte for um vídeo..." className="min-h-[90px] text-sm bg-accent/20 border-border" />
           </div>
-        )}
+        </div>
+
+        {/* Tamanho e fonte-vídeo valem para os dois modos: um review longo
+            também é um review, e um produto pode ter sido apresentado em vídeo. */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <Label className="text-xs mb-1 block">Tamanho do artigo</Label>
+              <Select value={length} onValueChange={(v) => setLength(v as ArticleLength)}>
+                <SelectTrigger className="bg-accent/20 border-border"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {(Object.keys(LENGTH_LABELS) as ArticleLength[]).map((k) => (
+                    <SelectItem key={k} value={k}>{LENGTH_LABELS[k]}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground mt-1">
+                {length === "curto"
+                  ? "Uma chamada só — mais rápido e mais barato."
+                  : "Escrito por partes: pauta primeiro, depois cada seção. Demora mais e não corta no meio."}
+              </p>
+            </div>
+            <div>
+              <Label className="text-xs mb-1 block">Vídeo do YouTube como fonte (opcional)</Label>
+              <Input
+                value={youtubeUrl}
+                onChange={(e) => setYoutubeUrl(e.target.value)}
+                placeholder="https://youtube.com/watch?v=..."
+                className="text-sm bg-accent/20 border-border"
+              />
+              <p className="text-xs text-muted-foreground mt-1">
+                O vídeo entra no artigo, vira a capa e ganha crédito no fim. O YouTube não abre a transcrição: cole-a
+                acima para o texto ter conteúdo de verdade.
+              </p>
+            </div>
+        </div>
 
         <div className="rounded-lg border border-border/60 p-3 space-y-2">
           <Label className="text-xs flex items-center gap-1.5">
@@ -974,15 +1118,35 @@ export default function ContentStudio() {
             </div>
             <div>
               <Label className="text-xs mb-1 block">Como publicar</Label>
-              <Select value={publishStatus} onValueChange={(v) => setPublishStatus(v as "draft" | "publish")}>
+              <Select value={publishStatus} onValueChange={(v) => setPublishStatus(v as "draft" | "publish" | "future")}>
                 <SelectTrigger className="bg-accent/20 border-border"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="draft">Rascunho (revisar no site)</SelectItem>
                   <SelectItem value="publish">Publicar agora</SelectItem>
+                  <SelectItem value="future">Agendar</SelectItem>
                 </SelectContent>
               </Select>
             </div>
           </div>
+
+          {publishStatus === "future" && (
+            <div>
+              <Label className="text-xs mb-1 block">Data e hora da publicação</Label>
+              <Input
+                type="datetime-local"
+                value={scheduledAt}
+                onChange={(e) => setScheduledAt(e.target.value)}
+                className="text-sm bg-accent/20 border-border max-w-xs"
+              />
+              {/* O WordPress publica na hora quando a data já passou — melhor
+                  dizer isso aqui do que a pessoa descobrir com o post no ar. */}
+              {scheduledAt && new Date(scheduledAt).getTime() < Date.now() + 60_000 && (
+                <p className="text-xs text-red-300 mt-1">
+                  Esse horário já passou (ou está a menos de um minuto). O WordPress publicaria na hora.
+                </p>
+              )}
+            </div>
+          )}
 
           {preflight.length > 0 && (
             <div className="space-y-1.5">
@@ -1019,7 +1183,11 @@ export default function ContentStudio() {
 
           <Button onClick={handlePublish} disabled={publishing || sites.length === 0 || blocked} className="w-full gap-2">
             {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-            {publishStatus === "draft" ? "Enviar rascunho para o site" : "Publicar no site"}
+            {publishStatus === "draft"
+              ? "Enviar rascunho para o site"
+              : publishStatus === "future"
+                ? "Agendar no site"
+                : "Publicar no site"}
           </Button>
 
           {sites.length === 0 && (
