@@ -2,6 +2,7 @@ import { NavLink, Outlet } from "react-router-dom";
 import {
   LayoutDashboard,
   PenSquare,
+  CalendarRange,
   BarChart3,
   Users,
   Zap,
@@ -37,6 +38,7 @@ import { toast } from "sonner";
 const navItems = [
   { to: "/dashboard", icon: LayoutDashboard, label: "Dashboard" },
   { to: "/compose", icon: PenSquare, label: "Criar Post" },
+  { to: "/agenda", icon: CalendarRange, label: "Agenda da Semana" },
   { to: "/max", icon: Bot, label: "MAX — Agente IA" },
   { to: "/analytics", icon: BarChart3, label: "Analytics" },
   { to: "/accounts", icon: Users, label: "Canais" },

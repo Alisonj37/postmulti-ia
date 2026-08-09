@@ -16,6 +16,7 @@ import Auth from "@/pages/Auth";
 import Landing from "@/pages/Landing";
 const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const Compose = lazy(() => import("@/pages/Compose"));
+const WeekPlanner = lazy(() => import("@/pages/WeekPlanner"));
 const Analytics = lazy(() => import("@/pages/Analytics"));
 const Accounts = lazy(() => import("@/pages/Accounts"));
 const Automations = lazy(() => import("@/pages/Automations"));
@@ -93,6 +94,7 @@ export default function App() {
                 <Route element={<AppLayout />}>
                   <Route path="/dashboard" element={<Dashboard />} />
                   <Route path="/compose" element={<Compose />} />
+                  <Route path="/agenda" element={<WeekPlanner />} />
                   <Route path="/max" element={<MaxAgent />} />
                   <Route path="/analytics" element={<Analytics />} />
                   <Route path="/accounts" element={<Accounts />} />
