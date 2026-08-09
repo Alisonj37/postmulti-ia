@@ -22,7 +22,11 @@ export interface ProfilesState {
   assignments: Assignments;
 }
 
-export type AccountSource = "zernio" | "meta" | "youtube" | "linkedin";
+// A lista de fontes vem do servidor, não é copiada aqui: quando o WordPress
+// entrou como quinta fonte, a cópia local ficou desatualizada e o TypeScript
+// só reclamou na tela de Perfis. Uma definição só evita o próximo desencontro.
+export type { AccountSource } from "../../cf-shared/profiles";
+import type { AccountSource } from "../../cf-shared/profiles";
 
 export function accountRef(source: AccountSource, accountId: string): string {
   return `${source}:${accountId}`;

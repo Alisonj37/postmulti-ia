@@ -32,6 +32,7 @@ const YouTubeDirect = lazy(() => import("@/pages/YouTubeDirect"));
 const LinkedInDirect = lazy(() => import("@/pages/LinkedInDirect"));
 const DirectCompose = lazy(() => import("@/pages/DirectCompose"));
 const ScrapingHub = lazy(() => import("@/pages/ScrapingHub"));
+const ContentStudio = lazy(() => import("@/pages/ContentStudio"));
 const MaxAgent = lazy(() => import("@/pages/MaxAgent"));
 const DesignTools = lazy(() => import("@/pages/DesignTools"));
 const MediaLibrary = lazy(() => import("@/pages/MediaLibrary"));
@@ -104,6 +105,7 @@ export default function App() {
                   <Route path="/youtube-direto" element={<YouTubeDirect />} />
                   <Route path="/linkedin-direto" element={<LinkedInDirect />} />
                   <Route path="/scraping" element={<ScrapingHub />} />
+                  <Route path="/estudio" element={<ContentStudio />} />
                   <Route path="/automations" element={<Automations />} />
                   <Route path="/comment-automations" element={<CommentAutomations />} />
                   <Route path="/status" element={<Status />} />

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ScanSearch, Loader2, Search, Link2, Copy, FileText, Check, Send, Sparkles, Pencil, Images, Globe, Newspaper, TrendingUp } from "lucide-react";
+import { ScanSearch, Loader2, Search, Link2, Copy, FileText, Check, Send, Sparkles, Pencil, Images, Globe, Newspaper, TrendingUp, Store } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -144,6 +144,17 @@ export default function ScrapingHub() {
         ...(withMedia && combinedImages.length > 0 ? { scrapedImages: combinedImages } : {}),
       },
     });
+  };
+
+  /**
+   * Manda a pesquisa para o Content Studio virar artigo.
+   *
+   * É o mesmo idioma do sendToCompose acima — estado na navegação —, mas com
+   * um destino diferente: o Criar Post produz uma legenda de rede social, e
+   * daqui costuma sair material que merece um artigo no site.
+   */
+  const sendToStudio = (content: string, title?: string, url?: string) => {
+    navigate("/estudio", { state: { scrapedContent: content, scrapedTitle: title, scrapedUrl: url } });
   };
 
   const toggleResult = (i: number) =>
@@ -296,6 +307,9 @@ export default function ScrapingHub() {
               <Button size="sm" variant="outline" className="gap-1.5" onClick={() => sendToCompose(extractResult.content)}>
                 <Send className="w-3.5 h-3.5" /> Usar texto bruto
               </Button>
+              <Button size="sm" className="gap-1.5" onClick={() => sendToStudio(extractResult.content, extractResult.title, extractResult.url)}>
+                <Store className="w-3.5 h-3.5" /> Virar artigo
+              </Button>
             </div>
           </div>
           <pre className="text-xs text-foreground/90 whitespace-pre-wrap max-h-96 overflow-y-auto rounded-lg bg-accent/20 border border-border p-3">
@@ -323,6 +337,9 @@ export default function ScrapingHub() {
                       </Button>
                       <Button size="sm" variant="outline" className="gap-1.5" onClick={() => sendToCompose(r.content)}>
                         <FileText className="w-3.5 h-3.5" /> Texto bruto
+                      </Button>
+                      <Button size="sm" className="gap-1.5" onClick={() => sendToStudio(r.content, r.title, r.url)}>
+                        <Store className="w-3.5 h-3.5" /> Virar artigo
                       </Button>
                     </div>
                   </div>

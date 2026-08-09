@@ -1,0 +1,344 @@
+// Motor de conteúdo do Content Studio — artigo de review e artigo comum.
+//
+// Os dois modos compartilham o mesmo esqueleto porque o que faz um artigo ser
+// encontrado hoje não depende de ele vender algo:
+//
+// • SEO clássico: título, meta description, slug, palavra-chave e cabeçalhos.
+// • AEO (Answer Engine Optimization): uma RESPOSTA DIRETA de 40 a 60 palavras
+//   logo no começo, e cabeçalhos em forma de pergunta. É o que o Google usa
+//   como resposta destacada e o que assistentes leem primeiro.
+// • GEO (Generative Engine Optimization): afirmações específicas e
+//   verificáveis, com números e unidades, em vez de texto genérico — modelos
+//   de linguagem citam trechos concretos e ignoram enrolação.
+//
+// A diferença entre os modos está no que pode ser afirmado. Num review escrito
+// a partir de pesquisa, dizer "eu testei" é mentira — e é o tipo de mentira que
+// o Google pune como conteúdo enganoso e que destrói a confiança de quem lê.
+// Por isso a proibição não é um pedido no prompt: é uma checagem no texto
+// gerado, com o modelo tendo que ser reescrito quando escorrega.
+
+export type ContentMode = "review" | "article";
+/** Como o autor conhece o produto. Muda o que o texto tem direito de afirmar. */
+export type ExperienceType = "research" | "hands_on";
+
+export interface ProductFacts {
+  name: string;
+  brand?: string;
+  model?: string;
+  category?: string;
+  /** Especificações verificadas — pares "Bateria" → "30 h". */
+  specs?: Record<string, string>;
+  /** O que o material pesquisado diz, sem interpretação. */
+  notes?: string;
+  marketplace?: string;
+  productUrl?: string;
+}
+
+export interface ContentBrief {
+  mode: ContentMode;
+  /** Tema do artigo, ou o nome do produto no modo review. */
+  topic: string;
+  keyword?: string;
+  audience?: string;
+  tone?: string;
+  experience?: ExperienceType;
+  product?: ProductFacts;
+  /** Texto trazido da Central de Scraping, quando houver. */
+  sourceMaterial?: string;
+  ctaUrl?: string;
+  ctaLabel?: string;
+  siteName?: string;
+}
+
+export interface FaqItem {
+  question: string;
+  answer: string;
+}
+
+export interface GeneratedContent {
+  title: string;
+  metaTitle: string;
+  metaDescription: string;
+  slug: string;
+  quickAnswer: string;
+  bodyHtml: string;
+  faq: FaqItem[];
+  tags: string[];
+}
+
+export const META_TITLE_MAX = 60;
+export const META_DESCRIPTION_MAX = 155;
+/** Fonte do valor: a resposta destacada do Google corta perto disso. */
+export const QUICK_ANSWER_MAX_WORDS = 60;
+
+// ─────────────────────────────────────────── prompts
+
+const OPTIMIZATION_RULES = `Otimize o texto para três coisas ao mesmo tempo:
+1. SEO — palavra-chave principal no título, no primeiro parágrafo e em pelo menos um cabeçalho; termos relacionados distribuídos com naturalidade; nunca repetição forçada.
+2. AEO — logo após a introdução, uma resposta direta e completa de 40 a 60 palavras, que faça sentido sozinha se for lida fora da página. Cabeçalhos em forma de pergunta quando fizer sentido.
+3. GEO — afirmações específicas e verificáveis, com números, unidades e nomes próprios. Modelos de IA citam frases concretas e descartam texto genérico. Nada de "excelente qualidade" sem dizer o quê e quanto.
+
+Regras de escrita:
+- Português do Brasil.
+- Sem introdução de enrolação. A primeira frase já entrega valor.
+- Parágrafos curtos, de 2 a 4 linhas.
+- Nada de inventar dado. Se um número não estiver nas informações fornecidas, não escreva número nenhum.`;
+
+const ARTICLE_STRUCTURE = `<h2> para as seções principais e <h3> para as subseções. Use <p>, <ul>, <li>, <strong> e <table> quando ajudar. Não use <h1> — o WordPress já usa o título.`;
+
+const REVIEW_SECTIONS = `Seções obrigatórias, nesta ordem:
+- Visão geral do produto (o que é, para que serve, o que o diferencia)
+- Especificações em tabela, somente com os dados fornecidos
+- Pontos fortes
+- Pontos fracos e limitações reais
+- Para quem vale a pena
+- Para quem NÃO vale a pena
+- Alternativas a considerar
+- Veredito`;
+
+const ARTICLE_SECTIONS = `Seções: de 4 a 7 blocos com <h2>, cada um respondendo a uma dúvida real de quem busca o assunto. Termine com uma conclusão prática.`;
+
+const RESEARCH_RULES = `IMPORTANTE — este texto é uma ANÁLISE BASEADA EM PESQUISA, não um teste próprio.
+É PROIBIDO escrever qualquer coisa que dê a entender uso pessoal: "eu testei", "nos meus testes", "usei por X dias", "comprovei", "na minha experiência", "quando recebi o produto".
+Escreva como quem comparou informações públicas: "segundo as especificações", "usuários relatam", "a ficha técnica indica".`;
+
+const HANDS_ON_RULES = `Este texto é de um produto testado pessoalmente pelo autor. Relatos de uso são permitidos, mas apenas os que estiverem nas informações fornecidas — não invente situações de teste.`;
+
+const FORBIDDEN_DATA = `NUNCA invente: preço, desconto, cupom, disponibilidade em estoque, nota de avaliação, número de vendas, número de avaliações, prêmios, ou resultados de testes de laboratório. Se o preço não foi informado, escreva "consulte o preço atual" em vez de um valor.`;
+
+const OUTPUT_FORMAT = `Responda EXATAMENTE neste formato, sem comentário antes ou depois:
+
+TITULO: <título do artigo, até 70 caracteres>
+META_TITLE: <até 60 caracteres>
+META_DESCRIPTION: <até 155 caracteres, com a palavra-chave>
+SLUG: <slug-em-minusculas-com-hifens>
+TAGS: <de 4 a 8 tags separadas por vírgula>
+RESPOSTA_RAPIDA: <40 a 60 palavras respondendo direto à dúvida principal>
+CORPO_HTML:
+<o artigo em HTML, começando por um parágrafo de introdução>
+FAQ:
+P: <pergunta>
+R: <resposta de 2 a 4 linhas>
+P: <pergunta>
+R: <resposta>`;
+
+export function buildContentPrompt(brief: ContentBrief): string {
+  const parts: string[] = [];
+  const isReview = brief.mode === "review";
+
+  parts.push(
+    isReview
+      ? `Escreva um artigo de review completo sobre o produto: "${brief.topic}".`
+      : `Escreva um artigo completo e útil sobre: "${brief.topic}".`,
+  );
+
+  if (brief.keyword) parts.push(`Palavra-chave principal: "${brief.keyword}".`);
+  if (brief.audience) parts.push(`Público-alvo: ${brief.audience}.`);
+  if (brief.tone) parts.push(`Tom: ${brief.tone}.`);
+  if (brief.siteName) parts.push(`O artigo será publicado no site ${brief.siteName}.`);
+
+  if (isReview && brief.product) {
+    const p = brief.product;
+    const specs = p.specs && Object.keys(p.specs).length > 0
+      ? Object.entries(p.specs).map(([k, v]) => `- ${k}: ${v}`).join("\n")
+      : "(nenhuma especificação verificada foi fornecida)";
+    parts.push(
+      [
+        "Informações verificadas do produto — use SOMENTE estas como fatos:",
+        `Nome: ${p.name}`,
+        p.brand ? `Marca: ${p.brand}` : "",
+        p.model ? `Modelo: ${p.model}` : "",
+        p.category ? `Categoria: ${p.category}` : "",
+        p.marketplace ? `Loja: ${p.marketplace}` : "",
+        "Especificações:",
+        specs,
+        p.notes ? `Observações da pesquisa:\n${p.notes}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    );
+  }
+
+  if (brief.sourceMaterial) {
+    parts.push(`Material de pesquisa (reescreva com suas palavras, nunca copie):\n${brief.sourceMaterial.slice(0, 9000)}`);
+  }
+
+  parts.push(OPTIMIZATION_RULES);
+  parts.push(ARTICLE_STRUCTURE);
+  parts.push(isReview ? REVIEW_SECTIONS : ARTICLE_SECTIONS);
+  parts.push(FORBIDDEN_DATA);
+  if (isReview) parts.push(brief.experience === "hands_on" ? HANDS_ON_RULES : RESEARCH_RULES);
+  parts.push(OUTPUT_FORMAT);
+
+  return parts.join("\n\n");
+}
+
+// ─────────────────────────────────────────── afirmações proibidas
+
+/**
+ * Frases que afirmam uso pessoal.
+ *
+ * A lista cobre as formas que os modelos realmente produzem em português —
+ * incluindo as conjugações, porque "testei" e "testamos" mentem igual.
+ */
+const FIRSTHAND_PATTERNS: { pattern: RegExp; label: string }[] = [
+  { pattern: /\b(eu\s+)?test(ei|amos)\b/i, label: "testei/testamos" },
+  { pattern: /\bnos\s+(meus|nossos)\s+testes\b/i, label: "nos meus testes" },
+  { pattern: /\b(us|utiliz)(ei|amos)\s+(o|a|por|durante|esse|este|essa|esta)\b/i, label: "usei/utilizamos" },
+  { pattern: /\bcomprov(ei|amos)\b/i, label: "comprovei" },
+  { pattern: /\b(na|em)\s+(minha|nossa)\s+experi[êe]ncia\b/i, label: "na minha experiência" },
+  { pattern: /\bquando\s+(receb|abr|desembal)(i|emos|imos)\b/i, label: "quando recebi/abri" },
+  { pattern: /\bdepois\s+de\s+\w+\s+(dias|semanas|meses)\s+de\s+uso\b/i, label: "depois de X dias de uso" },
+  { pattern: /\bno\s+meu\s+dia\s+a\s+dia\b/i, label: "no meu dia a dia" },
+];
+
+/**
+ * Acha afirmações de teste pessoal num texto de análise por pesquisa.
+ *
+ * Devolve os rótulos encontrados, para a mensagem dizer QUAL frase reprovou —
+ * "o texto tem afirmação proibida" sem apontar onde é inútil para quem vai
+ * corrigir.
+ */
+export function findFirsthandClaims(text: string, experience: ExperienceType = "research"): string[] {
+  if (experience === "hands_on") return [];
+  const plain = text.replace(/<[^>]+>/g, " ");
+  return FIRSTHAND_PATTERNS.filter(({ pattern }) => pattern.test(plain)).map(({ label }) => label);
+}
+
+// ─────────────────────────────────────────── parsing
+
+function pick(text: string, label: string): string {
+  const re = new RegExp(`^\\s*${label}\\s*:\\s*(.+)$`, "im");
+  return text.match(re)?.[1].trim() ?? "";
+}
+
+export function slugify(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 70);
+}
+
+function parseFaq(block: string): FaqItem[] {
+  const items: FaqItem[] = [];
+  // "P:" abre uma pergunta e "R:" a resposta; a resposta vai até o próximo "P:"
+  // ou o fim, para respostas de vários parágrafos não serem cortadas.
+  const re = /^\s*P\s*:\s*(.+?)\s*$\n+^\s*R\s*:\s*([\s\S]*?)(?=^\s*P\s*:|\s*$)/gim;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(block)) !== null) {
+    const question = m[1].trim();
+    const answer = m[2].trim().replace(/\n{2,}/g, " ").replace(/\s+/g, " ");
+    if (question && answer) items.push({ question, answer });
+  }
+  return items;
+}
+
+export function parseGeneratedContent(raw: string): GeneratedContent {
+  const text = (raw || "").replace(/\r\n/g, "\n").trim();
+  if (!text) throw new Error("A IA não devolveu nada. Tente de novo ou troque o modelo em Configurações.");
+
+  const title = pick(text, "TITULO") || pick(text, "T[ÍI]TULO");
+  if (!title) {
+    throw new Error("Não consegui achar o título na resposta da IA. Gere de novo — o modelo saiu do formato pedido.");
+  }
+
+  // Recortado por divisão, e não por uma expressão com lookahead: em modo
+  // multilinha o "$" casa no fim de QUALQUER linha, então a captura preguiçosa
+  // parava no primeiro parágrafo e o artigo saía com uma linha só.
+  const afterBodyLabel = text.split(/^\s*CORPO_HTML\s*:?\s*$/im)[1] ?? "";
+  const bodyHtml = afterBodyLabel.split(/^\s*FAQ\s*:?\s*$/im)[0].trim();
+  const faqBlock = text.split(/^\s*FAQ\s*:?\s*$/im)[1] ?? "";
+
+  const metaTitle = (pick(text, "META_TITLE") || title).slice(0, META_TITLE_MAX);
+  const metaDescription = pick(text, "META_DESCRIPTION").slice(0, META_DESCRIPTION_MAX);
+  const slugRaw = pick(text, "SLUG");
+
+  return {
+    title,
+    metaTitle,
+    metaDescription,
+    slug: slugify(slugRaw || title),
+    quickAnswer: pick(text, "RESPOSTA_RAPIDA"),
+    bodyHtml,
+    faq: parseFaq(faqBlock),
+    tags: pick(text, "TAGS")
+      .split(",")
+      .map((t) => t.trim().replace(/^#/, ""))
+      .filter(Boolean)
+      .slice(0, 8),
+  };
+}
+
+// ─────────────────────────────────────────── montagem final
+
+function escapeHtml(value: string): string {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/**
+ * Dados estruturados de FAQ.
+ *
+ * Só de FAQ, de propósito: `aggregateRating` sem avaliação real coletada por
+ * você é o caminho mais rápido para uma ação manual do Google, e nenhum
+ * conteúdo gerado aqui tem esse dado legitimamente.
+ */
+export function buildFaqJsonLd(faq: FaqItem[]): string {
+  if (faq.length === 0) return "";
+  const payload = {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: faq.map((f) => ({
+      "@type": "Question",
+      name: f.question,
+      acceptedAnswer: { "@type": "Answer", text: f.answer },
+    })),
+  };
+  // O "<" precisa virar escape unicode dentro do bloco: uma pergunta contendo
+  // "</script>" fecharia a tag mais cedo e o resto viraria HTML executável na
+  // página publicada. JSON.stringify não protege contra isso — quem protege é
+  // esta linha.
+  const safe = JSON.stringify(payload).replace(/</g, "\\u003c");
+  return `<script type="application/ld+json">${safe}</script>`;
+}
+
+export interface AssembleOptions {
+  ctaUrl?: string;
+  ctaLabel?: string;
+  /** Sem link rastreável, a CTA sai como aviso em vez de botão morto. */
+  ctaProblem?: string;
+}
+
+/** Junta resposta rápida, corpo, FAQ, CTA e dados estruturados no HTML final. */
+export function assembleArticleHtml(content: GeneratedContent, options: AssembleOptions = {}): string {
+  const blocks: string[] = [];
+
+  if (content.quickAnswer) {
+    blocks.push(
+      `<div class="pmia-resposta-rapida"><p><strong>Resposta rápida:</strong> ${escapeHtml(content.quickAnswer)}</p></div>`,
+    );
+  }
+
+  blocks.push(content.bodyHtml);
+
+  if (options.ctaUrl && !options.ctaProblem) {
+    const label = escapeHtml(options.ctaLabel || "Ver na loja");
+    // rel="sponsored nofollow" é o que o Google pede para link pago. Omitir
+    // isso é o erro clássico que faz um site de review inteiro ser rebaixado.
+    blocks.push(
+      `<p class="pmia-cta"><a href="${escapeHtml(options.ctaUrl)}" rel="sponsored nofollow noopener" target="_blank">${label}</a></p>`,
+    );
+  }
+
+  if (content.faq.length > 0) {
+    const items = content.faq
+      .map((f) => `<h3>${escapeHtml(f.question)}</h3>\n<p>${escapeHtml(f.answer)}</p>`)
+      .join("\n");
+    blocks.push(`<h2>Perguntas frequentes</h2>\n${items}`);
+    blocks.push(buildFaqJsonLd(content.faq));
+  }
+
+  return blocks.filter(Boolean).join("\n\n");
+}

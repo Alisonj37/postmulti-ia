@@ -103,7 +103,12 @@ async function callModel(modelId: string, provider: Provider, prompt: string): P
 
 async function generateFromPrompt(
   fullPrompt: string,
-  modelId: string
+  modelId: string,
+  // O artigo do Content Studio sai em HTML: passar essa saída por
+  // stripMarkdown não estragaria as tags, mas transformaria "- item" dentro de
+  // um <li> em "• item" e comeria asteriscos legítimos. Quem gera HTML pede
+  // para receber o texto como veio.
+  transform: (text: string) => string = stripMarkdown
 ): Promise<{ content: string; model_used: string }> {
   const model = AI_MODELS.find((m) => m.id === modelId) ?? AI_MODELS[0];
 
@@ -122,7 +127,7 @@ async function generateFromPrompt(
   // Try requested model first
   try {
     const content = await callModel(model.id, model.provider, fullPrompt);
-    return { content: stripMarkdown(content), model_used: model.label };
+    return { content: transform(content), model_used: model.label };
   } catch (err) {
     record(model.id, err);
   }
@@ -134,7 +139,7 @@ async function generateFromPrompt(
     if (!fb) continue;
     try {
       const content = await callModel(fb.id, fb.provider, fullPrompt);
-      return { content: stripMarkdown(content), model_used: `${fb.label} (fallback)` };
+      return { content: transform(content), model_used: `${fb.label} (fallback)` };
     } catch (err) {
       record(fb.id, err);
     }
@@ -155,6 +160,18 @@ export async function generateContent(
     ? `You are a social media content creator. Platform: ${platform}. ${platformHint}\n\n${PLAIN_TEXT_RULE}\n\nUser request: ${prompt}`
     : `${PLAIN_TEXT_RULE}\n\n${prompt}`;
   return generateFromPrompt(fullPrompt, modelId);
+}
+
+/**
+ * Geração sem as regras de post de rede social.
+ *
+ * generateContent antepõe PLAIN_TEXT_RULE ("não use Markdown, escreva como
+ * aparece na rede") e limpa a resposta — o que é certo para uma legenda e
+ * errado para um artigo, que sai em HTML e num formato rotulado. Aqui o prompt
+ * vai inteiro como foi escrito e a resposta volta como veio.
+ */
+export async function generateRaw(prompt: string, modelId: string): Promise<{ content: string; model_used: string }> {
+  return generateFromPrompt(prompt, modelId, (t) => t.trim());
 }
 
 const GEO_SEO_INSTRUCTIONS = `You are an expert content strategist who writes social media posts optimized simultaneously for:
