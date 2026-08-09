@@ -35,31 +35,66 @@ import { useAuthContext } from "@/contexts/AuthContext";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { toast } from "sonner";
 
-const navItems = [
-  { to: "/dashboard", icon: LayoutDashboard, label: "Dashboard" },
-  { to: "/compose", icon: PenSquare, label: "Criar Post" },
-  { to: "/agenda", icon: CalendarRange, label: "Agenda da Semana" },
-  { to: "/max", icon: Bot, label: "MAX — Agente IA" },
-  { to: "/analytics", icon: BarChart3, label: "Analytics" },
-  { to: "/accounts", icon: Users, label: "Canais" },
-  { to: "/perfis", icon: Users2, label: "Perfis" },
-  { to: "/talking-objects", icon: Video, label: "Talking Objects" },
-  { to: "/create-video", icon: Film, label: "Vídeo com IA" },
-  { to: "/remix", icon: Repeat2, label: "Republicar Vídeo" },
-  { to: "/editor-video", icon: Clapperboard, label: "Editor de Vídeo Profissional" },
-  { to: "/publicar-direto", icon: Layers, label: "Publicar Direto (várias contas)" },
-  { to: "/meta-business", icon: Facebook, label: "Meta Business Direto" },
-  { to: "/youtube-direto", icon: Youtube, label: "YouTube Direto" },
-  { to: "/linkedin-direto", icon: Linkedin, label: "LinkedIn Direto" },
-  { to: "/scraping", icon: ScanSearch, label: "Central de Scraping" },
-  { to: "/estudio", icon: Store, label: "Content Studio" },
-  { to: "/automations", icon: Zap, label: "Automações" },
-  { to: "/comment-automations", icon: MessageSquareReply, label: "Comentário vira DM" },
-  { to: "/design-tools", icon: Palette, label: "Design Tools" },
-  { to: "/biblioteca", icon: Images, label: "Biblioteca de Mídia" },
-  { to: "/status", icon: Activity, label: "Painel de Status" },
-  { to: "/settings", icon: Settings, label: "Configurações" },
+/**
+ * O menu em seções, por trabalho — não por motor.
+ *
+ * Eram 23 itens seguidos, e para escrever alguma coisa havia cinco portas
+ * ("Criar Post", "Publicar Direto", "Meta Direto", "YouTube Direto",
+ * "LinkedIn Direto"). Zernio ou API direta é encanamento: quem publica escolhe
+ * um destino, não um cano.
+ *
+ * As quatro páginas "Direto" saíram DO MENU, não do app — as rotas continuam
+ * de pé (o Content Studio manda conteúdo para elas) e o acesso está em Canais,
+ * ao lado de onde essas contas são conectadas, que é o que elas realmente são.
+ */
+const navSections: { title: string; items: { to: string; icon: typeof LayoutDashboard; label: string }[] }[] = [
+  {
+    title: "Publicar",
+    items: [
+      { to: "/dashboard", icon: LayoutDashboard, label: "Dashboard" },
+      { to: "/compose", icon: PenSquare, label: "Criar Post" },
+      { to: "/agenda", icon: CalendarRange, label: "Agenda da Semana" },
+      { to: "/analytics", icon: BarChart3, label: "Analytics" },
+    ],
+  },
+  {
+    title: "Conteúdo",
+    items: [
+      { to: "/estudio", icon: Store, label: "Content Studio" },
+      { to: "/scraping", icon: ScanSearch, label: "Central de Scraping" },
+      { to: "/biblioteca", icon: Images, label: "Biblioteca de Mídia" },
+      { to: "/design-tools", icon: Palette, label: "Design Tools" },
+    ],
+  },
+  {
+    title: "Vídeo",
+    items: [
+      { to: "/create-video", icon: Film, label: "Vídeo com IA" },
+      { to: "/editor-video", icon: Clapperboard, label: "Editor de Vídeo" },
+      { to: "/remix", icon: Repeat2, label: "Republicar Vídeo" },
+      { to: "/talking-objects", icon: Video, label: "Talking Objects" },
+    ],
+  },
+  {
+    title: "Automação",
+    items: [
+      { to: "/max", icon: Bot, label: "MAX — Agente IA" },
+      { to: "/automations", icon: Zap, label: "Automações" },
+      { to: "/comment-automations", icon: MessageSquareReply, label: "Comentário vira DM" },
+    ],
+  },
+  {
+    title: "Conta",
+    items: [
+      { to: "/accounts", icon: Users, label: "Canais" },
+      { to: "/perfis", icon: Users2, label: "Perfis" },
+      { to: "/status", icon: Activity, label: "Painel de Status" },
+      { to: "/settings", icon: Settings, label: "Configurações" },
+    ],
+  },
 ];
+
+const navItems = navSections.flatMap((s) => s.items);
 
 function SidebarContent({ onItemClick, compact = false }: { onItemClick?: () => void; compact?: boolean }) {
   const navigate = useNavigate();
@@ -99,7 +134,20 @@ function SidebarContent({ onItemClick, compact = false }: { onItemClick?: () => 
   return (
     <>
       <nav className={`flex-1 overflow-y-auto ${compact ? "px-2" : "px-3"} py-5 space-y-1`}>
-        {navItems.map(renderLink)}
+        {navSections.map((section, i) => (
+          <div key={section.title} className={i > 0 ? "pt-3" : undefined}>
+            {/* Recolhido, o título viraria ruído entre os ícones — ali um
+                separador basta para agrupar. */}
+            {compact ? (
+              i > 0 && <div className="mx-2 mb-2 border-t border-[var(--border-subtle)]" />
+            ) : (
+              <p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                {section.title}
+              </p>
+            )}
+            <div className="space-y-1">{section.items.map(renderLink)}</div>
+          </div>
+        ))}
       </nav>
 
       <div className={`${compact ? "px-2" : "px-4"} py-4 border-t border-[var(--border-subtle)] space-y-3`}>
