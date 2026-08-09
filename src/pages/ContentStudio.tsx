@@ -43,16 +43,6 @@ import { hasBlockers, runPreflight, type PreflightIssue } from "../../cf-shared/
 import { factsToNotes } from "../../cf-shared/productLookup";
 import { buildArticleJsonLd } from "../../cf-shared/schema";
 import {
-  YOUTUBE_SOURCE_TOO_THIN,
-  buildSourceCredit,
-  buildSourceMaterial,
-  citationNode,
-  parseOembed,
-  parseYoutubeUrl,
-  thumbnailUrl,
-  type YoutubeSource,
-} from "../../cf-shared/youtubeSource";
-import {
   LENGTH_LABELS,
   LENGTH_TARGETS,
   buildOutlinePrompt,
@@ -124,9 +114,7 @@ export default function ContentStudio() {
   const [publishStatus, setPublishStatus] = useState<"draft" | "publish" | "future">("draft");
   const [scheduledAt, setScheduledAt] = useState("");
   const [length, setLength] = useState<ArticleLength>("padrao");
-  const [youtubeUrl, setYoutubeUrl] = useState("");
   const [progress, setProgress] = useState("");
-  const [ytSourceUsed, setYtSourceUsed] = useState<YoutubeSource | null>(null);
   const [result, setResult] = useState<{ url: string; status: string } | null>(null);
   // Três modos, e a geração automática ainda não existe: ela custa tempo de
   // máquina e dinheiro por artigo, então não pode ser efeito colateral de
@@ -304,28 +292,13 @@ export default function ContentStudio() {
     setGenerating(true);
     setResult(null);
     try {
-      // Vídeo como fonte: o material vira o texto, o vídeo entra no artigo e o
-      // crédito fecha a página. Sem transcrição colada, o app avisa em vez de
-      // escrever sobre um vídeo que ninguém leu.
-      let ytSource: YoutubeSource | null = null;
-      let materialFinal = sourceMaterial.trim() || undefined;
-      if (youtubeUrl.trim()) {
-        const videoId = parseYoutubeUrl(youtubeUrl.trim());
-        if (!videoId) throw new Error(`Não reconheci esse link do YouTube: ${youtubeUrl}`);
-        ytSource = parseOembed(videoId, null);
-        const montado = buildSourceMaterial(ytSource, materialFinal);
-        if (!montado.enough) throw new Error(YOUTUBE_SOURCE_TOO_THIN);
-        materialFinal = montado.material;
-      }
-      setYtSourceUsed(ytSource);
-
       const brief = {
         mode,
         topic: topic.trim(),
         keyword: keyword.trim() || undefined,
         audience: audience.trim() || undefined,
         experience,
-        sourceMaterial: materialFinal,
+        sourceMaterial: sourceMaterial.trim() || undefined,
         siteName: sites.find((s) => s.id === siteId)?.label,
         product:
           mode === "review"
@@ -382,9 +355,6 @@ export default function ContentStudio() {
       }
       setContent(parsed);
       setProgress("");
-      // A capa do próprio vídeo é mais fiel do que uma ilustração gerada — e
-      // não gasta cota de geração.
-      if (ytSource && !featuredImageUrl) setFeaturedImageUrl(ytSource.thumbnailUrl || thumbnailUrl(ytSource.videoId));
 
       // A trava do §5.4: análise por pesquisa não pode dizer que testou.
       const found = findFirsthandClaims(`${parsed.bodyHtml} ${parsed.quickAnswer}`, experience);
@@ -454,11 +424,8 @@ export default function ContentStudio() {
       ctaUrl: affiliate?.url,
       ctaLabel: affiliate?.marketplace === "amazon" ? "Ver preço atual na Amazon" : "Ver no Mercado Livre",
       ctaProblem: affiliate?.problem,
-      // O vídeo da fonte é o vídeo do artigo — pedir a URL duas vezes seria
-      // burocracia.
-      videoHtml: videoEmbed?.html || (ytSourceUsed ? buildVideoEmbed(ytSourceUsed.url)?.html : undefined),
-      videoPending: videoMode === "later" && !ytSourceUsed,
-      sourceCreditHtml: ytSourceUsed ? buildSourceCredit(ytSourceUsed) : undefined,
+      videoHtml: videoEmbed?.html,
+      videoPending: videoMode === "later",
       // O endpoint é absoluto porque o script roda no site do usuário, fora
       // do domínio do app — caminho relativo bateria no WordPress dele.
       trackingScript: buildTrackingScript({
@@ -481,11 +448,10 @@ export default function ContentStudio() {
         keywords: content.tags,
         faq: content.faq,
         wordCount: content.bodyHtml.replace(/<[^>]+>/g, " ").split(/\s+/).filter(Boolean).length,
-        citation: ytSourceUsed ? citationNode(ytSourceUsed) : undefined,
       }),
     });
     return mode === "review" ? ensureDisclosure(html, disclosure) : html;
-  }, [content, affiliate, mode, disclosure, videoEmbed, videoMode, siteId, productUrl, featuredImageUrl, sites, ytSourceUsed]);
+  }, [content, affiliate, mode, disclosure, videoEmbed, videoMode, siteId, productUrl, featuredImageUrl, sites]);
 
   const preflight: PreflightIssue[] = useMemo(() => {
     if (!content) return [];
@@ -942,43 +908,26 @@ export default function ContentStudio() {
             transcrição do vídeo, e um review também pode nascer de um vídeo. */}
         <div>
           <div>
-            <Label className="text-xs">Material de pesquisa (opcional — vem da Central de Scraping, ou cole a transcrição do vídeo)</Label>
-            <Textarea value={sourceMaterial} onChange={(e) => setSourceMaterial(e.target.value)} placeholder="Cole aqui a pesquisa que embasa o artigo — ou a transcrição, quando a fonte for um vídeo..." className="min-h-[90px] text-sm bg-accent/20 border-border" />
+            <Label className="text-xs">Material de pesquisa (opcional — vem preenchido da Central de Scraping)</Label>
+            <Textarea value={sourceMaterial} onChange={(e) => setSourceMaterial(e.target.value)} placeholder="Cole aqui a pesquisa que embasa o artigo..." className="min-h-[90px] text-sm bg-accent/20 border-border" />
           </div>
         </div>
 
-        {/* Tamanho e fonte-vídeo valem para os dois modos: um review longo
-            também é um review, e um produto pode ter sido apresentado em vídeo. */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div>
-              <Label className="text-xs mb-1 block">Tamanho do artigo</Label>
-              <Select value={length} onValueChange={(v) => setLength(v as ArticleLength)}>
-                <SelectTrigger className="bg-accent/20 border-border"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {(Object.keys(LENGTH_LABELS) as ArticleLength[]).map((k) => (
-                    <SelectItem key={k} value={k}>{LENGTH_LABELS[k]}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground mt-1">
-                {length === "curto"
-                  ? "Uma chamada só — mais rápido e mais barato."
-                  : "Escrito por partes: pauta primeiro, depois cada seção. Demora mais e não corta no meio."}
-              </p>
-            </div>
-            <div>
-              <Label className="text-xs mb-1 block">Vídeo do YouTube como fonte (opcional)</Label>
-              <Input
-                value={youtubeUrl}
-                onChange={(e) => setYoutubeUrl(e.target.value)}
-                placeholder="https://youtube.com/watch?v=..."
-                className="text-sm bg-accent/20 border-border"
-              />
-              <p className="text-xs text-muted-foreground mt-1">
-                O vídeo entra no artigo, vira a capa e ganha crédito no fim. O YouTube não abre a transcrição: cole-a
-                acima para o texto ter conteúdo de verdade.
-              </p>
-            </div>
+        <div>
+          <Label className="text-xs mb-1 block">Tamanho do artigo</Label>
+          <Select value={length} onValueChange={(v) => setLength(v as ArticleLength)}>
+            <SelectTrigger className="bg-accent/20 border-border max-w-xs"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {(Object.keys(LENGTH_LABELS) as ArticleLength[]).map((k) => (
+                <SelectItem key={k} value={k}>{LENGTH_LABELS[k]}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <p className="text-xs text-muted-foreground mt-1">
+            {length === "curto"
+              ? "Uma chamada só — mais rápido e mais barato."
+              : "Escrito por partes: pauta primeiro, depois cada seção. Demora mais e não corta no meio."}
+          </p>
         </div>
 
         <div className="rounded-lg border border-border/60 p-3 space-y-2">

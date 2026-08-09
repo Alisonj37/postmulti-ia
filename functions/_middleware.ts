@@ -35,18 +35,6 @@ import {
   parseOutline,
   planSectionBudget,
 } from "../cf-shared/longForm";
-import {
-  MIN_SOURCE_CHARS,
-  YOUTUBE_SOURCE_TOO_THIN,
-  buildSourceCredit,
-  buildSourceMaterial,
-  citationNode,
-  oembedUrl,
-  parseOembed,
-  parseYoutubeUrl,
-  thumbnailUrl,
-  type YoutubeSource,
-} from "../cf-shared/youtubeSource";
 import { buildSeoMeta, rankMathMetaMissing, REGISTER_META_HELP, REGISTER_META_SNIPPET } from "../cf-shared/seoMeta";
 import {
   applyLinkPolicy,
@@ -988,45 +976,11 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
   const experience: ExperienceType = args.experience === "hands_on" ? "hands_on" : "research";
   const chaves = { openrouter: await getStoredKey(env, "openrouter"), openai: await getStoredKey(env, "openai") };
   const avisos: string[] = [];
-
-  // ── Vídeo do YouTube como fonte primária do artigo.
-  const youtubeUrl = String(args.youtube_url ?? "").trim();
-  let ytSource: YoutubeSource | null = null;
-  let sourceMaterial = args.source_material ? String(args.source_material) : undefined;
-
-  if (youtubeUrl) {
-    const videoId = parseYoutubeUrl(youtubeUrl);
-    if (!videoId) throw new Error(`Não reconheci esse link do YouTube: ${youtubeUrl}`);
-
-    let oembed: { title?: string; author_name?: string; author_url?: string; thumbnail_url?: string } | null = null;
-    try {
-      const r = await fetch(oembedUrl(videoId));
-      if (r.ok) oembed = await r.json();
-    } catch {
-      /* sem oembed o artigo ainda pode sair com o que a pessoa colou */
-    }
-    ytSource = parseOembed(videoId, oembed);
-
-    // A descrição não vem no oEmbed: quem alcança é o extrator de página.
-    try {
-      const extraido = await extractAuto(ytSource.url, await getScrapeKeys(env));
-      if (extraido?.content && extraido.content.length > 200) ytSource.description = extraido.content.slice(0, 12000);
-    } catch (e) {
-      avisos.push(`Não consegui ler a página do vídeo: ${e instanceof Error ? e.message : "erro"}`);
-    }
-
-    const montado = buildSourceMaterial(ytSource, sourceMaterial);
-    if (!montado.enough) {
-      // Escrever assim mesmo seria inventar um artigo sobre um vídeo que
-      // ninguém leu — e assinar isso como se fosse cobertura.
-      throw new Error(`${YOUTUBE_SOURCE_TOO_THIN} (consegui ${montado.chars} de ${MIN_SOURCE_CHARS} caracteres)`);
-    }
-    sourceMaterial = montado.material;
-  }
+  const sourceMaterial = args.source_material ? String(args.source_material) : undefined;
 
   const brief = {
     mode,
-    topic: youtubeUrl && ytSource?.title && topic === "auto" ? ytSource.title : topic,
+    topic,
     keyword: args.keyword ? String(args.keyword) : undefined,
     audience: args.audience ? String(args.audience) : undefined,
     experience,
@@ -1093,9 +1047,7 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
   // Vídeo: só link colado ou marcação de pendente. Geração automática não
   // acontece aqui de propósito — custa dinheiro por artigo e não pode ser
   // efeito colateral de pedir um texto.
-  // Quando o artigo NASCEU de um vídeo, ele é o vídeo do artigo: pedir a URL
-  // duas vezes seria burocracia.
-  const videoUrl = String(args.video_url ?? "").trim() || (ytSource ? ytSource.url : "");
+  const videoUrl = String(args.video_url ?? "").trim();
   const videoEmbed = videoUrl ? buildVideoEmbed(videoUrl) : null;
   if (videoUrl && !videoEmbed) {
     throw new Error(`${VIDEO_URL_HELP} Recebi: ${videoUrl}`);
@@ -1128,9 +1080,6 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
 
   // ── Capa: gerada de graça pela Cloudflare quando há Cloudinary configurado.
   let featuredImageUrl = String(args.featured_image_url ?? "").trim();
-  // A capa do próprio vídeo é mais fiel do que uma ilustração gerada — e não
-  // gasta cota. Só entra quando a pessoa não mandou capa própria.
-  if (!featuredImageUrl && ytSource) featuredImageUrl = ytSource.thumbnailUrl || thumbnailUrl(ytSource.videoId);
   if (!featuredImageUrl && args.generate_image !== false && content.imagePrompt) {
     try {
       const cloud = await getStoredKey(env, "cloudinary_cloud");
@@ -1158,9 +1107,6 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
       videoHtml: videoEmbed?.html,
       videoPending: args.video_pending === true,
       relatedHtml,
-      // O crédito fecha o artigo, depois dos relacionados: é a última coisa
-      // que se lê, e é onde o leitor procura de onde veio a informação.
-      sourceCreditHtml: ytSource ? buildSourceCredit(ytSource) : undefined,
       jsonLd: buildArticleJsonLd({
         headline: content.title,
         description: content.metaDescription,
@@ -1171,7 +1117,6 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
         keywords: content.tags,
         faq: content.faq,
         wordCount: countWords(content.bodyHtml),
-        citation: ytSource ? citationNode(ytSource) : undefined,
       }),
     },
   );
@@ -1185,8 +1130,6 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
     args.source_material ? String(args.source_material) : undefined,
     productUrl,
     affiliate?.url,
-    // Sem isto a política de links removeria o crédito da própria fonte.
-    ytSource?.url,
   );
   const politica = applyLinkPolicy(comDisclosure, permitidos, site ? hostOf(site.baseUrl) : undefined);
   const html = politica.html;
@@ -1222,7 +1165,6 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
     links_internos: internos.length,
     palavras: countWords(content.bodyHtml),
     tamanho: length,
-    fonte_youtube: ytSource ? { url: ytSource.url, titulo: ytSource.title, canal: ytSource.channel } : undefined,
     html,
     affiliate_url: affiliate?.url,
     affiliate_problem: affiliate?.problem,
@@ -2418,7 +2360,7 @@ const TOOLS = [
   {
     name: "create_article",
     description:
-      "Escreve um artigo — review de produto, artigo comum, ou artigo a partir de um vídeo do YouTube — otimizado para busca (SEO), resposta direta (AEO) e citação por IA (GEO). Use length='longo' ou 'completo' para 2.500–3.000+ palavras: acima de 'curto' o texto é escrito por partes (pauta primeiro, depois seção por seção), que é o que evita o corte no meio da frase e a repetição entre seções. Já sai com: imagem de capa gerada, pontos-chave, FAQ, dados estruturados (Article + FAQPage + trilha), palavra-chave e meta title/description para o plugin de SEO, e — quando você passa site_id — artigos relacionados e links internos para o próprio site. Link para domínio que não veio do material fornecido é removido, porque URL inventada é pior do que nenhuma. NÃO publica nada: devolve o html e o preflight para você revisar e então chamar publish_article, repassando featured_image_url, meta_title e focus_keyword.",
+      "Escreve um artigo completo — review de produto ou artigo comum — otimizado para busca (SEO), resposta direta (AEO) e citação por IA (GEO). Use length='longo' ou 'completo' para 2.500–3.000+ palavras: acima de 'curto' o texto é escrito por partes (pauta primeiro, depois seção por seção), que é o que evita o corte no meio da frase e a repetição entre seções. Já sai com: imagem de capa gerada, pontos-chave, FAQ, dados estruturados (Article + FAQPage + trilha), palavra-chave e meta title/description para o plugin de SEO, e — quando você passa site_id — artigos relacionados e links internos para o próprio site. Link para domínio que não veio do material fornecido é removido, porque URL inventada é pior do que nenhuma. NÃO publica nada: devolve o html e o preflight para você revisar e então chamar publish_article, repassando featured_image_url, meta_title e focus_keyword.",
     inputSchema: {
       type: "object",
       properties: {
@@ -2445,11 +2387,6 @@ const TOOLS = [
           enum: ["curto", "padrao", "longo", "completo"],
           description:
             "Tamanho do artigo: curto (~900 palavras, uma chamada só), padrao (~1.500), longo (~2.500), completo (~3.000+). De 'padrao' para cima o artigo é escrito por partes — pauta primeiro, depois cada seção — que é o que evita o corte no meio e a repetição. Padrão: padrao.",
-        },
-        youtube_url: {
-          type: "string",
-          description:
-            "Link de um vídeo do YouTube para servir de FONTE do artigo. O vídeo é embutido no texto, vira a capa e ganha um bloco de crédito no fim. O YouTube não expõe transcrição publicamente: se o que der para extrair for pouco, a ferramenta AVISA e não escreve — nesse caso cole a transcrição em source_material. Com youtube_url, passe topic='auto' para usar o título do vídeo como tema.",
         },
       },
       required: ["topic"],
