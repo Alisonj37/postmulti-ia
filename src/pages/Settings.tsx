@@ -100,6 +100,38 @@ const API_KEYS_CONFIG = [
     docsUrl: "https://markupgo.com",
   },
   {
+    id: "rapidapi",
+    label: "RapidAPI — busca de produto",
+    apiKeyName: "rapidapi",
+    envKey: undefined,
+    icon: "🔎",
+    description: "Pesquisa produtos da Amazon por palavra no Content Studio. Sem ela, o review ainda funciona colando o link do produto",
+    placeholder: "chave do RapidAPI",
+    docsUrl: "https://rapidapi.com/",
+  },
+  {
+    id: "rapidapi_host",
+    label: "RapidAPI — host (opcional)",
+    apiKeyName: "rapidapi_host",
+    envKey: undefined,
+    icon: "🔎",
+    // Cada assinatura no RapidAPI tem um host próprio; sem este campo, trocar
+    // de API exigiria um deploy.
+    description: "Só se a sua assinatura não for a Real-Time Amazon Data. Em branco usa real-time-amazon-data.p.rapidapi.com",
+    placeholder: "real-time-amazon-data.p.rapidapi.com",
+    docsUrl: "https://rapidapi.com/",
+  },
+  {
+    id: "amazon_associate_tag",
+    label: "Amazon — tag de associado",
+    apiKeyName: "amazon_associate_tag",
+    envKey: undefined,
+    icon: "🛒",
+    description: "Sua tag do programa de Associados, ex.: seusite-20. É ela que faz o link de review pagar comissão",
+    placeholder: "seusite-20",
+    docsUrl: "https://associados.amazon.com.br/",
+  },
+  {
     id: "invideo",
     label: "InVideo AI",
     apiKeyName: "invideo",
