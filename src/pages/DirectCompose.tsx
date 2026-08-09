@@ -1,4 +1,5 @@
 import { useEffect, useState, useRef } from "react";
+import { useLocation } from "react-router-dom";
 import { Layers, Facebook, Instagram, Youtube, Linkedin, Loader2, Send, Clock, Upload, Link2, X, Info, CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -37,6 +38,7 @@ export default function DirectCompose() {
   const [selected, setSelected] = useState<Set<SelKey>>(new Set());
   const [metaTargets, setMetaTargets] = useState<Record<string, Set<"facebook" | "instagram">>>({});
 
+  const location = useLocation();
   const [message, setMessage] = useState("");
   const [title, setTitle] = useState("");
   const [tags, setTags] = useState("");
@@ -50,6 +52,14 @@ export default function DirectCompose() {
   const [progress, setProgress] = useState("");
   const [results, setResults] = useState<ResultRow[] | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // Texto pronto vindo de outra tela (Content Studio, Central de Scraping).
+  // Mesmo idioma que o Criar Post já usava; esta página só não tinha a ponta
+  // de recepção, então "abrir no Publicar Direto" chegava com o campo vazio.
+  useEffect(() => {
+    const state = location.state as { scrapedContent?: string } | null;
+    if (state?.scrapedContent) setMessage(state.scrapedContent);
+  }, [location.state]);
 
   useEffect(() => {
     setLoading(true);
