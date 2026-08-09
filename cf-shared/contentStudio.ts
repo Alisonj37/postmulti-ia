@@ -17,6 +17,8 @@
 // Por isso a proibição não é um pedido no prompt: é uma checagem no texto
 // gerado, com o modelo tendo que ser reescrito quando escorrega.
 
+import { VIDEO_PENDING_MARKER } from "./videoEmbed";
+
 export type ContentMode = "review" | "article";
 /** Como o autor conhece o produto. Muda o que o texto tem direito de afirmar. */
 export type ExperienceType = "research" | "hands_on";
@@ -70,6 +72,9 @@ export const META_TITLE_MAX = 60;
 export const META_DESCRIPTION_MAX = 155;
 /** Fonte do valor: a resposta destacada do Google corta perto disso. */
 export const QUICK_ANSWER_MAX_WORDS = 60;
+
+/** Reexportado para quem monta o artigo não precisar conhecer dois módulos. */
+export { VIDEO_PENDING_MARKER } from "./videoEmbed";
 
 // ─────────────────────────────────────────── prompts
 
@@ -309,6 +314,12 @@ export interface AssembleOptions {
   ctaLabel?: string;
   /** Sem link rastreável, a CTA sai como aviso em vez de botão morto. */
   ctaProblem?: string;
+  /** HTML do player, já montado por buildVideoEmbed. */
+  videoHtml?: string;
+  /** Marca o artigo como "vídeo vem depois", sem nada visível na página. */
+  videoPending?: boolean;
+  /** Script de registro de clique, montado por buildTrackingScript. */
+  trackingScript?: string;
 }
 
 /** Junta resposta rápida, corpo, FAQ, CTA e dados estruturados no HTML final. */
@@ -321,6 +332,12 @@ export function assembleArticleHtml(content: GeneratedContent, options: Assemble
     );
   }
 
+  // O vídeo entra logo depois da resposta rápida e antes do corpo: é onde ele
+  // é visto sem rolagem por quem chegou da busca, e onde mais aumenta o tempo
+  // na página. No fim do artigo, quase ninguém chega.
+  if (options.videoHtml) blocks.push(options.videoHtml);
+  else if (options.videoPending) blocks.push(VIDEO_PENDING_MARKER);
+
   blocks.push(content.bodyHtml);
 
   if (options.ctaUrl && !options.ctaProblem) {
@@ -330,6 +347,13 @@ export function assembleArticleHtml(content: GeneratedContent, options: Assemble
     blocks.push(
       `<p class="pmia-cta"><a href="${escapeHtml(options.ctaUrl)}" rel="sponsored nofollow noopener" target="_blank">${label}</a></p>`,
     );
+  }
+
+  // O script vai junto do artigo porque é lá que o clique acontece — o post
+  // vive no site do usuário, fora do alcance de qualquer código do app. Ele
+  // não toca no href: o destino continua sendo o Link Especial da loja.
+  if (options.trackingScript && options.ctaUrl && !options.ctaProblem) {
+    blocks.push(options.trackingScript);
   }
 
   if (content.faq.length > 0) {
