@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Store, Loader2, Sparkles, Send, Globe, Link2, AlertTriangle, Check, Plus, Trash2, Info, ChevronDown, ScanSearch,
-  Search, ShieldAlert, Share2,
+  Search, ShieldAlert, Share2, Video,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,6 +42,7 @@ import { hasBlockers, runPreflight, type PreflightIssue } from "../../cf-shared/
 import { factsToNotes } from "../../cf-shared/productLookup";
 import { searchProducts, getProductDetails, type ProductCandidate } from "@/services/productLookupService";
 import { buildSocialPostPrompt, trimToChannel, type SocialChannel } from "../../cf-shared/socialPost";
+import { VIDEO_URL_HELP, buildVideoEmbed } from "../../cf-shared/videoEmbed";
 
 const AMAZON_TAG_KEY = "amazon_associate_tag";
 const DISCLOSURE_KEY = "affiliate_disclosure";
@@ -93,6 +94,11 @@ export default function ContentStudio() {
   const [publishing, setPublishing] = useState(false);
   const [publishStatus, setPublishStatus] = useState<"draft" | "publish">("draft");
   const [result, setResult] = useState<{ url: string; status: string } | null>(null);
+  // Três modos, e a geração automática ainda não existe: ela custa tempo de
+  // máquina e dinheiro por artigo, então não pode ser efeito colateral de
+  // clicar em "gerar". Fica anunciada e desligada até ter fase própria.
+  const [videoMode, setVideoMode] = useState<"none" | "link" | "later">("none");
+  const [videoUrl, setVideoUrl] = useState("");
   const [socialChannel, setSocialChannel] = useState<SocialChannel>("instagram");
   const [socialBusy, setSocialBusy] = useState(false);
 
@@ -294,6 +300,11 @@ export default function ContentStudio() {
     }
   };
 
+  const videoEmbed = useMemo(
+    () => (videoMode === "link" && videoUrl.trim() ? buildVideoEmbed(videoUrl) : null),
+    [videoMode, videoUrl],
+  );
+
   const finalHtml = useMemo(() => {
     if (!content) return "";
     // A divulgação entra JÁ na prévia, e não só no servidor: quem revisa
@@ -305,9 +316,11 @@ export default function ContentStudio() {
       ctaUrl: affiliate?.url,
       ctaLabel: affiliate?.marketplace === "amazon" ? "Ver preço atual na Amazon" : "Ver no Mercado Livre",
       ctaProblem: affiliate?.problem,
+      videoHtml: videoEmbed?.html,
+      videoPending: videoMode === "later",
     });
     return mode === "review" ? ensureDisclosure(html, disclosure) : html;
-  }, [content, affiliate, mode, disclosure]);
+  }, [content, affiliate, mode, disclosure, videoEmbed, videoMode]);
 
   const preflight: PreflightIssue[] = useMemo(() => {
     if (!content) return [];
@@ -663,6 +676,60 @@ export default function ContentStudio() {
             <Textarea value={sourceMaterial} onChange={(e) => setSourceMaterial(e.target.value)} placeholder="Cole aqui a pesquisa que embasa o artigo..." className="min-h-[90px] text-sm bg-accent/20 border-border" />
           </div>
         )}
+
+        <div className="rounded-lg border border-border/60 p-3 space-y-2">
+          <Label className="text-xs flex items-center gap-1.5">
+            <Video className="w-3.5 h-3.5 text-primary" />
+            Vídeo dentro do artigo
+          </Label>
+          <div className="flex flex-wrap gap-2">
+            <button
+              disabled
+              title="Ainda não disponível — a geração automática entra numa fase própria"
+              className="px-3 py-1.5 rounded-lg border border-border text-xs text-muted-foreground opacity-50 cursor-not-allowed"
+            >
+              Gerar automático (em breve)
+            </button>
+            {([
+              ["link", "Colar link de um vídeo"],
+              ["later", "Gerar depois"],
+              ["none", "Sem vídeo"],
+            ] as const).map(([value, label]) => (
+              <button
+                key={value}
+                onClick={() => setVideoMode(value)}
+                className={`px-3 py-1.5 rounded-lg border text-xs transition ${videoMode === value ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground"}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {videoMode === "link" && (
+            <div>
+              <Input
+                value={videoUrl}
+                onChange={(e) => setVideoUrl(e.target.value)}
+                placeholder="https://youtu.be/... ou https://vimeo.com/... ou um .mp4"
+                className="text-sm bg-accent/20 border-border"
+              />
+              {videoUrl.trim() && !videoEmbed && <p className="text-[11px] text-amber-400 mt-1">{VIDEO_URL_HELP}</p>}
+              {videoEmbed && (
+                <p className="text-[11px] text-emerald-400 mt-1">
+                  Vídeo do {videoEmbed.provider === "file" ? "arquivo" : videoEmbed.provider} reconhecido — vai entrar logo
+                  abaixo da resposta rápida, que é onde ele é visto sem rolagem.
+                </p>
+              )}
+            </div>
+          )}
+
+          {videoMode === "later" && (
+            <p className="text-[11px] text-muted-foreground">
+              O artigo sai sem vídeo, com uma marcação invisível no HTML (<code>pmia:video-pendente</code>). Quando o vídeo
+              estiver pronto, procure por ela no editor do WordPress para achar onde encaixá-lo.
+            </p>
+          )}
+        </div>
 
         <Button onClick={handleGenerate} disabled={generating} className="w-full gap-2">
           {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}

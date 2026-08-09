@@ -26,6 +26,7 @@ import { createPost, resolveTermIds, type WordPressSite, type WpPostStatus } fro
 import { assembleArticleHtml, buildContentPrompt, parseGeneratedContent, type ContentMode, type ExperienceType } from "../cf-shared/contentStudio";
 import { ensureDisclosure, resolveAffiliateUrl } from "../cf-shared/affiliate";
 import { runPreflight } from "../cf-shared/preflight";
+import { VIDEO_URL_HELP, buildVideoEmbed } from "../cf-shared/videoEmbed";
 import { parseSearchResults, searchRequest } from "../cf-shared/productLookup";
 import { generateServerText } from "../cf-shared/serverAi";
 import { publishToLinkedIn } from "../cf-shared/linkedinApi";
@@ -982,10 +983,21 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
       )
     : null;
 
+  // Vídeo: só link colado ou marcação de pendente. Geração automática não
+  // acontece aqui de propósito — custa dinheiro por artigo e não pode ser
+  // efeito colateral de pedir um texto.
+  const videoUrl = String(args.video_url ?? "").trim();
+  const videoEmbed = videoUrl ? buildVideoEmbed(videoUrl) : null;
+  if (videoUrl && !videoEmbed) {
+    throw new Error(`${VIDEO_URL_HELP} Recebi: ${videoUrl}`);
+  }
+
   const assembled = assembleArticleHtml(content, {
     ctaUrl: affiliate?.url,
     ctaLabel: affiliate?.marketplace === "amazon" ? "Ver preço atual na Amazon" : "Ver no Mercado Livre",
     ctaProblem: affiliate?.problem,
+    videoHtml: videoEmbed?.html,
+    videoPending: args.video_pending === true,
   });
   const html = mode === "review" ? ensureDisclosure(assembled, disclosure) : assembled;
 
@@ -2161,6 +2173,8 @@ const TOOLS = [
         affiliate_url: { type: "string", description: "Link de afiliado já pronto. Obrigatório no Mercado Livre, que não permite montar o link a partir da URL." },
         product_facts: { type: "string", description: "Ficha técnica e observações verificadas. É o que o texto tem direito de afirmar como fato." },
         source_material: { type: "string", description: "Material de pesquisa (ex.: vindo de scrape_url) para embasar o artigo." },
+        video_url: { type: "string", description: "Link de um vídeo já existente (YouTube, Vimeo ou .mp4) para embutir logo abaixo da resposta rápida. Nenhum vídeo é gerado automaticamente." },
+        video_pending: { type: "boolean", description: "true marca o artigo como 'vídeo vem depois', com um comentário invisível no HTML para achá-lo no editor. Ignorado quando video_url é informado." },
       },
       required: ["topic"],
       additionalProperties: false,
