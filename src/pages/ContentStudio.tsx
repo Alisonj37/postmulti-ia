@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Store, Loader2, Sparkles, Send, Globe, Link2, AlertTriangle, Check, Plus, Trash2, Info, ChevronDown, ScanSearch,
-  Search, ShieldAlert, Share2, Video,
+  Search, ShieldAlert, Share2, Video, BarChart3,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -43,6 +43,9 @@ import { factsToNotes } from "../../cf-shared/productLookup";
 import { searchProducts, getProductDetails, type ProductCandidate } from "@/services/productLookupService";
 import { buildSocialPostPrompt, trimToChannel, type SocialChannel } from "../../cf-shared/socialPost";
 import { VIDEO_URL_HELP, buildVideoEmbed } from "../../cf-shared/videoEmbed";
+import { buildTrackingScript, type EventSummary } from "../../cf-shared/reviewEvents";
+import { extractAsin, extractMlbId } from "../../cf-shared/affiliate";
+import { apiFetch } from "@/lib/apiClient";
 
 const AMAZON_TAG_KEY = "amazon_associate_tag";
 const DISCLOSURE_KEY = "affiliate_disclosure";
@@ -101,6 +104,8 @@ export default function ContentStudio() {
   const [videoUrl, setVideoUrl] = useState("");
   const [socialChannel, setSocialChannel] = useState<SocialChannel>("instagram");
   const [socialBusy, setSocialBusy] = useState(false);
+  const [stats, setStats] = useState<{ summary: EventSummary; semCliques: { slug: string; title?: string }[]; totalPublicados: number } | null>(null);
+  const [statsOpen, setStatsOpen] = useState(false);
 
   const loadSites = useCallback(async () => {
     try {
@@ -141,6 +146,15 @@ export default function ContentStudio() {
       { amazonTag, disclosure },
     );
   }, [mode, productUrl, mlAffiliateUrl, amazonTag, disclosure]);
+
+  const loadStats = async () => {
+    try {
+      const res = await apiFetch("/api/review-events");
+      if (res.ok) setStats(await res.json());
+    } catch {
+      /* sem números ainda é o estado normal de quem acabou de começar */
+    }
+  };
 
   const saveConfig = async () => {
     setSavingConfig(true);
@@ -318,9 +332,18 @@ export default function ContentStudio() {
       ctaProblem: affiliate?.problem,
       videoHtml: videoEmbed?.html,
       videoPending: videoMode === "later",
+      // O endpoint é absoluto porque o script roda no site do usuário, fora
+      // do domínio do app — caminho relativo bateria no WordPress dele.
+      trackingScript: buildTrackingScript({
+        endpoint: `${window.location.origin}/api/review-events`,
+        siteId,
+        slug: content.slug,
+        productId: extractAsin(productUrl) || extractMlbId(productUrl) || undefined,
+        marketplace: affiliate?.marketplace,
+      }),
     });
     return mode === "review" ? ensureDisclosure(html, disclosure) : html;
-  }, [content, affiliate, mode, disclosure, videoEmbed, videoMode]);
+  }, [content, affiliate, mode, disclosure, videoEmbed, videoMode, siteId, productUrl]);
 
   const preflight: PreflightIssue[] = useMemo(() => {
     if (!content) return [];
@@ -539,6 +562,86 @@ export default function ContentStudio() {
               {savingConfig ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
               Salvar configuração
             </Button>
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
+
+      {/* ── Desempenho dos links */}
+      <Collapsible
+        open={statsOpen}
+        onOpenChange={(open) => {
+          setStatsOpen(open);
+          if (open) loadStats();
+        }}
+      >
+        <CollapsibleTrigger asChild>
+          <Button variant="outline" size="sm" className="gap-2 text-xs">
+            <BarChart3 className="w-4 h-4 text-primary" />
+            Desempenho dos links
+            <ChevronDown className={`w-4 h-4 transition-transform ${statsOpen ? "rotate-180" : ""}`} />
+          </Button>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="mt-2">
+          <div className="glass rounded-xl p-4 space-y-3">
+            {!stats ? (
+              <p className="text-xs text-muted-foreground">Carregando…</p>
+            ) : stats.summary.totalClicks === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                Nenhum clique registrado ainda. Os números começam a aparecer depois que um artigo publicado por aqui
+                receber visitas — o registro é feito pelo próprio artigo, sem mudar o destino do link.
+              </p>
+            ) : (
+              <>
+                <div className="flex flex-wrap gap-4">
+                  <div>
+                    <p className="text-2xl font-bold text-foreground">{stats.summary.totalClicks}</p>
+                    <p className="text-[11px] text-muted-foreground">cliques no total</p>
+                  </div>
+                  <div>
+                    <p className="text-2xl font-bold text-foreground">{stats.summary.clicksLast30Days}</p>
+                    <p className="text-[11px] text-muted-foreground">nos últimos 30 dias</p>
+                  </div>
+                  <div>
+                    <p className="text-2xl font-bold text-foreground">{stats.totalPublicados}</p>
+                    <p className="text-[11px] text-muted-foreground">artigos publicados</p>
+                  </div>
+                </div>
+
+                {stats.summary.byProduct.length > 0 && (
+                  <div>
+                    <p className="text-xs font-medium text-foreground mb-1">Produtos com mais clique</p>
+                    {stats.summary.byProduct.slice(0, 5).map((p) => (
+                      <p key={`${p.marketplace}:${p.productId}`} className="text-[11px] text-muted-foreground">
+                        {p.productId} {p.marketplace ? `· ${p.marketplace}` : ""} — {p.clicks}
+                      </p>
+                    ))}
+                  </div>
+                )}
+
+                {stats.summary.byArticle.length > 0 && (
+                  <div>
+                    <p className="text-xs font-medium text-foreground mb-1">Artigos com mais clique</p>
+                    {stats.summary.byArticle.slice(0, 5).map((a) => (
+                      <p key={`${a.siteId}:${a.slug}`} className="text-[11px] text-muted-foreground">/{a.slug} — {a.clicks}</p>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
+
+            {stats && stats.semCliques.length > 0 && (
+              <div>
+                <p className="text-xs font-medium text-amber-400 mb-1">Publicados sem nenhum clique</p>
+                {/* É a métrica mais acionável do painel: com visita e zero
+                    clique, o problema é a CTA ou a escolha do produto. */}
+                {stats.semCliques.slice(0, 5).map((a) => (
+                  <p key={a.slug} className="text-[11px] text-muted-foreground">{a.title || a.slug}</p>
+                ))}
+                <p className="text-[11px] text-muted-foreground mt-1">
+                  Se um deles tem visita e nenhum clique, o problema é a chamada ou o produto escolhido — não o texto.
+                </p>
+              </div>
+            )}
           </div>
         </CollapsibleContent>
       </Collapsible>

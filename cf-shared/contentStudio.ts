@@ -318,6 +318,8 @@ export interface AssembleOptions {
   videoHtml?: string;
   /** Marca o artigo como "vídeo vem depois", sem nada visível na página. */
   videoPending?: boolean;
+  /** Script de registro de clique, montado por buildTrackingScript. */
+  trackingScript?: string;
 }
 
 /** Junta resposta rápida, corpo, FAQ, CTA e dados estruturados no HTML final. */
@@ -345,6 +347,13 @@ export function assembleArticleHtml(content: GeneratedContent, options: Assemble
     blocks.push(
       `<p class="pmia-cta"><a href="${escapeHtml(options.ctaUrl)}" rel="sponsored nofollow noopener" target="_blank">${label}</a></p>`,
     );
+  }
+
+  // O script vai junto do artigo porque é lá que o clique acontece — o post
+  // vive no site do usuário, fora do alcance de qualquer código do app. Ele
+  // não toca no href: o destino continua sendo o Link Especial da loja.
+  if (options.trackingScript && options.ctaUrl && !options.ctaProblem) {
+    blocks.push(options.trackingScript);
   }
 
   if (content.faq.length > 0) {
