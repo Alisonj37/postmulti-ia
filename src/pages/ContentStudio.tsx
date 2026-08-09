@@ -513,10 +513,15 @@ export default function ContentStudio() {
                 desligar, porque omitir é infração do programa de Associados e do CDC.
               </p>
             </div>
-            <p className="text-[11px] text-muted-foreground">
-              O Mercado Livre não permite montar link de afiliado a partir da URL: gere o link na Central de Afiliados do
-              ML e cole no campo do produto, abaixo.
-            </p>
+            <div className="rounded-lg border border-border/60 p-2.5">
+              <p className="text-xs font-medium text-foreground mb-1">Mercado Livre</p>
+              <p className="text-[11px] text-muted-foreground">
+                Não existe campo de ID aqui porque o Mercado Livre não funciona como a Amazon. Na Amazon, a tag acima é
+                anexada a qualquer link de produto. No ML, <strong>cada produto tem seu próprio link de afiliado</strong>,
+                gerado na Central de Afiliados — não há parâmetro público que transforme a URL comum em link rastreado.
+                Por isso o campo do link fica junto do produto, no formulário abaixo, e não aqui.
+              </p>
+            </div>
             <Button size="sm" onClick={saveConfig} disabled={savingConfig} className="gap-2">
               {savingConfig ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
               Salvar configuração
@@ -592,12 +597,18 @@ export default function ContentStudio() {
               </div>
             </div>
 
-            {affiliate?.marketplace === "mercadolivre" && (
-              <div>
-                <Label className="text-xs">Link de afiliado do Mercado Livre (gerado na Central de Afiliados)</Label>
-                <Input value={mlAffiliateUrl} onChange={(e) => setMlAffiliateUrl(e.target.value)} placeholder="https://mercadolivre.com/sec/..." className="text-sm bg-accent/20 border-border" />
-              </div>
-            )}
+            {/* Sempre visível, e não só quando um link do ML é detectado: quem
+                procura onde pôr o "ID do Mercado Livre" não acha um campo que
+                aparece condicionalmente — e sai achando que a integração não
+                existe. */}
+            <div>
+              <Label className="text-xs">Link de afiliado do Mercado Livre (só para produtos do ML)</Label>
+              <Input value={mlAffiliateUrl} onChange={(e) => setMlAffiliateUrl(e.target.value)} placeholder="https://mercadolivre.com/sec/..." className="text-sm bg-accent/20 border-border" />
+              <p className="text-[11px] text-muted-foreground mt-1">
+                O Mercado Livre <strong>não tem um ID de afiliado global</strong> como a Amazon: o link é gerado por produto
+                na Central de Afiliados do ML e colado aqui. Deixe vazio se o produto for da Amazon.
+              </p>
+            </div>
 
             {affiliate?.problem && (
               <div className="rounded-lg border border-amber-500/30 p-3 flex gap-2">
