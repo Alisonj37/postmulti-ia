@@ -12,7 +12,7 @@
 import { requireSession } from "../../cf-shared/session";
 import { filterAccountsByProfile, loadAssignments, resolveProfileId } from "../../cf-shared/profiles";
 import { readList, writeList, removeById, maskSecret, resolveSecret, type KVNamespace } from "../../cf-shared/kvStore";
-import { testConnection, type WordPressSite } from "../../cf-shared/wordpress";
+import { normalizeSiteUrl, testConnection, type WordPressSite } from "../../cf-shared/wordpress";
 
 interface Env {
   APP_PASSWORD?: string;
@@ -31,12 +31,6 @@ function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
 }
 
-/** Normaliza o endereço para o formato que a REST API espera. */
-function normalizeBaseUrl(raw: string): string {
-  const value = raw.trim().replace(/\/+$/, "");
-  if (!/^https?:\/\//i.test(value)) return `https://${value}`;
-  return value;
-}
 
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
@@ -88,7 +82,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       const site: WordPressSite = {
         id,
         label: body.label,
-        baseUrl: normalizeBaseUrl(body.baseUrl),
+        baseUrl: normalizeSiteUrl(body.baseUrl),
         username: body.username.trim(),
         appPassword,
       };

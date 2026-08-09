@@ -11,9 +11,10 @@
 // aiService, e a publicação do cliente WordPress. Esta tela é a costura.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   Store, Loader2, Sparkles, Send, Globe, Link2, AlertTriangle, Check, Plus, Trash2, Info, ChevronDown, ScanSearch,
+  Search, ShieldAlert, Share2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -36,7 +37,11 @@ import {
   type ExperienceType,
   type GeneratedContent,
 } from "../../cf-shared/contentStudio";
-import { DEFAULT_DISCLOSURE, detectMarketplace, resolveAffiliateUrl } from "../../cf-shared/affiliate";
+import { DEFAULT_DISCLOSURE, detectMarketplace, ensureDisclosure, resolveAffiliateUrl } from "../../cf-shared/affiliate";
+import { hasBlockers, runPreflight, type PreflightIssue } from "../../cf-shared/preflight";
+import { factsToNotes } from "../../cf-shared/productLookup";
+import { searchProducts, getProductDetails, type ProductCandidate } from "@/services/productLookupService";
+import { buildSocialPostPrompt, trimToChannel, type SocialChannel } from "../../cf-shared/socialPost";
 
 const AMAZON_TAG_KEY = "amazon_associate_tag";
 const DISCLOSURE_KEY = "affiliate_disclosure";
@@ -45,6 +50,7 @@ const emptySite = { id: "", label: "", baseUrl: "", username: "", appPassword: "
 
 export default function ContentStudio() {
   const location = useLocation();
+  const navigate = useNavigate();
 
   const [mode, setMode] = useState<ContentMode>("review");
   const [modelId, setModelId] = useState(getStoredModel());
@@ -58,6 +64,9 @@ export default function ContentStudio() {
   const [mlAffiliateUrl, setMlAffiliateUrl] = useState("");
   const [productNotes, setProductNotes] = useState("");
   const [reading, setReading] = useState(false);
+  const [productQuery, setProductQuery] = useState("");
+  const [searching, setSearching] = useState(false);
+  const [candidates, setCandidates] = useState<ProductCandidate[]>([]);
 
   const [sourceMaterial, setSourceMaterial] = useState("");
 
@@ -84,6 +93,8 @@ export default function ContentStudio() {
   const [publishing, setPublishing] = useState(false);
   const [publishStatus, setPublishStatus] = useState<"draft" | "publish">("draft");
   const [result, setResult] = useState<{ url: string; status: string } | null>(null);
+  const [socialChannel, setSocialChannel] = useState<SocialChannel>("instagram");
+  const [socialBusy, setSocialBusy] = useState(false);
 
   const loadSites = useCallback(async () => {
     try {
@@ -196,6 +207,44 @@ export default function ContentStudio() {
     }
   };
 
+  const handleSearchProducts = async () => {
+    const term = productQuery.trim();
+    if (!term) {
+      toast.error("Digite o que você quer pesquisar");
+      return;
+    }
+    setSearching(true);
+    try {
+      const found = await searchProducts(term);
+      setCandidates(found);
+      if (found.length === 0) toast.info("Nenhum produto encontrado para esse termo.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro na busca", { duration: 12000 });
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  /**
+   * Escolher um resultado preenche a ficha, não o preço.
+   *
+   * Preço e foto vêm do provedor, mas ficam fora do texto: o contrato de
+   * Associados exige valor atual da fonte oficial, e imagem da Amazon fora dos
+   * canais oficiais é risco de conta.
+   */
+  const handlePickCandidate = async (c: ProductCandidate) => {
+    setProductUrl(c.url);
+    setTopic(c.title);
+    setCandidates([]);
+    try {
+      const details = await getProductDetails(c.externalId);
+      setProductNotes(factsToNotes(details));
+      toast.success("Ficha técnica carregada. Revise antes de gerar.");
+    } catch {
+      toast.info("Peguei o produto, mas não consegui a ficha completa — complete as informações à mão.");
+    }
+  };
+
   const handleGenerate = async () => {
     if (!topic.trim()) {
       toast.error(mode === "review" ? "Informe o produto" : "Informe o tema do artigo");
@@ -247,17 +296,73 @@ export default function ContentStudio() {
 
   const finalHtml = useMemo(() => {
     if (!content) return "";
-    return assembleArticleHtml(content, {
+    // A divulgação entra JÁ na prévia, e não só no servidor: quem revisa
+    // precisa ver o artigo como ele vai sair, e o preflight precisa poder
+    // conferir que ela existe. ensureDisclosure é idempotente, então a
+    // aplicação no servidor continua valendo como rede de segurança para
+    // qualquer caminho que não passe por esta tela.
+    const html = assembleArticleHtml(content, {
       ctaUrl: affiliate?.url,
       ctaLabel: affiliate?.marketplace === "amazon" ? "Ver preço atual na Amazon" : "Ver no Mercado Livre",
       ctaProblem: affiliate?.problem,
     });
-  }, [content, affiliate]);
+    return mode === "review" ? ensureDisclosure(html, disclosure) : html;
+  }, [content, affiliate, mode, disclosure]);
+
+  const preflight: PreflightIssue[] = useMemo(() => {
+    if (!content) return [];
+    return runPreflight({
+      mode,
+      experience,
+      title: content.title,
+      html: finalHtml,
+      siteId,
+      affiliateProblem: affiliate?.problem,
+      monetized: mode === "review",
+      metaDescription: content.metaDescription,
+    });
+  }, [content, finalHtml, mode, experience, siteId, affiliate]);
+
+  const blocked = hasBlockers(preflight);
+
+  /**
+   * Gera o post da rede escolhida e leva para o Publicar Direto.
+   *
+   * O texto NÃO é o mesmo em toda rede de propósito: o Instagram não tem link
+   * clicável na legenda, então mandar a mesma chamada para todas produz posts
+   * que pedem uma ação impossível em metade delas.
+   */
+  const handleSocialPost = async () => {
+    if (!content) return;
+    setSocialBusy(true);
+    try {
+      const prompt = buildSocialPostPrompt({
+        channel: socialChannel,
+        articleTitle: content.title,
+        summary: content.quickAnswer || content.metaDescription,
+        productName: mode === "review" ? topic : undefined,
+        ctaUrl: affiliate?.url,
+        ctaProblem: affiliate?.problem,
+      });
+      const { content: raw } = await generateRaw(prompt, modelId);
+      navigate("/publicar-direto", { state: { scrapedContent: trimToChannel(raw, socialChannel) } });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao gerar o post", { duration: 12000 });
+    } finally {
+      setSocialBusy(false);
+    }
+  };
 
   const handlePublish = async () => {
     if (!content) return;
     if (!siteId) {
       toast.error("Escolha o site de destino");
+      return;
+    }
+    // O preflight não é decoração: com bloqueio pendente a publicação para
+    // aqui, no cliente e de novo no servidor (que aplica a divulgação).
+    if (blocked) {
+      toast.error("Resolva os bloqueios do preflight antes de publicar.");
       return;
     }
     setPublishing(true);
@@ -347,7 +452,7 @@ export default function ContentStudio() {
                     <Input value={siteForm.baseUrl} onChange={(e) => setSiteForm({ ...siteForm, baseUrl: e.target.value })} placeholder="https://meusite.com.br" className="text-sm bg-accent/20 border-border" />
                   </div>
                   <div>
-                    <Label className="text-xs">Usuário do WordPress</Label>
+                    <Label className="text-xs">Usuário do WordPress (não o e-mail)</Label>
                     <Input value={siteForm.username} onChange={(e) => setSiteForm({ ...siteForm, username: e.target.value })} placeholder="admin" className="text-sm bg-accent/20 border-border" />
                   </div>
                   <div>
@@ -357,8 +462,9 @@ export default function ContentStudio() {
                 </div>
                 <p className="text-[11px] text-muted-foreground flex gap-1.5">
                   <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-blue-400" />
-                  No WordPress: Usuários → seu perfil → "Senhas de aplicativo". Precisa ser um usuário com papel de Autor
-                  ou superior, e o site precisa estar em HTTPS.
+                  No WordPress: Usuários → seu perfil → "Senhas de aplicativo". Use o <strong>nome de usuário</strong>, não o
+                  e-mail, e um usuário com papel de Autor ou superior. O endereço é sempre salvo em <code>https://</code> —
+                  em <code>http://</code> o servidor perde as credenciais no redirecionamento.
                 </p>
                 <div className="flex gap-2">
                   <Button size="sm" onClick={handleSaveSite} disabled={savingSite} className="gap-2">
@@ -436,7 +542,47 @@ export default function ContentStudio() {
         {mode === "review" && (
           <>
             <div>
-              <Label className="text-xs">Link do produto (Amazon ou Mercado Livre)</Label>
+              <Label className="text-xs">Pesquisar produto por palavra (usa sua chave do RapidAPI)</Label>
+              <div className="flex gap-2">
+                <Input
+                  value={productQuery}
+                  onChange={(e) => setProductQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && handleSearchProducts()}
+                  placeholder="fone bluetooth com cancelamento de ruído"
+                  className="text-sm bg-accent/20 border-border"
+                />
+                <Button onClick={handleSearchProducts} disabled={searching} variant="outline" className="gap-2 shrink-0">
+                  {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+                  Buscar
+                </Button>
+              </div>
+            </div>
+
+            {candidates.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-72 overflow-auto">
+                {candidates.map((c) => (
+                  <button
+                    key={c.externalId}
+                    onClick={() => handlePickCandidate(c)}
+                    className="flex gap-2 p-2 rounded-lg border border-border hover:border-primary text-left transition"
+                  >
+                    {c.imageUrl && <img src={c.imageUrl} alt="" className="w-12 h-12 object-contain shrink-0" />}
+                    <div className="min-w-0">
+                      <p className="text-xs text-foreground line-clamp-2">{c.title}</p>
+                      <p className="text-[10px] text-muted-foreground">
+                        {c.brand ? `${c.brand} · ` : ""}
+                        {/* Preço aparece só para escolher — não entra no artigo. */}
+                        {c.priceLabel || "sem preço"}
+                        {c.rating ? ` · ${c.rating}★` : ""}
+                      </p>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div>
+              <Label className="text-xs">Ou cole o link do produto (Amazon ou Mercado Livre)</Label>
               <div className="flex gap-2">
                 <Input value={productUrl} onChange={(e) => setProductUrl(e.target.value)} placeholder="https://www.amazon.com.br/dp/..." className="text-sm bg-accent/20 border-border" />
                 <Button onClick={handleReadProduct} disabled={reading} variant="outline" className="gap-2 shrink-0">
@@ -568,7 +714,40 @@ export default function ContentStudio() {
             </div>
           </div>
 
-          <Button onClick={handlePublish} disabled={publishing || sites.length === 0} className="w-full gap-2">
+          {preflight.length > 0 && (
+            <div className="space-y-1.5">
+              {preflight.map((issue, i) => (
+                <div
+                  key={i}
+                  className={`rounded-lg border p-2.5 flex gap-2 ${issue.level === "block" ? "border-red-500/40" : "border-amber-500/30"}`}
+                >
+                  <ShieldAlert className={`w-4 h-4 shrink-0 mt-0.5 ${issue.level === "block" ? "text-red-400" : "text-amber-400"}`} />
+                  <p className={`text-xs ${issue.level === "block" ? "text-red-300" : "text-amber-300"}`}>
+                    {issue.level === "block" ? "Bloqueio: " : "Aviso: "}
+                    {issue.message}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex flex-col sm:flex-row gap-2">
+            <select
+              value={socialChannel}
+              onChange={(e) => setSocialChannel(e.target.value as SocialChannel)}
+              className="text-xs rounded-md px-2 py-2 bg-accent/20 border border-border text-foreground"
+            >
+              {(["instagram", "facebook", "linkedin", "youtube", "tiktok", "x", "pinterest"] as SocialChannel[]).map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+            <Button onClick={handleSocialPost} disabled={socialBusy} variant="outline" className="gap-2 flex-1">
+              {socialBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Share2 className="w-4 h-4" />}
+              Gerar post desta rede e abrir no Publicar Direto
+            </Button>
+          </div>
+
+          <Button onClick={handlePublish} disabled={publishing || sites.length === 0 || blocked} className="w-full gap-2">
             {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
             {publishStatus === "draft" ? "Enviar rascunho para o site" : "Publicar no site"}
           </Button>

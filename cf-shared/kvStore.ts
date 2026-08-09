@@ -19,6 +19,18 @@ export async function readList<T>(kv: KVNamespace | undefined, key: string): Pro
   }
 }
 
+/** Mesma leitura tolerante, para as chaves que guardam um objeto em vez de uma lista (o mapa de chaves de API). */
+export async function readRecord<T>(kv: KVNamespace | undefined, key: string): Promise<T | null> {
+  if (!kv) return null;
+  const blob = await kv.get(key);
+  if (!blob) return null;
+  try {
+    return JSON.parse(blob) as T;
+  } catch {
+    return null;
+  }
+}
+
 export async function writeList<T>(kv: KVNamespace, key: string, list: T[]): Promise<void> {
   await kv.put(key, JSON.stringify(list));
 }
