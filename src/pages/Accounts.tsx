@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { NavLink } from "react-router-dom";
 import { Check, Plus, ExternalLink, Loader2, RefreshCw, AlertCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -7,6 +8,14 @@ import { toast } from "sonner";
 import PlatformIcon from "@/components/PlatformIcon";
 import EmptyState from "@/components/EmptyState";
 import { apiFetch } from "@/lib/apiClient";
+
+/** As páginas de publicação direta, agrupadas onde essas contas são configuradas. */
+const DIRECT_PAGES = [
+  { to: "/publicar-direto", icon: "🗂️", label: "Publicar Direto", hint: "Várias contas de uma vez" },
+  { to: "/meta-business", icon: "📘", label: "Meta Business", hint: "Instagram e Facebook" },
+  { to: "/youtube-direto", icon: "🎬", label: "YouTube", hint: "Vídeo, capa e agendamento" },
+  { to: "/linkedin-direto", icon: "💼", label: "LinkedIn", hint: "Perfil e páginas" },
+];
 
 const PLATFORM_META: Record<string, { icon: string; color: string }> = {
   instagram: { icon: "📸", color: "from-pink-500 to-purple-500" },
@@ -213,6 +222,32 @@ export default function Accounts() {
           })}
         </div>
       )}
+
+      {/* Publicação direta — as páginas que saíram do menu principal.
+          Elas são, na prática, a configuração e o envio por API própria de
+          cada rede: o lugar delas é aqui, ao lado das contas, e não como mais
+          quatro portas competindo com "Criar Post". */}
+      <div className="glass rounded-xl p-5">
+        <h2 className="font-semibold text-foreground">Publicação direta (API própria de cada rede)</h2>
+        <p className="text-sm text-muted-foreground mt-0.5">
+          Para quando você conecta a conta diretamente na plataforma, sem passar pelo Zernio.
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">
+          {DIRECT_PAGES.map((p) => (
+            <NavLink
+              key={p.to}
+              to={p.to}
+              className="flex items-center gap-3 px-3 py-2.5 rounded-lg border border-border bg-accent/20 hover:bg-accent/40 transition-colors"
+            >
+              <span className="text-lg leading-none">{p.icon}</span>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-foreground">{p.label}</p>
+                <p className="text-xs text-muted-foreground truncate">{p.hint}</p>
+              </div>
+            </NavLink>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

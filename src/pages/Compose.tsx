@@ -145,7 +145,11 @@ export default function Compose() {
         .filter(Boolean) as string[]
     )
   );
-  const activePlatformKeys = Array.from(new Set([...accountPlatformKeys, ...manualPlatforms]));
+  // A escolha manual só vale como substituta: com contas conectadas, quem diz
+  // a rede é o perfil. Somar as duas deixaria uma escolha antiga do seletor
+  // manual influenciando o formato sem estar visível em lugar nenhum.
+  const activePlatformKeys =
+    accounts.length === 0 ? Array.from(new Set(manualPlatforms)) : Array.from(new Set(accountPlatformKeys));
 
   const isVideoRequired = hasVideoRequirement(activePlatformKeys, postTypes);
   const isStory = hasStoryType(activePlatformKeys, postTypes);
@@ -523,17 +527,23 @@ export default function Compose() {
             />
           </div>
 
-          {/* Plataformas (escolha manual — funciona mesmo sem contas conectadas) */}
-          <div className="glass rounded-xl p-5">
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="font-semibold text-foreground">Plataformas</h2>
-              <span className="text-xs text-muted-foreground">Escolha onde publicar</span>
+          {/* Plataformas: só aparece quando NÃO há conta conectada.
+              Com contas, escolher o perfil já diz a rede — os dois seletores
+              lado a lado eram a mesma pergunta feita duas vezes, e nada
+              impedia responder uma coisa em cima e outra embaixo. */}
+          {accounts.length === 0 && (
+            <div className="glass rounded-xl p-5">
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="font-semibold text-foreground">Plataformas</h2>
+                <span className="text-xs text-muted-foreground">Enquanto não há contas conectadas</span>
+              </div>
+              <PlatformPicker selected={manualPlatforms} onChange={setManualPlatforms} />
+              <p className="text-xs text-muted-foreground mt-2">
+                Serve para gerar o conteúdo no formato certo e copiar/baixar. Para publicar automaticamente, conecte as
+                contas em Canais.
+              </p>
             </div>
-            <PlatformPicker selected={manualPlatforms} onChange={setManualPlatforms} />
-            <p className="text-xs text-muted-foreground mt-2">
-              Para publicar automaticamente, conecte as contas em Configurações. Sem contas conectadas você ainda pode criar o conteúdo e baixar/copiar.
-            </p>
-          </div>
+          )}
 
           {/* Tipo de publicação — deduzido da mídia, aberto só quando a pessoa
               quer trocar ou quando a mídia sozinha não decide. */}
@@ -1003,28 +1013,9 @@ export default function Compose() {
         </div>
 
         <div className="space-y-4">
-          {/* Sugestões IA */}
-          <div className="glass rounded-xl p-5 h-fit">
-            <div className="flex items-center gap-2 mb-4">
-              <Sparkles className="w-5 h-5 text-secondary" />
-              <h2 className="font-semibold text-foreground">Sugestões IA</h2>
-            </div>
-            <div className="space-y-2">
-              {[
-                "🔥 5 dicas para aumentar engajamento no Instagram em 2025",
-                "💡 Como usar IA para criar conteúdo viral no TikTok",
-                "📈 Estratégias de crescimento orgânico que funcionam",
-              ].map((s, i) => (
-                <button
-                  key={i}
-                  onClick={() => setContent(s)}
-                  className="w-full text-left p-3 rounded-lg bg-accent/30 hover:bg-accent/50 text-sm text-foreground transition-colors border border-transparent hover:border-primary/20"
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
-          </div>
+          {/* O painel "Sugestões IA" ficava aqui: três frases fixas que
+              apagavam o que estivesse escrito, competindo com o "Gerar com IA"
+              logo acima, que faz a mesma coisa melhor e a partir do seu tema. */}
 
           {/* Histórico */}
           <AiHistoryPanel
