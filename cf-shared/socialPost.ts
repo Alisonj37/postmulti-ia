@@ -66,6 +66,17 @@ export const CHANNEL_CTA: Record<SocialChannel, ChannelCta> = {
   },
 };
 
+/** Como o canal se chama para quem lê o aviso — "x" e "tiktok" não servem. */
+export const CHANNEL_LABEL: Record<SocialChannel, string> = {
+  instagram: "Instagram",
+  facebook: "Facebook",
+  linkedin: "LinkedIn",
+  youtube: "YouTube",
+  tiktok: "TikTok",
+  x: "X",
+  pinterest: "Pinterest",
+};
+
 export interface SocialPostBrief {
   channel: SocialChannel;
   articleTitle: string;
@@ -126,11 +137,13 @@ export function checkChannelRules(text: string, channel: SocialChannel): string[
   const rules = CHANNEL_CTA[channel];
   const hasUrl = /https?:\/\/\S+/i.test(text);
 
+  const nome = CHANNEL_LABEL[channel];
+
   if (!rules.linkInBody && hasUrl) {
-    problems.push(`${channel} não tem link clicável na legenda — a URL no texto não leva a lugar nenhum.`);
+    problems.push(`${nome} não tem link clicável na legenda — a URL no texto não leva a lugar nenhum.`);
   }
   if (text.trim().length > rules.maxChars) {
-    problems.push(`O texto passa do limite de ${rules.maxChars} caracteres do ${channel}.`);
+    problems.push(`O texto passa do limite de ${rules.maxChars} caracteres do ${nome}.`);
   }
   return problems;
 }

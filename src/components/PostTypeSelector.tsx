@@ -112,6 +112,23 @@ export default function PostTypeSelector({ activePlatforms, selectedTypes, onCha
   );
 }
 
+/** Nome legível de um formato, para o resumo de uma linha na tela. */
+export function postTypeLabel(platform: string, typeId: string | undefined): string | null {
+  const types = POST_TYPES[platform];
+  if (!types) return null;
+  const found = types.find((t) => t.id === typeId) || types[0];
+  return found ? found.label : null;
+}
+
+export function platformLabel(platform: string): string {
+  return PLATFORM_LABELS[platform] || platform;
+}
+
+/** Plataformas para as quais existe uma lista de formatos. */
+export function hasPostTypes(platform: string): boolean {
+  return !!POST_TYPES[platform];
+}
+
 /** Get all post type configs for currently selected types */
 export function getSelectedPostTypes(
   activePlatforms: string[],

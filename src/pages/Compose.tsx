@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
-import { Sparkles, Send, Clock, CalendarIcon, Loader2, AlertTriangle, FileText, Link2 } from "lucide-react";
+import { Sparkles, Send, Clock, CalendarIcon, Loader2, AlertTriangle, FileText, Link2, Wand2, X, ChevronDown, ShieldAlert } from "lucide-react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -12,16 +12,20 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import ModelSelector, { getStoredModel } from "@/components/ModelSelector";
-import { generateContent, generateArticlePost, AI_MODELS } from "@/services/aiService";
+import { generateContent, generateArticlePost, generateRaw, AI_MODELS } from "@/services/aiService";
+import { buildAdaptPrompt, cleanVariantText, groupAccountsByChannel, splitPublishBatches } from "../../cf-shared/postVariants";
+import { CHANNEL_CTA, CHANNEL_LABEL, checkChannelRules, trimToChannel, type SocialChannel } from "../../cf-shared/socialPost";
 import { stripMarkdown, hasMarkdown } from "../../cf-shared/plainText";
 import { useAiHistory } from "@/hooks/useAiHistory";
 import AiHistoryPanel from "@/components/AiHistoryPanel";
-import { fetchAccounts, createPost, isLateConfigured, isCarouselPost, type ZernioAccount, type CarouselProgress } from "@/services/lateService";
+import { fetchAccounts, createPost, uploadMedia, isLateConfigured, isCarouselPost, type ZernioAccount, type CarouselProgress } from "@/services/lateService";
 import { getApiKey } from "@/services/apiKeyService";
 import { Progress } from "@/components/ui/progress";
 import { invokeEdgeFunction, type GenerateHashtagsResponse } from "@/services/edgeFunctionDebug";
 import AccountSelector from "@/components/AccountSelector";
-import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit } from "@/components/PostTypeSelector";
+import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit, postTypeLabel, platformLabel, hasPostTypes } from "@/components/PostTypeSelector";
+import { applyInference, detectMediaKind, inferPostTypes, looksLikeVideoUrl } from "../../cf-shared/postTypeInference";
+import { firstBlocker, hasBlockers, runComposePreflight } from "../../cf-shared/composePreflight";
 import ImageGeneratorPanel from "@/components/ImageGeneratorPanel";
 import CarouselBuilder, { type CarouselSlide } from "@/components/CarouselBuilder";
 import KieAiComposeSection from "@/components/KieAiComposeSection";
@@ -42,12 +46,22 @@ export default function Compose() {
   const [content, setContent] = useState("");
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [postTypes, setPostTypes] = useState<Record<string, string>>({});
+  // Plataforma cujo formato a pessoa escolheu à mão: trocar a mídia não desfaz
+  // essa escolha.
+  const [manualTypePlatforms, setManualTypePlatforms] = useState<string[]>([]);
+  const [showTypePicker, setShowTypePicker] = useState(false);
+  const [videoDuration, setVideoDuration] = useState<number | null>(null);
   const [manualPlatforms, setManualPlatforms] = useState<string[]>([]);
   const [generating, setGenerating] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [carouselProgress, setCarouselProgress] = useState<CarouselProgress | null>(null);
   const [publishStatus, setPublishStatus] = useState("");
   const [modelId, setModelId] = useState(getStoredModel);
+  // Uma versão do texto por rede. Vazio = comportamento de sempre (um texto
+  // só para todo mundo), então nada muda para quem não usar o recurso.
+  const [variants, setVariants] = useState<Partial<Record<SocialChannel, string>>>({});
+  const [adapting, setAdapting] = useState(false);
+  const [activeVariant, setActiveVariant] = useState<SocialChannel | null>(null);
   const [lastModel, setLastModel] = useState<string | null>(null);
   const [keyword, setKeyword] = useState("");
   const [generatingArticle, setGeneratingArticle] = useState(false);
@@ -136,7 +150,67 @@ export default function Compose() {
   const isVideoRequired = hasVideoRequirement(activePlatformKeys, postTypes);
   const isStory = hasStoryType(activePlatformKeys, postTypes);
   const charLimit = getCharLimit(activePlatformKeys, postTypes);
-  const mediaIsVideo = imageFile?.type?.startsWith("video/") ?? false;
+
+  // O que está anexado, seja arquivo do dispositivo ou mídia já hospedada
+  // (upload anterior, geração por IA, scraping) — o formato sai daqui.
+  const mediaKind = detectMediaKind({ fileType: imageFile?.type, urls: images });
+  const mediaIsVideo = mediaKind === "video";
+
+  // Duração só para separar Shorts de vídeo longo no YouTube.
+  useEffect(() => {
+    if (mediaKind !== "video") {
+      setVideoDuration(null);
+      return;
+    }
+    const src = imageFile ? URL.createObjectURL(imageFile) : images.find(looksLikeVideoUrl);
+    if (!src) return;
+
+    let cancelled = false;
+    const probe = document.createElement("video");
+    probe.preload = "metadata";
+    probe.onloadedmetadata = () => {
+      if (!cancelled) setVideoDuration(Number.isFinite(probe.duration) ? probe.duration : null);
+      if (imageFile) URL.revokeObjectURL(src);
+    };
+    // Vídeo remoto que não deixa ler os metadados continua publicável: sem
+    // duração, a dedução simplesmente pergunta em vez de chutar.
+    probe.onerror = () => {
+      if (!cancelled) setVideoDuration(null);
+      if (imageFile) URL.revokeObjectURL(src);
+    };
+    probe.src = src;
+
+    return () => {
+      cancelled = true;
+      if (imageFile) URL.revokeObjectURL(src);
+    };
+  }, [mediaKind, imageFile, images]);
+
+  // O formato de cada rede sai da mídia. Escolha feita à mão fica de pé: a
+  // dedução só preenche as plataformas em que ninguém mexeu.
+  const inference = inferPostTypes(activePlatformKeys.filter(hasPostTypes), {
+    kind: mediaKind,
+    videoDurationSec: videoDuration,
+  });
+
+  useEffect(() => {
+    setPostTypes((prev) => {
+      const next = applyInference(prev, inference.types, manualTypePlatforms);
+      const changed = Object.keys(next).some((k) => next[k] !== prev[k]);
+      return changed ? next : prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(inference.types), JSON.stringify(manualTypePlatforms)]);
+
+  const chooseType = (platform: string, typeId: string) => {
+    setPostTypes((prev) => ({ ...prev, [platform]: typeId }));
+    setManualTypePlatforms((prev) => (prev.includes(platform) ? prev : [...prev, platform]));
+  };
+
+  const typeSummary = activePlatformKeys
+    .filter(hasPostTypes)
+    .map((p) => `${postTypeLabel(p, postTypes[p])} no ${platformLabel(p)}`)
+    .join(" · ");
 
   const currentModelLabel =
     AI_MODELS.find((m) => m.id === modelId)?.label ?? "IA";
@@ -202,49 +276,115 @@ export default function Compose() {
 
   const ctaLine = ctaUrl.trim() ? `${ctaLabel.trim() || "🔗 Saiba mais"}: ${ctaUrl.trim()}` : "";
 
-  const handlePublish = async (schedule: boolean) => {
-    if (!content.trim()) {
-      toast.error("Escreva o conteúdo do post antes de publicar");
+  /** O que de fato vai publicado quando não há variação: base + CTA + hashtags. */
+  const composedText = [content, ctaLine, hashtags.length > 0 ? hashtags.join(" ") : ""]
+    .filter(Boolean)
+    .join("\n\n");
+
+  const channelGroups = groupAccountsByChannel(accounts, selectedAccountIds);
+
+  /**
+   * Gera uma versão por rede a partir do texto já escrito.
+   *
+   * Adapta em vez de reescrever: o texto base é a decisão editorial de quem
+   * escreveu, e gerar do zero a cada clique jogaria essa decisão fora. Cada
+   * canal recebe só a sua regra — o Instagram não leva URL, o X é cortado no
+   * limite, o YouTube é descrição de vídeo.
+   */
+  const handleAdaptVariants = async () => {
+    if (!composedText.trim()) {
+      toast.error("Escreva o post antes de adaptar por rede");
       return;
     }
-    if (selectedAccountIds.length === 0) {
-      toast.error("Selecione pelo menos um perfil");
+    if (channelGroups.length === 0) {
+      toast.error("Selecione ao menos um perfil de uma rede conhecida");
+      return;
+    }
+
+    setAdapting(true);
+    const next: Partial<Record<SocialChannel, string>> = {};
+    const falhas: string[] = [];
+
+    for (const group of channelGroups) {
+      try {
+        const { content: raw } = await generateRaw(
+          buildAdaptPrompt({ baseText: composedText, channel: group.channel, linkUrl: ctaLine || undefined }),
+          modelId,
+        );
+        next[group.channel] = trimToChannel(cleanVariantText(raw), group.channel);
+      } catch (err) {
+        falhas.push(`${group.channel}: ${err instanceof Error ? err.message : "falhou"}`);
+      }
+    }
+
+    setVariants(next);
+    setActiveVariant(Object.keys(next)[0] as SocialChannel | undefined ?? null);
+    setAdapting(false);
+
+    const feitas = Object.keys(next).length;
+    if (feitas > 0) toast.success(`${feitas} versão(ões) gerada(s). Revise cada aba antes de publicar.`);
+    // Uma rede que falhou não pode sumir em silêncio — ela publicaria o texto
+    // genérico sem ninguém perceber.
+    if (falhas.length > 0) toast.error(falhas.join(" · "), { duration: 12000 });
+  };
+
+  const clearVariants = () => {
+    setVariants({});
+    setActiveVariant(null);
+  };
+
+  const hasVariants = Object.keys(variants).length > 0;
+
+  /** Data e hora escolhidas juntas — o campo de hora sozinho não agenda nada. */
+  const scheduledDateTime = (() => {
+    if (!scheduleDate) return null;
+    const [hours, minutes] = scheduleTime.split(":").map(Number);
+    const dt = new Date(scheduleDate);
+    dt.setHours(hours, minutes, 0, 0);
+    return dt;
+  })();
+
+  // Cada canal é conferido com o texto que ELE vai receber: com variação, a
+  // dele; sem variação, o texto base.
+  const preflightChannelTexts = groupAccountsByChannel(accounts, selectedAccountIds).map((g) => ({
+    channel: g.channel,
+    text: (variants[g.channel] || "").trim() || composedText,
+  }));
+
+  const preflightBase = {
+    content,
+    accountCount: selectedAccountIds.length,
+    channelTexts: preflightChannelTexts,
+    mediaKind,
+    platformNames: selectedPlatformNames,
+    requiresVideo: isVideoRequired,
+    isCarousel: isCarouselPost(postTypes),
+    carouselSlideCount: carouselImageUrls.length,
+    hashtagCount: hashtags.length,
+    scheduledAt: scheduledDateTime,
+  };
+
+  const preflightNow = runComposePreflight({ ...preflightBase, intent: "now" });
+  const preflightSchedule = runComposePreflight({ ...preflightBase, intent: "schedule" });
+  // O painel mostra o caminho que a pessoa está tomando: escolheu data, é
+  // agendamento.
+  const preflight = scheduleDate ? preflightSchedule : preflightNow;
+
+  const handlePublish = async (schedule: boolean) => {
+    // O preflight é a única porta: antes eram cinco toasts soltos, um de cada
+    // vez, e quem tinha três problemas descobria um por clique.
+    const issues = schedule ? preflightSchedule : preflightNow;
+    const blocker = firstBlocker(issues);
+    if (blocker) {
+      toast.error(blocker);
       return;
     }
 
     const isCarousel = isCarouselPost(postTypes);
 
-    // Carousel validation
-    if (isCarousel) {
-      if (carouselImageUrls.length < 2) {
-        toast.error("Gere o carrossel primeiro (mínimo 2 slides).");
-        return;
-      }
-    }
-
-    if (selectedPlatformNames.includes("Instagram") && images.length === 0 && !imageFile) {
-      toast.warning("⚠️ O Instagram exige uma imagem ou vídeo. Gere uma imagem com IA ou faça upload antes de publicar.");
-      return;
-    }
-    if (isVideoRequired && (!imageFile || !imageFile.type.startsWith("video/"))) {
-      toast.warning("⚠️ O tipo de publicação selecionado exige um vídeo. Faça upload de um vídeo antes de publicar.");
-      return;
-    }
-    if (!isLateConfigured()) {
-      toast.error("Configure sua Zernio API key em Configurações");
-      return;
-    }
-
     let scheduledAt: string | undefined;
     if (schedule) {
-      if (!scheduleDate) {
-        toast.error("Selecione uma data para agendamento");
-        return;
-      }
-      const [hours, minutes] = scheduleTime.split(":").map(Number);
-      const dt = new Date(scheduleDate);
-      dt.setHours(hours, minutes, 0, 0);
-      scheduledAt = dt.toISOString();
+      scheduledAt = scheduledDateTime!.toISOString();
     }
 
     setPublishing(true);
@@ -275,19 +415,70 @@ export default function Compose() {
         .filter(Boolean)
         .join("\n\n");
 
-      await createPost({
-        content: finalContent,
-        platforms: selectedPlatformNames,
-        accounts: freshAccounts,
-        selectedAccountIds,
-        mediaFile: isCarousel || isMultiImage ? null : imageFile,
-        mediaUrl: !isCarousel && !isMultiImage && !imageFile && images.length > 0 ? images[0] : undefined,
-        mediaUrls: isMultiImage ? images : undefined,
-        scheduledAt,
-        publishNow: !schedule,
-        carouselImageUrls: publishCarouselUrls,
-        postType: zernioPostType,
-      });
+      // Cada lote é uma publicação: com variação, uma por rede; sem variação,
+      // uma só, exatamente como sempre foi.
+      const batches = splitPublishBatches(freshAccounts, selectedAccountIds, variants);
+
+      // A mídia sobe uma vez só. Passar o mesmo File para vários lotes faria o
+      // upload se repetir a cada rede.
+      let sharedFile = isCarousel || isMultiImage ? null : imageFile;
+      let sharedUrl = !isCarousel && !isMultiImage && !imageFile && images.length > 0 ? images[0] : undefined;
+      // Um vídeo gerado pela IA chega como URL, sem MIME type: sem olhar a
+      // extensão ele ia rotulado como imagem para o Zernio.
+      let sharedType: "image" | "video" | undefined = looksLikeVideoUrl(sharedUrl) ? "video" : undefined;
+      if (sharedFile && batches.length > 1) {
+        setPublishStatus("Enviando mídia...");
+        sharedUrl = await uploadMedia(sharedFile);
+        sharedType = sharedFile.type.startsWith("video/") ? "video" : "image";
+        sharedFile = null;
+      }
+
+      const publishBatch = (batch: (typeof batches)[number]) =>
+        createPost({
+          content: batch.channel ? (variants[batch.channel] || "").trim() : finalContent,
+          platforms: selectedPlatformNames,
+          accounts: freshAccounts,
+          selectedAccountIds: batch.accountIds,
+          mediaFile: sharedFile,
+          mediaUrl: sharedUrl,
+          mediaType: sharedType,
+          mediaUrls: isMultiImage ? images : undefined,
+          scheduledAt,
+          publishNow: !schedule,
+          carouselImageUrls: publishCarouselUrls,
+          postType: zernioPostType,
+        });
+
+      let partial = false;
+
+      if (batches.length === 1) {
+        await publishBatch(batches[0]);
+      } else {
+        const falhas: string[] = [];
+        let enviados = 0;
+
+        for (const batch of batches) {
+          setPublishStatus(`Publicando ${batch.channel ? `no ${batch.channel}` : "nos demais perfis"}...`);
+          try {
+            await publishBatch(batch);
+            enviados++;
+          } catch (err) {
+            const onde = batch.channel || "demais perfis";
+            falhas.push(`${onde}: ${err instanceof Error ? err.message : "falhou"}`);
+          }
+        }
+
+        if (falhas.length > 0) {
+          // Uma rede que caiu não pode virar "publicado com sucesso" na tela —
+          // e o texto tem que continuar ali para reenviar o que faltou.
+          toast.error(falhas.join(" · "), { duration: 12000 });
+          if (enviados === 0) throw new Error("Nenhuma rede recebeu o post.");
+          partial = true;
+          toast.warning(`Publicado em ${enviados} de ${batches.length} destinos. O texto continua aqui para reenviar o que faltou.`);
+        }
+      }
+
+      if (partial) return;
 
       if (isCarousel) {
         toast.success("Carrossel publicado com sucesso! 🎠🚀");
@@ -302,6 +493,7 @@ export default function Compose() {
       setImages([]);
       setImageFile(null);
       setHashtags([]);
+      clearVariants();
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Erro desconhecido";
       toast.error(msg);
@@ -343,30 +535,57 @@ export default function Compose() {
             </p>
           </div>
 
-          {/* Tipo de publicação */}
-          {activePlatformKeys.length > 0 && (
+          {/* Tipo de publicação — deduzido da mídia, aberto só quando a pessoa
+              quer trocar ou quando a mídia sozinha não decide. */}
+          {activePlatformKeys.filter(hasPostTypes).length > 0 && (
             <div className="glass rounded-xl p-5">
-              <h2 className="font-semibold text-foreground mb-3">Tipo de Publicação</h2>
-              <PostTypeSelector
-                activePlatforms={activePlatformKeys}
-                selectedTypes={postTypes}
-                onChange={(platform, typeId) =>
-                  setPostTypes((prev) => ({ ...prev, [platform]: typeId }))
-                }
-              />
-              {/* Video requirement warning */}
-              {isVideoRequired && !mediaIsVideo && (imageFile || imagePreview) && (
+              <div className="flex items-start justify-between gap-3 flex-wrap">
+                <div className="min-w-0">
+                  <h2 className="font-semibold text-foreground">Formato</h2>
+                  <p className="text-sm text-muted-foreground mt-0.5">{typeSummary}</p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {mediaKind === "video"
+                      ? videoDuration != null
+                        ? `Deduzido do vídeo anexado (${Math.round(videoDuration)}s).`
+                        : "Deduzido do vídeo anexado."
+                      : mediaKind === "images"
+                        ? "Deduzido das imagens anexadas."
+                        : mediaKind === "image"
+                          ? "Deduzido da imagem anexada."
+                          : "Sem mídia anexada. Anexe um vídeo para virar Reels/Shorts."}
+                  </p>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setShowTypePicker((v) => !v)}
+                  className="text-primary shrink-0 gap-1"
+                >
+                  {showTypePicker ? "Fechar" : "Trocar"}
+                  <ChevronDown className={cn("w-3.5 h-3.5 transition-transform", showTypePicker && "rotate-180")} />
+                </Button>
+              </div>
+
+              {/* A única pergunta que a mídia não responde: acima do limite do
+                  Shorts o YouTube recusa, e sem ler a duração não dá para saber. */}
+              {inference.ambiguous.includes("youtube") && !manualTypePlatforms.includes("youtube") && (
                 <div className="mt-3 flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
                   <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>O tipo selecionado exige vídeo, mas o arquivo anexado é uma imagem.</span>
+                  <span>Não consegui ler a duração do vídeo: deixei como vídeo longo no YouTube. Se for Shorts, troque abaixo.</span>
                 </div>
               )}
-              {isVideoRequired && !imageFile && !imagePreview && (
-                <div className="mt-3 flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>O tipo selecionado exige vídeo. Faça upload de um vídeo antes de publicar.</span>
+
+              {(showTypePicker || inference.ambiguous.length > 0) && (
+                <div className="mt-4 pt-4 border-t border-border">
+                  <PostTypeSelector
+                    activePlatforms={activePlatformKeys}
+                    selectedTypes={postTypes}
+                    onChange={chooseType}
+                  />
                 </div>
               )}
+              {/* Os avisos de "exige vídeo" que ficavam aqui agora vivem no
+                  painel de preflight, junto com o resto — um lugar só. */}
             </div>
           )}
 
@@ -454,6 +673,112 @@ export default function Compose() {
                     Limpar formatação
                   </button>
                 )
+              )}
+            </div>
+
+            {/* Uma versão por rede — o mesmo texto em todas é estar errado em
+                pelo menos uma delas. */}
+            <div className="mt-4 pt-4 border-t border-border">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div>
+                  <p className="text-sm font-medium text-foreground">Versão por rede</p>
+                  <p className="text-xs text-muted-foreground">
+                    Adapta o texto acima às regras de cada rede. Você revisa e edita cada uma antes de publicar.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {hasVariants && (
+                    <Button variant="ghost" size="sm" onClick={clearVariants} className="text-muted-foreground gap-1">
+                      <X className="w-3.5 h-3.5" /> Descartar
+                    </Button>
+                  )}
+                  <Button
+                    onClick={handleAdaptVariants}
+                    disabled={adapting || !composedText.trim() || channelGroups.length === 0}
+                    variant="outline"
+                    className="border-primary/40 text-primary hover:bg-primary/10 gap-1.5 shrink-0"
+                  >
+                    {adapting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
+                    {adapting ? "Adaptando..." : "Adaptar por rede"}
+                  </Button>
+                </div>
+              </div>
+
+              {channelGroups.length === 0 && (
+                <p className="text-xs text-muted-foreground mt-2">
+                  Selecione perfis em “Perfis” para adaptar o texto por rede.
+                </p>
+              )}
+
+              {hasVariants && (
+                <>
+                  <div className="flex flex-wrap gap-1.5 mt-3">
+                    {channelGroups
+                      .filter((g) => variants[g.channel] !== undefined)
+                      .map((g) => {
+                        const text = variants[g.channel] || "";
+                        const problems = checkChannelRules(text, g.channel);
+                        return (
+                          <button
+                            key={g.channel}
+                            type="button"
+                            onClick={() => setActiveVariant(g.channel)}
+                            className={cn(
+                              "px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors",
+                              activeVariant === g.channel
+                                ? "bg-primary text-primary-foreground border-primary"
+                                : "bg-accent/30 text-muted-foreground border-border hover:text-foreground",
+                            )}
+                          >
+                            {CHANNEL_LABEL[g.channel]}
+                            {problems.length > 0 && <span className="ml-1 text-yellow-500">⚠</span>}
+                          </button>
+                        );
+                      })}
+                  </div>
+
+                  {activeVariant && variants[activeVariant] !== undefined && (
+                    <div className="mt-3">
+                      <Textarea
+                        value={variants[activeVariant] || ""}
+                        onChange={(e) =>
+                          setVariants((prev) => ({ ...prev, [activeVariant]: e.target.value }))
+                        }
+                        className="min-h-[140px] bg-accent/30 border-border resize-none"
+                      />
+                      <div className="flex items-center justify-between mt-2 gap-2 flex-wrap">
+                        <span
+                          className={cn(
+                            "text-xs",
+                            (variants[activeVariant] || "").length > CHANNEL_CTA[activeVariant].maxChars
+                              ? "text-destructive"
+                              : "text-muted-foreground",
+                          )}
+                        >
+                          {(variants[activeVariant] || "").length} / {CHANNEL_CTA[activeVariant].maxChars} caracteres
+                        </span>
+                        <span className="text-xs text-muted-foreground">
+                          {CHANNEL_CTA[activeVariant].instruction}
+                        </span>
+                      </div>
+                      {/* O aviso do canal (link não clicável, limite estourado)
+                          aparece antes de publicar, não depois. */}
+                      {checkChannelRules(variants[activeVariant] || "", activeVariant).map((problem) => (
+                        <div
+                          key={problem}
+                          className="mt-2 flex items-center gap-2 text-xs text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2"
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                          <span>{problem}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <p className="text-xs text-muted-foreground mt-3">
+                    Cada rede vira uma publicação própria com o seu texto. Perfis sem versão recebem o texto original.
+                  </p>
+                </>
               )}
             </div>
 
@@ -619,11 +944,27 @@ export default function Compose() {
             </div>
           )}
 
-          {/* Carousel slot warnings */}
-          {isCarouselPost(postTypes) && carouselImageUrls.length < 2 && (
-            <div className="flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>Gere o carrossel antes de publicar.</span>
+          {/* Preflight: tudo o que falta, de uma vez, enquanto ainda dá para
+              consertar — em vez de um toast por clique. */}
+          {preflight.length > 0 && (
+            <div className="space-y-1.5">
+              {preflight.map((issue, i) => (
+                <div
+                  key={i}
+                  className={cn(
+                    "rounded-lg border p-2.5 flex gap-2",
+                    issue.level === "block" ? "border-red-500/40 bg-red-500/5" : "border-amber-500/30 bg-amber-500/5",
+                  )}
+                >
+                  <ShieldAlert
+                    className={cn("w-4 h-4 shrink-0 mt-0.5", issue.level === "block" ? "text-red-400" : "text-amber-400")}
+                  />
+                  <p className={cn("text-xs", issue.level === "block" ? "text-red-300" : "text-amber-300")}>
+                    {issue.level === "block" ? "Bloqueio: " : "Aviso: "}
+                    {issue.message}
+                  </p>
+                </div>
+              ))}
             </div>
           )}
 
@@ -631,7 +972,8 @@ export default function Compose() {
           <div className="flex gap-3">
             <Button
               onClick={() => handlePublish(false)}
-              disabled={publishing}
+              disabled={publishing || hasBlockers(preflightNow)}
+              title={firstBlocker(preflightNow) ?? undefined}
               className="bg-primary text-primary-foreground hover:bg-primary/90 flex-1"
             >
               {publishing ? (
@@ -643,7 +985,11 @@ export default function Compose() {
             </Button>
             <Button
               onClick={() => handlePublish(true)}
-              disabled={publishing}
+              // Sem data escolhida o botão continua clicável: um botão morto
+              // sem explicação ao lado de um campo vazio não ensina nada. O
+              // clique diz o que falta, e o campo está logo acima.
+              disabled={publishing || hasBlockers(scheduleDate ? preflightSchedule : preflightNow)}
+              title={firstBlocker(preflightSchedule) ?? undefined}
               className="bg-secondary text-secondary-foreground hover:bg-secondary/90 flex-1"
             >
               {publishing ? (
