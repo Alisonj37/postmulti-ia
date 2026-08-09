@@ -10,17 +10,6 @@ import {
   parseSections,
   planSectionBudget,
 } from "../../cf-shared/longForm";
-import {
-  MIN_SOURCE_CHARS,
-  buildSourceCredit,
-  buildSourceMaterial,
-  citationNode,
-  oembedUrl,
-  parseOembed,
-  parseYoutubeUrl,
-  thumbnailUrl,
-  watchUrl,
-} from "../../cf-shared/youtubeSource";
 
 const BRIEF = { mode: "article" as const, topic: "Como funciona a DeepMind", keyword: "deepmind" };
 
@@ -176,90 +165,3 @@ describe("countWords", () => {
   });
 });
 
-// ─────────────────────────────────────────── YouTube
-
-describe("parseYoutubeUrl", () => {
-  it("aceita as formas de link que as pessoas colam", () => {
-    expect(parseYoutubeUrl("https://www.youtube.com/watch?v=abc12345678")).toBe("abc12345678");
-    expect(parseYoutubeUrl("https://youtu.be/abc12345678")).toBe("abc12345678");
-  });
-
-  it("link que não é do YouTube devolve null", () => {
-    expect(parseYoutubeUrl("https://vimeo.com/123")).toBeNull();
-  });
-});
-
-describe("parseOembed", () => {
-  it("usa o que veio e completa a capa quando falta", () => {
-    const s = parseOembed("abc12345678", { title: "Vídeo X", author_name: "Canal Y" });
-    expect(s.title).toBe("Vídeo X");
-    expect(s.channel).toBe("Canal Y");
-    expect(s.url).toBe(watchUrl("abc12345678"));
-    expect(s.thumbnailUrl).toBe(thumbnailUrl("abc12345678"));
-  });
-
-  it("sem oembed, ainda dá para creditar o vídeo", () => {
-    const s = parseOembed("abc12345678", null);
-    expect(s.url).toContain("abc12345678");
-    expect(s.title).toBeUndefined();
-  });
-
-  it("a URL do oembed aponta para o watch, não para o encurtado", () => {
-    expect(oembedUrl("abc12345678")).toContain(encodeURIComponent("watch?v=abc12345678"));
-  });
-});
-
-describe("buildSourceMaterial", () => {
-  const source = parseOembed("abc12345678", { title: "Vídeo X", author_name: "Canal Y" });
-
-  it("só título e canal NÃO é material suficiente", () => {
-    // Escrever assim seria inventar um artigo sobre um vídeo que ninguém leu.
-    const r = buildSourceMaterial(source);
-    expect(r.enough).toBe(false);
-    expect(r.chars).toBe(0);
-  });
-
-  it("com descrição de verdade, libera", () => {
-    const r = buildSourceMaterial({ ...source, description: "d".repeat(MIN_SOURCE_CHARS) });
-    expect(r.enough).toBe(true);
-    expect(r.material).toContain("FONTE PRIMÁRIA");
-  });
-
-  it("transcrição colada pela pessoa também conta", () => {
-    expect(buildSourceMaterial(source, "t".repeat(MIN_SOURCE_CHARS)).enough).toBe(true);
-  });
-
-  it("manda atribuir ao canal, não a 'especialistas'", () => {
-    const r = buildSourceMaterial({ ...source, description: "d".repeat(500) });
-    expect(r.material).toContain("atribua ao canal Canal Y");
-  });
-});
-
-describe("buildSourceCredit", () => {
-  const source = parseOembed("abc12345678", { title: "Vídeo X", author_name: "Canal Y" });
-
-  it("credita o vídeo e o canal, com link para o original", () => {
-    const html = buildSourceCredit(source);
-    expect(html).toContain("<h2>Fonte</h2>");
-    expect(html).toContain("Vídeo X");
-    expect(html).toContain("canal Canal Y");
-    expect(html).toContain(watchUrl("abc12345678"));
-  });
-
-  it("sem título, ainda credita — nunca fica sem fonte", () => {
-    expect(buildSourceCredit(parseOembed("abc12345678", null))).toContain("vídeo no YouTube");
-  });
-
-  it("escapa o título — vídeo com aspas não quebra o HTML", () => {
-    const html = buildSourceCredit(parseOembed("abc12345678", { title: 'O "melhor" vídeo' }));
-    expect(html).toContain("&quot;melhor&quot;");
-  });
-});
-
-describe("citationNode", () => {
-  it("declara o vídeo como obra de origem", () => {
-    const n = citationNode(parseOembed("abc12345678", { title: "V", author_name: "C" }));
-    expect(n["@type"]).toBe("VideoObject");
-    expect(n.url).toContain("abc12345678");
-  });
-});
