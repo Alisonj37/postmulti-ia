@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
-import { Sparkles, Send, Clock, CalendarIcon, Loader2, AlertTriangle, FileText, Link2, Wand2, X, ChevronDown } from "lucide-react";
+import { Sparkles, Send, Clock, CalendarIcon, Loader2, AlertTriangle, FileText, Link2, Wand2, X, ChevronDown, ShieldAlert } from "lucide-react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -14,7 +14,7 @@ import { toast } from "sonner";
 import ModelSelector, { getStoredModel } from "@/components/ModelSelector";
 import { generateContent, generateArticlePost, generateRaw, AI_MODELS } from "@/services/aiService";
 import { buildAdaptPrompt, cleanVariantText, groupAccountsByChannel, splitPublishBatches } from "../../cf-shared/postVariants";
-import { CHANNEL_CTA, checkChannelRules, trimToChannel, type SocialChannel } from "../../cf-shared/socialPost";
+import { CHANNEL_CTA, CHANNEL_LABEL, checkChannelRules, trimToChannel, type SocialChannel } from "../../cf-shared/socialPost";
 import { stripMarkdown, hasMarkdown } from "../../cf-shared/plainText";
 import { useAiHistory } from "@/hooks/useAiHistory";
 import AiHistoryPanel from "@/components/AiHistoryPanel";
@@ -25,6 +25,7 @@ import { invokeEdgeFunction, type GenerateHashtagsResponse } from "@/services/ed
 import AccountSelector from "@/components/AccountSelector";
 import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit, postTypeLabel, platformLabel, hasPostTypes } from "@/components/PostTypeSelector";
 import { applyInference, detectMediaKind, inferPostTypes, looksLikeVideoUrl } from "../../cf-shared/postTypeInference";
+import { firstBlocker, hasBlockers, runComposePreflight } from "../../cf-shared/composePreflight";
 import ImageGeneratorPanel from "@/components/ImageGeneratorPanel";
 import CarouselBuilder, { type CarouselSlide } from "@/components/CarouselBuilder";
 import KieAiComposeSection from "@/components/KieAiComposeSection";
@@ -334,49 +335,56 @@ export default function Compose() {
 
   const hasVariants = Object.keys(variants).length > 0;
 
+  /** Data e hora escolhidas juntas — o campo de hora sozinho não agenda nada. */
+  const scheduledDateTime = (() => {
+    if (!scheduleDate) return null;
+    const [hours, minutes] = scheduleTime.split(":").map(Number);
+    const dt = new Date(scheduleDate);
+    dt.setHours(hours, minutes, 0, 0);
+    return dt;
+  })();
+
+  // Cada canal é conferido com o texto que ELE vai receber: com variação, a
+  // dele; sem variação, o texto base.
+  const preflightChannelTexts = groupAccountsByChannel(accounts, selectedAccountIds).map((g) => ({
+    channel: g.channel,
+    text: (variants[g.channel] || "").trim() || composedText,
+  }));
+
+  const preflightBase = {
+    content,
+    accountCount: selectedAccountIds.length,
+    channelTexts: preflightChannelTexts,
+    mediaKind,
+    platformNames: selectedPlatformNames,
+    requiresVideo: isVideoRequired,
+    isCarousel: isCarouselPost(postTypes),
+    carouselSlideCount: carouselImageUrls.length,
+    hashtagCount: hashtags.length,
+    scheduledAt: scheduledDateTime,
+  };
+
+  const preflightNow = runComposePreflight({ ...preflightBase, intent: "now" });
+  const preflightSchedule = runComposePreflight({ ...preflightBase, intent: "schedule" });
+  // O painel mostra o caminho que a pessoa está tomando: escolheu data, é
+  // agendamento.
+  const preflight = scheduleDate ? preflightSchedule : preflightNow;
+
   const handlePublish = async (schedule: boolean) => {
-    if (!content.trim()) {
-      toast.error("Escreva o conteúdo do post antes de publicar");
-      return;
-    }
-    if (selectedAccountIds.length === 0) {
-      toast.error("Selecione pelo menos um perfil");
+    // O preflight é a única porta: antes eram cinco toasts soltos, um de cada
+    // vez, e quem tinha três problemas descobria um por clique.
+    const issues = schedule ? preflightSchedule : preflightNow;
+    const blocker = firstBlocker(issues);
+    if (blocker) {
+      toast.error(blocker);
       return;
     }
 
     const isCarousel = isCarouselPost(postTypes);
 
-    // Carousel validation
-    if (isCarousel) {
-      if (carouselImageUrls.length < 2) {
-        toast.error("Gere o carrossel primeiro (mínimo 2 slides).");
-        return;
-      }
-    }
-
-    if (selectedPlatformNames.includes("Instagram") && images.length === 0 && !imageFile) {
-      toast.warning("⚠️ O Instagram exige uma imagem ou vídeo. Gere uma imagem com IA ou faça upload antes de publicar.");
-      return;
-    }
-    if (isVideoRequired && (!imageFile || !imageFile.type.startsWith("video/"))) {
-      toast.warning("⚠️ O tipo de publicação selecionado exige um vídeo. Faça upload de um vídeo antes de publicar.");
-      return;
-    }
-    if (!isLateConfigured()) {
-      toast.error("Configure sua Zernio API key em Configurações");
-      return;
-    }
-
     let scheduledAt: string | undefined;
     if (schedule) {
-      if (!scheduleDate) {
-        toast.error("Selecione uma data para agendamento");
-        return;
-      }
-      const [hours, minutes] = scheduleTime.split(":").map(Number);
-      const dt = new Date(scheduleDate);
-      dt.setHours(hours, minutes, 0, 0);
-      scheduledAt = dt.toISOString();
+      scheduledAt = scheduledDateTime!.toISOString();
     }
 
     setPublishing(true);
@@ -576,19 +584,8 @@ export default function Compose() {
                   />
                 </div>
               )}
-              {/* Video requirement warning */}
-              {isVideoRequired && !mediaIsVideo && (imageFile || imagePreview) && (
-                <div className="mt-3 flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>O tipo selecionado exige vídeo, mas o arquivo anexado é uma imagem.</span>
-                </div>
-              )}
-              {isVideoRequired && !imageFile && !imagePreview && (
-                <div className="mt-3 flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
-                  <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>O tipo selecionado exige vídeo. Faça upload de um vídeo antes de publicar.</span>
-                </div>
-              )}
+              {/* Os avisos de "exige vídeo" que ficavam aqui agora vivem no
+                  painel de preflight, junto com o resto — um lugar só. */}
             </div>
           )}
 
@@ -733,7 +730,7 @@ export default function Compose() {
                                 : "bg-accent/30 text-muted-foreground border-border hover:text-foreground",
                             )}
                           >
-                            {PLATFORM_MAP[g.channel === "x" ? "twitter" : g.channel] || g.channel}
+                            {CHANNEL_LABEL[g.channel]}
                             {problems.length > 0 && <span className="ml-1 text-yellow-500">⚠</span>}
                           </button>
                         );
@@ -947,11 +944,27 @@ export default function Compose() {
             </div>
           )}
 
-          {/* Carousel slot warnings */}
-          {isCarouselPost(postTypes) && carouselImageUrls.length < 2 && (
-            <div className="flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>Gere o carrossel antes de publicar.</span>
+          {/* Preflight: tudo o que falta, de uma vez, enquanto ainda dá para
+              consertar — em vez de um toast por clique. */}
+          {preflight.length > 0 && (
+            <div className="space-y-1.5">
+              {preflight.map((issue, i) => (
+                <div
+                  key={i}
+                  className={cn(
+                    "rounded-lg border p-2.5 flex gap-2",
+                    issue.level === "block" ? "border-red-500/40 bg-red-500/5" : "border-amber-500/30 bg-amber-500/5",
+                  )}
+                >
+                  <ShieldAlert
+                    className={cn("w-4 h-4 shrink-0 mt-0.5", issue.level === "block" ? "text-red-400" : "text-amber-400")}
+                  />
+                  <p className={cn("text-xs", issue.level === "block" ? "text-red-300" : "text-amber-300")}>
+                    {issue.level === "block" ? "Bloqueio: " : "Aviso: "}
+                    {issue.message}
+                  </p>
+                </div>
+              ))}
             </div>
           )}
 
@@ -959,7 +972,8 @@ export default function Compose() {
           <div className="flex gap-3">
             <Button
               onClick={() => handlePublish(false)}
-              disabled={publishing}
+              disabled={publishing || hasBlockers(preflightNow)}
+              title={firstBlocker(preflightNow) ?? undefined}
               className="bg-primary text-primary-foreground hover:bg-primary/90 flex-1"
             >
               {publishing ? (
@@ -971,7 +985,11 @@ export default function Compose() {
             </Button>
             <Button
               onClick={() => handlePublish(true)}
-              disabled={publishing}
+              // Sem data escolhida o botão continua clicável: um botão morto
+              // sem explicação ao lado de um campo vazio não ensina nada. O
+              // clique diz o que falta, e o campo está logo acima.
+              disabled={publishing || hasBlockers(scheduleDate ? preflightSchedule : preflightNow)}
+              title={firstBlocker(preflightSchedule) ?? undefined}
               className="bg-secondary text-secondary-foreground hover:bg-secondary/90 flex-1"
             >
               {publishing ? (
