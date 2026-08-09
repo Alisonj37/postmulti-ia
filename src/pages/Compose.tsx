@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
-import { Sparkles, Send, Clock, CalendarIcon, Loader2, AlertTriangle, FileText, Link2, Wand2, X } from "lucide-react";
+import { Sparkles, Send, Clock, CalendarIcon, Loader2, AlertTriangle, FileText, Link2, Wand2, X, ChevronDown } from "lucide-react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -23,7 +23,8 @@ import { getApiKey } from "@/services/apiKeyService";
 import { Progress } from "@/components/ui/progress";
 import { invokeEdgeFunction, type GenerateHashtagsResponse } from "@/services/edgeFunctionDebug";
 import AccountSelector from "@/components/AccountSelector";
-import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit } from "@/components/PostTypeSelector";
+import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit, postTypeLabel, platformLabel, hasPostTypes } from "@/components/PostTypeSelector";
+import { applyInference, detectMediaKind, inferPostTypes, looksLikeVideoUrl } from "../../cf-shared/postTypeInference";
 import ImageGeneratorPanel from "@/components/ImageGeneratorPanel";
 import CarouselBuilder, { type CarouselSlide } from "@/components/CarouselBuilder";
 import KieAiComposeSection from "@/components/KieAiComposeSection";
@@ -44,6 +45,11 @@ export default function Compose() {
   const [content, setContent] = useState("");
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [postTypes, setPostTypes] = useState<Record<string, string>>({});
+  // Plataforma cujo formato a pessoa escolheu à mão: trocar a mídia não desfaz
+  // essa escolha.
+  const [manualTypePlatforms, setManualTypePlatforms] = useState<string[]>([]);
+  const [showTypePicker, setShowTypePicker] = useState(false);
+  const [videoDuration, setVideoDuration] = useState<number | null>(null);
   const [manualPlatforms, setManualPlatforms] = useState<string[]>([]);
   const [generating, setGenerating] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -143,7 +149,67 @@ export default function Compose() {
   const isVideoRequired = hasVideoRequirement(activePlatformKeys, postTypes);
   const isStory = hasStoryType(activePlatformKeys, postTypes);
   const charLimit = getCharLimit(activePlatformKeys, postTypes);
-  const mediaIsVideo = imageFile?.type?.startsWith("video/") ?? false;
+
+  // O que está anexado, seja arquivo do dispositivo ou mídia já hospedada
+  // (upload anterior, geração por IA, scraping) — o formato sai daqui.
+  const mediaKind = detectMediaKind({ fileType: imageFile?.type, urls: images });
+  const mediaIsVideo = mediaKind === "video";
+
+  // Duração só para separar Shorts de vídeo longo no YouTube.
+  useEffect(() => {
+    if (mediaKind !== "video") {
+      setVideoDuration(null);
+      return;
+    }
+    const src = imageFile ? URL.createObjectURL(imageFile) : images.find(looksLikeVideoUrl);
+    if (!src) return;
+
+    let cancelled = false;
+    const probe = document.createElement("video");
+    probe.preload = "metadata";
+    probe.onloadedmetadata = () => {
+      if (!cancelled) setVideoDuration(Number.isFinite(probe.duration) ? probe.duration : null);
+      if (imageFile) URL.revokeObjectURL(src);
+    };
+    // Vídeo remoto que não deixa ler os metadados continua publicável: sem
+    // duração, a dedução simplesmente pergunta em vez de chutar.
+    probe.onerror = () => {
+      if (!cancelled) setVideoDuration(null);
+      if (imageFile) URL.revokeObjectURL(src);
+    };
+    probe.src = src;
+
+    return () => {
+      cancelled = true;
+      if (imageFile) URL.revokeObjectURL(src);
+    };
+  }, [mediaKind, imageFile, images]);
+
+  // O formato de cada rede sai da mídia. Escolha feita à mão fica de pé: a
+  // dedução só preenche as plataformas em que ninguém mexeu.
+  const inference = inferPostTypes(activePlatformKeys.filter(hasPostTypes), {
+    kind: mediaKind,
+    videoDurationSec: videoDuration,
+  });
+
+  useEffect(() => {
+    setPostTypes((prev) => {
+      const next = applyInference(prev, inference.types, manualTypePlatforms);
+      const changed = Object.keys(next).some((k) => next[k] !== prev[k]);
+      return changed ? next : prev;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(inference.types), JSON.stringify(manualTypePlatforms)]);
+
+  const chooseType = (platform: string, typeId: string) => {
+    setPostTypes((prev) => ({ ...prev, [platform]: typeId }));
+    setManualTypePlatforms((prev) => (prev.includes(platform) ? prev : [...prev, platform]));
+  };
+
+  const typeSummary = activePlatformKeys
+    .filter(hasPostTypes)
+    .map((p) => `${postTypeLabel(p, postTypes[p])} no ${platformLabel(p)}`)
+    .join(" · ");
 
   const currentModelLabel =
     AI_MODELS.find((m) => m.id === modelId)?.label ?? "IA";
@@ -349,7 +415,9 @@ export default function Compose() {
       // upload se repetir a cada rede.
       let sharedFile = isCarousel || isMultiImage ? null : imageFile;
       let sharedUrl = !isCarousel && !isMultiImage && !imageFile && images.length > 0 ? images[0] : undefined;
-      let sharedType: "image" | "video" | undefined;
+      // Um vídeo gerado pela IA chega como URL, sem MIME type: sem olhar a
+      // extensão ele ia rotulado como imagem para o Zernio.
+      let sharedType: "image" | "video" | undefined = looksLikeVideoUrl(sharedUrl) ? "video" : undefined;
       if (sharedFile && batches.length > 1) {
         setPublishStatus("Enviando mídia...");
         sharedUrl = await uploadMedia(sharedFile);
@@ -459,17 +527,55 @@ export default function Compose() {
             </p>
           </div>
 
-          {/* Tipo de publicação */}
-          {activePlatformKeys.length > 0 && (
+          {/* Tipo de publicação — deduzido da mídia, aberto só quando a pessoa
+              quer trocar ou quando a mídia sozinha não decide. */}
+          {activePlatformKeys.filter(hasPostTypes).length > 0 && (
             <div className="glass rounded-xl p-5">
-              <h2 className="font-semibold text-foreground mb-3">Tipo de Publicação</h2>
-              <PostTypeSelector
-                activePlatforms={activePlatformKeys}
-                selectedTypes={postTypes}
-                onChange={(platform, typeId) =>
-                  setPostTypes((prev) => ({ ...prev, [platform]: typeId }))
-                }
-              />
+              <div className="flex items-start justify-between gap-3 flex-wrap">
+                <div className="min-w-0">
+                  <h2 className="font-semibold text-foreground">Formato</h2>
+                  <p className="text-sm text-muted-foreground mt-0.5">{typeSummary}</p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    {mediaKind === "video"
+                      ? videoDuration != null
+                        ? `Deduzido do vídeo anexado (${Math.round(videoDuration)}s).`
+                        : "Deduzido do vídeo anexado."
+                      : mediaKind === "images"
+                        ? "Deduzido das imagens anexadas."
+                        : mediaKind === "image"
+                          ? "Deduzido da imagem anexada."
+                          : "Sem mídia anexada. Anexe um vídeo para virar Reels/Shorts."}
+                  </p>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setShowTypePicker((v) => !v)}
+                  className="text-primary shrink-0 gap-1"
+                >
+                  {showTypePicker ? "Fechar" : "Trocar"}
+                  <ChevronDown className={cn("w-3.5 h-3.5 transition-transform", showTypePicker && "rotate-180")} />
+                </Button>
+              </div>
+
+              {/* A única pergunta que a mídia não responde: acima do limite do
+                  Shorts o YouTube recusa, e sem ler a duração não dá para saber. */}
+              {inference.ambiguous.includes("youtube") && !manualTypePlatforms.includes("youtube") && (
+                <div className="mt-3 flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  <span>Não consegui ler a duração do vídeo: deixei como vídeo longo no YouTube. Se for Shorts, troque abaixo.</span>
+                </div>
+              )}
+
+              {(showTypePicker || inference.ambiguous.length > 0) && (
+                <div className="mt-4 pt-4 border-t border-border">
+                  <PostTypeSelector
+                    activePlatforms={activePlatformKeys}
+                    selectedTypes={postTypes}
+                    onChange={chooseType}
+                  />
+                </div>
+              )}
               {/* Video requirement warning */}
               {isVideoRequired && !mediaIsVideo && (imageFile || imagePreview) && (
                 <div className="mt-3 flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
