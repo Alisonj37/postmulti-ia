@@ -21,6 +21,7 @@ export const VIDEO_OPERATION_TYPES = [
   "burn_captions",
   "watermark",
   "concat_transition",
+  "concat_clips",
   "audio_track",
   "delogo",
   "chromakey",

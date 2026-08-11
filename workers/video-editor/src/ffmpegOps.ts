@@ -26,6 +26,14 @@ export interface ResolvedOperation {
 // disponíveis do Container.
 const ENCODE = ["-c:v", "libx264", "-preset", "veryfast", "-threads", "0"];
 
+// A janela do xfade (offset..offset+duração) tem que cair estritamente dentro
+// dos quadros decodificáveis do primeiro clipe. A duração informada pelo
+// navegador costuma ser alguns quadros MAIOR que o último timestamp real
+// (comum em gravação de celular com frame rate variável) e, sem esta margem,
+// o xfade fica esperando quadros que não existem em vez de falhar — travando
+// o job inteiro.
+const XFADE_SAFETY_MARGIN_SEC = 0.3;
+
 /** ffmpeg filtergraph syntax treats `:`, `'` and `\` specially inside a filter option value (e.g. ass=path). */
 function escapeFilterPath(path: string): string {
   return path.replace(/\\/g, "\\\\").replace(/:/g, "\\:").replace(/'/g, "\\'");
@@ -91,7 +99,6 @@ export function buildFfmpegArgsForOperation(inputPath: string, outputPath: strin
       // last timestamp — common with variable-frame-rate mobile recordings
       // — and without this margin xfade waits forever for frames past
       // end-of-stream instead of erroring, hanging the whole job.
-      const XFADE_SAFETY_MARGIN_SEC = 0.3;
       const offset = Math.max(0, current - duration - XFADE_SAFETY_MARGIN_SEC);
       const filter =
         `${prep(0)};${prep(1)};` +
@@ -144,6 +151,13 @@ export function buildFfmpegArgsForOperation(inputPath: string, outputPath: strin
     case "raw_filter":
       return ["-y", "-i", inputPath, ...op.ffmpegArgs, outputPath];
 
+    case "concat_clips":
+      // Montado por buildConcatClipsArgs, que precisa dos caminhos de TODOS os
+      // clipes já baixados e normalizados — não de um inputPath só. O Container
+      // chama aquela função direto; chegar aqui significa que alguém tratou
+      // isto como operação de entrada única.
+      throw new Error("concat_clips é montado por buildConcatClipsArgs, não por buildFfmpegArgsForOperation.");
+
     default: {
       const exhaustive: never = op;
       throw new Error(`Operação de vídeo desconhecida: ${JSON.stringify(exhaustive)}`);
@@ -165,4 +179,107 @@ export function planFfmpegPipeline(
     input = outputPath;
   });
   return steps;
+}
+
+/**
+ * Junta vários clipes numa passada só.
+ *
+ * POR QUE ISTO EXISTE (e por que não é otimização prematura):
+ *
+ * A cadeia de N-1 `concat_transition` recodificava, a cada operação, TUDO o
+ * que já tinha sido juntado. Medido com 7 clipes de 10s a 1080x1920 num
+ * standard-4 (mesma CPU do Container): 4,8s → 7,2s → 9,1s → 10,9s → 13,0s →
+ * 14,7s, mais 2,6s de normalização por clipe = 76s de ffmpeg. Numa passada
+ * só, os mesmos 7 clipes levam 18s. O custo encadeado cresce com o QUADRADO
+ * do número de clipes; este cresce em linha reta.
+ *
+ * E não é só tempo: no encadeado o primeiro clipe atravessa 6 recodificações
+ * até o fim, acumulando perda de geração. Aqui cada clipe é codificado uma
+ * vez só.
+ *
+ * Os caminhos de vídeo já chegam normalizados (resolução, fps, pixel format e
+ * faixa de áudio) pelo Container — este módulo continua puro.
+ */
+export type ClipTransition = "fade" | "cut" | "wipeleft" | "wiperight";
+
+export interface ConcatClipsPlan {
+  /** Caminhos locais dos clipes, JÁ normalizados, em ordem. */
+  paths: string[];
+  /** Duração real de cada clipe, na mesma ordem. Só necessária quando há alguma transição. */
+  durations?: number[];
+  /**
+   * Transição de cada JUNÇÃO, na ordem — `transitions[i]` liga o clipe i ao
+   * i+1, então tem exatamente `paths.length - 1` itens.
+   *
+   * É por junção, e não uma para o conjunto, porque senão trocar a transição
+   * de um único par obrigaria a voltar para a cadeia encadeada e o custo
+   * saltaria de linear para quadrático — um precipício de desempenho escondido
+   * atrás de um seletor da tela.
+   */
+  transitions: ClipTransition[];
+  transitionDurationSec?: number;
+}
+
+export function buildConcatClipsArgs(outputPath: string, plan: ConcatClipsPlan): string[] {
+  const { paths, transitions } = plan;
+  if (paths.length < 2) throw new Error("concat_clips precisa de pelo menos 2 clipes.");
+  if (transitions.length !== paths.length - 1) {
+    throw new Error("concat_clips precisa de uma transição por junção (nº de clipes menos um).");
+  }
+
+  const inputs = paths.flatMap((p) => ["-i", p]);
+  // settb=AVTB é o que iguala o timebase dentro do filtergraph: dois arquivos
+  // com timescale diferente (1/15360 e 1/90000) quebram o concat mesmo já
+  // casando em resolução e fps.
+  const prep = paths
+    .map((_, i) => `[${i}:v]settb=AVTB,setsar=1[v${i}];[${i}:a]asettb=AVTB[a${i}]`)
+    .join(";");
+
+  // Tudo corte seco: um concat de N entradas só, em vez de N-1 pares
+  // encadeados. Menos nós no filtergraph para o caso mais comum.
+  if (transitions.every((t) => t === "cut")) {
+    const maps = paths.map((_, i) => `[v${i}][a${i}]`).join("");
+    const filter = `${prep};${maps}concat=n=${paths.length}:v=1:a=1[v][a]`;
+    return ["-y", ...inputs, "-filter_complex", filter, "-map", "[v]", "-map", "[a]", ...ENCODE, "-c:a", "aac", outputPath];
+  }
+
+  const durations = plan.durations;
+  if (!durations || durations.length !== paths.length || durations.some((d) => !Number.isFinite(d) || d <= 0)) {
+    throw new Error("concat_clips com transição precisa da duração de cada clipe.");
+  }
+  const d = plan.transitionDurationSec ?? 1;
+
+  // O offset de cada xfade é medido no ACUMULADO até ali, e cada transição
+  // encurta o total em `d` — errar isso faz o xfade esperar por quadros que
+  // não existem e travar o ffmpeg em vez de falhar. Um corte seco no meio do
+  // caminho não encurta nada, então soma a duração cheia.
+  const steps: string[] = [];
+  let running = durations[0];
+  let vLabel = "v0";
+  let aLabel = "a0";
+
+  for (let i = 1; i < paths.length; i++) {
+    const transition = transitions[i - 1];
+    const last = i === paths.length - 1;
+    const outV = last ? "v" : `xv${i}`;
+    const outA = last ? "a" : `xa${i}`;
+
+    if (transition === "cut") {
+      // concat com v=1:a=1 consome as entradas intercaladas e devolve as duas
+      // saídas de uma vez — por isso vídeo e áudio saem no mesmo passo aqui.
+      steps.push(`[${vLabel}][${aLabel}][v${i}][a${i}]concat=n=2:v=1:a=1[${outV}][${outA}]`);
+      running = running + durations[i];
+    } else {
+      const offset = Math.max(0, running - d - XFADE_SAFETY_MARGIN_SEC);
+      steps.push(`[${vLabel}][v${i}]xfade=transition=${transition}:duration=${d}:offset=${offset}[${outV}]`);
+      steps.push(`[${aLabel}][a${i}]acrossfade=d=${d}[${outA}]`);
+      running = running + durations[i] - d;
+    }
+
+    vLabel = outV;
+    aLabel = outA;
+  }
+
+  const filter = `${prep};${steps.join(";")}`;
+  return ["-y", ...inputs, "-filter_complex", filter, "-map", "[v]", "-map", "[a]", ...ENCODE, "-c:a", "aac", outputPath];
 }

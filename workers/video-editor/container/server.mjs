@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 
-import { buildFfmpegArgsForOperation } from "../dist/ffmpegOps.js";
+import { buildFfmpegArgsForOperation, buildConcatClipsArgs } from "../dist/ffmpegOps.js";
 import { buildAssSubtitles } from "../dist/ass.js";
 import { assetUrlFor, toResolvedOperation } from "../dist/resolveJobOperation.js";
 import { fetchFileBuffer, looksLikeVideoContainer, looksLikeImage } from "../dist/download.js";
@@ -221,6 +221,91 @@ async function resolveOperation(rawOp, workDir, index, currentInputPath, openaiK
   return { resolved: toResolvedOperation(rawOp, assetPath) };
 }
 
+/**
+ * Baixa um clipe (ou imagem) e o deixa igual ao `target` em resolução, fps,
+ * pixel format e faixa de áudio — que é o que o concat/xfade exige das duas
+ * entradas para não abortar.
+ */
+async function prepareClip(clip, workDir, index, target) {
+  const { buffer } = await fetchFileBuffer(clip.url);
+  const rawPath = join(workDir, `clip-raw-${index}`);
+  await writeFile(rawPath, buffer);
+
+  let path = rawPath;
+  if (looksLikeImage(buffer)) {
+    path = join(workDir, `clip-img-${index}.mp4`);
+    await runFfmpeg(
+      imageToVideoClipArgs(rawPath, path, {
+        width: target.width,
+        height: target.height,
+        durationSec: clip.imageDurationSec ?? 3,
+        fps: target.fps,
+      }),
+      `clipe ${index + 1}: converter imagem`
+    );
+  } else if (!looksLikeVideoContainer(buffer)) {
+    throw new Error(`O arquivo baixado de ${clip.url} não é um vídeo nem uma imagem reconhecida.`);
+  }
+
+  const info = parseStreamInfo((await runFfprobe(probeStreamsArgs(path), `clipe ${index + 1}: parâmetros`)).stdout);
+  if (needsNormalization(target, info)) {
+    const normalized = join(workDir, `clip-norm-${index}.mp4`);
+    await runFfmpeg(normalizeClipArgs(path, normalized, target, info), `clipe ${index + 1}: normalizar`);
+    path = normalized;
+  }
+
+  const { stdout } = await runFfprobe(durationProbeArgs(path), `clipe ${index + 1}: duração`);
+  return { path, duration: parseDuration(stdout) };
+}
+
+/**
+ * Junta todos os clipes numa passada só.
+ *
+ * O caro aqui NÃO é o ffmpeg final e sim recodificar o acumulado a cada
+ * junção, que era o que a cadeia de concat_transition fazia. Preparando cada
+ * clipe uma vez e juntando tudo de uma vez, o custo passa a crescer em linha
+ * reta com o número de clipes em vez de ao quadrado.
+ */
+async function runConcatClips(rawOp, workDir, index, currentInputPath, onStep, opLabel) {
+  let target = parseStreamInfo((await runFfprobe(probeStreamsArgs(currentInputPath), "juntar: parâmetros do primeiro clipe")).stdout);
+  let basePath = currentInputPath;
+
+  // Sem faixa de áudio no primeiro clipe, o [0:a] do filtro aponta para um
+  // stream inexistente e o ffmpeg aborta.
+  if (!target.hasAudio) {
+    const fixed = join(workDir, `concat-base-${index}.mp4`);
+    await runFfmpeg(normalizeClipArgs(currentInputPath, fixed, { ...target, hasAudio: true }, target), "juntar: dar áudio ao primeiro clipe");
+    basePath = fixed;
+    target = { ...target, hasAudio: true };
+  }
+
+  const baseDuration = parseDuration((await runFfprobe(durationProbeArgs(basePath), "juntar: duração do primeiro clipe")).stdout);
+  const paths = [basePath];
+  const durations = [baseDuration];
+
+  for (let i = 0; i < rawOp.clips.length; i++) {
+    onStep?.(`${opLabel} — preparando clipe ${i + 2} de ${rawOp.clips.length + 1}`, "rendering");
+    const prepared = await prepareClip(rawOp.clips[i], workDir, i, target);
+    paths.push(prepared.path);
+    durations.push(prepared.duration);
+  }
+
+  onStep?.(`${opLabel} — juntando ${paths.length} clipes`, "rendering");
+  const outputPath = join(workDir, `step-${index}.mp4`);
+  await runFfmpeg(
+    buildConcatClipsArgs(outputPath, {
+      paths,
+      durations,
+      // Uma transição por junção: cada clipe pode trazer a sua, e quem não
+      // trouxer usa a do topo da operação.
+      transitions: rawOp.clips.map((c) => c.transition ?? rawOp.transition ?? "cut"),
+      transitionDurationSec: rawOp.transitionDurationSec,
+    }),
+    "juntar clipes"
+  );
+  return outputPath;
+}
+
 async function runJob(body, onStep) {
   const workDir = await mkdtemp(join(tmpdir(), "vjob-"));
   const onStage = (stage, step) => onStep?.(step, stage);
@@ -232,7 +317,16 @@ async function runJob(body, onStep) {
     let lastOutput = sourcePath;
     for (let i = 0; i < body.operations.length; i++) {
       const rawOp = body.operations[i];
-      onStep?.(`operação ${i + 1}/${body.operations.length}: ${rawOp.type}`, "rendering");
+      const opLabel = `operação ${i + 1}/${body.operations.length}: ${rawOp.type}`;
+      onStep?.(opLabel, "rendering");
+
+      // concat_clips combina N entradas de uma vez — não passa pelo caminho de
+      // "uma entrada, uma saída" das outras operações.
+      if (rawOp.type === "concat_clips") {
+        lastOutput = await runConcatClips(rawOp, workDir, i, lastOutput, onStep, opLabel);
+        continue;
+      }
+
       // `inputPath` pode diferir de `lastOutput` quando a resolução da
       // operação precisou reescrever o próprio arquivo de entrada (ex.:
       // concat_transition adicionando trilha de áudio silenciosa a um clipe
