@@ -46,31 +46,38 @@ export function ClipStrip({ clips, onChange }: { clips: ClipItem[]; onChange: (c
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const draggedIndexRef = useRef<number | null>(null);
 
-  const addClipFromFile = async (file: File) => {
+  // Só monta o item — quem junta à lista é quem chamou. Antes esta função
+  // fazia o onChange sozinha, e selecionar 3 arquivos de uma vez guardava só o
+  // último: cada volta do laço partia do mesmo `clips` da renderização atual,
+  // então um item sobrescrevia o outro.
+  const buildClipFromFile = async (file: File): Promise<ClipItem> => {
     const uploaded = await uploadMedia(file);
     const type: "image" | "video" = uploaded.resourceType === "video" ? "video" : "image";
     let durationSec: number | undefined;
     if (type === "video") {
       durationSec = await readVideoDuration(uploaded.originalUrl).catch(() => undefined);
     }
-    const item: ClipItem = {
+    return {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       url: uploaded.originalUrl,
       type,
       name: file.name,
       durationSec,
     };
-    onChange([...clips, item]);
   };
 
   const handleFiles = async (files: FileList | File[]) => {
     setImporting(true);
+    const novos: ClipItem[] = [];
     try {
-      for (const file of Array.from(files)) await addClipFromFile(file);
+      for (const file of Array.from(files)) novos.push(await buildClipFromFile(file));
       toast.success("Clipe(s) adicionado(s)!");
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao importar mídia", { duration: 9000 });
     } finally {
+      // Os que subiram antes do erro entram assim mesmo — perder upload que já
+      // foi feito só obrigaria o usuário a repetir tudo.
+      if (novos.length > 0) onChange([...clips, ...novos]);
       setImporting(false);
     }
   };
@@ -91,7 +98,7 @@ export function ClipStrip({ clips, onChange }: { clips: ClipItem[]; onChange: (c
       const blob = await res.blob();
       const name = url.split("/").pop()?.split("?")[0] || "media";
       const file = new File([blob], name, { type: blob.type || "application/octet-stream" });
-      await addClipFromFile(file);
+      onChange([...clips, await buildClipFromFile(file)]);
       setLinkUrl("");
       toast.success("Clipe adicionado!");
     } catch (err) {

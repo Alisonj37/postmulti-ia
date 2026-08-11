@@ -53,10 +53,11 @@ async function setStatus(env: Env, jobId: string, patch: Partial<VideoJobRecord>
 
 export class VideoJob extends Container<Env> {
   defaultPort = 8080;
-  // Let the container spin down between jobs instead of staying resident —
-  // jobs are sporadic, not a steady stream, and idle containers still incur
-  // memory/disk billing while resident.
-  sleepAfter = "5m";
+  // Precisa ser MAIOR que CONTAINER_TIMEOUT_MS abaixo. Com "5m" — menos que o
+  // próprio teto do job — o Container podia dormir no meio de uma edição longa
+  // e a requisição em curso morria sem virar erro: na tela, a barra girando
+  // sem fim. Continua liberando a máquina entre jobs, só que depois do job.
+  sleepAfter = "15m";
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
@@ -98,12 +99,25 @@ export class VideoJob extends Container<Env> {
 
       let result: Response;
       try {
-        result = await super.fetch(containerRequest);
-      } catch (e) {
-        if (abortController.signal.aborted) {
-          throw new Error(`O Container não respondeu em ${CONTAINER_TIMEOUT_MS / 1000}s — o vídeo pode ser grande demais ou a edição pode ter travado. Tente novamente com um vídeo menor ou menos operações.`);
-        }
-        throw e;
+        // Corrida explícita em vez de confiar só no AbortSignal: se o fetch do
+        // Container ignorar o sinal (ele é um proxy, não um fetch comum), a
+        // promessa nunca resolve — e o job fica em "processing" para sempre,
+        // que na tela é a barra girando sem fim. Com a corrida, SEMPRE existe
+        // um caminho que termina.
+        result = await Promise.race([
+          super.fetch(containerRequest),
+          new Promise<never>((_, reject) =>
+            setTimeout(
+              () =>
+                reject(
+                  new Error(
+                    `O Container não respondeu em ${CONTAINER_TIMEOUT_MS / 1000}s — o vídeo pode ser grande demais ou a edição pode ter travado. Tente com menos clipes ou clipes mais curtos.`,
+                  ),
+                ),
+              CONTAINER_TIMEOUT_MS,
+            ),
+          ),
+        ]);
       } finally {
         clearTimeout(timeoutId);
       }
@@ -115,9 +129,18 @@ export class VideoJob extends Container<Env> {
 
       stage = "uploading";
       await setStatus(this.env, jobId, { status: "processing", stage, step: "salvando o vídeo" });
-      const videoBuffer = await result.arrayBuffer();
       const resultKey = `video-editor/${jobId}.mp4`;
-      await this.env.PMIA_MEDIA.put(resultKey, videoBuffer, { httpMetadata: { contentType: "video/mp4" } });
+
+      // STREAMING, não arrayBuffer(). Um Durable Object tem 128 MB de memória;
+      // `await result.arrayBuffer()` materializava o vídeo inteiro ali dentro e
+      // o R2 ainda precisava de mais uma cópia. Um resultado de 70s em
+      // 1080x1920 passa fácil de 40 MB, e o dobro disso estoura o limite — e
+      // quando o isolate é derrubado por memória o `catch` abaixo NÃO roda:
+      // o KV fica parado em "processing" e a tela gira para sempre, sem erro
+      // nenhum. Passando o corpo direto, o pico de memória deixa de depender
+      // do tamanho do vídeo.
+      if (!result.body) throw new Error("O Container respondeu sem corpo — o vídeo final não chegou.");
+      await this.env.PMIA_MEDIA.put(resultKey, result.body, { httpMetadata: { contentType: "video/mp4" } });
 
       await setStatus(this.env, jobId, { status: "done", stage: "completed", step: "concluído", resultKey });
     } catch (e) {

@@ -279,6 +279,7 @@ export default function VideoEditorPro() {
 
   const pollStatus = async (jobId: string) => {
     const maxAttempts = 200; // ~10min at 3s intervals — real ffmpeg jobs can run long
+    const inicio = Date.now();
     for (let i = 0; i < maxAttempts; i++) {
       await new Promise((r) => setTimeout(r, 3000));
       try {
@@ -299,14 +300,23 @@ export default function VideoEditorPro() {
           // deixava a tela girando até o limite de tentativas).
           throw new Error(data.failedStage ? `${STAGE_LABEL[data.failedStage] ?? data.failedStage}: ${data.error || "falhou"}` : data.error || "A edição falhou");
         }
-        setStep(data.step || STAGE_LABEL[data.stage] || (data.status === "processing" ? "Processando..." : "Na fila..."));
+        // O tempo decorrido é o que diferencia "está trabalhando" de "travou".
+        // Sem ele, a barra girando não diz nada — foi exatamente a reclamação.
+        const min = Math.floor((Date.now() - inicio) / 60000);
+        const seg = Math.floor(((Date.now() - inicio) % 60000) / 1000);
+        const decorrido = min > 0 ? `${min}min${String(seg).padStart(2, "0")}` : `${seg}s`;
+        const base = data.step || STAGE_LABEL[data.stage] || (data.status === "processing" ? "Processando..." : "Na fila...");
+        setStep(`${base} · ${decorrido}`);
         setProgress(Math.min(10 + Math.round((i / maxAttempts) * 85), 95));
       } catch (err) {
         toast.error(err instanceof Error ? err.message : "Erro ao acompanhar a edição", { duration: 9000 });
         return;
       }
     }
-    toast.error("A edição está demorando demais — tente novamente mais tarde.");
+    toast.error(
+      "A edição passou de 10 minutos e parei de acompanhar. Junte menos clipes de uma vez, ou use clipes mais curtos.",
+      { duration: 14000 },
+    );
   };
 
   const handleRun = async () => {
@@ -319,7 +329,7 @@ export default function VideoEditorPro() {
       return;
     }
     const trimmed = trimStart > TRIM_EPSILON || trimEnd < duration - TRIM_EPSILON;
-    const joinOps = buildClipJoinOperations(clips, trimmed ? trimEnd - trimStart : duration);
+    const joinOps = buildClipJoinOperations(clips);
     if (chips.length === 0 && !trimmed && joinOps.length === 0) {
       toast.error("Adicione ao menos uma operação (corte, legenda, marca d'água, outro clipe...)");
       return;

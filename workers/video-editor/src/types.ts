@@ -29,6 +29,28 @@ export type VideoOperation =
   | { type: "watermark"; imageUrl: string; position: "north" | "south" | "east" | "west" | "center" | "northeast" | "northwest" | "southeast" | "southwest"; opacity?: number }
   /** currentDurationSec (transitions other than "cut" only) is the duration in seconds of the pipeline's output so far, needed to time the crossfade offset — the caller computes it since it isn't known until this op runs. nextClipIsImage marks nextClipUrl as a still image rather than a video; the Container converts it into a short silent video clip (nextClipImageDurationSec, default 3s) before running the normal concat/xfade filter, so this operation's own filtergraph never has to special-case images. */
   | { type: "concat_transition"; nextClipUrl: string; transition: "fade" | "cut" | "wipeleft" | "wiperight"; durationSec?: number; currentDurationSec?: number; nextClipIsImage?: boolean; nextClipImageDurationSec?: number }
+  /**
+   * Junta VÁRIOS clipes de uma vez, numa passada só de ffmpeg.
+   *
+   * Substitui a cadeia de N-1 `concat_transition`, em que cada operação
+   * recodificava tudo o que já tinha sido juntado — custo quadrático medido:
+   * 7 clipes de 10s levavam 76s de ffmpeg encadeados contra 18s numa passada
+   * só, e o resultado saía com 6 gerações de perda de qualidade. Aqui cada
+   * clipe é codificado exatamente uma vez.
+   */
+  | {
+      type: "concat_clips";
+      /** `transition` de cada entrada é a que liga ESTE clipe ao anterior; sem ela vale a `transition` do topo. */
+      clips: {
+        url: string;
+        isImage?: boolean;
+        imageDurationSec?: number;
+        durationSec?: number;
+        transition?: "fade" | "cut" | "wipeleft" | "wiperight";
+      }[];
+      transition: "fade" | "cut" | "wipeleft" | "wiperight";
+      transitionDurationSec?: number;
+    }
   | { type: "audio_track"; audioUrl: string; mode: "mix" | "replace"; volume?: number }
   /** Removes a static logo/watermark by blur-interpolating it from surrounding pixels (ffmpeg's delogo) — NOT AI inpainting, only works for a fixed rectangular region. Coordinates are pixel ints in the SOURCE video's native resolution. */
   | { type: "delogo"; x: number; y: number; width: number; height: number }

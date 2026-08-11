@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { buildFfmpegArgsForOperation, planFfmpegPipeline } from "../src/ffmpegOps";
+import { buildConcatClipsArgs, buildFfmpegArgsForOperation, planFfmpegPipeline } from "../src/ffmpegOps";
+
+/** Valor que segue uma flag na lista de argumentos. */
+function argValue(args: string[], flag: string): string {
+  return args[args.indexOf(flag) + 1] ?? "";
+}
 
 const IN = "/tmp/in.mp4";
 const OUT = "/tmp/out.mp4";
@@ -265,5 +270,106 @@ describe("planFfmpegPipeline", () => {
     expect(steps[0].outputPath).toBe("/tmp/work/step-0.mp4");
     expect(steps[1].args).toContain("/tmp/work/step-0.mp4");
     expect(steps[1].outputPath).toBe("/tmp/work/step-1.mp4");
+  });
+});
+
+describe("buildConcatClipsArgs", () => {
+  const paths = ["/w/a.mp4", "/w/b.mp4", "/w/c.mp4"];
+  const durations = [10, 8, 6];
+  const cortes: ("cut" | "fade" | "wipeleft" | "wiperight")[] = ["cut", "cut"];
+  const fades: ("cut" | "fade" | "wipeleft" | "wiperight")[] = ["fade", "fade"];
+
+  it("uma invocação só, com todos os clipes como entrada", () => {
+    // É isto que tira o custo quadrático: encadeado, cada junção recodificava
+    // tudo o que já tinha sido juntado.
+    const args = buildConcatClipsArgs("/w/out.mp4", { paths, transitions: cortes });
+    expect(args.filter((a) => a === "-i")).toHaveLength(3);
+    expect(args.filter((a) => a === "-filter_complex")).toHaveLength(1);
+  });
+
+  it("tudo corte seco vira um concat único de N entradas", () => {
+    const filtro = argValue(buildConcatClipsArgs("/w/out.mp4", { paths, transitions: cortes }), "-filter_complex");
+    expect(filtro).toContain("concat=n=3:v=1:a=1");
+    expect(filtro).not.toContain("xfade");
+  });
+
+  it("iguala o timebase das entradas — sem isso o concat quebra", () => {
+    const filtro = argValue(buildConcatClipsArgs("/w/out.mp4", { paths, transitions: cortes }), "-filter_complex");
+    expect(filtro).toContain("settb=AVTB");
+  });
+
+  it("transição encadeia um xfade por junção", () => {
+    const filtro = argValue(
+      buildConcatClipsArgs("/w/out.mp4", { paths, durations, transitions: fades, transitionDurationSec: 1 }),
+      "-filter_complex",
+    );
+    expect((filtro.match(/xfade=/g) || [])).toHaveLength(2);
+    expect((filtro.match(/acrossfade=/g) || [])).toHaveLength(2);
+  });
+
+  it("o offset acumula e desconta cada transição", () => {
+    // 1º: 10 - 1 - margem. 2º: (10 + 8 - 1) - 1 - margem.
+    const filtro = argValue(
+      buildConcatClipsArgs("/w/out.mp4", { paths, durations, transitions: fades, transitionDurationSec: 1 }),
+      "-filter_complex",
+    );
+    expect(filtro).toContain("offset=8.7");
+    expect(filtro).toContain("offset=15.7");
+  });
+
+  it("mistura corte e transição na MESMA passada", () => {
+    // Cair na cadeia encadeada só porque um par usa fade devolveria o custo
+    // quadrático — o precipício que esta operação existe para eliminar.
+    const args = buildConcatClipsArgs("/w/out.mp4", {
+      paths,
+      durations,
+      transitions: ["cut", "fade"],
+      transitionDurationSec: 1,
+    });
+    const filtro = argValue(args, "-filter_complex");
+    expect(args.filter((a) => a === "-filter_complex")).toHaveLength(1);
+    expect(filtro).toContain("concat=n=2:v=1:a=1");
+    expect((filtro.match(/xfade=/g) || [])).toHaveLength(1);
+  });
+
+  it("um corte no meio não encurta o acumulado, a transição depois dele sim", () => {
+    // Depois de um corte seco, o acumulado é 10 + 8 = 18; o xfade seguinte
+    // começa em 18 - 1 - margem. Descontar como se o corte fosse cruzada
+    // colocaria o xfade cedo demais e deixaria um pedaço preto no meio.
+    const filtro = argValue(
+      buildConcatClipsArgs("/w/out.mp4", { paths, durations, transitions: ["cut", "fade"], transitionDurationSec: 1 }),
+      "-filter_complex",
+    );
+    expect(filtro).toContain("offset=16.7");
+  });
+
+  it("com transição, sem duração de clipe é erro — não um xfade que trava", () => {
+    // Um offset errado faz o xfade esperar quadros que não existem, e o job
+    // fica girando em vez de falhar.
+    expect(() => buildConcatClipsArgs("/w/out.mp4", { paths, transitions: fades })).toThrow(/duração/i);
+    expect(() =>
+      buildConcatClipsArgs("/w/out.mp4", { paths, durations: [10, 0, 6], transitions: fades }),
+    ).toThrow(/duração/i);
+  });
+
+  it("uma transição a menos que junções é erro", () => {
+    // Silenciar isso faria a última junção herdar a transição errada.
+    expect(() => buildConcatClipsArgs("/w/out.mp4", { paths, transitions: ["cut"] })).toThrow(/uma transição por junção/i);
+  });
+
+  it("menos de dois clipes não é junção", () => {
+    expect(() => buildConcatClipsArgs("/w/out.mp4", { paths: ["/w/a.mp4"], transitions: [] })).toThrow(/pelo menos 2/);
+  });
+
+  it("o último rótulo é o que vai para o -map", () => {
+    const args = buildConcatClipsArgs("/w/out.mp4", {
+      paths,
+      durations,
+      transitions: ["wipeleft", "wipeleft"],
+      transitionDurationSec: 1,
+    });
+    expect(argValue(args, "-filter_complex")).toContain("[v]");
+    expect(args).toContain("[v]");
+    expect(args).toContain("[a]");
   });
 });
