@@ -10,7 +10,7 @@ import { apiFetch } from "@/lib/apiClient";
 import { invokeEdgeFunction } from "@/services/edgeFunctionDebug";
 import { uploadFile, toDirectUrl } from "@/services/cloudinaryService";
 import { Timeline, type TimelineChip } from "@/components/video-editor/Timeline";
-import { ScrubberPreview } from "@/components/video-editor/ScrubberPreview";
+import { SequencePreview } from "@/components/video-editor/SequencePreview";
 import { OperationInspector } from "@/components/video-editor/OperationInspector";
 import { DelogoRegionPicker } from "@/components/video-editor/DelogoRegionPicker";
 import { ClipStrip } from "@/components/video-editor/ClipStrip";
@@ -176,17 +176,11 @@ export default function VideoEditorPro() {
     if (el) setDisplayedBoxSize({ width: el.clientWidth, height: el.clientHeight });
   };
 
-  const togglePlay = () => {
-    const video = videoRef.current;
-    if (!video) return;
-    if (video.paused) {
-      video.play();
-      setPlaying(true);
-    } else {
-      video.pause();
-      setPlaying(false);
-    }
-  };
+  // A duração real de um clipe pode chegar depois dele já estar na fila (o
+  // navegador só sabe quando lê o arquivo). Guardá-la aqui é o que mantém a
+  // régua da sequência honesta enquanto a prévia toca.
+  const handleClipDuration = (clipId: string, durationSec: number) =>
+    setClips((prev) => prev.map((c) => (c.id === clipId && c.durationSec !== durationSec ? { ...c, durationSec } : c)));
 
   const handleSeek = (t: number) => {
     setCurrentTime(t);
@@ -402,7 +396,7 @@ export default function VideoEditorPro() {
           Editor de Vídeo Profissional
         </h1>
         <p className="text-muted-foreground text-sm">
-          Corte, legenda com karaokê, marca d'água, remoção de logo, chroma key, corte automático de silêncio, transições e áudio — via ffmpeg de verdade. Monte a timeline manualmente ou descreva o que você quer e deixe a IA montar pra você.
+          Arraste vários vídeos e imagens: eles já entram emendados na prévia, sem apertar nada. Corte, legenda com karaokê, marca d'água, remoção de logo, chroma key, corte de silêncio, transições e áudio entram por cima — e o arquivo final sai no botão de exportar.
         </p>
       </div>
 
@@ -454,15 +448,15 @@ export default function VideoEditorPro() {
           {/* Preview, centered on top */}
           <div className="max-w-2xl mx-auto">
             <div ref={videoBoxRef} className="relative">
-              <ScrubberPreview
-                videoUrl={videoUrl}
-                videoRef={videoRef}
+              <SequencePreview
+                clips={clips}
+                firstClipRange={{ start: trimStart, end: trimEnd }}
                 playing={playing}
-                onTogglePlay={togglePlay}
-                currentTime={currentTime}
-                duration={duration}
-                onLoadedMetadata={handleLoadedMetadata}
-                onTimeUpdate={setCurrentTime}
+                onPlayingChange={setPlaying}
+                activeVideoRef={videoRef}
+                onFirstClipMetadata={handleLoadedMetadata}
+                onClipDurationMeasured={handleClipDuration}
+                onFirstClipTime={setCurrentTime}
                 overlay={
                   selectedChip?.type === "delogo" && !playing ? (
                     <div className="absolute" style={{ left: videoContentRect.x, top: videoContentRect.y, width: videoContentRect.width, height: videoContentRect.height }}>
@@ -486,7 +480,12 @@ export default function VideoEditorPro() {
 
           {/* Clip pool — join more videos/images, CapCut-style */}
           <div className="glass rounded-xl p-5">
-            <h3 className="text-sm font-semibold text-foreground mb-3">Clipes (junte vários vídeos e imagens)</h3>
+            <div className="mb-3">
+              <h3 className="text-sm font-semibold text-foreground">Clipes da sequência</h3>
+              <p className="text-[11px] text-muted-foreground">
+                Adicionou, já está junto — a prévia acima toca tudo emendado. Arraste para reordenar; o botão entre dois clipes escolhe a transição.
+              </p>
+            </div>
             <ClipStrip clips={clips} onChange={setClips} />
           </div>
 
@@ -543,7 +542,7 @@ export default function VideoEditorPro() {
 
               <Button onClick={handleRun} disabled={running || !videoUrl} className="w-full gap-2">
                 {running ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
-                {running ? step || "Processando..." : "Rodar edição"}
+                {running ? step || "Exportando..." : "Exportar vídeo final"}
               </Button>
               {running && (
                 <div className="space-y-1">
@@ -578,7 +577,7 @@ export default function VideoEditorPro() {
               {!resultUrl ? (
                 <div className="aspect-video rounded-lg bg-accent/20 border border-dashed border-border flex flex-col items-center justify-center text-muted-foreground">
                   <Clapperboard className="w-12 h-12 mb-2 opacity-40" />
-                  <p className="text-sm">{running ? step || "Processando..." : "Rode uma edição para ver aqui"}</p>
+                  <p className="text-sm px-6 text-center">{running ? step || "Processando..." : "A prévia acima já mostra a sequência pronta. Exporte para gerar o arquivo e publicar."}</p>
                 </div>
               ) : (
                 <video src={resultUrl} controls className="w-full rounded-lg border border-border bg-black" />

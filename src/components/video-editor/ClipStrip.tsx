@@ -11,7 +11,7 @@
 // the same native HTML5 draggable idiom Timeline.tsx already uses for its
 // chip row.
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Plus, X, GripVertical, Image as ImageIcon, Film, Loader2, Images } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -239,6 +239,71 @@ export function ClipStrip({ clips, onChange }: { clips: ClipItem[]; onChange: (c
   );
 }
 
+/**
+ * Um quadro do vídeo como capa do card.
+ *
+ * Um ícone genérico igual em todos os cards não ajuda a reconhecer qual clipe
+ * é qual — que é justamente o que a fileira serve para fazer na hora de
+ * reordenar. O quadro é lido pelo próprio navegador; se o servidor do arquivo
+ * não liberar CORS, o canvas fica "sujo" e o `toDataURL` lança — daí o ícone
+ * volta, em vez de o card ficar vazio.
+ */
+function ClipThumbnail({ url }: { url: string }) {
+  const [frame, setFrame] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelado = false;
+    const video = document.createElement("video");
+    video.crossOrigin = "anonymous";
+    video.preload = "metadata";
+    video.muted = true;
+    video.src = url;
+
+    const capturar = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = 160;
+        canvas.height = Math.max(1, Math.round((video.videoHeight / video.videoWidth) * 160)) || 90;
+        canvas.getContext("2d")?.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const dataUrl = canvas.toDataURL("image/jpeg", 0.6);
+        if (!cancelado) setFrame(dataUrl);
+      } catch {
+        // Canvas contaminado por CORS — o ícone dá conta.
+      }
+    };
+
+    const aoCarregar = () => {
+      // Um pouquinho para dentro: o primeiro quadro costuma ser preto.
+      video.currentTime = Math.min(0.5, (video.duration || 1) / 4);
+    };
+
+    // `seeked` diz que o vídeo CHEGOU no instante pedido, não que o quadro já
+    // está pintado — desenhar direto ali pega o quadro anterior, que costuma
+    // ser preto. Duas leituras resolvem: a segunda é do MESMO instante, só que
+    // com o quadro já decodificado, então sobrescrever é sempre seguro.
+    // (requestVideoFrameCallback seria o jeito exato, mas não dispara para um
+    // <video> fora da árvore da página, que é o caso aqui.)
+    const relogios: number[] = [];
+    const aoTerminarBusca = () => {
+      relogios.push(window.setTimeout(capturar, 80), window.setTimeout(capturar, 350));
+    };
+
+    video.addEventListener("loadeddata", aoCarregar);
+    video.addEventListener("seeked", aoTerminarBusca);
+
+    return () => {
+      cancelado = true;
+      relogios.forEach(window.clearTimeout);
+      video.removeEventListener("loadeddata", aoCarregar);
+      video.removeEventListener("seeked", aoTerminarBusca);
+      video.src = "";
+    };
+  }, [url]);
+
+  if (!frame) return <Film className="w-5 h-5 opacity-60" style={{ color: "var(--accent-primary)" }} />;
+  return <img src={frame} alt="" className="w-full h-full object-cover" />;
+}
+
 function ClipCard({
   clip,
   pinned,
@@ -281,7 +346,7 @@ function ClipCard({
           {clip.type === "image" ? (
             <img src={clip.url} alt={clip.name} className="w-full h-full object-cover" />
           ) : (
-            <Film className="w-5 h-5 opacity-60" style={{ color: "var(--accent-primary)" }} />
+            <ClipThumbnail url={clip.url} />
           )}
         </div>
         <p className="text-[10px] text-muted-foreground truncate" title={clip.name}>
