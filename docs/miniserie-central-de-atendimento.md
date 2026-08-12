@@ -111,6 +111,37 @@ Entram um ou dois por episódio, quebrando a rotina do quarteto fixo:
 
 ---
 
+## Guia de arte (estilo visual aprovado)
+
+Arte dos 5 personagens fixos aprovada. Fórmula de estilo travada — toda arte
+nova (elenco de apoio) deve seguir a mesma receita pra série parecer um
+universo visual só:
+
+- **Material:** figura 3D fosca/brilhosa tipo boneco/toy, não achatada (vetor
+  plano foi a primeira tentativa e não convenceu — o toy 3D é que aprovou).
+- **Mãos:** luva branca cartoon de 4 dedos em todos — é o que evita a mão
+  humana deformada que geradores de IA erram sempre.
+- **Olhos:** esclera branca com pupila preta (não ponto preto sólido) — lê
+  muito melhor em tela pequena de celular.
+- **Pés:** sapato arredondado bem definido, separado do corpo.
+- **Fundo:** sempre cinza neutro liso, sem elementos de cenário — a arte é
+  só referência de personagem, o cenário entra depois na montagem.
+- **Pose:** corpo inteiro, vista frontal simétrica, plano único (character
+  sheet), pra facilitar o recorte e o uso no `generate_talking_video`.
+
+**Status por personagem:**
+
+| Personagem | Arte | Observação |
+|---|---|---|
+| Claude | ✅ Aprovada | Expressão saiu mais "assustado" que "cauteloso" — funciona como pose de reação a chamado difícil; considerar uma variante neutra (sobrancelha preocupada, sorriso pequeno fechado) se precisar de um estado de repouso mais calmo. |
+| ChatGPT | ✅ Aprovada | Sorriso aberto, braços acolhedores — bateu com o Queridinho do Prédio. |
+| Grok | ✅ Aprovada | Deboche na cara, mão na cintura — bateu com o Sem Noção do Escritório. |
+| Gemini | ✅ Aprovada | Ansiedade e gota de suor — bateu com o Nerd Ansioso. |
+| Dona Nuvem | ✅ Aprovada | Óculos, café, braço cruzado — bateu com a chefe cansada. |
+| Kimi / DeepSeek / Groq / Llama / Perplexity / Copilot | ⏳ Pendente | Gerar sob demanda, só quando o roteiro de um episódio específico precisar do personagem. |
+
+---
+
 ## Guia de voz (pra manter consistência entre episódios)
 
 | Personagem | Ritmo de fala | Nunca faz | Sempre faz |
