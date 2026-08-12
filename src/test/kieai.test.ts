@@ -228,7 +228,7 @@ describe("generateKieTalkingVideo", () => {
 
     expect(url).toBe("https://kie.ai/talk-1.mp4");
     expect(lastBody(0)).toMatchObject({
-      model: "infinitalk",
+      model: "infinitalk/from-audio",
       input: { image_url: "https://x/face.png", audio_url: "https://x/speech.mp3", prompt: "nod while talking" },
     });
   });

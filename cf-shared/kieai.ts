@@ -57,7 +57,7 @@ export const KIE_VIDEO_MODELS: readonly KieModelDef[] = [
 ];
 
 /** InfiniteTalk (image + audio -> lip-synced video), behind the Talking Objects page. */
-export const KIE_TALKING_MODEL = "infinitalk";
+export const KIE_TALKING_MODEL = "infinitalk/from-audio";
 
 export const DEFAULT_KIE_IMAGE_MODEL = "gpt-image-2-text-to-image";
 export const DEFAULT_KIE_VIDEO_MODEL = "veo3_fast";
