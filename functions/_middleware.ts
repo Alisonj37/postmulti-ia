@@ -44,7 +44,10 @@ import {
   injectContextualLinks,
   scoreRelated,
 } from "../cf-shared/internalLinks";
-import { ensureDisclosure, resolveAffiliateUrl } from "../cf-shared/affiliate";
+import { ensureDisclosure, ML_PANEL_URL, type AffiliateConfig } from "../cf-shared/affiliate";
+import { ambiguousMatches, findInCatalog } from "../cf-shared/affiliateCatalog";
+import { resolveProductForReview, type AmazonSearchHit } from "../cf-shared/affiliateResolve";
+import { loadAffiliateLinks, saveAffiliateLink } from "../cf-shared/affiliateStore";
 import { runPreflight } from "../cf-shared/preflight";
 import { VIDEO_URL_HELP, buildVideoEmbed } from "../cf-shared/videoEmbed";
 import { parseSearchResults, searchRequest } from "../cf-shared/productLookup";
@@ -967,16 +970,113 @@ async function toolSearchProducts(env: Env, args: Record<string, unknown>): Prom
   };
 }
 
+/** A busca da Amazon como função — é ela que o resolvedor injeta. */
+async function amazonSearchFor(env: Env): Promise<((query: string) => Promise<AmazonSearchHit[]>) | undefined> {
+  const key = await getStoredKey(env, "rapidapi");
+  if (!key) return undefined;
+  const host = (await getStoredKey(env, "rapidapi_host")) || undefined;
+  return async (query: string) => {
+    const { url, headers } = searchRequest({ key, host, country: "BR" }, query);
+    const res = await fetch(url, { headers });
+    if (!res.ok) throw new Error(`O provedor de dados respondeu ${res.status}.`);
+    return parseSearchResults(await res.json()).map((p) => ({ title: p.title, url: p.url, brand: p.brand }));
+  };
+}
+
+/** A configuração de afiliado, montada das chaves guardadas. */
+async function affiliateConfigFrom(env: Env): Promise<AffiliateConfig> {
+  return {
+    amazonTag: (await getStoredKey(env, "amazon_associate_tag")) || undefined,
+    mlMattWord: (await getStoredKey(env, "ml_matt_word")) || undefined,
+    mlMattTool: (await getStoredKey(env, "ml_matt_tool")) || undefined,
+    mlAutoLink: (await getStoredKey(env, "ml_auto_link")) === "1",
+    disclosure: (await getStoredKey(env, "affiliate_disclosure")) || undefined,
+  };
+}
+
+async function toolListAffiliateLinks(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const links = await loadAffiliateLinks(env.PMIA_KV, args.profile_id ? String(args.profile_id) : null);
+  const query = String(args.query ?? "").trim();
+
+  if (query) {
+    const achado = findInCatalog(links, query);
+    return {
+      query,
+      match: achado ? { ...achado.entry, affiliate_url: achado.entry.affiliateUrl } : null,
+      // Sem os candidatos, "não encontrei" faria o agente cadastrar de novo um
+      // produto que já existe com outro nome.
+      candidates: achado ? [] : ambiguousMatches(links, query).map((c) => ({ id: c.id, name: c.name })),
+      total: links.length,
+    };
+  }
+
+  return {
+    total: links.length,
+    links: links.map((l) => ({
+      id: l.id,
+      name: l.name,
+      aliases: l.aliases,
+      marketplace: l.marketplace,
+      product_url: l.productUrl,
+      has_affiliate_url: !!l.affiliateUrl,
+    })),
+  };
+}
+
+async function toolSaveAffiliateLink(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare.");
+  const link = await saveAffiliateLink(env.PMIA_KV, {
+    id: args.id ? String(args.id) : undefined,
+    name: String(args.name ?? ""),
+    aliases: Array.isArray(args.aliases) ? args.aliases.map(String) : undefined,
+    productUrl: String(args.product_url ?? ""),
+    affiliateUrl: args.affiliate_url ? String(args.affiliate_url) : undefined,
+    notes: args.notes ? String(args.notes) : undefined,
+  });
+
+  const aviso =
+    link.marketplace === "mercadolivre" && !link.affiliateUrl
+      ? `Cadastrado, mas SEM link de afiliado. O Mercado Livre não permite montar o link a partir da URL — gere-o na Central (${ML_PANEL_URL}) e salve de novo com affiliate_url, senão o review sai sem rastrear comissão.`
+      : undefined;
+
+  return { ok: true, id: link.id, name: link.name, marketplace: link.marketplace, aviso };
+}
+
 async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promise<unknown> {
   const mode: ContentMode = args.mode === "article" ? "article" : "review";
   const topic = String(args.topic ?? "").trim();
   if (!topic) throw new Error("O campo 'topic' é obrigatório (o produto, no modo review; o tema, no modo article).");
 
-  const productUrl = String(args.product_url ?? "").trim();
   const experience: ExperienceType = args.experience === "hands_on" ? "hands_on" : "research";
   const chaves = { openrouter: await getStoredKey(env, "openrouter"), openai: await getStoredKey(env, "openai") };
   const avisos: string[] = [];
   const sourceMaterial = args.source_material ? String(args.source_material) : undefined;
+
+  // ── O link do produto, sem ninguém precisar abrir a Amazon nem o ML.
+  //
+  // Antes, review sem `product_url` saía sem CTA de afiliado. Com automação
+  // rodando sozinha em vários sites não há quem abra painel e copie link, então
+  // era o gargalo inteiro: ou passava a URL na mão, ou o artigo não monetizava.
+  const affiliateConfig = mode === "review" ? await affiliateConfigFrom(env) : {};
+  const resolvido =
+    mode === "review"
+      ? await resolveProductForReview({
+          productName: topic,
+          productUrl: String(args.product_url ?? "").trim() || undefined,
+          affiliateUrl: args.affiliate_url ? String(args.affiliate_url) : undefined,
+          catalog: await loadAffiliateLinks(env.PMIA_KV, args.profile_id ? String(args.profile_id) : null),
+          config: affiliateConfig,
+          searchAmazon: await amazonSearchFor(env),
+        })
+      : null;
+
+  const productUrl = resolvido?.productUrl || "";
+  if (resolvido?.problem) avisos.push(resolvido.problem);
+  if (resolvido?.warning) avisos.push(resolvido.warning);
+
+  // A ficha guardada no catálogo é fato verificado pelo próprio usuário — vale
+  // mais do que o que o modelo lembra do produto.
+  const fatosDoCatalogo = resolvido?.notes;
 
   const brief = {
     mode,
@@ -987,7 +1087,13 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
     sourceMaterial,
     product:
       mode === "review"
-        ? { name: topic, notes: args.product_facts ? String(args.product_facts) : undefined, productUrl: productUrl || undefined }
+        ? {
+            name: topic,
+            // A ficha passada na chamada vence a do catálogo: quem passou está
+            // dizendo algo específico para ESTE artigo.
+            notes: args.product_facts ? String(args.product_facts) : fatosDoCatalogo,
+            productUrl: productUrl || undefined,
+          }
         : undefined,
   };
 
@@ -1035,14 +1141,10 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
     };
   }
 
-  const amazonTag = (await getStoredKey(env, "amazon_associate_tag")) || undefined;
-  const disclosure = (await getStoredKey(env, "affiliate_disclosure")) || undefined;
-  const affiliate = productUrl
-    ? resolveAffiliateUrl(
-        { url: productUrl, affiliateUrl: args.affiliate_url ? String(args.affiliate_url) : undefined },
-        { amazonTag, disclosure },
-      )
-    : null;
+  // Já resolvido lá em cima, junto com a descoberta do produto — resolver de
+  // novo aqui reconsultaria o catálogo e poderia divergir do que foi usado.
+  const disclosure = affiliateConfig.disclosure;
+  const affiliate = resolvido?.resolution ?? null;
 
   // Vídeo: só link colado ou marcação de pendente. Geração automática não
   // acontece aqui de propósito — custa dinheiro por artigo e não pode ser
@@ -2359,6 +2461,37 @@ const TOOLS = [
     },
   },
   {
+    name: "list_affiliate_links",
+    description:
+      "O catálogo de links de afiliado do usuário — os links que ELE gerou nos programas da Amazon e do Mercado Livre. Com 'query', procura o produto pelo nome e devolve o link já pronto; sem 'query', lista tudo. É por causa deste catálogo que create_article no modo review NÃO precisa de product_url: passe só o nome do produto em 'topic'. Quando não acha, devolve os candidatos parecidos em vez de escolher um — link do produto errado num review publicado é pior do que review sem link.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Nome do produto a procurar. Vazio lista o catálogo inteiro." },
+        profile_id: { type: "string", description: "Perfil cujo catálogo consultar. Padrão: o perfil ativo." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "save_affiliate_link",
+    description:
+      "Cadastra (ou atualiza) um produto no catálogo de links de afiliado. Depois disso, basta pedir o review pelo NOME do produto — nunca mais é preciso passar URL. Para o Mercado Livre, informe affiliate_url com o link gerado na Central de Afiliados: o ML não permite montar link de afiliado a partir da URL do produto, então sem ele o review sai sem rastrear comissão (a resposta avisa quando isso acontece). Para a Amazon, product_url basta — o link é montado com a tag de associado configurada.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Nome do produto — é por ele que a busca vai encontrar depois." },
+        product_url: { type: "string", description: "URL do produto na loja." },
+        affiliate_url: { type: "string", description: "Link de afiliado pronto. Obrigatório na prática para Mercado Livre." },
+        aliases: { type: "array", items: { type: "string" }, description: "Outros nomes pelos quais o produto pode ser pedido." },
+        notes: { type: "string", description: "Ficha técnica verificada — vira fato que o review tem direito de afirmar." },
+        id: { type: "string", description: "Informe para atualizar um cadastro existente." },
+      },
+      required: ["name", "product_url"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "create_article",
     description:
       "Escreve um artigo completo — review de produto ou artigo comum — otimizado para busca (SEO), resposta direta (AEO) e citação por IA (GEO). Use length='longo' ou 'completo' para 2.500–3.000+ palavras: acima de 'curto' o texto é escrito por partes (pauta primeiro, depois seção por seção), que é o que evita o corte no meio da frase e a repetição entre seções. Já sai com: imagem de capa gerada, pontos-chave, FAQ, dados estruturados (Article + FAQPage + trilha), palavra-chave e meta title/description para o plugin de SEO, e — quando você passa site_id — artigos relacionados e links internos para o próprio site. Link para domínio que não veio do material fornecido é removido, porque URL inventada é pior do que nenhuma. NÃO publica nada: devolve o html e o preflight para você revisar e então chamar publish_article, repassando featured_image_url, meta_title e focus_keyword.",
@@ -2374,7 +2507,11 @@ const TOOLS = [
           enum: ["research", "hands_on"],
           description: "research (padrão) proíbe o texto de afirmar que você testou o produto — e isso é verificado no resultado. Use hands_on só se o produto foi mesmo testado.",
         },
-        product_url: { type: "string", description: "URL do produto na Amazon ou Mercado Livre, para montar o link de afiliado." },
+        product_url: {
+          type: "string",
+          description:
+            "OPCIONAL. Sem ele, o link é descoberto sozinho: primeiro no catálogo de links do usuário (pelo nome em 'topic'), depois pela busca na Amazon. Passe apenas quando quiser forçar um produto específico — o que você passar vence o catálogo.",
+        },
         affiliate_url: { type: "string", description: "Link de afiliado já pronto. Obrigatório no Mercado Livre, que não permite montar o link a partir da URL." },
         product_facts: { type: "string", description: "Ficha técnica e observações verificadas. É o que o texto tem direito de afirmar como fato." },
         source_material: { type: "string", description: "Material de pesquisa (ex.: vindo de scrape_url) para embasar o artigo." },
@@ -2628,6 +2765,10 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, o
       return toolListSites(env);
     case "search_products":
       return toolSearchProducts(env, args);
+    case "list_affiliate_links":
+      return toolListAffiliateLinks(env, args);
+    case "save_affiliate_link":
+      return toolSaveAffiliateLink(env, args);
     case "create_article":
       return toolCreateArticle(env, args);
     case "publish_article":
@@ -2728,6 +2869,7 @@ async function handleRpc(env: Env, message: JsonRpcRequest, origin: string): Pro
             "Servidor MCP do PostMulti IA. Zernio: list_accounts, create_post (publicar/agendar), list_posts (pesquisa), delete_post (despublicar/cancelar), get_analytics, remix_and_publish_video. " +
             "Direto (sem Zernio): list_meta_accounts/publish_to_meta (Facebook/Instagram), list_youtube_accounts/publish_to_youtube, list_linkedin_accounts/publish_to_linkedin. " +
             "Sites e artigos (Content Studio): list_sites mostra os sites WordPress conectados; search_products acha produtos na Amazon para review (o preço volta só como referência e NÃO deve ir para o texto); create_article escreve o artigo — review com CTA de afiliado ou artigo comum — otimizado para SEO/AEO/GEO e devolve o html SEM publicar; publish_article envia ao site, como rascunho por padrão. A divulgação de afiliado e a proibição de fingir teste pessoal são verificadas antes de publicar e bloqueiam o envio. " +
+            "Para review NÃO é preciso ter link de produto em mãos: create_article descobre sozinho pelo nome em 'topic', procurando primeiro no catálogo de links do usuário (list_affiliate_links / save_affiliate_link) e depois na busca da Amazon. Quando não dá para descobrir com segurança, o artigo volta com o aviso dizendo o que falta em vez de sair sem rastrear comissão. " +
             "Carrossel: generate_carousel gera as imagens dos slides (MarkupGo) — publique o resultado com create_post usando media_urls. " +
             "Reformatar foto: reformat_image adapta uma foto já existente pra proporção de cada rede via recorte com IA da Cloudinary (g_auto) — não gera imagem nova, só reenquadra. " +
             "Mídia com IA (Cloudflare/Kie.ai/OpenAI): generate_image (engine=\"workers-ai\" é grátis pela cota diária da Cloudflare; engine=\"kieai\" é pago), generate_video (Veo 3.1), generate_speech (narração) e generate_talking_video (Talking Objects — combina imagem+áudio com lip-sync) — mesmos motores das páginas do app, sem precisar abrir a UI. " +

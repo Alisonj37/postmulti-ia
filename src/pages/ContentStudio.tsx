@@ -59,6 +59,8 @@ import { buildSocialPostPrompt, trimToChannel, type SocialChannel } from "../../
 import { VIDEO_URL_HELP, buildVideoEmbed } from "../../cf-shared/videoEmbed";
 import { buildTrackingScript, type EventSummary } from "../../cf-shared/reviewEvents";
 import { extractAsin, extractMlbId } from "../../cf-shared/affiliate";
+import { AffiliateLinksPanel } from "@/components/AffiliateLinksPanel";
+import { findInCatalog, ambiguousMatches, type AffiliateLink } from "../../cf-shared/affiliateCatalog";
 import { apiFetch } from "@/lib/apiClient";
 
 const AMAZON_TAG_KEY = "amazon_associate_tag";
@@ -85,6 +87,11 @@ export default function ContentStudio() {
   const [productQuery, setProductQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const [candidates, setCandidates] = useState<ProductCandidate[]>([]);
+
+  // Catálogo de links do usuário — é o que faz o review dispensar colar URL.
+  const [catalog, setCatalog] = useState<AffiliateLink[]>([]);
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [catalogHit, setCatalogHit] = useState<AffiliateLink | null>(null);
 
   const [sourceMaterial, setSourceMaterial] = useState("");
 
@@ -244,6 +251,27 @@ export default function ContentStudio() {
     } finally {
       setReading(false);
     }
+  };
+
+  // Digitou o nome do produto: o link aparece sozinho, vindo do catálogo.
+  //
+  // É o coração do pedido "não quero entrar em cada plataforma para pegar o
+  // link". Só preenche quando o campo de URL está vazio — nunca sobrescreve
+  // uma escolha que a pessoa já fez.
+  useEffect(() => {
+    if (mode !== "review" || !topic.trim()) {
+      setCatalogHit(null);
+      return;
+    }
+    const achado = findInCatalog(catalog, topic);
+    setCatalogHit(achado?.entry ?? null);
+  }, [mode, topic, catalog]);
+
+  const usarDoCatalogo = (entry: AffiliateLink) => {
+    setProductUrl(entry.productUrl);
+    if (entry.affiliateUrl) setMlAffiliateUrl(entry.affiliateUrl);
+    if (entry.notes && !productNotes.trim()) setProductNotes(entry.notes);
+    toast.success(`Link de "${entry.name}" carregado do seu catálogo.`);
   };
 
   const handleSearchProducts = async () => {
@@ -793,6 +821,46 @@ export default function ContentStudio() {
 
         {mode === "review" && (
           <>
+            {/* O catálogo vem PRIMEIRO: é o caminho em que não se abre loja
+                nenhuma. A busca por palavra fica abaixo, para o produto que
+                ainda não foi cadastrado. */}
+            <div className="rounded-lg border border-border p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-xs">Meus links de afiliado ({catalog.length} produto(s))</Label>
+                <Button variant="ghost" size="sm" className="text-xs h-7" onClick={() => setCatalogOpen((v) => !v)}>
+                  {catalogOpen ? "Fechar" : "Gerenciar"}
+                </Button>
+              </div>
+
+              {catalogHit ? (
+                <div className="flex items-center gap-2 rounded-lg border border-primary/40 bg-primary/5 p-2">
+                  <p className="text-xs text-foreground flex-1 min-w-0 truncate">
+                    Achei no seu catálogo: <strong>{catalogHit.name}</strong>
+                    {catalogHit.marketplace === "mercadolivre" && !catalogHit.affiliateUrl ? " (sem link de afiliado)" : ""}
+                  </p>
+                  <Button size="sm" className="h-7 text-xs shrink-0" onClick={() => usarDoCatalogo(catalogHit)}>
+                    Usar este link
+                  </Button>
+                </div>
+              ) : topic.trim() && catalog.length > 0 ? (
+                <p className="text-[11px] text-muted-foreground">
+                  {ambiguousMatches(catalog, topic).length > 0
+                    ? `"${topic}" pode ser: ${ambiguousMatches(catalog, topic).map((c) => c.name).join(", ")} — escreva o nome completo.`
+                    : `"${topic}" não está no catálogo. Cadastre em "Gerenciar" e nunca mais precise colar o link.`}
+                </p>
+              ) : (
+                <p className="text-[11px] text-muted-foreground">
+                  Cadastre o produto uma vez e o link aparece sozinho ao digitar o nome — aqui e na automação por MCP.
+                </p>
+              )}
+
+              {catalogOpen && (
+                <div className="pt-2 border-t" style={{ borderColor: "var(--border-subtle)" }}>
+                  <AffiliateLinksPanel onChanged={setCatalog} />
+                </div>
+              )}
+            </div>
+
             <div>
               <Label className="text-xs">Pesquisar produto por palavra (usa sua chave do RapidAPI)</Label>
               <div className="flex gap-2">
