@@ -13,6 +13,10 @@ dist-ssr
 *.local
 .wrangler
 
+# Cache incremental do TypeScript (tsc -b). É regenerado a cada build, então
+# versioná-lo só fazia toda validação sujar a árvore de trabalho.
+*.tsbuildinfo
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
