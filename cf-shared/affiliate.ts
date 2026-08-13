@@ -24,9 +24,31 @@ export type Marketplace = "amazon" | "mercadolivre" | "outro";
 export interface AffiliateConfig {
   /** partnerTag da Amazon, ex.: "meusite-20". */
   amazonTag?: string;
+  /**
+   * Os parâmetros de rastreio do Mercado Livre, tirados de um link que VOCÊ
+   * gerou na Central de Afiliados — não são inventados aqui.
+   */
+  mlMattWord?: string;
+  mlMattTool?: string;
+  /**
+   * Liga a montagem automática do link do ML a partir dos parâmetros acima.
+   *
+   * Desligado por padrão, e de propósito: montar o link assim NÃO é o caminho
+   * documentado pelo programa (o documentado é gerar na Central). Enquanto
+   * estiver desligado, produto de ML fora do catálogo falha com instrução, em
+   * vez de sair com um link que talvez não pague comissão.
+   */
+  mlAutoLink?: boolean;
   /** Texto de divulgação. Vazio usa o padrão — nunca fica sem. */
   disclosure?: string;
 }
+
+/** Onde cada programa gera link — o atalho para quando falta cadastrar um produto. */
+export const AMAZON_PANEL_URL = "https://associados.amazon.com.br/";
+export const ML_PANEL_URL = "https://www.mercadolivre.com.br/afiliados/linkbuilder";
+
+export const ML_AUTO_LINK_WARNING =
+  "Montar o link do Mercado Livre a partir dos seus parâmetros matt_word/matt_tool não é o caminho documentado pelo programa (o documentado é gerar o link na Central de Afiliados). Antes de publicar em série, gere UM review assim, clique no link e confirme no relatório do painel que o clique apareceu.";
 
 export const DEFAULT_DISCLOSURE =
   "Este conteúdo contém links de afiliado. Ao comprar por eles, podemos receber uma comissão sem custo adicional para você. Preços e disponibilidade são consultados no momento da publicação e podem mudar — confira o valor atual na loja.";
@@ -126,11 +148,70 @@ export function isValidMlAffiliateLink(url: string): boolean {
   return !!host && ML_HOST.test(host);
 }
 
+export interface MlMattParams {
+  mattWord: string;
+  mattTool: string;
+}
+
+/**
+ * Lê os parâmetros de rastreio de um link que o usuário gerou na Central.
+ *
+ * É assim, e não pedindo para ele digitar, porque `matt_tool` é um número que
+ * ninguém decora e digitar errado significa comissão indo para o vazio — colar
+ * o link inteiro e deixar o programa extrair não tem esse risco.
+ *
+ * O link encurtado (mercadolivre.com/sec/…) não carrega os parâmetros: eles só
+ * aparecem depois do redirecionamento, que é trabalho de rede. Por isso devolve
+ * null nesse caso, em vez de fingir que leu.
+ */
+export function extractMlMattParams(url: string): MlMattParams | null {
+  try {
+    const u = new URL(url.trim());
+    if (!ML_HOST.test(u.hostname)) return null;
+    const mattWord = (u.searchParams.get("matt_word") || "").trim();
+    const mattTool = (u.searchParams.get("matt_tool") || "").trim();
+    if (!mattWord || !mattTool) return null;
+    return { mattWord, mattTool };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Monta o link do ML com os parâmetros do próprio usuário.
+ *
+ * Substitui os parâmetros em vez de anexar, pela mesma razão da Amazon: dois
+ * `matt_word` na mesma URL fazem o rastreio ir para o primeiro, e quem publicou
+ * acharia que está rastreando.
+ *
+ * Só é chamado quando o usuário LIGOU a montagem automática — ver
+ * ML_AUTO_LINK_WARNING.
+ */
+export function buildMlAffiliateUrl(url: string, params: MlMattParams): string {
+  if (!params.mattWord.trim() || !params.mattTool.trim()) {
+    throw new Error("Faltam os parâmetros de afiliado do Mercado Livre (matt_word e matt_tool).");
+  }
+  try {
+    const u = new URL(url.trim());
+    if (!ML_HOST.test(u.hostname)) {
+      throw new Error(`"${url}" não é um endereço do Mercado Livre.`);
+    }
+    u.searchParams.set("matt_word", params.mattWord.trim());
+    u.searchParams.set("matt_tool", params.mattTool.trim());
+    return u.toString();
+  } catch (e) {
+    if (e instanceof Error && e.message.includes("Mercado Livre")) throw e;
+    throw new Error(`Não reconheci "${url}" como um endereço válido.`);
+  }
+}
+
 export interface AffiliateTarget {
   /** URL do produto na loja, como a pessoa colou. */
   url: string;
-  /** Link de afiliado já gerado (obrigatório no Mercado Livre). */
+  /** Link de afiliado já gerado (o caminho oficial no Mercado Livre). */
   affiliateUrl?: string;
+  /** O link veio do catálogo salvo, e não de alguém colando agora. */
+  fromCatalog?: boolean;
 }
 
 export interface AffiliateResolution {
@@ -139,6 +220,14 @@ export interface AffiliateResolution {
   marketplace: Marketplace;
   /** Vazio quando o link não rastreia — a publicação monetizada deve parar aqui. */
   problem?: string;
+  /**
+   * De onde veio o link — é o que permite dizer na tela "este veio do seu
+   * catálogo" ou "este foi montado automaticamente", em vez de o usuário ter
+   * que adivinhar se o rastreio é o oficial.
+   */
+  source?: "colado" | "catalogo" | "tag" | "matt" | "sem-rastreio";
+  /** Alerta que não impede publicar, mas precisa ser lido (ver ML_AUTO_LINK_WARNING). */
+  warning?: string;
 }
 
 /**
@@ -154,40 +243,68 @@ export function resolveAffiliateUrl(target: AffiliateTarget, config: AffiliateCo
   if (marketplace === "amazon") {
     // Um link colado que já é Especial (veio do SiteStripe) é respeitado.
     if (target.affiliateUrl && detectMarketplace(target.affiliateUrl) === "amazon") {
-      return { url: target.affiliateUrl, marketplace };
+      return { url: target.affiliateUrl, marketplace, source: target.fromCatalog ? "catalogo" : "colado" };
     }
     if (!config.amazonTag?.trim()) {
       return {
         url: target.url,
         marketplace,
+        source: "sem-rastreio",
         problem: "Sem a tag de associado da Amazon, este link não rastreia. Cadastre a tag nas configurações de afiliado.",
       };
     }
-    return { url: buildAmazonAffiliateUrl(target.url, config.amazonTag), marketplace };
+    return { url: buildAmazonAffiliateUrl(target.url, config.amazonTag), marketplace, source: "tag" };
   }
 
   if (marketplace === "mercadolivre") {
-    if (!target.affiliateUrl?.trim()) {
-      return {
-        url: target.url,
-        marketplace,
-        problem:
-          "O Mercado Livre não permite montar link de afiliado a partir da URL — gere o link na Central de Afiliados do ML e cole no campo do produto.",
-      };
+    // 1º) O link gerado na Central — o caminho oficial, sempre preferido.
+    if (target.affiliateUrl?.trim()) {
+      if (!isValidMlAffiliateLink(target.affiliateUrl)) {
+        return {
+          url: target.url,
+          marketplace,
+          source: "sem-rastreio",
+          problem: "O link de afiliado colado não é um endereço do Mercado Livre. Confira se copiou o link certo.",
+        };
+      }
+      return { url: target.affiliateUrl.trim(), marketplace, source: target.fromCatalog ? "catalogo" : "colado" };
     }
-    if (!isValidMlAffiliateLink(target.affiliateUrl)) {
-      return {
-        url: target.url,
-        marketplace,
-        problem: "O link de afiliado colado não é um endereço do Mercado Livre. Confira se copiou o link certo.",
-      };
+
+    // 2º) Montado com os parâmetros do próprio usuário — só se ele ligou isso.
+    const mattWord = config.mlMattWord?.trim();
+    const mattTool = config.mlMattTool?.trim();
+    if (config.mlAutoLink && mattWord && mattTool) {
+      try {
+        return {
+          url: buildMlAffiliateUrl(target.url, { mattWord, mattTool }),
+          marketplace,
+          source: "matt",
+          warning: ML_AUTO_LINK_WARNING,
+        };
+      } catch (e) {
+        return {
+          url: target.url,
+          marketplace,
+          source: "sem-rastreio",
+          problem: e instanceof Error ? e.message : "Não consegui montar o link do Mercado Livre.",
+        };
+      }
     }
-    return { url: target.affiliateUrl.trim(), marketplace };
+
+    return {
+      url: target.url,
+      marketplace,
+      source: "sem-rastreio",
+      problem: config.mlAutoLink
+        ? `Sem os parâmetros matt_word/matt_tool não dá para montar o link. Cole um link que você gerou na Central (${ML_PANEL_URL}) nas configurações para o app extrair os seus parâmetros.`
+        : `Este produto do Mercado Livre não está no seu catálogo de links. Gere o link na Central de Afiliados (${ML_PANEL_URL}) e cadastre-o, ou ligue a montagem automática nas configurações.`,
+    };
   }
 
   return {
     url: target.affiliateUrl?.trim() || target.url,
     marketplace,
+    source: target.affiliateUrl ? (target.fromCatalog ? "catalogo" : "colado") : "sem-rastreio",
     problem: target.affiliateUrl ? undefined : "Loja não reconhecida — o link vai sem rastreamento de afiliado.",
   };
 }

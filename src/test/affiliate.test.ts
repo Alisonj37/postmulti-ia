@@ -10,6 +10,8 @@ import {
   extractMlbId,
   isValidMlAffiliateLink,
   resolveAffiliateUrl,
+  extractMlMattParams,
+  buildMlAffiliateUrl,
 } from "../../cf-shared/affiliate";
 
 describe("detectMarketplace", () => {
@@ -180,5 +182,107 @@ describe("ensureDisclosure", () => {
 
   it("texto em branco cai no padrão em vez de publicar sem aviso", () => {
     expect(ensureDisclosure("<p>Texto</p>", "   ")).toContain(DEFAULT_DISCLOSURE);
+  });
+});
+
+describe("extractMlMattParams", () => {
+  it("lê os parâmetros de um link gerado na Central", () => {
+    // Colar o link inteiro em vez de digitar matt_tool: é um número que
+    // ninguém decora, e digitar errado manda a comissão para o vazio.
+    const r = extractMlMattParams("https://www.mercadolivre.com.br/p/MLB123?matt_word=meunome&matt_tool=78793736");
+    expect(r).toEqual({ mattWord: "meunome", mattTool: "78793736" });
+  });
+
+  it("link encurtado não carrega os parâmetros — devolve nada em vez de fingir", () => {
+    expect(extractMlMattParams("https://mercadolivre.com/sec/1AbCdEf")).toBeNull();
+  });
+
+  it("link de outro domínio não vale, mesmo trazendo os parâmetros", () => {
+    expect(extractMlMattParams("https://loja.com/p?matt_word=x&matt_tool=1")).toBeNull();
+  });
+
+  it("faltando um dos dois, não serve", () => {
+    expect(extractMlMattParams("https://www.mercadolivre.com.br/p/MLB1?matt_word=so-esse")).toBeNull();
+  });
+});
+
+describe("buildMlAffiliateUrl", () => {
+  const params = { mattWord: "meunome", mattTool: "78793736" };
+
+  it("põe os parâmetros na URL do produto", () => {
+    const r = buildMlAffiliateUrl("https://www.mercadolivre.com.br/p/MLB123456789", params);
+    expect(r).toContain("matt_word=meunome");
+    expect(r).toContain("matt_tool=78793736");
+  });
+
+  it("SUBSTITUI parâmetros existentes em vez de duplicar", () => {
+    // Dois matt_word na mesma URL fazem o rastreio ir para o primeiro, e quem
+    // publicou acharia que está rastreando.
+    const r = buildMlAffiliateUrl("https://www.mercadolivre.com.br/p/MLB1?matt_word=outro&matt_tool=999", params);
+    expect((r.match(/matt_word=/g) || []).length).toBe(1);
+    expect(r).toContain("matt_word=meunome");
+    expect(r).not.toContain("matt_word=outro");
+  });
+
+  it("recusa URL que não é do Mercado Livre", () => {
+    expect(() => buildMlAffiliateUrl("https://www.amazon.com.br/dp/B0ABCDEFGH", params)).toThrow(/Mercado Livre/i);
+  });
+
+  it("sem os parâmetros, erra em vez de montar link que não rastreia", () => {
+    expect(() => buildMlAffiliateUrl("https://www.mercadolivre.com.br/p/MLB1", { mattWord: "", mattTool: "" })).toThrow(/matt_word/i);
+  });
+});
+
+describe("resolveAffiliateUrl — Mercado Livre automático", () => {
+  const produto = "https://produto.mercadolivre.com.br/MLB-123456789-fone";
+  const config = { mlMattWord: "meunome", mlMattTool: "78793736" };
+
+  it("desligado, NÃO monta link — avisa e manda para o catálogo/Central", () => {
+    // O padrão é o caminho oficial. Montar sozinho sem o usuário ter pedido
+    // seria publicar em série apoiado num mecanismo não documentado.
+    const r = resolveAffiliateUrl({ url: produto }, config);
+    expect(r.source).toBe("sem-rastreio");
+    expect(r.problem).toBeTruthy();
+    expect(r.url).not.toContain("matt_word");
+  });
+
+  it("ligado, monta o link com os parâmetros do próprio usuário", () => {
+    const r = resolveAffiliateUrl({ url: produto }, { ...config, mlAutoLink: true });
+    expect(r.source).toBe("matt");
+    expect(r.url).toContain("matt_word=meunome");
+    expect(r.problem).toBeUndefined();
+  });
+
+  it("ligado, o link montado vem com o aviso de conferir no painel", () => {
+    const r = resolveAffiliateUrl({ url: produto }, { ...config, mlAutoLink: true });
+    expect(r.warning).toMatch(/relatório do painel/i);
+  });
+
+  it("o link do catálogo ganha do automático — o oficial vem primeiro", () => {
+    const r = resolveAffiliateUrl(
+      { url: produto, affiliateUrl: "https://mercadolivre.com/sec/1AbCdEf", fromCatalog: true },
+      { ...config, mlAutoLink: true },
+    );
+    expect(r.url).toBe("https://mercadolivre.com/sec/1AbCdEf");
+    expect(r.source).toBe("catalogo");
+    expect(r.warning).toBeUndefined();
+  });
+
+  it("ligado mas sem parâmetros cadastrados: avisa, não inventa", () => {
+    const r = resolveAffiliateUrl({ url: produto }, { mlAutoLink: true });
+    expect(r.source).toBe("sem-rastreio");
+    expect(r.problem).toMatch(/matt_word/i);
+  });
+});
+
+describe("resolveAffiliateUrl — origem do link", () => {
+  it("diz que o link da Amazon veio da tag", () => {
+    expect(resolveAffiliateUrl({ url: "https://www.amazon.com.br/dp/B0ABCDEFGH" }, { amazonTag: "x-20" }).source).toBe("tag");
+  });
+
+  it("distingue link do catálogo de link colado agora", () => {
+    const especial = "https://www.amazon.com.br/dp/B0ABCDEFGH?tag=x-20";
+    expect(resolveAffiliateUrl({ url: especial, affiliateUrl: especial, fromCatalog: true }, {}).source).toBe("catalogo");
+    expect(resolveAffiliateUrl({ url: especial, affiliateUrl: especial }, {}).source).toBe("colado");
   });
 });

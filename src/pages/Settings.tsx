@@ -132,6 +132,39 @@ const API_KEYS_CONFIG = [
     docsUrl: "https://associados.amazon.com.br/",
   },
   {
+    id: "ml_matt_word",
+    label: "Mercado Livre — seu identificador (matt_word)",
+    apiKeyName: "ml_matt_word",
+    envKey: undefined,
+    icon: "🛍️",
+    // Não é para digitar de cabeça: os dois campos saem de um link que o
+    // usuário gerou na Central, e a tela do catálogo extrai os dois de uma vez.
+    description: "Sai de um link que você gerou na Central de Afiliados. Só é usado quando a montagem automática estiver ligada",
+    placeholder: "seunome",
+    docsUrl: "https://www.mercadolivre.com.br/afiliados/linkbuilder",
+  },
+  {
+    id: "ml_matt_tool",
+    label: "Mercado Livre — id da ferramenta (matt_tool)",
+    apiKeyName: "ml_matt_tool",
+    envKey: undefined,
+    icon: "🛍️",
+    description: "O número que acompanha o matt_word no mesmo link da Central",
+    placeholder: "78793736",
+    docsUrl: "https://www.mercadolivre.com.br/afiliados/linkbuilder",
+  },
+  {
+    id: "ml_auto_link",
+    label: "Mercado Livre — montar link automaticamente",
+    apiKeyName: "ml_auto_link",
+    envKey: undefined,
+    icon: "⚠️",
+    description:
+      "Escreva 1 para ligar. Com isso, produto do ML fora do catálogo ganha link montado com os seus parâmetros — o que NÃO é o caminho documentado pelo programa. Antes de publicar em série, confirme no relatório do painel que o clique aparece",
+    placeholder: "vazio = desligado",
+    docsUrl: "https://www.mercadolivre.com.br/afiliados/linkbuilder",
+  },
+  {
     id: "invideo",
     label: "InVideo AI",
     apiKeyName: "invideo",

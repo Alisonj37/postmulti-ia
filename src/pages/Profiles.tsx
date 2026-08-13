@@ -52,6 +52,7 @@ const SOURCE_LABEL: Record<AccountSource, string> = {
   youtube: "YouTube Direto",
   linkedin: "LinkedIn Direto",
   wordpress: "Sites WordPress",
+  affiliate: "Links de afiliado",
 };
 
 function build(source: AccountSource, id: string, name: string, platform: string): AssignableAccount {
