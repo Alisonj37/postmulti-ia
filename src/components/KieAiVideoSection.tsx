@@ -1,7 +1,6 @@
 import { useState, useEffect } from "react";
 import { Film, Loader2, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
@@ -12,9 +11,10 @@ import {
   VIDEO_MODELS as MODELS,
   DEFAULT_VIDEO_MODEL,
   type VideoAspectRatio,
-  type GenerationType,
 } from "@/services/kieai";
 import VideoActions from "@/components/VideoActions";
+import { ReferenceImages } from "@/components/ReferenceImages";
+import { VEO_MAX_REFERENCE_IMAGES } from "../../cf-shared/kieai";
 import { Link } from "react-router-dom";
 
 const ASPECT_RATIOS: { value: VideoAspectRatio; label: string }[] = [
@@ -29,12 +29,11 @@ const DURATIONS: { value: 5 | 10; label: string }[] = [
 ];
 
 export default function KieAiVideoSection() {
-  const [mode, setMode] = useState<GenerationType>("TEXT_2_VIDEO");
   const [model, setModel] = useState<string>(DEFAULT_VIDEO_MODEL);
   const [prompt, setPrompt] = useState("");
   const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>("16:9");
   const [duration, setDuration] = useState<5 | 10>(5);
-  const [imageUrl, setImageUrl] = useState("");
+  const [imageUrls, setImageUrls] = useState<string[]>([]);
   const [generating, setGenerating] = useState(false);
   const [resultUrl, setResultUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -49,11 +48,6 @@ export default function KieAiVideoSection() {
       toast.error("Digite o prompt do vídeo");
       return;
     }
-    if (mode === "REFERENCE_2_VIDEO" && !imageUrl.trim()) {
-      toast.error("Adicione a URL da imagem de referência");
-      return;
-    }
-
     setGenerating(true);
     setResultUrl(null);
     setError(null);
@@ -65,7 +59,7 @@ export default function KieAiVideoSection() {
         model,
         aspectRatio,
         duration,
-        imageUrls: mode === "REFERENCE_2_VIDEO" && imageUrl.trim() ? [imageUrl.trim()] : undefined,
+        imageUrls: imageUrls.length > 0 ? imageUrls : undefined,
       });
       setResultUrl(url);
       toast.success("Vídeo gerado com sucesso!");
@@ -90,26 +84,6 @@ export default function KieAiVideoSection() {
           </span>
         </div>
       )}
-
-      {/* Mode selector */}
-      <div className="glass rounded-xl p-5 space-y-4">
-        <Label className="text-foreground font-medium">Modo de Geração</Label>
-        <div className="grid grid-cols-2 gap-2">
-          {(["TEXT_2_VIDEO", "REFERENCE_2_VIDEO"] as const).map((m) => (
-            <button
-              key={m}
-              onClick={() => setMode(m)}
-              className={`p-3 rounded-lg border text-sm font-medium transition-all ${
-                mode === m
-                  ? "border-primary bg-primary/10 text-primary"
-                  : "border-border bg-accent/20 text-muted-foreground hover:border-primary/50"
-              }`}
-            >
-              {m === "TEXT_2_VIDEO" ? "Texto para Vídeo" : "Imagem para Vídeo"}
-            </button>
-          ))}
-        </div>
-      </div>
 
       {/* Model selector */}
       <div className="glass rounded-xl p-5 space-y-4">
@@ -136,25 +110,30 @@ export default function KieAiVideoSection() {
       <div className="glass rounded-xl p-5 space-y-4">
         <div className="space-y-1.5">
           <Label className="text-foreground font-medium">Prompt</Label>
+          {/* Alto e redimensionável: um prompt de vídeo bom passa de 2.000
+              caracteres, e revisar isso numa caixa de três linhas é inviável. */}
           <Textarea
-            placeholder="Descreva o vídeo que deseja criar..."
+            placeholder="Descreva o vídeo: quem aparece, o que acontece a cada segundo, o cenário, o áudio e o que EVITAR."
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
-            className="bg-accent/30 border-border min-h-[100px] resize-none"
+            className="bg-accent/30 border-border min-h-[220px]"
           />
+          <p className="text-[11px] text-muted-foreground">{prompt.length} caracteres</p>
         </div>
 
-        {mode === "REFERENCE_2_VIDEO" && (
-          <div className="space-y-1.5">
-            <Label className="text-foreground font-medium">URL da Imagem de Referência</Label>
-            <Input
-              placeholder="Cole a URL da imagem"
-              value={imageUrl}
-              onChange={(e) => setImageUrl(e.target.value)}
-              className="bg-accent/30 border-border"
-            />
-          </div>
-        )}
+        <div className="space-y-1.5">
+          <Label className="text-foreground font-medium">Fotos de referência (opcional)</Label>
+          <ReferenceImages
+            urls={imageUrls}
+            onChange={setImageUrls}
+            max={VEO_MAX_REFERENCE_IMAGES}
+            hint={
+              imageUrls.length === 0
+                ? "Sem fotos, o vídeo é criado só a partir do texto. Com fotos, a IA mantém o mesmo rosto e a mesma roupa do início ao fim."
+                : "Escolha as que mostram melhor o rosto e a roupa — mais fotos não deixam a identidade mais fiel."
+            }
+          />
+        </div>
       </div>
 
       {/* Settings */}

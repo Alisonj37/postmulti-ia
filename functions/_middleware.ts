@@ -103,6 +103,7 @@ import {
   generateKieTalkingVideo,
   KIE_IMAGE_MODELS,
   KIE_VIDEO_MODELS,
+  VEO_MAX_REFERENCE_IMAGES,
   type KieAspectRatio,
   type KieVideoAspectRatio,
 } from "../cf-shared/kieai";
@@ -1714,6 +1715,7 @@ async function toolGenerateVideo(env: Env, args: Record<string, unknown>): Promi
     model: typeof args.model === "string" ? args.model : undefined,
     aspectRatio,
     imageUrls,
+    imageMode: args.image_mode === "first_last" ? "first_last" : "reference",
     duration,
   });
   return { videoUrl, note: "Pode levar de 1 a 3 minutos. Publique com create_post usando media_urls, ou use como image_url em generate_talking_video." };
@@ -2350,7 +2352,7 @@ const TOOLS = [
   {
     name: "generate_video",
     description:
-      "Gera um vídeo com IA via Kie.ai/Google Veo 3.1 (mesmo motor da página 'Vídeo com IA' do app) a partir de um prompt em texto, opcionalmente usando uma imagem de referência. Pode levar de 1 a 3 minutos — a ferramenta aguarda e devolve a URL final já hospedada.",
+      "Gera um vídeo com IA via Kie.ai/Google Veo 3.1 (mesmo motor da página 'Vídeo com IA' do app) a partir de um prompt em texto, opcionalmente usando fotos de referência para manter a MESMA pessoa (rosto, roupa, corpo) do início ao fim. Pode levar de 1 a 3 minutos — a ferramenta aguarda e devolve a URL final já hospedada.",
     inputSchema: {
       type: "object",
       properties: {
@@ -2361,7 +2363,18 @@ const TOOLS = [
           description: `Modelo (padrão: veo3_fast). Opções: ${KIE_VIDEO_MODELS.map((m) => `${m.id} = ${m.label}`).join("; ")}.`,
         },
         aspect_ratio: { type: "string", enum: ["16:9", "9:16", "auto"], description: "Proporção (padrão: 16:9)." },
-        image_urls: { type: "array", items: { type: "string" }, description: "URL(s) de imagem de referência — presente = gera a partir da imagem (image-to-video); ausente = texto-para-vídeo." },
+        image_urls: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            `Fotos de referência. Sem elas, é texto-para-vídeo. Com elas (1 a ${VEO_MAX_REFERENCE_IMAGES}), a IA mantém o mesmo rosto, a mesma roupa e o mesmo corpo no vídeo inteiro. Mandar mais que ${VEO_MAX_REFERENCE_IMAGES} é erro, e não uma lista cortada em silêncio — escolha as que mostram melhor o rosto e a roupa.`,
+        },
+        image_mode: {
+          type: "string",
+          enum: ["reference", "first_last"],
+          description:
+            "O que fazer com as fotos. \"reference\" (padrão) = referência de identidade, a pessoa se mantém igual. \"first_last\" = a 1ª foto é o quadro inicial e a 2ª o final, e o vídeo é a transição entre elas (máximo 2).",
+        },
         duration: { type: "number", enum: [5, 10], description: "Duração em segundos (padrão: 5)." },
       },
       required: ["prompt"],
