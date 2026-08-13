@@ -27,7 +27,7 @@ export const ALL_PROFILES = "all";
 // "affiliate" não é uma rede social, mas é atribuível a um perfil pela mesma
 // mecânica: quem toca vários nichos não quer o link da cozinha aparecendo no
 // site de tecnologia.
-export type AccountSource = "zernio" | "meta" | "youtube" | "linkedin" | "wordpress" | "affiliate";
+export type AccountSource = "zernio" | "meta" | "youtube" | "linkedin" | "wordpress" | "tiktok" | "affiliate";
 
 export interface Profile {
   id: string;

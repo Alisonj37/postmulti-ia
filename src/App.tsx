@@ -30,6 +30,7 @@ const RemixVideo = lazy(() => import("@/pages/RemixVideo"));
 const VideoEditorPro = lazy(() => import("@/pages/VideoEditorPro"));
 const MetaBusiness = lazy(() => import("@/pages/MetaBusiness"));
 const YouTubeDirect = lazy(() => import("@/pages/YouTubeDirect"));
+const TikTokDirect = lazy(() => import("@/pages/TikTokDirect"));
 const LinkedInDirect = lazy(() => import("@/pages/LinkedInDirect"));
 const DirectCompose = lazy(() => import("@/pages/DirectCompose"));
 const ScrapingHub = lazy(() => import("@/pages/ScrapingHub"));
@@ -105,6 +106,7 @@ export default function App() {
                   <Route path="/publicar-direto" element={<DirectCompose />} />
                   <Route path="/meta-business" element={<MetaBusiness />} />
                   <Route path="/youtube-direto" element={<YouTubeDirect />} />
+                  <Route path="/tiktok-direto" element={<TikTokDirect />} />
                   <Route path="/linkedin-direto" element={<LinkedInDirect />} />
                   <Route path="/scraping" element={<ScrapingHub />} />
                   <Route path="/estudio" element={<ContentStudio />} />

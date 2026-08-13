@@ -45,6 +45,16 @@ import {
   scoreRelated,
 } from "../cf-shared/internalLinks";
 import { ensureDisclosure, ML_PANEL_URL, type AffiliateConfig } from "../cf-shared/affiliate";
+import {
+  TIKTOK_AUDIT_NOTICE,
+  fetchCreatorInfo as tiktokCreatorInfo,
+  fetchPublishStatus as tiktokPublishStatus,
+  publishVideo as tiktokPublishVideo,
+  type TikTokAccount,
+  type TikTokPrivacy,
+} from "../cf-shared/tiktokApi";
+import { accessTokenFor as tiktokAccessToken } from "./api/tiktok-publish";
+import { TIKTOK_KV_KEY } from "./api/tiktok-accounts";
 import { ambiguousMatches, findInCatalog } from "../cf-shared/affiliateCatalog";
 import { resolveProductForReview, type AmazonSearchHit } from "../cf-shared/affiliateResolve";
 import { loadAffiliateLinks, saveAffiliateLink } from "../cf-shared/affiliateStore";
@@ -993,6 +1003,84 @@ async function affiliateConfigFrom(env: Env): Promise<AffiliateConfig> {
     mlAutoLink: (await getStoredKey(env, "ml_auto_link")) === "1",
     disclosure: (await getStoredKey(env, "affiliate_disclosure")) || undefined,
   };
+}
+
+async function tiktokAccountsFor(env: Env): Promise<TikTokAccount[]> {
+  const all = await readList<TikTokAccount>(env.PMIA_KV, TIKTOK_KV_KEY);
+  const profileId = await resolveProfileId(env.PMIA_KV);
+  const assignments = await loadAssignments(env.PMIA_KV);
+  return filterAccountsByProfile(all, "tiktok", (a) => a.id, profileId, assignments);
+}
+
+async function toolListTikTokAccounts(env: Env): Promise<unknown> {
+  const accounts = await tiktokAccountsFor(env);
+  // Nunca a chave nem o token: credencial não sai em resposta de MCP.
+  return {
+    total: accounts.length,
+    accounts: accounts.map((a) => ({ id: a.id, name: a.displayName || a.label, open_id: a.openId })),
+    aviso: TIKTOK_AUDIT_NOTICE,
+  };
+}
+
+async function toolPublishTikTok(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare.");
+  const accounts = await tiktokAccountsFor(env);
+  const accountId = String(args.account_id ?? "").trim();
+  const account = accountId ? accounts.find((a) => a.id === accountId) : accounts[0];
+  if (!account) {
+    throw new Error(
+      "Nenhuma conta do TikTok conectada neste perfil. Conecte em TikTok Direto no app (list_tiktok_accounts mostra as disponíveis).",
+    );
+  }
+
+  const videoUrl = String(args.video_url ?? "").trim();
+  if (!videoUrl) throw new Error("O campo 'video_url' é obrigatório.");
+  const title = String(args.title ?? "").trim();
+  if (!title) throw new Error("O campo 'title' (a legenda) é obrigatório.");
+
+  const accessToken = await tiktokAccessToken(env.PMIA_KV, account);
+
+  let privacyOptions: TikTokPrivacy[] = [];
+  try {
+    privacyOptions = (await tiktokCreatorInfo(accessToken)).privacyOptions;
+  } catch {
+    // Sem a lista, buildPostInfo respeita a escolha e um erro do TikTok chega inteiro.
+  }
+
+  const { publishId, warnings } = await tiktokPublishVideo(
+    accessToken,
+    videoUrl,
+    {
+      title,
+      privacy: typeof args.privacy === "string" ? (args.privacy as TikTokPrivacy) : undefined,
+      disableComment: args.disable_comment === true,
+      disableDuet: args.disable_duet === true,
+      disableStitch: args.disable_stitch === true,
+    },
+    privacyOptions,
+  );
+
+  return {
+    publish_id: publishId,
+    account: account.displayName || account.label,
+    avisos: warnings,
+    aviso: TIKTOK_AUDIT_NOTICE,
+    note: "O TikTok processa o vídeo depois do envio — use get_tiktok_publish_status para confirmar que entrou no ar.",
+  };
+}
+
+async function toolTikTokPublishStatus(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare.");
+  const publishId = String(args.publish_id ?? "").trim();
+  if (!publishId) throw new Error("O campo 'publish_id' é obrigatório.");
+
+  const accounts = await tiktokAccountsFor(env);
+  const accountId = String(args.account_id ?? "").trim();
+  const account = accountId ? accounts.find((a) => a.id === accountId) : accounts[0];
+  if (!account) throw new Error("Nenhuma conta do TikTok conectada neste perfil.");
+
+  const accessToken = await tiktokAccessToken(env.PMIA_KV, account);
+  return tiktokPublishStatus(accessToken, publishId);
 }
 
 async function toolListAffiliateLinks(env: Env, args: Record<string, unknown>): Promise<unknown> {
@@ -2474,6 +2562,49 @@ const TOOLS = [
     },
   },
   {
+    name: "list_tiktok_accounts",
+    description:
+      "Lista as contas do TikTok conectadas DIRETO pela API oficial (sem a Zernio) no perfil ativo. Devolve id e nome — nunca credenciais. Use o id em publish_to_tiktok; com uma conta só, o id é opcional.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "publish_to_tiktok",
+    description:
+      "Publica um vídeo no TikTok pela API oficial, usando a conta conectada do próprio usuário — não passa pela Zernio nem consome o limite dela. O envio é imediato, mas o TikTok processa o vídeo depois: confirme com get_tiktok_publish_status antes de dizer que está no ar. IMPORTANTE: enquanto o app TikTok do usuário não passar pela auditoria do TikTok, todo vídeo sai privado (só ele vê) — é regra do TikTok e não dá para contornar.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        video_url: { type: "string", description: "URL pública do vídeo a publicar (até 64 MB)." },
+        title: { type: "string", description: "A legenda do post, com as hashtags." },
+        account_id: { type: "string", description: "Conta a usar. Com uma só conectada, pode omitir." },
+        privacy: {
+          type: "string",
+          enum: ["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "SELF_ONLY"],
+          description: "Quem pode ver. Padrão SELF_ONLY (privado). Uma opção que a conta não aceita é trocada pela permitida, com aviso na resposta.",
+        },
+        disable_comment: { type: "boolean", description: "Desliga comentários no post." },
+        disable_duet: { type: "boolean", description: "Desliga dueto." },
+        disable_stitch: { type: "boolean", description: "Desliga stitch." },
+      },
+      required: ["video_url", "title"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_tiktok_publish_status",
+    description:
+      "Confere o andamento de um envio ao TikTok pelo publish_id devolvido por publish_to_tiktok. PUBLISH_COMPLETE = está no ar; FAILED vem com o motivo. Enquanto estiver processando, nem confirme nem dê como perdido.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        publish_id: { type: "string", description: "O publish_id devolvido por publish_to_tiktok." },
+        account_id: { type: "string", description: "Conta usada no envio. Com uma só conectada, pode omitir." },
+      },
+      required: ["publish_id"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "list_affiliate_links",
     description:
       "O catálogo de links de afiliado do usuário — os links que ELE gerou nos programas da Amazon e do Mercado Livre. Com 'query', procura o produto pelo nome e devolve o link já pronto; sem 'query', lista tudo. É por causa deste catálogo que create_article no modo review NÃO precisa de product_url: passe só o nome do produto em 'topic'. Quando não acha, devolve os candidatos parecidos em vez de escolher um — link do produto errado num review publicado é pior do que review sem link.",
@@ -2778,6 +2909,12 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, o
       return toolListSites(env);
     case "search_products":
       return toolSearchProducts(env, args);
+    case "list_tiktok_accounts":
+      return toolListTikTokAccounts(env);
+    case "publish_to_tiktok":
+      return toolPublishTikTok(env, args);
+    case "get_tiktok_publish_status":
+      return toolTikTokPublishStatus(env, args);
     case "list_affiliate_links":
       return toolListAffiliateLinks(env, args);
     case "save_affiliate_link":
