@@ -15,6 +15,7 @@ const DIRECT_PAGES = [
   { to: "/meta-business", icon: "📘", label: "Meta Business", hint: "Instagram e Facebook" },
   { to: "/youtube-direto", icon: "🎬", label: "YouTube", hint: "Vídeo, capa e agendamento" },
   { to: "/linkedin-direto", icon: "💼", label: "LinkedIn", hint: "Perfil e páginas" },
+  { to: "/tiktok-direto", icon: "🎵", label: "TikTok", hint: "Sem passar pela Zernio" },
 ];
 
 const PLATFORM_META: Record<string, { icon: string; color: string }> = {
