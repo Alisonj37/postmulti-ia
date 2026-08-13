@@ -140,7 +140,18 @@ export class VideoJob extends Container<Env> {
       // nenhum. Passando o corpo direto, o pico de memória deixa de depender
       // do tamanho do vídeo.
       if (!result.body) throw new Error("O Container respondeu sem corpo — o vídeo final não chegou.");
-      await this.env.PMIA_MEDIA.put(resultKey, result.body, { httpMetadata: { contentType: "video/mp4" } });
+      // O Container manda `content-length` (server.mjs faz stat() do arquivo
+      // antes de responder), mas o proxy do binding Container perde a marca
+      // de "fixed length" do stream ao repassar a resposta — R2.put() então
+      // rejeita com "Provided readable stream must have a known length".
+      // Reembrulhar em FixedLengthStream é o jeito documentado da Cloudflare
+      // de dar essa garantia de volta sem materializar o vídeo inteiro em
+      // memória (mesma razão do streaming acima).
+      const contentLength = result.headers.get("content-length");
+      const body = contentLength
+        ? result.body.pipeThrough(new FixedLengthStream(Number(contentLength)))
+        : result.body;
+      await this.env.PMIA_MEDIA.put(resultKey, body, { httpMetadata: { contentType: "video/mp4" } });
 
       await setStatus(this.env, jobId, { status: "done", stage: "completed", step: "concluído", resultKey });
     } catch (e) {
