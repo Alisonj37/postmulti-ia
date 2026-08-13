@@ -25,6 +25,7 @@ import { Textarea } from "@/components/ui/textarea";
 import ViralTemplatesDialog, { type ViralTemplate } from "@/components/ViralTemplatesDialog";
 import VideoActions from "@/components/VideoActions";
 import KieAiVideoSection from "@/components/KieAiVideoSection";
+import { VEO_MAX_REFERENCE_IMAGES } from "../../cf-shared/kieai";
 
 const VIDEO_STYLES = [
   { value: "educational", label: "Educativo", icon: "📚", desc: "Informativo e didático" },
@@ -238,6 +239,20 @@ export default function CreateFullVideo() {
               </div>
             </div>
 
+      {/* Geração por prompt + fotos — o fluxo mais pedido, então vem primeiro.
+          Antes ficava no rodapé, abaixo de outra ferramenta, e passava
+          despercebido. */}
+      <div>
+        <h2 className="text-xl font-bold text-foreground flex items-center gap-2 mb-1">
+          🎬 Gerar vídeo com IA (prompt + suas fotos)
+        </h2>
+        <p className="text-muted-foreground text-sm mb-5">
+          Escreva o prompt, envie até {VEO_MAX_REFERENCE_IMAGES} fotos de referência para manter o mesmo rosto e a mesma
+          roupa, e escolha o modelo e o formato (9:16 para Reels/TikTok/Shorts).
+        </p>
+        <KieAiVideoSection />
+      </div>
+
             <div className="grid grid-cols-2 gap-4">
               {/* Duration */}
               <div className="space-y-2">
@@ -396,16 +411,6 @@ export default function CreateFullVideo() {
         </div>
       </div>
 
-      {/* KIE.AI Video Generation */}
-      <div className="border-t border-border pt-6">
-        <h2 className="text-xl font-bold text-foreground flex items-center gap-2 mb-1">
-          🎬 Gerar Vídeo com IA (Kie.ai)
-        </h2>
-        <p className="text-muted-foreground text-sm mb-5">
-          Use o Google Veo 3.1 (Quality, Fast ou Lite) para gerar vídeos com IA
-        </p>
-        <KieAiVideoSection />
-      </div>
     </div>
   );
 }

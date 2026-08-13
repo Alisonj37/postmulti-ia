@@ -65,6 +65,57 @@ export const DEFAULT_KIE_VIDEO_MODEL = "veo3_fast";
 export type KieAspectRatio = "1:1" | "16:9" | "9:16" | "3:2" | "2:3" | "4:3" | "3:4" | "4:5" | "5:4" | "auto";
 export type KieVideoAspectRatio = "16:9" | "9:16" | "auto";
 
+/**
+ * O que a API do Veo deve fazer com as imagens enviadas.
+ *
+ * - `reference`: as imagens são REFERÊNCIA DE IDENTIDADE — o rosto, a roupa e o
+ *   corpo da pessoa se mantêm ao longo do vídeo inteiro. De 1 a 3 imagens.
+ * - `first_last`: a primeira imagem é o quadro inicial e a segunda (opcional) o
+ *   quadro final. O vídeo é a transição entre elas. De 1 a 2 imagens.
+ *
+ * São coisas diferentes e a API precisa saber qual é: sem `generationType` ela
+ * não trata as imagens como referência de identidade, e o vídeo sai com outra
+ * pessoa. Era exatamente o que acontecia aqui — o campo nunca era enviado.
+ */
+export type KieVideoImageMode = "reference" | "first_last";
+
+/** Limites da API do Veo por modo. Estourar significa erro do outro lado, então é barrado aqui. */
+export const VEO_MAX_REFERENCE_IMAGES = 3;
+export const VEO_MAX_FIRST_LAST_IMAGES = 2;
+
+export interface VeoGenerationPlan {
+  generationType: "TEXT_2_VIDEO" | "REFERENCE_2_VIDEO" | "FIRST_AND_LAST_FRAMES_2_VIDEO";
+  imageUrls: string[];
+}
+
+/**
+ * Decide o generationType e confere a quantidade de imagens.
+ *
+ * Erra alto em vez de cortar a lista em silêncio: quem mandou cinco fotos
+ * escolheu cinco de propósito, e receber um vídeo feito com três sem aviso
+ * nenhum é pior do que ser mandado de volta para escolher.
+ */
+export function planVeoGeneration(imageUrls: string[] | undefined, mode: KieVideoImageMode = "reference"): VeoGenerationPlan {
+  const urls = (imageUrls ?? []).filter((u) => !!u && u.trim()).map((u) => u.trim());
+  if (urls.length === 0) return { generationType: "TEXT_2_VIDEO", imageUrls: [] };
+
+  if (mode === "first_last") {
+    if (urls.length > VEO_MAX_FIRST_LAST_IMAGES) {
+      throw new Error(
+        `No modo primeiro/último quadro o Veo aceita no máximo ${VEO_MAX_FIRST_LAST_IMAGES} imagens (a inicial e a final). Você enviou ${urls.length}.`,
+      );
+    }
+    return { generationType: "FIRST_AND_LAST_FRAMES_2_VIDEO", imageUrls: urls };
+  }
+
+  if (urls.length > VEO_MAX_REFERENCE_IMAGES) {
+    throw new Error(
+      `O Veo aceita no máximo ${VEO_MAX_REFERENCE_IMAGES} imagens de referência e você enviou ${urls.length}. Escolha as ${VEO_MAX_REFERENCE_IMAGES} que mostram melhor o rosto e a roupa — mais imagens não deixam a identidade mais fiel.`,
+    );
+  }
+  return { generationType: "REFERENCE_2_VIDEO", imageUrls: urls };
+}
+
 export function findImageModel(id: string | undefined): KieModelDef {
   return KIE_IMAGE_MODELS.find((m) => m.id === id) ?? KIE_IMAGE_MODELS[0];
 }
@@ -227,6 +278,8 @@ export interface GenerateKieVideoParams {
   model?: string;
   aspectRatio?: KieVideoAspectRatio;
   imageUrls?: string[];
+  /** O que fazer com as imagens. Padrão: referência de identidade. */
+  imageMode?: KieVideoImageMode;
   duration?: 5 | 10;
 }
 
@@ -238,11 +291,16 @@ export async function generateKieVideo(apiKey: string, params: GenerateKieVideoP
   const duration = params.duration || 5;
 
   if (def.family === "veo") {
+    // generationType é o que diz à API se as imagens são referência de
+    // identidade ou quadros inicial/final. Sem ele, imagens enviadas não viram
+    // referência e o vídeo sai com outra pessoa.
+    const plan = planVeoGeneration(imageUrls, params.imageMode);
     const taskId = await veoCreate(apiKey, {
       prompt: params.prompt,
       model: def.id,
       aspectRatio,
-      ...(imageUrls.length > 0 ? { imageUrls } : {}),
+      generationType: plan.generationType,
+      ...(plan.imageUrls.length > 0 ? { imageUrls: plan.imageUrls } : {}),
     });
     const urls = await veoPoll(apiKey, taskId, 60, 5000);
     return urls[0];
