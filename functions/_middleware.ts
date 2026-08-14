@@ -118,6 +118,8 @@ import {
   type KieVideoAspectRatio,
 } from "../cf-shared/kieai";
 import { generateFreeImage, FREE_ENGINE, WORKERS_AI_IMAGE_MODELS, type WorkersAiBinding } from "../cf-shared/workersAi";
+import { putBase64ToBucket, type R2Bucket } from "../cf-shared/mediaStore";
+import { MEDIA_KEY, addItems, type MediaKind } from "../cf-shared/mediaLibrary";
 import {
   fetchFacebookAnalytics,
   fetchInstagramAnalytics,
@@ -155,6 +157,8 @@ interface Env {
   MCP_ACCESS_TOKEN?: string;
   ZERNIO_API_KEY?: string;
   PMIA_KV?: KVNamespace;
+  /** R2 bucket that backs the media library and /media/<key> — used by upload_media to host files the agent sends as bytes. */
+  PMIA_MEDIA?: R2Bucket;
   /** Workers AI binding — free image engine. Absent until it's added in the Pages dashboard. */
   AI?: WorkersAiBinding;
   /** Base URL of the standalone video-editor Worker (workers/video-editor) — a separate Cloudflare project, not a Pages Function. Absent until deployed and configured. */
@@ -1751,6 +1755,55 @@ async function toolReformatImage(env: Env, args: Record<string, unknown>): Promi
   };
 }
 
+/**
+ * Hospeda um arquivo que o agente manda em bytes (base64) — não uma URL.
+ *
+ * Toda outra ferramenta de mídia aqui (generate_image, generate_carousel...)
+ * já devolve uma URL pronta, porque quem gerou a imagem foi um serviço
+ * externo. Isto cobre o caso oposto: quando o próprio agente é a origem do
+ * arquivo — um design que a Claude desenhou dentro da conversa (Artifacts),
+ * uma captura de tela, algo baixado de outro lugar — e não existe endereço
+ * público nenhum para create_post buscar. Sem isso, esse arquivo ficava preso
+ * na conversa: dava para ver, não para publicar.
+ */
+async function toolUploadMedia(env: Env, args: Record<string, unknown>, origin: string): Promise<unknown> {
+  if (!env.PMIA_MEDIA) {
+    throw new Error("Armazenamento de mídia (bucket R2) não configurado neste servidor — associe PMIA_MEDIA no Cloudflare Pages.");
+  }
+  const base64 = String(args.base64 ?? "").trim();
+  if (!base64) throw new Error("O campo 'base64' é obrigatório — o conteúdo do arquivo, codificado em base64.");
+  const contentType = String(args.content_type ?? "").trim();
+  if (!contentType) throw new Error("O campo 'content_type' é obrigatório (ex.: image/png, video/mp4).");
+
+  const copy = await putBase64ToBucket(env.PMIA_MEDIA, base64, contentType, origin);
+
+  // Entra na Biblioteca de Mídia como qualquer outra peça gerada — para
+  // aparecer na tela e ser reaproveitável depois, não só nesta chamada.
+  if (env.PMIA_KV) {
+    const kind: MediaKind = contentType.startsWith("video/") ? "video" : contentType.startsWith("audio/") ? "audio" : "image";
+    const existing = await readList<import("../cf-shared/mediaLibrary").MediaItem>(env.PMIA_KV, MEDIA_KEY);
+    const updated = addItems(existing, [
+      {
+        url: copy.url,
+        kind,
+        title: typeof args.title === "string" ? args.title : undefined,
+        source: "mcp-upload",
+        storedKey: copy.key,
+        storedUrl: copy.url,
+        bytes: copy.bytes,
+      },
+    ]);
+    await writeList(env.PMIA_KV, MEDIA_KEY, updated);
+  }
+
+  return {
+    url: copy.url,
+    bytes: copy.bytes,
+    contentType: copy.contentType,
+    note: "Publique com create_post usando media_urls, ou use como input_image/image_url em outras ferramentas.",
+  };
+}
+
 // ---- AI media generation (Kie.ai + OpenAI TTS) — same engines behind the
 // app's "Vídeo com IA", "Gerar Imagem com IA" and "Talking Objects" pages, so
 // an MCP client can create the same media without going through the UI. ----
@@ -2411,6 +2464,21 @@ const TOOLS = [
     },
   },
   {
+    name: "upload_media",
+    description:
+      "Hospeda um arquivo que VOCÊ tem em mãos (não uma URL) e devolve o endereço público para usar em create_post, create_article ou qualquer outra ferramenta que peça uma URL de mídia. É o caminho para publicar algo que você mesmo desenhou ou gerou nesta conversa (um design/pôster criado como artifact, uma captura de tela, um arquivo enviado pelo usuário) — sem isso, esse arquivo fica preso na conversa e não tem como virar post. Envie os bytes em base64. Limite de 100 MB.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Conteúdo do arquivo em base64 (aceita também com o prefixo data:...;base64,)." },
+        content_type: { type: "string", description: "Tipo MIME do arquivo, ex.: image/png, image/jpeg, video/mp4." },
+        title: { type: "string", description: "Rótulo curto opcional, para reconhecer o arquivo depois na Biblioteca de Mídia." },
+      },
+      required: ["base64", "content_type"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "generate_image",
     description:
       "Gera uma imagem com IA (mesmo motor da página 'Gerar Imagem com IA' do app) a partir de um prompt em texto. Devolve a URL já hospedada — publique com create_post usando media_urls. Dois motores: engine=\"workers-ai\" usa a cota grátis diária da Cloudflare (FLUX.1 schnell, sem custo, ~20-50 imagens/dia) e engine=\"kieai\" usa os modelos pagos (GPT Image 2, Nano Banana). Prefira o grátis quando o usuário não pedir um modelo específico.",
@@ -2933,6 +3001,8 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, o
       return toolGenerateSocialCard(env, args);
     case "reformat_image":
       return toolReformatImage(env, args);
+    case "upload_media":
+      return toolUploadMedia(env, args, origin);
     case "generate_image":
       return toolGenerateImage(env, args);
     case "generate_video":
@@ -3023,6 +3093,7 @@ async function handleRpc(env: Env, message: JsonRpcRequest, origin: string): Pro
             "Carrossel: generate_carousel gera as imagens dos slides (MarkupGo) — publique o resultado com create_post usando media_urls. " +
             "Reformatar foto: reformat_image adapta uma foto já existente pra proporção de cada rede via recorte com IA da Cloudinary (g_auto) — não gera imagem nova, só reenquadra. " +
             "Mídia com IA (Cloudflare/Kie.ai/OpenAI): generate_image (engine=\"workers-ai\" é grátis pela cota diária da Cloudflare; engine=\"kieai\" é pago), generate_video (Veo 3.1), generate_speech (narração) e generate_talking_video (Talking Objects — combina imagem+áudio com lip-sync) — mesmos motores das páginas do app, sem precisar abrir a UI. " +
+            "Publicar um arquivo que você mesmo gerou (não uma URL): upload_media hospeda os bytes em base64 e devolve o endereço público — é o caminho para um design/artifact criado nesta conversa virar media_urls em create_post. " +
             "Legenda: add_subtitles_to_video queima legendas no vídeo (transcrição automática via Whisper) — use ANTES de create_post ao publicar vídeo falado no TikTok/Reels/Shorts, passando a URL retornada em media_urls. " +
             "Edição profissional: edit_video roda ffmpeg de verdade (corte, legenda com karaokê real, marca d'água, transição entre clipes, faixa de áudio, ou filtro cru avançado) — é assíncrono, retorna job_id na hora; acompanhe e pegue a URL final com get_video_job. " +
             "Automações: list_automations/create_automation/set_automation_active/delete_automation — repost nativo ou webhook n8n disparado ao publicar. " +
