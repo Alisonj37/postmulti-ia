@@ -20,6 +20,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import MediaLibraryPicker from "@/components/MediaLibraryPicker";
+import { clientKeyWarning } from "../../cf-shared/tiktokApi";
 import {
   deleteTikTokAccount,
   exchangeTikTokCode,
@@ -208,6 +209,10 @@ export default function TikTokDirect() {
             <li>
               Cadastre esta URL de retorno, exatamente assim: <code className="break-all">{redirectUri}</code>
             </li>
+            <li>
+              Se o TikTok pedir para verificar o site, o arquivo dele já é servido aqui — confira abrindo{" "}
+              <code className="break-all">{window.location.origin}/</code> + o nome do arquivo .txt que o portal deu.
+            </li>
             <li>Copie o Client Key e o Client Secret e cole abaixo.</li>
           </ol>
           <a
@@ -224,6 +229,11 @@ export default function TikTokDirect() {
           <div>
             <Label className="text-xs">Client Key</Label>
             <Input value={clientKey} onChange={(e) => setClientKey(e.target.value)} placeholder="aw1234567890abcdef" className="text-sm bg-accent/20 border-border" />
+            {/* O erro "client_key" acontece na tela do TikTok, então o app nunca
+                fica sabendo. Conferir o formato aqui é a única chance de avisar. */}
+            {clientKeyWarning(clientKey) && (
+              <p className="text-[11px] mt-1" style={{ color: "var(--accent-warning)" }}>{clientKeyWarning(clientKey)}</p>
+            )}
           </div>
           <div>
             <Label className="text-xs">Client Secret</Label>
