@@ -22,7 +22,24 @@ import { fetchAnalytics } from "../cf-shared/analytics";
 import { publishToMetaTargets, type MetaPostType } from "../cf-shared/metaGraph";
 import { extractAuto, searchAuto, extractUrl, searchQuery, PROVIDERS, type Provider, type ScrapeKeys, type SearchTopic } from "../cf-shared/scraping";
 import { publishToYouTube, type YouTubeAccount as YouTubeApiAccount } from "../cf-shared/youtubeApi";
-import { createPost, resolveTermIds, searchPosts, uploadFeaturedImage, type WordPressSite, type WpPostStatus } from "../cf-shared/wordpress";
+import {
+  createPost,
+  resolveTermIds,
+  searchPosts,
+  uploadFeaturedImage,
+  listPosts,
+  getPost,
+  updatePost,
+  deletePost,
+  listPlugins,
+  installPlugin,
+  setPluginStatus,
+  getRobotsTxt,
+  updateRobotsTxt,
+  VETTED_PLUGINS,
+  type WordPressSite,
+  type WpPostStatus,
+} from "../cf-shared/wordpress";
 import { assembleArticleHtml, buildContentPrompt, parseGeneratedContent, slugify, type ContentMode, type ExperienceType } from "../cf-shared/contentStudio";
 import { buildArticleJsonLd, hasJsonLd, JSONLD_STRIPPED_HELP } from "../cf-shared/schema";
 import {
@@ -35,7 +52,7 @@ import {
   parseOutline,
   planSectionBudget,
 } from "../cf-shared/longForm";
-import { buildSeoMeta, rankMathMetaMissing, REGISTER_META_HELP, REGISTER_META_SNIPPET } from "../cf-shared/seoMeta";
+import { buildSeoMeta, RANK_MATH_KEYS, rankMathMetaMissing, REGISTER_META_HELP, REGISTER_META_SNIPPET } from "../cf-shared/seoMeta";
 import {
   applyLinkPolicy,
   buildRelatedBlock,
@@ -1497,6 +1514,156 @@ async function toolPublishArticle(env: Env, args: Record<string, unknown>): Prom
   };
 }
 
+// ---- Gestão de site WordPress já publicado — editar post, plugins, SEO, robots.txt ----
+//
+// create_article/publish_article cobrem só a criação (rascunho por padrão,
+// §13). Isto é o que faltava para "acesso total": mexer no que já está no ar.
+// Diferente da separação create/publish, aqui não há um passo de rascunho —
+// quem chama update_wordpress_post está pedindo a edição direta de um post
+// já publicado, e o pedido explícito É a revisão humana.
+
+async function resolveWordPressSite(env: Env, siteId: string): Promise<WordPressSite> {
+  const trimmed = siteId.trim();
+  if (!trimmed) throw new Error("O campo 'site_id' é obrigatório (use list_sites para ver os sites).");
+  const sites = await getWordPressSites(env);
+  const site = sites.find((s) => s.id === trimmed);
+  if (!site) throw new Error("Site não encontrado. Use list_sites para ver os sites disponíveis.");
+  return site;
+}
+
+async function toolListWordPressPosts(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const posts = await listPosts(site, {
+    search: args.search ? String(args.search) : undefined,
+    status: args.status ? String(args.status) : undefined,
+    perPage: args.per_page ? Number(args.per_page) : undefined,
+    page: args.page ? Number(args.page) : undefined,
+  });
+  return { site: site.label, total: posts.length, posts };
+}
+
+async function toolGetWordPressPost(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const postId = Number(args.post_id ?? 0);
+  if (!postId) throw new Error("O campo 'post_id' é obrigatório (use list_wordpress_posts para ver os IDs).");
+  const post = await getPost(site, postId);
+  return { site: site.label, ...post };
+}
+
+async function toolUpdateWordPressPost(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const postId = Number(args.post_id ?? 0);
+  if (!postId) throw new Error("O campo 'post_id' é obrigatório (use list_wordpress_posts para ver os IDs).");
+
+  let categoryIds: number[] | undefined;
+  if (Array.isArray(args.categories) && args.categories.length > 0) {
+    categoryIds = await resolveTermIds(site, "categories", args.categories.map(String));
+  }
+  let tagIds: number[] | undefined;
+  if (Array.isArray(args.tags) && args.tags.length > 0) {
+    tagIds = await resolveTermIds(site, "tags", args.tags.map(String));
+  }
+
+  const status = args.status ? String(args.status) : undefined;
+  const validStatus: WpPostStatus[] = ["publish", "draft", "future", "pending", "private"];
+  if (status && !validStatus.includes(status as WpPostStatus)) {
+    throw new Error(`status inválido. Use um de: ${validStatus.join(", ")}.`);
+  }
+  if (status === "future" && !args.scheduled_at) {
+    throw new Error("Para reagendar (status='future'), informe scheduled_at.");
+  }
+
+  const updated = await updatePost(site, postId, {
+    title: args.title ? String(args.title) : undefined,
+    content: args.content ? String(args.content) : undefined,
+    excerpt: args.excerpt ? String(args.excerpt) : undefined,
+    slug: args.slug ? String(args.slug) : undefined,
+    status: status as WpPostStatus | undefined,
+    dateGmt: args.scheduled_at ? new Date(String(args.scheduled_at)).toISOString().replace(/\.\d{3}Z$/, "") : undefined,
+    categoryIds,
+    tagIds,
+  });
+
+  return { site: site.label, id: updated.id, status: updated.status, url: updated.link };
+}
+
+async function toolDeleteWordPressPost(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const postId = Number(args.post_id ?? 0);
+  if (!postId) throw new Error("O campo 'post_id' é obrigatório (use list_wordpress_posts para ver os IDs).");
+  const result = await deletePost(site, postId, Boolean(args.force));
+  return { site: site.label, id: postId, deleted: result.deleted };
+}
+
+async function toolListWordPressPlugins(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const plugins = await listPlugins(site);
+  return { site: site.label, total: plugins.length, plugins };
+}
+
+async function toolInstallWordPressPlugin(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const slug = String(args.slug ?? "").trim();
+  if (!slug) throw new Error("O campo 'slug' é obrigatório.");
+  const plugin = await installPlugin(site, slug);
+  return { site: site.label, ...plugin };
+}
+
+async function toolSetWordPressPluginStatus(env: Env, args: Record<string, unknown>, status: "active" | "inactive"): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const pluginFile = String(args.plugin ?? "").trim();
+  if (!pluginFile) throw new Error("O campo 'plugin' é obrigatório (formato pasta/arquivo.php, via list_wordpress_plugins).");
+  const plugin = await setPluginStatus(site, pluginFile, status);
+  return { site: site.label, ...plugin };
+}
+
+async function toolUpdateWordPressSeo(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const postId = Number(args.post_id ?? 0);
+  if (!postId) throw new Error("O campo 'post_id' é obrigatório.");
+
+  const seoMeta = buildSeoMeta({
+    metaTitle: args.title ? String(args.title) : undefined,
+    metaDescription: args.description ? String(args.description) : undefined,
+    focusKeyword: args.focus_keyword ? String(args.focus_keyword) : undefined,
+    canonicalUrl: args.canonical_url ? String(args.canonical_url) : undefined,
+  });
+  if (Object.keys(seoMeta).length === 0) throw new Error("Informe ao menos um campo de SEO para atualizar.");
+
+  const updated = await updatePost(site, postId, { meta: seoMeta });
+
+  const faltando = rankMathMetaMissing(seoMeta, updated.meta);
+  const warnings: string[] = [];
+  let rankMathSnippet: string | undefined;
+  if (faltando.length > 0) {
+    warnings.push(`${REGISTER_META_HELP} Campos perdidos: ${faltando.join(", ")}.`);
+    rankMathSnippet = REGISTER_META_SNIPPET;
+  }
+
+  return {
+    site: site.label,
+    id: updated.id,
+    url: updated.link,
+    seo_aplicado: Object.values(RANK_MATH_KEYS).some((k) => Boolean(seoMeta[k])) && faltando.length === 0,
+    warnings,
+    rank_math_snippet: rankMathSnippet,
+  };
+}
+
+async function toolGetWordPressRobotsTxt(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const result = await getRobotsTxt(site);
+  return { site: site.label, ...result };
+}
+
+async function toolUpdateWordPressRobotsTxt(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const content = String(args.content ?? "");
+  if (!content.trim()) throw new Error("O campo 'content' é obrigatório.");
+  const result = await updateRobotsTxt(site, content);
+  return { site: site.label, ...result };
+}
+
 // ---- Direct LinkedIn — separate from Zernio ----
 
 async function getLinkedInAccounts(env: Env): Promise<StoredLinkedInAccount[]> {
@@ -2702,6 +2869,164 @@ const TOOLS = [
     },
   },
   {
+    name: "list_wordpress_posts",
+    description:
+      "Lista posts de um site WordPress conectado (id, título, status, slug, url, data) — inclui rascunhos. Diferente de list_sites, que só lista os sites: use isto para achar o post_id antes de editar ou excluir com update_wordpress_post/delete_wordpress_post.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        search: { type: "string", description: "Filtrar por texto no título/conteúdo (opcional)." },
+        status: { type: "string", enum: ["publish", "draft", "future", "pending", "private", "any"], description: "Filtrar por status (opcional)." },
+        per_page: { type: "number", description: "Resultados por página (padrão 20)." },
+        page: { type: "number", description: "Página (padrão 1)." },
+      },
+      required: ["site_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_wordpress_post",
+    description: "Lê o conteúdo completo (título, html cru, excerpt, categorias, tags) de um post já publicado — use antes de editar, para saber o que já está no ar.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        post_id: { type: "number", description: "Id do post (via list_wordpress_posts)." },
+      },
+      required: ["site_id", "post_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "update_wordpress_post",
+    description:
+      "Edita um post JÁ PUBLICADO (título, conteúdo html, excerpt, slug, status, categorias, tags, reagendamento) — diferente de publish_article, que só cria posts novos como rascunho. Passe apenas os campos que quer mudar; o resto do post fica como está.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        post_id: { type: "number", description: "Id do post (via list_wordpress_posts ou get_wordpress_post)." },
+        title: { type: "string", description: "Novo título (opcional)." },
+        content: { type: "string", description: "Novo conteúdo em HTML (opcional) — substitui o corpo inteiro do post." },
+        excerpt: { type: "string", description: "Novo resumo/meta description (opcional)." },
+        slug: { type: "string", description: "Novo slug da URL (opcional — muda o link do post)." },
+        status: { type: "string", enum: ["publish", "draft", "future", "pending", "private"], description: "Novo status (opcional)." },
+        categories: { type: "array", items: { type: "string" }, description: "Nomes de categoria (opcional) — cria a que não existir, substitui as categorias atuais." },
+        tags: { type: "array", items: { type: "string" }, description: "Nomes de tag (opcional) — substitui as tags atuais." },
+        scheduled_at: { type: "string", description: "Data/hora ISO 8601 — use junto de status='future' para reagendar." },
+      },
+      required: ["site_id", "post_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "delete_wordpress_post",
+    description: "Exclui um post do WordPress. Por padrão manda pra lixeira (recuperável); force=true apaga em definitivo.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        post_id: { type: "number", description: "Id do post (via list_wordpress_posts)." },
+        force: { type: "boolean", description: "true para apagar em definitivo, pulando a lixeira (padrão: false)." },
+      },
+      required: ["site_id", "post_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_wordpress_plugins",
+    description: "Lista os plugins instalados num site WordPress (nome, identificador, se está ativo).",
+    inputSchema: {
+      type: "object",
+      properties: { site_id: { type: "string", description: "Id do site (use list_sites)." } },
+      required: ["site_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "install_wordpress_plugin",
+    description: `Instala e ativa um plugin do WordPress.org — restrito a uma lista vetada de plugins conhecidos e seguros (não instala plugin arbitrário/pago/de terceiros): ${Object.entries(VETTED_PLUGINS).map(([slug, label]) => `${slug} (${label})`).join(", ")}. Precisa que o usuário conectado seja Administrador e que a hospedagem não bloqueie modificação de arquivos (DISALLOW_FILE_MODS).`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        slug: { type: "string", enum: Object.keys(VETTED_PLUGINS), description: "Slug do plugin no WordPress.org — só os da lista vetada." },
+      },
+      required: ["site_id", "slug"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "activate_wordpress_plugin",
+    description: "Ativa um plugin já instalado no site.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        plugin: { type: "string", description: "Identificador pasta/arquivo.php do plugin (via list_wordpress_plugins)." },
+      },
+      required: ["site_id", "plugin"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "deactivate_wordpress_plugin",
+    description: "Desativa um plugin instalado no site, sem desinstalar.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        plugin: { type: "string", description: "Identificador pasta/arquivo.php do plugin (via list_wordpress_plugins)." },
+      },
+      required: ["site_id", "plugin"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "update_wordpress_seo",
+    description:
+      "Define os campos de SEO do Rank Math/Yoast (título, meta description, palavra-chave focal, URL canônica) direto num post já publicado — publish_article só grava isso na hora de criar. Precisa que o site tenha registrado os campos para REST (mesmo aviso/conserto do publish_article: rank_math_snippet volta preenchido quando falta).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        post_id: { type: "number", description: "Id do post (via list_wordpress_posts)." },
+        title: { type: "string", description: "Título de SEO (rank_math_title / Yoast, ~60 caracteres)." },
+        description: { type: "string", description: "Meta description (rank_math_description)." },
+        focus_keyword: { type: "string", description: "Palavra-chave principal (rank_math_focus_keyword)." },
+        canonical_url: { type: "string", description: "URL canônica, se diferente da URL do post (opcional)." },
+      },
+      required: ["site_id", "post_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_wordpress_robots_txt",
+    description:
+      "Lê o robots.txt efetivo do site (custom, se já configurado, ou o padrão do WordPress). Precisa do conector instalado (wordpress-connector/postmulti-connector.php em wp-content/mu-plugins/) — sem ele, devolve erro pedindo pra instalar.",
+    inputSchema: {
+      type: "object",
+      properties: { site_id: { type: "string", description: "Id do site (use list_sites)." } },
+      required: ["site_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "update_wordpress_robots_txt",
+    description:
+      "Substitui o conteúdo do robots.txt do site — útil pra liberar explicitamente crawlers de IA (GPTBot, ClaudeBot, PerplexityBot, Google-Extended) ou bloquear rotas específicas. Precisa do conector instalado (ver get_wordpress_robots_txt).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        content: { type: "string", description: "Conteúdo completo do novo robots.txt." },
+      },
+      required: ["site_id", "content"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "get_video_job",
     description: "Consulta o andamento de uma edição iniciada com edit_video. Quando status='done', video_url traz o vídeo final pronto pra publicar com create_post.",
     inputSchema: {
@@ -2923,6 +3248,28 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, o
       return toolCreateArticle(env, args);
     case "publish_article":
       return toolPublishArticle(env, args);
+    case "list_wordpress_posts":
+      return toolListWordPressPosts(env, args);
+    case "get_wordpress_post":
+      return toolGetWordPressPost(env, args);
+    case "update_wordpress_post":
+      return toolUpdateWordPressPost(env, args);
+    case "delete_wordpress_post":
+      return toolDeleteWordPressPost(env, args);
+    case "list_wordpress_plugins":
+      return toolListWordPressPlugins(env, args);
+    case "install_wordpress_plugin":
+      return toolInstallWordPressPlugin(env, args);
+    case "activate_wordpress_plugin":
+      return toolSetWordPressPluginStatus(env, args, "active");
+    case "deactivate_wordpress_plugin":
+      return toolSetWordPressPluginStatus(env, args, "inactive");
+    case "update_wordpress_seo":
+      return toolUpdateWordPressSeo(env, args);
+    case "get_wordpress_robots_txt":
+      return toolGetWordPressRobotsTxt(env, args);
+    case "update_wordpress_robots_txt":
+      return toolUpdateWordPressRobotsTxt(env, args);
     case "list_linkedin_accounts":
       return toolListLinkedInAccounts(env);
     case "publish_to_linkedin":
@@ -3020,6 +3367,7 @@ async function handleRpc(env: Env, message: JsonRpcRequest, origin: string): Pro
             "Direto (sem Zernio): list_meta_accounts/publish_to_meta (Facebook/Instagram), list_youtube_accounts/publish_to_youtube, list_linkedin_accounts/publish_to_linkedin. " +
             "Sites e artigos (Content Studio): list_sites mostra os sites WordPress conectados; search_products acha produtos na Amazon para review (o preço volta só como referência e NÃO deve ir para o texto); create_article escreve o artigo — review com CTA de afiliado ou artigo comum — otimizado para SEO/AEO/GEO e devolve o html SEM publicar; publish_article envia ao site, como rascunho por padrão. A divulgação de afiliado e a proibição de fingir teste pessoal são verificadas antes de publicar e bloqueiam o envio. " +
             "Para review NÃO é preciso ter link de produto em mãos: create_article descobre sozinho pelo nome em 'topic', procurando primeiro no catálogo de links do usuário (list_affiliate_links / save_affiliate_link) e depois na busca da Amazon. Quando não dá para descobrir com segurança, o artigo volta com o aviso dizendo o que falta em vez de sair sem rastrear comissão. " +
+            "Gestão de site já publicado (além de criar com publish_article): list_wordpress_posts/get_wordpress_post acham e leem posts existentes; update_wordpress_post edita um post JÁ PUBLICADO (título/conteúdo/status/categorias/tags/reagendamento); delete_wordpress_post remove. Plugins: list_wordpress_plugins, install_wordpress_plugin (só de uma lista vetada de plugins seguros), activate_wordpress_plugin/deactivate_wordpress_plugin. SEO num post existente: update_wordpress_seo (título/description/palavra-chave/canonical do Rank Math/Yoast). robots.txt: get_wordpress_robots_txt/update_wordpress_robots_txt (ex.: liberar crawlers de IA). robots.txt e SEO exigem o conector wordpress-connector/postmulti-connector.php instalado no site (mu-plugins) — sem ele, a ferramenta avisa pra instalar em vez de falhar em silêncio. " +
             "Carrossel: generate_carousel gera as imagens dos slides (MarkupGo) — publique o resultado com create_post usando media_urls. " +
             "Reformatar foto: reformat_image adapta uma foto já existente pra proporção de cada rede via recorte com IA da Cloudinary (g_auto) — não gera imagem nova, só reenquadra. " +
             "Mídia com IA (Cloudflare/Kie.ai/OpenAI): generate_image (engine=\"workers-ai\" é grátis pela cota diária da Cloudflare; engine=\"kieai\" é pago), generate_video (Veo 3.1), generate_speech (narração) e generate_talking_video (Talking Objects — combina imagem+áudio com lip-sync) — mesmos motores das páginas do app, sem precisar abrir a UI. " +

@@ -315,3 +315,225 @@ function decodeEntities(value: string): string {
     .replace(/&#0?39;|&apos;/g, "'")
     .replace(/&nbsp;/g, " ");
 }
+
+// ---- Gestão de site já publicado — editar/listar/apagar post, plugins e robots.txt ----
+//
+// createPost acima cobre só a criação (rascunho por padrão, §13). O que falta
+// para "acesso total" é mexer no que já está no ar: editar um post publicado,
+// gerenciar plugin e configurar robots.txt. Ficam neste mesmo arquivo porque
+// usam a mesma autenticação e o mesmo wpRequest — não há motivo para um
+// segundo cliente HTTP.
+
+export interface WpPostSummary {
+  id: number;
+  title: string;
+  status: string;
+  slug: string;
+  url: string;
+  date: string;
+}
+
+export async function listPosts(
+  site: WordPressSite,
+  opts: { search?: string; status?: string; perPage?: number; page?: number } = {},
+): Promise<WpPostSummary[]> {
+  const params = new URLSearchParams({
+    context: "edit", // para enxergar rascunhos, não só publicados
+    per_page: String(Math.min(opts.perPage || 20, 100)),
+    page: String(opts.page || 1),
+  });
+  if (opts.search?.trim()) params.set("search", opts.search.trim());
+  if (opts.status && opts.status !== "any") params.set("status", opts.status);
+
+  const posts = await wpRequest<
+    { id: number; slug: string; link: string; status: string; date: string; title?: { raw?: string; rendered?: string } }[]
+  >(site, `posts?${params.toString()}`);
+
+  return posts.map((p) => ({
+    id: p.id,
+    title: decodeEntities(p.title?.raw ?? p.title?.rendered ?? "").trim(),
+    status: p.status,
+    slug: p.slug,
+    url: p.link,
+    date: p.date,
+  }));
+}
+
+export interface WpPostDetail extends WpPostSummary {
+  contentRaw: string;
+  excerptRaw: string;
+  categories: number[];
+  tags: number[];
+}
+
+export async function getPost(site: WordPressSite, id: number): Promise<WpPostDetail> {
+  const p = await wpRequest<{
+    id: number;
+    slug: string;
+    link: string;
+    status: string;
+    date: string;
+    title?: { raw?: string; rendered?: string };
+    content?: { raw?: string; rendered?: string };
+    excerpt?: { raw?: string; rendered?: string };
+    categories?: number[];
+    tags?: number[];
+  }>(site, `posts/${id}?context=edit`);
+
+  return {
+    id: p.id,
+    title: decodeEntities(p.title?.raw ?? p.title?.rendered ?? "").trim(),
+    status: p.status,
+    slug: p.slug,
+    url: p.link,
+    date: p.date,
+    contentRaw: p.content?.raw ?? p.content?.rendered ?? "",
+    excerptRaw: p.excerpt?.raw ?? p.excerpt?.rendered ?? "",
+    categories: p.categories ?? [],
+    tags: p.tags ?? [],
+  };
+}
+
+export interface UpdatePostInput {
+  title?: string;
+  content?: string;
+  excerpt?: string;
+  slug?: string;
+  status?: WpPostStatus;
+  dateGmt?: string;
+  categoryIds?: number[];
+  tagIds?: number[];
+  /** Post meta (Rank Math / Yoast). Só grava se o site registrou no REST — ver seoMeta.ts. */
+  meta?: Record<string, string>;
+}
+
+/** Edita um post JÁ EXISTENTE. Só os campos informados mudam — o resto do post fica como está. */
+export async function updatePost(site: WordPressSite, id: number, input: UpdatePostInput): Promise<WpPostResult> {
+  const body: Record<string, unknown> = {};
+  if (input.title !== undefined) body.title = input.title;
+  if (input.content !== undefined) body.content = input.content;
+  if (input.excerpt !== undefined) body.excerpt = input.excerpt;
+  if (input.slug !== undefined) body.slug = input.slug;
+  if (input.status !== undefined) body.status = input.status;
+  if (input.dateGmt !== undefined) body.date_gmt = input.dateGmt;
+  if (input.categoryIds !== undefined) body.categories = input.categoryIds;
+  if (input.tagIds !== undefined) body.tags = input.tagIds;
+  if (input.meta && Object.keys(input.meta).length > 0) body.meta = input.meta;
+  if (Object.keys(body).length === 0) throw new Error("Nada para atualizar — informe ao menos um campo.");
+
+  const post = await wpRequest<{
+    id: number;
+    link: string;
+    status: string;
+    meta?: Record<string, unknown>;
+    content?: { raw?: string; rendered?: string };
+  }>(site, `posts/${id}?context=edit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+  return {
+    id: post.id,
+    link: post.link,
+    status: post.status,
+    meta: post.meta,
+    contentRaw: post.content?.raw ?? post.content?.rendered,
+  };
+}
+
+export async function deletePost(site: WordPressSite, id: number, force = false): Promise<{ deleted: boolean }> {
+  const result = await wpRequest<{ deleted?: boolean }>(site, `posts/${id}?force=${force ? "true" : "false"}`, {
+    method: "DELETE",
+  });
+  return { deleted: result.deleted !== false };
+}
+
+// ---- Plugins (WP core REST API desde a 5.5 — exige install_plugins/activate_plugins) ----
+
+export interface WpPlugin {
+  plugin: string; // ex.: "akismet/akismet"
+  status: "active" | "inactive";
+  name: string;
+}
+
+/** Plugins que um agente de IA pode instalar sozinho — conhecidos, populares e de baixo risco. Qualquer outro é recusado. */
+export const VETTED_PLUGINS: Record<string, string> = {
+  "seo-by-rank-math": "Rank Math SEO",
+  "wordpress-seo": "Yoast SEO",
+  "classic-editor": "Classic Editor",
+  wordfence: "Wordfence Security",
+  akismet: "Akismet Anti-Spam",
+  "wp-super-cache": "WP Super Cache",
+  redirection: "Redirection",
+  "contact-form-7": "Contact Form 7",
+  updraftplus: "UpdraftPlus (backup)",
+  "wp-optimize": "WP-Optimize",
+};
+
+export async function listPlugins(site: WordPressSite): Promise<WpPlugin[]> {
+  return wpRequest<WpPlugin[]>(site, "plugins?per_page=100");
+}
+
+export async function installPlugin(site: WordPressSite, slug: string): Promise<WpPlugin> {
+  if (!VETTED_PLUGINS[slug]) {
+    throw new Error(
+      `Plugin "${slug}" não está na lista de plugins aprovados para instalação automática. Liberados: ${Object.keys(VETTED_PLUGINS).join(", ")}.`,
+    );
+  }
+  return wpRequest<WpPlugin>(site, "plugins", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ slug, status: "active" }),
+  });
+}
+
+export async function setPluginStatus(site: WordPressSite, pluginFile: string, status: "active" | "inactive"): Promise<WpPlugin> {
+  return wpRequest<WpPlugin>(site, `plugins/${encodeURIComponent(pluginFile)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status }),
+  });
+}
+
+// ---- robots.txt — não existe endpoint REST nativo do WordPress para isto.
+// Passa pelo conector próprio (wordpress-connector/postmulti-connector.php),
+// que expõe /wp-json/postmulti/v1/robots-txt usando só o filtro nativo
+// `robots_txt` do core — funciona com ou sem plugin de SEO instalado.
+
+async function connectorRequest<T>(site: WordPressSite, path: string, init: RequestInit = {}): Promise<T> {
+  const url = `${normalizeSiteUrl(site.baseUrl)}/wp-json/postmulti/v1/${path.replace(/^\/+/, "")}`;
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...init,
+      headers: { ...(init.headers || {}), Authorization: basicAuthHeader(site.username, site.appPassword) },
+    });
+  } catch (e) {
+    throw new Error(`Não consegui falar com ${site.baseUrl}: ${e instanceof Error ? e.message : "erro de rede"}`);
+  }
+  if (res.status === 404) {
+    throw new Error(
+      "Esse site ainda não tem o conector do PostMulti IA instalado (wordpress-connector/postmulti-connector.php em wp-content/mu-plugins/) — sem ele, robots.txt não pode ser lido/gravado pela API.",
+    );
+  }
+  const text = await res.text();
+  if (!res.ok) throw new Error(describeWpError(res.status, text, site.baseUrl));
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new Error(`Resposta inesperada de ${site.baseUrl}.`);
+  }
+}
+
+export async function getRobotsTxt(site: WordPressSite): Promise<{ content: string; is_custom: boolean }> {
+  return connectorRequest(site, "robots-txt");
+}
+
+export async function updateRobotsTxt(site: WordPressSite, content: string): Promise<{ content: string }> {
+  return connectorRequest(site, "robots-txt", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content }),
+  });
+}
