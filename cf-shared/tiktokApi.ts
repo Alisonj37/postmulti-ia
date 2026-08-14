@@ -58,6 +58,31 @@ export interface TikTokAccount {
 
 // ─────────────────────────────────────────────────────────────── OAuth
 
+/**
+ * O que foi colado parece mesmo um Client Key?
+ *
+ * O portal do TikTok mostra vários identificadores na mesma tela (App ID,
+ * Client Key, Client Secret) e colar o errado dá um "client_key" seco na tela
+ * de login, sem dizer o que está errado — o erro acontece no TikTok, então o
+ * app nem fica sabendo. Conferir o formato aqui transforma isso num aviso
+ * antes de o usuário sair da página.
+ *
+ * É AVISO, não bloqueio: o formato é observado, não documentado como garantia,
+ * e barrar uma chave válida por causa disso seria pior do que o problema.
+ */
+export function clientKeyWarning(clientKey: string): string | null {
+  const key = (clientKey || "").trim();
+  if (!key) return null;
+  if (key !== clientKey) return "A chave tinha espaços em volta — foram removidos. Confira se colou ela inteira.";
+  if (/^\d+$/.test(key)) {
+    return 'Isto parece o "App ID" (só números), e o campo pede o "Client Key" — no portal do TikTok ele começa com "aw".';
+  }
+  if (!/^aw/i.test(key)) {
+    return 'O Client Key do TikTok normalmente começa com "aw". Confira se não copiou outro campo da tela do app.';
+  }
+  return null;
+}
+
 export interface AuthorizeParams {
   clientKey: string;
   redirectUri: string;

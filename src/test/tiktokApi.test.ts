@@ -3,6 +3,7 @@ import {
   TIKTOK_MAX_SINGLE_CHUNK,
   TIKTOK_TITLE_MAX,
   buildAuthorizeUrl,
+  clientKeyWarning,
   buildPostInfo,
   describePublishStatus,
   planUpload,
@@ -133,5 +134,29 @@ describe("describePublishStatus", () => {
 
   it("resposta sem status nenhum não vira 'pronto' por engano", () => {
     expect(describePublishStatus({}).done).toBe(false);
+  });
+});
+
+describe("clientKeyWarning", () => {
+  it("chave normal não gera aviso", () => {
+    expect(clientKeyWarning("aw1234567890abcdef")).toBeNull();
+  });
+
+  it("campo vazio ainda não é problema — a validação de obrigatório é outra", () => {
+    expect(clientKeyWarning("")).toBeNull();
+  });
+
+  it("só números é o App ID, não o Client Key", () => {
+    // O portal mostra os dois na mesma tela, e colar o errado dá um
+    // "client_key" seco na tela do TikTok, sem dizer o que houve.
+    expect(clientKeyWarning("7412345678901234567")).toMatch(/App ID/i);
+  });
+
+  it("algo que não começa com aw levanta a dúvida", () => {
+    expect(clientKeyWarning("sbaw123456")).toMatch(/começa com/i);
+  });
+
+  it("espaço em volta é apontado — colar do portal costuma trazer", () => {
+    expect(clientKeyWarning(" aw1234567890abcdef ")).toMatch(/espaços/i);
   });
 });
