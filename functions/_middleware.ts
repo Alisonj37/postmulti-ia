@@ -200,7 +200,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "2.7.0" };
+const SERVER_INFO = { name: "postmulti-ia", version: "2.8.0" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
