@@ -241,6 +241,60 @@ estrelinhas soma uma estrela do lado do Grok.*
 
 ---
 
+## Prompts prontos — Episódio 01 (YT Create, ≤900 caracteres)
+
+9 planos, em inglês (melhor resultado nos geradores), com a fala em
+português entre aspas pra sincronizar lip-sync/legenda. Colar direto no
+YT Create, na ordem abaixo — cada um já testado e confirmado abaixo de
+900 caracteres.
+
+**Plano 1 — abertura, Dona Nuvem (665 caract.)**
+```
+3D toy/vinyl mascot animation style. Setting: cheerful pastel call-center office made of soft cloud shapes, cubicles, a wall-mounted star-rating scoreboard on the back wall, warm lighting suddenly interrupted by a flashing red alert light and a short siren sound. DONA NUVEM, a soft gray-white fluffy cloud character, round glasses, matte plastic material, white four-fingered cartoon gloves, rounded gray shoes, stands behind a desk holding a coffee mug, looking tired at the blinking scoreboard. Medium shot, front view, slow push-in. She speaks Portuguese (Brazil), deadpan tone, mouth synced: "Chamado difícil. Quem quer?" Burned-in subtitle matching the line.
+```
+
+**Plano 2 — a fila (699 caract.)**
+```
+Same pastel cloud-office set, wide shot showing four characters in a row behind their desks. CLAUDE (orange sunburst-star toy character), CHATGPT (teal rounded flower-knot toy character) and GROK (black angular X toy character, white accents) all raise one white-gloved hand eagerly at the same instant. GEMINI (blue-to-pink-to-orange gradient four-point star toy character) raises a hand one beat late, anxious expression. All matte plastic toy material, white cartoon gloves, cartoon eyes with white sclera. GEMINI speaks Portuguese, nervous tone: "Eu... eu também quero." DONA NUVEM (gray cloud, glasses) off to the side, not looking up, replies flatly: "Vocês três. Vai." Subtitles burned in.
+```
+
+**Plano 3 — Claude atende (645 caract.)**
+```
+3D toy mascot style, cloud-office cubicle background. Close-up on CLAUDE, an orange sunburst-star shaped toy character, matte orange plastic, white four-fingered cartoon gloves clasped together nervously in front of chest, worried eyebrows, small cautious expression. Gentle static camera, soft warm office lighting. CLAUDE speaks Portuguese, careful measured tone, mouth synced: "Antes de mais nada, mentir pra sua sogra pode prejudicar a confiança na relação a longo prazo. Dito isso, aqui vão três formas honestas de declinar com gentileza..." Burned-in subtitle matching the spoken line, small round chat-bubble icon appears beside him.
+```
+
+**Plano 4 — ChatGPT interrompe (615 caract.)**
+```
+3D toy mascot style, same cloud-office cubicle background. Close-up on CHATGPT, a teal rounded flower-knot shaped toy character, glossy dark teal plastic, white four-fingered cartoon gloves, big cheerful white-sclera eyes, huge open smile, leaning into frame excitedly interrupting. Quick energetic camera push-in. CHATGPT speaks Portuguese, upbeat enthusiastic tone, mouth synced: "Tenho cinco desculpas prontas! Número um: trabalho urgente. Número dois: virose de última hora. Número três—" Cut off mid-sentence. Burned-in subtitle matching the spoken line, small numbered list icons popping up beside him.
+```
+
+**Plano 5 — Gemini trava (641 caract.)**
+```
+3D toy mascot style, same cloud-office cubicle background. Close-up on GEMINI, a four-point sparkle-star toy character with blue-to-pink-to-orange gradient matte plastic, white four-fingered cartoon gloves, anxious white-sclera eyes, one small sweat drop, tense open mouth. Character freezes mid-motion, glitchy stutter effect on the body. Static camera. GEMINI speaks Portuguese, anxious tone, mouth synced then abruptly cutting out: "Deixa eu ver a agenda dela pra sugerir uma data alternativa... ops. Não consegui carregar o calendário agora." Burned-in subtitle matching the spoken line, small loading-spinner icon flickers beside him.
+```
+
+**Plano 6 — Grok solta a bomba (616 caract.)**
+```
+3D toy mascot style, same cloud-office cubicle background. Close-up on GROK, a bold black angular X-shaped toy character with white accent stripes, matte black plastic, white four-fingered cartoon gloves, one hand on hip, smug crooked grin, sharp confident eyes. Camera does a quick cocky push-in as he cuts everyone off. GROK speaks Portuguese, sarcastic confident tone, mouth synced: "Ou... você finge que foi abduzido por alienígenas. Quer que eu desenhe o disco voador?" Half-second stunned silence, other characters visible in soft focus background staring at him. Burned-in subtitle matching the spoken line.
+```
+
+**Plano 7 — reação (664 caract.)**
+```
+3D toy mascot style, cloud-office cubicle background, two-shot framing CLAUDE (orange sunburst star) and GROK (black X shape) side by side, both matte plastic toy material with white cartoon gloves. CLAUDE has a disapproving worried expression, arms slightly raised. GROK has an arrogant proud smirk, arms crossed confidently. Static medium shot. CLAUDE speaks Portuguese, disapproving tone: "Isso é... eticamente questionável e provavelmente fisicamente implausível." GROK replies smugly: "Funciona em quatro de cinco sogras. Estatística que acabei de inventar." Burned-in subtitles matching each line, star-rating scoreboard visible in soft-focus background.
+```
+
+**Plano 8 — tag, resultado (631 caract.)**
+```
+3D toy mascot style, cloud-office set, wide shot. A round chat-bubble icon appears center-screen displaying user text. GROK (black X shape) crosses arms proudly gloating. CLAUDE (orange sunburst star) slumps back into his chair, deflated. CHATGPT (teal flower-knot) leans in eagerly offering three more unwanted options with jazz hands. Wall-mounted star-rating scoreboard visibly gains one glowing star next to Grok's name. Warm office lighting, slow camera pull-back. On-screen chat bubble text in Portuguese: "usei a do disco voador. ela adorou. quer ser madrinha do próximo Natal." Burned-in subtitle matching the bubble text.
+```
+
+**Plano 9 — encerramento (470 caract.)**
+```
+3D toy mascot style, cloud-office set. Close-up on DONA NUVEM, soft gray-white fluffy cloud toy character, round glasses, matte plastic, white cartoon gloves, sipping from a coffee mug, looking directly into camera with a tired deadpan expression. Static shot, soft warm lighting, slight vignette. She speaks Portuguese, flat deadpan tone, mouth synced: "Amanhã tem mais." Slow fade to the show's title card logo at the end. Burned-in subtitle matching the spoken line.
+```
+
+---
+
 ## Pipeline de produção (usando as ferramentas do PostMulti IA)
 
 1. **Character sheet** — gerar a arte de cada mascote (pose neutra + variação
