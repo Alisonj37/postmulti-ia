@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__Google_Drive__search_files",
+      "mcp__Google_Drive__get_file_metadata",
+      "mcp__PostMulti_IA__edit_video",
+      "mcp__PostMulti_IA__get_video_job",
+      "mcp__PostMulti_IA__publish_to_youtube",
+      "mcp__PostMulti_IA__create_post",
+      "mcp__Claude_Code_Remote__update_trigger",
+      "mcp__Claude_Code_Remote__list_triggers",
+      "mcp__Claude_Code_Remote__fire_trigger",
+      "Bash(sleep *)"
+    ]
+  }
+}
