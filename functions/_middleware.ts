@@ -36,6 +36,8 @@ import {
   setPluginStatus,
   getRobotsTxt,
   updateRobotsTxt,
+  getRankMathOptions,
+  updateRankMathOptions,
   VETTED_PLUGINS,
   type WordPressSite,
   type WpPostStatus,
@@ -1668,6 +1670,21 @@ async function toolUpdateWordPressRobotsTxt(env: Env, args: Record<string, unkno
   return { site: site.label, ...result };
 }
 
+async function toolGetWordPressRankMathOptions(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const result = await getRankMathOptions(site);
+  return { site: site.label, ...result };
+}
+
+async function toolUpdateWordPressRankMathOptions(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const titles = args.titles && typeof args.titles === "object" ? (args.titles as Record<string, unknown>) : undefined;
+  const general = args.general && typeof args.general === "object" ? (args.general as Record<string, unknown>) : undefined;
+  if (!titles && !general) throw new Error("Informe 'titles' e/ou 'general' com os campos a gravar.");
+  const result = await updateRankMathOptions(site, { titles, general });
+  return { site: site.label, ...result };
+}
+
 // ---- Direct LinkedIn — separate from Zernio ----
 
 async function getLinkedInAccounts(env: Env): Promise<StoredLinkedInAccount[]> {
@@ -3095,6 +3112,40 @@ const TOOLS = [
     },
   },
   {
+    name: "get_wordpress_rank_math_options",
+    description:
+      "Lê as opções gerais do Rank Math salvas no site (organização/pessoa, nome, logo, perfis sociais/sameAs — schema de identidade do site inteiro, diferente da meta por post de update_wordpress_seo). Use antes de gravar, para conferir os nomes de campo reais já em uso no site. Precisa do conector instalado (wordpress-connector/postmulti-connector.php em wp-content/mu-plugins/) — sem ele, devolve erro pedindo pra instalar.",
+    inputSchema: {
+      type: "object",
+      properties: { site_id: { type: "string", description: "Id do site (use list_sites)." } },
+      required: ["site_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "update_wordpress_rank_math_options",
+    description:
+      "Grava campos nas opções gerais do Rank Math (organização/pessoa, nome, logo, perfis sociais/sameAs para o schema de identidade — Knowledge Graph). Faz merge com o que já existe no site (nunca apaga outras configurações de SEO já feitas) e devolve o array completo salvo, para conferência. Use get_wordpress_rank_math_options antes para confirmar os nomes de campo certos.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        titles: {
+          type: "object",
+          description: "Campos a gravar na option 'rank-math-options-titles' (ex.: knowledgegraph_type, knowledgegraph_name, knowledgegraph_logo).",
+          additionalProperties: true,
+        },
+        general: {
+          type: "object",
+          description: "Campos a gravar na option 'rank-math-options-general' (ex.: social_url_facebook, social_url_instagram, social_url_youtube).",
+          additionalProperties: true,
+        },
+      },
+      required: ["site_id"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "get_video_job",
     description: "Consulta o andamento de uma edição iniciada com edit_video. Quando status='done', video_url traz o vídeo final pronto pra publicar com create_post.",
     inputSchema: {
@@ -3338,6 +3389,10 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, o
       return toolGetWordPressRobotsTxt(env, args);
     case "update_wordpress_robots_txt":
       return toolUpdateWordPressRobotsTxt(env, args);
+    case "get_wordpress_rank_math_options":
+      return toolGetWordPressRankMathOptions(env, args);
+    case "update_wordpress_rank_math_options":
+      return toolUpdateWordPressRankMathOptions(env, args);
     case "list_linkedin_accounts":
       return toolListLinkedInAccounts(env);
     case "publish_to_linkedin":
@@ -3437,7 +3492,7 @@ async function handleRpc(env: Env, message: JsonRpcRequest, origin: string): Pro
             "Direto (sem Zernio): list_meta_accounts/publish_to_meta (Facebook/Instagram), list_youtube_accounts/publish_to_youtube, list_linkedin_accounts/publish_to_linkedin. " +
             "Sites e artigos (Content Studio): list_sites mostra os sites WordPress conectados; search_products acha produtos na Amazon para review (o preço volta só como referência e NÃO deve ir para o texto); create_article escreve o artigo — review com CTA de afiliado ou artigo comum — otimizado para SEO/AEO/GEO e devolve o html SEM publicar; publish_article envia ao site, como rascunho por padrão. A divulgação de afiliado e a proibição de fingir teste pessoal são verificadas antes de publicar e bloqueiam o envio. " +
             "Para review NÃO é preciso ter link de produto em mãos: create_article descobre sozinho pelo nome em 'topic', procurando primeiro no catálogo de links do usuário (list_affiliate_links / save_affiliate_link) e depois na busca da Amazon. Quando não dá para descobrir com segurança, o artigo volta com o aviso dizendo o que falta em vez de sair sem rastrear comissão. " +
-            "Gestão de site já publicado (além de criar com publish_article): list_wordpress_posts/get_wordpress_post acham e leem posts existentes; update_wordpress_post edita um post JÁ PUBLICADO (título/conteúdo/status/categorias/tags/reagendamento); delete_wordpress_post remove. Plugins: list_wordpress_plugins, install_wordpress_plugin (só de uma lista vetada de plugins seguros), activate_wordpress_plugin/deactivate_wordpress_plugin. SEO num post existente: update_wordpress_seo (título/description/palavra-chave/canonical do Rank Math/Yoast). robots.txt: get_wordpress_robots_txt/update_wordpress_robots_txt (ex.: liberar crawlers de IA). robots.txt e SEO exigem o conector wordpress-connector/postmulti-connector.php instalado no site (mu-plugins) — sem ele, a ferramenta avisa pra instalar em vez de falhar em silêncio. " +
+            "Gestão de site já publicado (além de criar com publish_article): list_wordpress_posts/get_wordpress_post acham e leem posts existentes; update_wordpress_post edita um post JÁ PUBLICADO (título/conteúdo/status/categorias/tags/reagendamento); delete_wordpress_post remove. Plugins: list_wordpress_plugins, install_wordpress_plugin (só de uma lista vetada de plugins seguros), activate_wordpress_plugin/deactivate_wordpress_plugin. SEO num post existente: update_wordpress_seo (título/description/palavra-chave/canonical do Rank Math/Yoast). robots.txt: get_wordpress_robots_txt/update_wordpress_robots_txt (ex.: liberar crawlers de IA). Identidade do site (schema Organization/Person — Knowledge Graph): get_wordpress_rank_math_options lê as opções cruas do Rank Math (use antes de gravar, pra conferir os nomes de campo reais em uso no site); update_wordpress_rank_math_options grava só os campos informados dentro de titles/general, sempre fazendo merge — nunca apaga o resto da configuração de SEO já feita. robots.txt, SEO e rank-math-options exigem o conector wordpress-connector/postmulti-connector.php instalado no site (mu-plugins) — sem ele, a ferramenta avisa pra instalar em vez de falhar em silêncio. " +
             "Carrossel: generate_carousel gera as imagens dos slides (MarkupGo) — publique o resultado com create_post usando media_urls. " +
             "Reformatar foto: reformat_image adapta uma foto já existente pra proporção de cada rede via recorte com IA da Cloudinary (g_auto) — não gera imagem nova, só reenquadra. " +
             "Mídia com IA (Cloudflare/Kie.ai/OpenAI): generate_image (engine=\"workers-ai\" é grátis pela cota diária da Cloudflare; engine=\"kieai\" é pago), generate_video (Veo 3.1), generate_speech (narração) e generate_talking_video (Talking Objects — combina imagem+áudio com lip-sync) — mesmos motores das páginas do app, sem precisar abrir a UI. " +

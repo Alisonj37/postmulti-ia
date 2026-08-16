@@ -537,3 +537,34 @@ export async function updateRobotsTxt(site: WordPressSite, content: string): Pro
     body: JSON.stringify({ content }),
   });
 }
+
+// ---- Opções gerais do Rank Math (organização/pessoa, logo, perfis sociais
+// sameAs) — schema de identidade (Knowledge Graph) do site inteiro, diferente
+// da meta por post que seoMeta.ts já cobre. Também passa pelo conector: são
+// duas option names internas do Rank Math sem endpoint REST nativo.
+
+export interface RankMathOptions {
+  titles: Record<string, unknown>;
+  general: Record<string, unknown>;
+}
+
+/** Lê as opções cruas do Rank Math como estão salvas no site — base para descobrir os nomes de campo reais antes de gravar. */
+export async function getRankMathOptions(site: WordPressSite): Promise<RankMathOptions> {
+  return connectorRequest(site, "rank-math-options");
+}
+
+/**
+ * Grava só os campos informados dentro de `titles`/`general` — faz merge com o
+ * que já existe no site, nunca apaga configuração que a pessoa já tinha feito
+ * manualmente no painel.
+ */
+export async function updateRankMathOptions(
+  site: WordPressSite,
+  patch: { titles?: Record<string, unknown>; general?: Record<string, unknown> },
+): Promise<RankMathOptions> {
+  return connectorRequest(site, "rank-math-options", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  });
+}

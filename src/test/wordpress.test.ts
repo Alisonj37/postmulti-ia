@@ -15,6 +15,8 @@ import {
   setPluginStatus,
   getRobotsTxt,
   updateRobotsTxt,
+  getRankMathOptions,
+  updateRankMathOptions,
   VETTED_PLUGINS,
   type WordPressSite,
 } from "../../cf-shared/wordpress";
@@ -330,5 +332,46 @@ describe("robots.txt (conector)", () => {
     await updateRobotsTxt(site, "User-agent: GPTBot\nAllow: /");
     expect(calls[0].init.method).toBe("POST");
     expect(JSON.parse(String(calls[0].init.body))).toEqual({ content: "User-agent: GPTBot\nAllow: /" });
+  });
+});
+
+describe("rank-math-options (conector)", () => {
+  it("bate no namespace do conector, não no wp/v2", async () => {
+    const calls = stubFetch(() => ({ body: { titles: { knowledgegraph_name: "Meu Site" }, general: {} } }));
+    await getRankMathOptions(site);
+    expect(calls[0].url).toBe("https://meusite.com.br/wp-json/postmulti/v1/rank-math-options");
+  });
+
+  it("404 vira mensagem pedindo pra instalar o conector, não um erro cru", async () => {
+    stubFetch(() => ({ status: 404, body: { code: "rest_no_route" } }));
+    await expect(getRankMathOptions(site)).rejects.toThrow(/conector do PostMulti IA instalado/i);
+  });
+
+  it("updateRankMathOptions manda só os campos informados por POST, sem inventar os outros", async () => {
+    const calls = stubFetch(() => ({
+      body: { titles: { knowledgegraph_name: "Noticia Digital Tec" }, general: { social_url_facebook: "https://facebook.com/NoticiaDigitalTec" } },
+    }));
+    await updateRankMathOptions(site, {
+      titles: { knowledgegraph_name: "Noticia Digital Tec" },
+      general: { social_url_facebook: "https://facebook.com/NoticiaDigitalTec" },
+    });
+    expect(calls[0].init.method).toBe("POST");
+    expect(calls[0].url).toBe("https://meusite.com.br/wp-json/postmulti/v1/rank-math-options");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({
+      titles: { knowledgegraph_name: "Noticia Digital Tec" },
+      general: { social_url_facebook: "https://facebook.com/NoticiaDigitalTec" },
+    });
+  });
+
+  it("devolve o array completo que o site salvou, para conferência sem abrir o painel", async () => {
+    stubFetch(() => ({
+      body: {
+        titles: { knowledgegraph_type: "company", knowledgegraph_name: "Noticia Digital Tec" },
+        general: { social_url_facebook: "https://facebook.com/NoticiaDigitalTec", social_url_instagram: "https://instagram.com/noticiadigitaltec" },
+      },
+    }));
+    const result = await updateRankMathOptions(site, { titles: { knowledgegraph_name: "Noticia Digital Tec" } });
+    expect(result.titles.knowledgegraph_type).toBe("company");
+    expect(result.general.social_url_instagram).toBe("https://instagram.com/noticiadigitaltec");
   });
 });
