@@ -643,3 +643,60 @@ export async function createPage(site: WordPressSite, input: WpPageInput): Promi
   });
   return { id: page.id, link: page.link, status: page.status };
 }
+
+export async function getPage(site: WordPressSite, id: number): Promise<WpPostDetail> {
+  const p = await wpRequest<{
+    id: number;
+    slug: string;
+    link: string;
+    status: string;
+    date: string;
+    title?: { raw?: string; rendered?: string };
+    content?: { raw?: string; rendered?: string };
+    excerpt?: { raw?: string; rendered?: string };
+  }>(site, `pages/${id}?context=edit`);
+
+  return {
+    id: p.id,
+    title: decodeEntities(p.title?.raw ?? p.title?.rendered ?? "").trim(),
+    status: p.status,
+    slug: p.slug,
+    url: p.link,
+    date: p.date,
+    contentRaw: p.content?.raw ?? p.content?.rendered ?? "",
+    excerptRaw: p.excerpt?.raw ?? p.excerpt?.rendered ?? "",
+    categories: [],
+    tags: [],
+  };
+}
+
+export interface UpdatePageInput {
+  title?: string;
+  content?: string;
+  slug?: string;
+  status?: WpPostStatus;
+}
+
+/** Edita uma Página já existente. Só os campos informados mudam. */
+export async function updatePage(site: WordPressSite, id: number, input: UpdatePageInput): Promise<WpPostResult> {
+  const body: Record<string, unknown> = {};
+  if (input.title !== undefined) body.title = input.title;
+  if (input.content !== undefined) body.content = input.content;
+  if (input.slug !== undefined) body.slug = input.slug;
+  if (input.status !== undefined) body.status = input.status;
+  if (Object.keys(body).length === 0) throw new Error("Nada para atualizar — informe ao menos um campo.");
+
+  const page = await wpRequest<{ id: number; link: string; status: string }>(site, `pages/${id}?context=edit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return { id: page.id, link: page.link, status: page.status };
+}
+
+export async function deletePage(site: WordPressSite, id: number, force = false): Promise<{ deleted: boolean }> {
+  const result = await wpRequest<{ deleted?: boolean }>(site, `pages/${id}?force=${force ? "true" : "false"}`, {
+    method: "DELETE",
+  });
+  return { deleted: result.deleted !== false };
+}

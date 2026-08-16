@@ -21,6 +21,9 @@ import {
   pingIndexNow,
   listPages,
   createPage,
+  getPage,
+  updatePage,
+  deletePage,
   VETTED_PLUGINS,
   type WordPressSite,
 } from "../../cf-shared/wordpress";
@@ -432,5 +435,30 @@ describe("Páginas (wp/v2/pages)", () => {
     expect(calls[0].url).toBe("https://meusite.com.br/wp-json/wp/v2/pages?context=edit");
     expect(JSON.parse(String(calls[0].init.body))).toEqual({ title: "Sobre", content: "<p>Quem somos</p>", status: "publish" });
     expect(r).toEqual({ id: 9, link: "https://meusite.com.br/sobre/", status: "publish" });
+  });
+
+  it("getPage bate em wp/v2/pages/{id}, não em posts", async () => {
+    const calls = stubFetch(() => ({
+      body: { id: 9, slug: "sobre", link: "https://meusite.com.br/sobre/", status: "publish", date: "2026-01-01", title: { raw: "Sobre" }, content: { raw: "<p>Quem somos</p>" } },
+    }));
+    const page = await getPage(site, 9);
+    expect(calls[0].url).toBe("https://meusite.com.br/wp-json/wp/v2/pages/9?context=edit");
+    expect(page.title).toBe("Sobre");
+    expect(page.contentRaw).toBe("<p>Quem somos</p>");
+  });
+
+  it("updatePage manda só os campos informados por POST", async () => {
+    const calls = stubFetch(() => ({ body: { id: 9, link: "https://meusite.com.br/sobre/", status: "publish" } }));
+    await updatePage(site, 9, { content: "<p>Novo texto</p>" });
+    expect(calls[0].url).toBe("https://meusite.com.br/wp-json/wp/v2/pages/9?context=edit");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ content: "<p>Novo texto</p>" });
+  });
+
+  it("deletePage manda pra lixeira por padrão", async () => {
+    const calls = stubFetch(() => ({ body: { id: 9, status: "trash" } }));
+    const r = await deletePage(site, 9);
+    expect(calls[0].url).toBe("https://meusite.com.br/wp-json/wp/v2/pages/9?force=false");
+    expect(calls[0].init.method).toBe("DELETE");
+    expect(r).toEqual({ deleted: true });
   });
 });

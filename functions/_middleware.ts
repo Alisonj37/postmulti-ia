@@ -41,6 +41,9 @@ import {
   pingIndexNow,
   listPages,
   createPage,
+  getPage,
+  updatePage,
+  deletePage,
   VETTED_PLUGINS,
   type WordPressSite,
   type WpPostStatus,
@@ -1729,6 +1732,36 @@ async function toolCreateWordPressPage(env: Env, args: Record<string, unknown>):
   return { site: site.label, page_id: page.id, url: page.link, status: page.status };
 }
 
+async function toolGetWordPressPage(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const id = Number(args.page_id);
+  if (!id) throw new Error("O campo 'page_id' é obrigatório (use list_wordpress_pages).");
+  const page = await getPage(site, id);
+  return { site: site.label, ...page };
+}
+
+async function toolUpdateWordPressPage(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const id = Number(args.page_id);
+  if (!id) throw new Error("O campo 'page_id' é obrigatório (use list_wordpress_pages).");
+  const page = await updatePage(site, id, {
+    title: args.title !== undefined ? String(args.title) : undefined,
+    content: args.html !== undefined ? String(args.html) : undefined,
+    slug: args.slug !== undefined ? String(args.slug) : undefined,
+    status: args.status === "publish" ? "publish" : args.status === "draft" ? "draft" : undefined,
+  });
+  return { site: site.label, page_id: page.id, url: page.link, status: page.status };
+}
+
+async function toolDeleteWordPressPage(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const id = Number(args.page_id);
+  if (!id) throw new Error("O campo 'page_id' é obrigatório (use list_wordpress_pages).");
+  const force = args.force === true;
+  const result = await deletePage(site, id, force);
+  return { site: site.label, ...result };
+}
+
 // ---- Direct LinkedIn — separate from Zernio ----
 
 async function getLinkedInAccounts(env: Env): Promise<StoredLinkedInAccount[]> {
@@ -3240,6 +3273,50 @@ const TOOLS = [
     },
   },
   {
+    name: "get_wordpress_page",
+    description: "Lê o conteúdo completo de uma Página (título, html cru, slug) — use antes de editar, para saber o que já está publicado.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        page_id: { type: "number", description: "Id da página (via list_wordpress_pages)." },
+      },
+      required: ["site_id", "page_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "update_wordpress_page",
+    description: "Edita uma Página já existente (título, conteúdo html, slug, status). Passe apenas os campos que quer mudar.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        page_id: { type: "number", description: "Id da página (via list_wordpress_pages)." },
+        title: { type: "string", description: "Novo título (opcional)." },
+        html: { type: "string", description: "Novo conteúdo em HTML (opcional) — substitui o corpo inteiro." },
+        slug: { type: "string", description: "Novo slug (opcional)." },
+        status: { type: "string", enum: ["draft", "publish"], description: "Novo status (opcional)." },
+      },
+      required: ["site_id", "page_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "delete_wordpress_page",
+    description: "Exclui uma Página. Por padrão manda pra lixeira (recuperável); force=true apaga em definitivo.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        page_id: { type: "number", description: "Id da página (via list_wordpress_pages)." },
+        force: { type: "boolean", description: "true para apagar em definitivo, pulando a lixeira (padrão: false)." },
+      },
+      required: ["site_id", "page_id"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "get_video_job",
     description: "Consulta o andamento de uma edição iniciada com edit_video. Quando status='done', video_url traz o vídeo final pronto pra publicar com create_post.",
     inputSchema: {
@@ -3493,6 +3570,12 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, o
       return toolListWordPressPages(env, args);
     case "create_wordpress_page":
       return toolCreateWordPressPage(env, args);
+    case "get_wordpress_page":
+      return toolGetWordPressPage(env, args);
+    case "update_wordpress_page":
+      return toolUpdateWordPressPage(env, args);
+    case "delete_wordpress_page":
+      return toolDeleteWordPressPage(env, args);
     case "list_linkedin_accounts":
       return toolListLinkedInAccounts(env);
     case "publish_to_linkedin":
