@@ -22,7 +22,24 @@ import { fetchAnalytics } from "../cf-shared/analytics";
 import { publishToMetaTargets, type MetaPostType } from "../cf-shared/metaGraph";
 import { extractAuto, searchAuto, extractUrl, searchQuery, PROVIDERS, type Provider, type ScrapeKeys, type SearchTopic } from "../cf-shared/scraping";
 import { publishToYouTube, type YouTubeAccount as YouTubeApiAccount } from "../cf-shared/youtubeApi";
-import { createPost, resolveTermIds, searchPosts, uploadFeaturedImage, type WordPressSite, type WpPostStatus } from "../cf-shared/wordpress";
+import {
+  createPost,
+  resolveTermIds,
+  searchPosts,
+  uploadFeaturedImage,
+  listPosts,
+  getPost,
+  updatePost,
+  deletePost,
+  listPlugins,
+  installPlugin,
+  setPluginStatus,
+  getRobotsTxt,
+  updateRobotsTxt,
+  VETTED_PLUGINS,
+  type WordPressSite,
+  type WpPostStatus,
+} from "../cf-shared/wordpress";
 import { assembleArticleHtml, buildContentPrompt, parseGeneratedContent, slugify, type ContentMode, type ExperienceType } from "../cf-shared/contentStudio";
 import { buildArticleJsonLd, hasJsonLd, JSONLD_STRIPPED_HELP } from "../cf-shared/schema";
 import {
@@ -35,7 +52,7 @@ import {
   parseOutline,
   planSectionBudget,
 } from "../cf-shared/longForm";
-import { buildSeoMeta, rankMathMetaMissing, REGISTER_META_HELP, REGISTER_META_SNIPPET } from "../cf-shared/seoMeta";
+import { buildSeoMeta, RANK_MATH_KEYS, rankMathMetaMissing, REGISTER_META_HELP, REGISTER_META_SNIPPET } from "../cf-shared/seoMeta";
 import {
   applyLinkPolicy,
   buildRelatedBlock,
@@ -44,7 +61,20 @@ import {
   injectContextualLinks,
   scoreRelated,
 } from "../cf-shared/internalLinks";
-import { ensureDisclosure, resolveAffiliateUrl } from "../cf-shared/affiliate";
+import { ensureDisclosure, ML_PANEL_URL, type AffiliateConfig } from "../cf-shared/affiliate";
+import {
+  TIKTOK_AUDIT_NOTICE,
+  fetchCreatorInfo as tiktokCreatorInfo,
+  fetchPublishStatus as tiktokPublishStatus,
+  publishVideo as tiktokPublishVideo,
+  type TikTokAccount,
+  type TikTokPrivacy,
+} from "../cf-shared/tiktokApi";
+import { accessTokenFor as tiktokAccessToken } from "./api/tiktok-publish";
+import { TIKTOK_KV_KEY } from "./api/tiktok-accounts";
+import { ambiguousMatches, findInCatalog } from "../cf-shared/affiliateCatalog";
+import { resolveProductForReview, type AmazonSearchHit } from "../cf-shared/affiliateResolve";
+import { loadAffiliateLinks, saveAffiliateLink } from "../cf-shared/affiliateStore";
 import { runPreflight } from "../cf-shared/preflight";
 import { VIDEO_URL_HELP, buildVideoEmbed } from "../cf-shared/videoEmbed";
 import { parseSearchResults, searchRequest } from "../cf-shared/productLookup";
@@ -100,10 +130,13 @@ import {
   generateKieTalkingVideo,
   KIE_IMAGE_MODELS,
   KIE_VIDEO_MODELS,
+  VEO_MAX_REFERENCE_IMAGES,
   type KieAspectRatio,
   type KieVideoAspectRatio,
 } from "../cf-shared/kieai";
 import { generateFreeImage, FREE_ENGINE, WORKERS_AI_IMAGE_MODELS, type WorkersAiBinding } from "../cf-shared/workersAi";
+import { putBase64ToBucket, type R2Bucket } from "../cf-shared/mediaStore";
+import { MEDIA_KEY, addItems, type MediaKind } from "../cf-shared/mediaLibrary";
 import {
   fetchFacebookAnalytics,
   fetchInstagramAnalytics,
@@ -141,6 +174,8 @@ interface Env {
   MCP_ACCESS_TOKEN?: string;
   ZERNIO_API_KEY?: string;
   PMIA_KV?: KVNamespace;
+  /** R2 bucket that backs the media library and /media/<key> — used by upload_media to host files the agent sends as bytes. */
+  PMIA_MEDIA?: R2Bucket;
   /** Workers AI binding — free image engine. Absent until it's added in the Pages dashboard. */
   AI?: WorkersAiBinding;
   /** Base URL of the standalone video-editor Worker (workers/video-editor) — a separate Cloudflare project, not a Pages Function. Absent until deployed and configured. */
@@ -165,7 +200,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "2.7.0" };
+const SERVER_INFO = { name: "postmulti-ia", version: "2.8.0" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
@@ -967,16 +1002,191 @@ async function toolSearchProducts(env: Env, args: Record<string, unknown>): Prom
   };
 }
 
+/** A busca da Amazon como função — é ela que o resolvedor injeta. */
+async function amazonSearchFor(env: Env): Promise<((query: string) => Promise<AmazonSearchHit[]>) | undefined> {
+  const key = await getStoredKey(env, "rapidapi");
+  if (!key) return undefined;
+  const host = (await getStoredKey(env, "rapidapi_host")) || undefined;
+  return async (query: string) => {
+    const { url, headers } = searchRequest({ key, host, country: "BR" }, query);
+    const res = await fetch(url, { headers });
+    if (!res.ok) throw new Error(`O provedor de dados respondeu ${res.status}.`);
+    return parseSearchResults(await res.json()).map((p) => ({ title: p.title, url: p.url, brand: p.brand }));
+  };
+}
+
+/** A configuração de afiliado, montada das chaves guardadas. */
+async function affiliateConfigFrom(env: Env): Promise<AffiliateConfig> {
+  return {
+    amazonTag: (await getStoredKey(env, "amazon_associate_tag")) || undefined,
+    mlMattWord: (await getStoredKey(env, "ml_matt_word")) || undefined,
+    mlMattTool: (await getStoredKey(env, "ml_matt_tool")) || undefined,
+    mlAutoLink: (await getStoredKey(env, "ml_auto_link")) === "1",
+    disclosure: (await getStoredKey(env, "affiliate_disclosure")) || undefined,
+  };
+}
+
+async function tiktokAccountsFor(env: Env): Promise<TikTokAccount[]> {
+  const all = await readList<TikTokAccount>(env.PMIA_KV, TIKTOK_KV_KEY);
+  const profileId = await resolveProfileId(env.PMIA_KV);
+  const assignments = await loadAssignments(env.PMIA_KV);
+  return filterAccountsByProfile(all, "tiktok", (a) => a.id, profileId, assignments);
+}
+
+async function toolListTikTokAccounts(env: Env): Promise<unknown> {
+  const accounts = await tiktokAccountsFor(env);
+  // Nunca a chave nem o token: credencial não sai em resposta de MCP.
+  return {
+    total: accounts.length,
+    accounts: accounts.map((a) => ({ id: a.id, name: a.displayName || a.label, open_id: a.openId })),
+    aviso: TIKTOK_AUDIT_NOTICE,
+  };
+}
+
+async function toolPublishTikTok(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare.");
+  const accounts = await tiktokAccountsFor(env);
+  const accountId = String(args.account_id ?? "").trim();
+  const account = accountId ? accounts.find((a) => a.id === accountId) : accounts[0];
+  if (!account) {
+    throw new Error(
+      "Nenhuma conta do TikTok conectada neste perfil. Conecte em TikTok Direto no app (list_tiktok_accounts mostra as disponíveis).",
+    );
+  }
+
+  const videoUrl = String(args.video_url ?? "").trim();
+  if (!videoUrl) throw new Error("O campo 'video_url' é obrigatório.");
+  const title = String(args.title ?? "").trim();
+  if (!title) throw new Error("O campo 'title' (a legenda) é obrigatório.");
+
+  const accessToken = await tiktokAccessToken(env.PMIA_KV, account);
+
+  let privacyOptions: TikTokPrivacy[] = [];
+  try {
+    privacyOptions = (await tiktokCreatorInfo(accessToken)).privacyOptions;
+  } catch {
+    // Sem a lista, buildPostInfo respeita a escolha e um erro do TikTok chega inteiro.
+  }
+
+  const { publishId, warnings } = await tiktokPublishVideo(
+    accessToken,
+    videoUrl,
+    {
+      title,
+      privacy: typeof args.privacy === "string" ? (args.privacy as TikTokPrivacy) : undefined,
+      disableComment: args.disable_comment === true,
+      disableDuet: args.disable_duet === true,
+      disableStitch: args.disable_stitch === true,
+    },
+    privacyOptions,
+  );
+
+  return {
+    publish_id: publishId,
+    account: account.displayName || account.label,
+    avisos: warnings,
+    aviso: TIKTOK_AUDIT_NOTICE,
+    note: "O TikTok processa o vídeo depois do envio — use get_tiktok_publish_status para confirmar que entrou no ar.",
+  };
+}
+
+async function toolTikTokPublishStatus(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare.");
+  const publishId = String(args.publish_id ?? "").trim();
+  if (!publishId) throw new Error("O campo 'publish_id' é obrigatório.");
+
+  const accounts = await tiktokAccountsFor(env);
+  const accountId = String(args.account_id ?? "").trim();
+  const account = accountId ? accounts.find((a) => a.id === accountId) : accounts[0];
+  if (!account) throw new Error("Nenhuma conta do TikTok conectada neste perfil.");
+
+  const accessToken = await tiktokAccessToken(env.PMIA_KV, account);
+  return tiktokPublishStatus(accessToken, publishId);
+}
+
+async function toolListAffiliateLinks(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const links = await loadAffiliateLinks(env.PMIA_KV, args.profile_id ? String(args.profile_id) : null);
+  const query = String(args.query ?? "").trim();
+
+  if (query) {
+    const achado = findInCatalog(links, query);
+    return {
+      query,
+      match: achado ? { ...achado.entry, affiliate_url: achado.entry.affiliateUrl } : null,
+      // Sem os candidatos, "não encontrei" faria o agente cadastrar de novo um
+      // produto que já existe com outro nome.
+      candidates: achado ? [] : ambiguousMatches(links, query).map((c) => ({ id: c.id, name: c.name })),
+      total: links.length,
+    };
+  }
+
+  return {
+    total: links.length,
+    links: links.map((l) => ({
+      id: l.id,
+      name: l.name,
+      aliases: l.aliases,
+      marketplace: l.marketplace,
+      product_url: l.productUrl,
+      has_affiliate_url: !!l.affiliateUrl,
+    })),
+  };
+}
+
+async function toolSaveAffiliateLink(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare.");
+  const link = await saveAffiliateLink(env.PMIA_KV, {
+    id: args.id ? String(args.id) : undefined,
+    name: String(args.name ?? ""),
+    aliases: Array.isArray(args.aliases) ? args.aliases.map(String) : undefined,
+    productUrl: String(args.product_url ?? ""),
+    affiliateUrl: args.affiliate_url ? String(args.affiliate_url) : undefined,
+    notes: args.notes ? String(args.notes) : undefined,
+  });
+
+  const aviso =
+    link.marketplace === "mercadolivre" && !link.affiliateUrl
+      ? `Cadastrado, mas SEM link de afiliado. O Mercado Livre não permite montar o link a partir da URL — gere-o na Central (${ML_PANEL_URL}) e salve de novo com affiliate_url, senão o review sai sem rastrear comissão.`
+      : undefined;
+
+  return { ok: true, id: link.id, name: link.name, marketplace: link.marketplace, aviso };
+}
+
 async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promise<unknown> {
   const mode: ContentMode = args.mode === "article" ? "article" : "review";
   const topic = String(args.topic ?? "").trim();
   if (!topic) throw new Error("O campo 'topic' é obrigatório (o produto, no modo review; o tema, no modo article).");
 
-  const productUrl = String(args.product_url ?? "").trim();
   const experience: ExperienceType = args.experience === "hands_on" ? "hands_on" : "research";
   const chaves = { openrouter: await getStoredKey(env, "openrouter"), openai: await getStoredKey(env, "openai") };
   const avisos: string[] = [];
   const sourceMaterial = args.source_material ? String(args.source_material) : undefined;
+
+  // ── O link do produto, sem ninguém precisar abrir a Amazon nem o ML.
+  //
+  // Antes, review sem `product_url` saía sem CTA de afiliado. Com automação
+  // rodando sozinha em vários sites não há quem abra painel e copie link, então
+  // era o gargalo inteiro: ou passava a URL na mão, ou o artigo não monetizava.
+  const affiliateConfig = mode === "review" ? await affiliateConfigFrom(env) : {};
+  const resolvido =
+    mode === "review"
+      ? await resolveProductForReview({
+          productName: topic,
+          productUrl: String(args.product_url ?? "").trim() || undefined,
+          affiliateUrl: args.affiliate_url ? String(args.affiliate_url) : undefined,
+          catalog: await loadAffiliateLinks(env.PMIA_KV, args.profile_id ? String(args.profile_id) : null),
+          config: affiliateConfig,
+          searchAmazon: await amazonSearchFor(env),
+        })
+      : null;
+
+  const productUrl = resolvido?.productUrl || "";
+  if (resolvido?.problem) avisos.push(resolvido.problem);
+  if (resolvido?.warning) avisos.push(resolvido.warning);
+
+  // A ficha guardada no catálogo é fato verificado pelo próprio usuário — vale
+  // mais do que o que o modelo lembra do produto.
+  const fatosDoCatalogo = resolvido?.notes;
 
   const brief = {
     mode,
@@ -987,7 +1197,13 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
     sourceMaterial,
     product:
       mode === "review"
-        ? { name: topic, notes: args.product_facts ? String(args.product_facts) : undefined, productUrl: productUrl || undefined }
+        ? {
+            name: topic,
+            // A ficha passada na chamada vence a do catálogo: quem passou está
+            // dizendo algo específico para ESTE artigo.
+            notes: args.product_facts ? String(args.product_facts) : fatosDoCatalogo,
+            productUrl: productUrl || undefined,
+          }
         : undefined,
   };
 
@@ -1035,14 +1251,10 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
     };
   }
 
-  const amazonTag = (await getStoredKey(env, "amazon_associate_tag")) || undefined;
-  const disclosure = (await getStoredKey(env, "affiliate_disclosure")) || undefined;
-  const affiliate = productUrl
-    ? resolveAffiliateUrl(
-        { url: productUrl, affiliateUrl: args.affiliate_url ? String(args.affiliate_url) : undefined },
-        { amazonTag, disclosure },
-      )
-    : null;
+  // Já resolvido lá em cima, junto com a descoberta do produto — resolver de
+  // novo aqui reconsultaria o catálogo e poderia divergir do que foi usado.
+  const disclosure = affiliateConfig.disclosure;
+  const affiliate = resolvido?.resolution ?? null;
 
   // Vídeo: só link colado ou marcação de pendente. Geração automática não
   // acontece aqui de propósito — custa dinheiro por artigo e não pode ser
@@ -1306,6 +1518,156 @@ async function toolPublishArticle(env: Env, args: Record<string, unknown>): Prom
   };
 }
 
+// ---- Gestão de site WordPress já publicado — editar post, plugins, SEO, robots.txt ----
+//
+// create_article/publish_article cobrem só a criação (rascunho por padrão,
+// §13). Isto é o que faltava para "acesso total": mexer no que já está no ar.
+// Diferente da separação create/publish, aqui não há um passo de rascunho —
+// quem chama update_wordpress_post está pedindo a edição direta de um post
+// já publicado, e o pedido explícito É a revisão humana.
+
+async function resolveWordPressSite(env: Env, siteId: string): Promise<WordPressSite> {
+  const trimmed = siteId.trim();
+  if (!trimmed) throw new Error("O campo 'site_id' é obrigatório (use list_sites para ver os sites).");
+  const sites = await getWordPressSites(env);
+  const site = sites.find((s) => s.id === trimmed);
+  if (!site) throw new Error("Site não encontrado. Use list_sites para ver os sites disponíveis.");
+  return site;
+}
+
+async function toolListWordPressPosts(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const posts = await listPosts(site, {
+    search: args.search ? String(args.search) : undefined,
+    status: args.status ? String(args.status) : undefined,
+    perPage: args.per_page ? Number(args.per_page) : undefined,
+    page: args.page ? Number(args.page) : undefined,
+  });
+  return { site: site.label, total: posts.length, posts };
+}
+
+async function toolGetWordPressPost(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const postId = Number(args.post_id ?? 0);
+  if (!postId) throw new Error("O campo 'post_id' é obrigatório (use list_wordpress_posts para ver os IDs).");
+  const post = await getPost(site, postId);
+  return { site: site.label, ...post };
+}
+
+async function toolUpdateWordPressPost(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const postId = Number(args.post_id ?? 0);
+  if (!postId) throw new Error("O campo 'post_id' é obrigatório (use list_wordpress_posts para ver os IDs).");
+
+  let categoryIds: number[] | undefined;
+  if (Array.isArray(args.categories) && args.categories.length > 0) {
+    categoryIds = await resolveTermIds(site, "categories", args.categories.map(String));
+  }
+  let tagIds: number[] | undefined;
+  if (Array.isArray(args.tags) && args.tags.length > 0) {
+    tagIds = await resolveTermIds(site, "tags", args.tags.map(String));
+  }
+
+  const status = args.status ? String(args.status) : undefined;
+  const validStatus: WpPostStatus[] = ["publish", "draft", "future", "pending", "private"];
+  if (status && !validStatus.includes(status as WpPostStatus)) {
+    throw new Error(`status inválido. Use um de: ${validStatus.join(", ")}.`);
+  }
+  if (status === "future" && !args.scheduled_at) {
+    throw new Error("Para reagendar (status='future'), informe scheduled_at.");
+  }
+
+  const updated = await updatePost(site, postId, {
+    title: args.title ? String(args.title) : undefined,
+    content: args.content ? String(args.content) : undefined,
+    excerpt: args.excerpt ? String(args.excerpt) : undefined,
+    slug: args.slug ? String(args.slug) : undefined,
+    status: status as WpPostStatus | undefined,
+    dateGmt: args.scheduled_at ? new Date(String(args.scheduled_at)).toISOString().replace(/\.\d{3}Z$/, "") : undefined,
+    categoryIds,
+    tagIds,
+  });
+
+  return { site: site.label, id: updated.id, status: updated.status, url: updated.link };
+}
+
+async function toolDeleteWordPressPost(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const postId = Number(args.post_id ?? 0);
+  if (!postId) throw new Error("O campo 'post_id' é obrigatório (use list_wordpress_posts para ver os IDs).");
+  const result = await deletePost(site, postId, Boolean(args.force));
+  return { site: site.label, id: postId, deleted: result.deleted };
+}
+
+async function toolListWordPressPlugins(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const plugins = await listPlugins(site);
+  return { site: site.label, total: plugins.length, plugins };
+}
+
+async function toolInstallWordPressPlugin(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const slug = String(args.slug ?? "").trim();
+  if (!slug) throw new Error("O campo 'slug' é obrigatório.");
+  const plugin = await installPlugin(site, slug);
+  return { site: site.label, ...plugin };
+}
+
+async function toolSetWordPressPluginStatus(env: Env, args: Record<string, unknown>, status: "active" | "inactive"): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const pluginFile = String(args.plugin ?? "").trim();
+  if (!pluginFile) throw new Error("O campo 'plugin' é obrigatório (formato pasta/arquivo.php, via list_wordpress_plugins).");
+  const plugin = await setPluginStatus(site, pluginFile, status);
+  return { site: site.label, ...plugin };
+}
+
+async function toolUpdateWordPressSeo(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const postId = Number(args.post_id ?? 0);
+  if (!postId) throw new Error("O campo 'post_id' é obrigatório.");
+
+  const seoMeta = buildSeoMeta({
+    metaTitle: args.title ? String(args.title) : undefined,
+    metaDescription: args.description ? String(args.description) : undefined,
+    focusKeyword: args.focus_keyword ? String(args.focus_keyword) : undefined,
+    canonicalUrl: args.canonical_url ? String(args.canonical_url) : undefined,
+  });
+  if (Object.keys(seoMeta).length === 0) throw new Error("Informe ao menos um campo de SEO para atualizar.");
+
+  const updated = await updatePost(site, postId, { meta: seoMeta });
+
+  const faltando = rankMathMetaMissing(seoMeta, updated.meta);
+  const warnings: string[] = [];
+  let rankMathSnippet: string | undefined;
+  if (faltando.length > 0) {
+    warnings.push(`${REGISTER_META_HELP} Campos perdidos: ${faltando.join(", ")}.`);
+    rankMathSnippet = REGISTER_META_SNIPPET;
+  }
+
+  return {
+    site: site.label,
+    id: updated.id,
+    url: updated.link,
+    seo_aplicado: Object.values(RANK_MATH_KEYS).some((k) => Boolean(seoMeta[k])) && faltando.length === 0,
+    warnings,
+    rank_math_snippet: rankMathSnippet,
+  };
+}
+
+async function toolGetWordPressRobotsTxt(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const result = await getRobotsTxt(site);
+  return { site: site.label, ...result };
+}
+
+async function toolUpdateWordPressRobotsTxt(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const content = String(args.content ?? "");
+  if (!content.trim()) throw new Error("O campo 'content' é obrigatório.");
+  const result = await updateRobotsTxt(site, content);
+  return { site: site.label, ...result };
+}
+
 // ---- Direct LinkedIn — separate from Zernio ----
 
 async function getLinkedInAccounts(env: Env): Promise<StoredLinkedInAccount[]> {
@@ -1560,6 +1922,55 @@ async function toolReformatImage(env: Env, args: Record<string, unknown>): Promi
   };
 }
 
+/**
+ * Hospeda um arquivo que o agente manda em bytes (base64) — não uma URL.
+ *
+ * Toda outra ferramenta de mídia aqui (generate_image, generate_carousel...)
+ * já devolve uma URL pronta, porque quem gerou a imagem foi um serviço
+ * externo. Isto cobre o caso oposto: quando o próprio agente é a origem do
+ * arquivo — um design que a Claude desenhou dentro da conversa (Artifacts),
+ * uma captura de tela, algo baixado de outro lugar — e não existe endereço
+ * público nenhum para create_post buscar. Sem isso, esse arquivo ficava preso
+ * na conversa: dava para ver, não para publicar.
+ */
+async function toolUploadMedia(env: Env, args: Record<string, unknown>, origin: string): Promise<unknown> {
+  if (!env.PMIA_MEDIA) {
+    throw new Error("Armazenamento de mídia (bucket R2) não configurado neste servidor — associe PMIA_MEDIA no Cloudflare Pages.");
+  }
+  const base64 = String(args.base64 ?? "").trim();
+  if (!base64) throw new Error("O campo 'base64' é obrigatório — o conteúdo do arquivo, codificado em base64.");
+  const contentType = String(args.content_type ?? "").trim();
+  if (!contentType) throw new Error("O campo 'content_type' é obrigatório (ex.: image/png, video/mp4).");
+
+  const copy = await putBase64ToBucket(env.PMIA_MEDIA, base64, contentType, origin);
+
+  // Entra na Biblioteca de Mídia como qualquer outra peça gerada — para
+  // aparecer na tela e ser reaproveitável depois, não só nesta chamada.
+  if (env.PMIA_KV) {
+    const kind: MediaKind = contentType.startsWith("video/") ? "video" : contentType.startsWith("audio/") ? "audio" : "image";
+    const existing = await readList<import("../cf-shared/mediaLibrary").MediaItem>(env.PMIA_KV, MEDIA_KEY);
+    const updated = addItems(existing, [
+      {
+        url: copy.url,
+        kind,
+        title: typeof args.title === "string" ? args.title : undefined,
+        source: "mcp-upload",
+        storedKey: copy.key,
+        storedUrl: copy.url,
+        bytes: copy.bytes,
+      },
+    ]);
+    await writeList(env.PMIA_KV, MEDIA_KEY, updated);
+  }
+
+  return {
+    url: copy.url,
+    bytes: copy.bytes,
+    contentType: copy.contentType,
+    note: "Publique com create_post usando media_urls, ou use como input_image/image_url em outras ferramentas.",
+  };
+}
+
 // ---- AI media generation (Kie.ai + OpenAI TTS) — same engines behind the
 // app's "Vídeo com IA", "Gerar Imagem com IA" and "Talking Objects" pages, so
 // an MCP client can create the same media without going through the UI. ----
@@ -1612,6 +2023,7 @@ async function toolGenerateVideo(env: Env, args: Record<string, unknown>): Promi
     model: typeof args.model === "string" ? args.model : undefined,
     aspectRatio,
     imageUrls,
+    imageMode: args.image_mode === "first_last" ? "first_last" : "reference",
     duration,
   });
   return { videoUrl, note: "Pode levar de 1 a 3 minutos. Publique com create_post usando media_urls, ou use como image_url em generate_talking_video." };
@@ -2219,6 +2631,21 @@ const TOOLS = [
     },
   },
   {
+    name: "upload_media",
+    description:
+      "Hospeda um arquivo que VOCÊ tem em mãos (não uma URL) e devolve o endereço público para usar em create_post, create_article ou qualquer outra ferramenta que peça uma URL de mídia. É o caminho para publicar algo que você mesmo desenhou ou gerou nesta conversa (um design/pôster criado como artifact, uma captura de tela, um arquivo enviado pelo usuário) — sem isso, esse arquivo fica preso na conversa e não tem como virar post. Envie os bytes em base64. Limite de 100 MB.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        base64: { type: "string", description: "Conteúdo do arquivo em base64 (aceita também com o prefixo data:...;base64,)." },
+        content_type: { type: "string", description: "Tipo MIME do arquivo, ex.: image/png, image/jpeg, video/mp4." },
+        title: { type: "string", description: "Rótulo curto opcional, para reconhecer o arquivo depois na Biblioteca de Mídia." },
+      },
+      required: ["base64", "content_type"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "generate_image",
     description:
       "Gera uma imagem com IA (mesmo motor da página 'Gerar Imagem com IA' do app) a partir de um prompt em texto. Devolve a URL já hospedada — publique com create_post usando media_urls. Dois motores: engine=\"workers-ai\" usa a cota grátis diária da Cloudflare (FLUX.1 schnell, sem custo, ~20-50 imagens/dia) e engine=\"kieai\" usa os modelos pagos (GPT Image 2, Nano Banana). Prefira o grátis quando o usuário não pedir um modelo específico.",
@@ -2248,7 +2675,7 @@ const TOOLS = [
   {
     name: "generate_video",
     description:
-      "Gera um vídeo com IA via Kie.ai/Google Veo 3.1 (mesmo motor da página 'Vídeo com IA' do app) a partir de um prompt em texto, opcionalmente usando uma imagem de referência. Pode levar de 1 a 3 minutos — a ferramenta aguarda e devolve a URL final já hospedada.",
+      "Gera um vídeo com IA via Kie.ai/Google Veo 3.1 (mesmo motor da página 'Vídeo com IA' do app) a partir de um prompt em texto, opcionalmente usando fotos de referência para manter a MESMA pessoa (rosto, roupa, corpo) do início ao fim. Pode levar de 1 a 3 minutos — a ferramenta aguarda e devolve a URL final já hospedada.",
     inputSchema: {
       type: "object",
       properties: {
@@ -2259,7 +2686,18 @@ const TOOLS = [
           description: `Modelo (padrão: veo3_fast). Opções: ${KIE_VIDEO_MODELS.map((m) => `${m.id} = ${m.label}`).join("; ")}.`,
         },
         aspect_ratio: { type: "string", enum: ["16:9", "9:16", "auto"], description: "Proporção (padrão: 16:9)." },
-        image_urls: { type: "array", items: { type: "string" }, description: "URL(s) de imagem de referência — presente = gera a partir da imagem (image-to-video); ausente = texto-para-vídeo." },
+        image_urls: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            `Fotos de referência. Sem elas, é texto-para-vídeo. Com elas (1 a ${VEO_MAX_REFERENCE_IMAGES}), a IA mantém o mesmo rosto, a mesma roupa e o mesmo corpo no vídeo inteiro. Mandar mais que ${VEO_MAX_REFERENCE_IMAGES} é erro, e não uma lista cortada em silêncio — escolha as que mostram melhor o rosto e a roupa.`,
+        },
+        image_mode: {
+          type: "string",
+          enum: ["reference", "first_last"],
+          description:
+            "O que fazer com as fotos. \"reference\" (padrão) = referência de identidade, a pessoa se mantém igual. \"first_last\" = a 1ª foto é o quadro inicial e a 2ª o final, e o vídeo é a transição entre elas (máximo 2).",
+        },
         duration: { type: "number", enum: [5, 10], description: "Duração em segundos (padrão: 5)." },
       },
       required: ["prompt"],
@@ -2359,6 +2797,80 @@ const TOOLS = [
     },
   },
   {
+    name: "list_tiktok_accounts",
+    description:
+      "Lista as contas do TikTok conectadas DIRETO pela API oficial (sem a Zernio) no perfil ativo. Devolve id e nome — nunca credenciais. Use o id em publish_to_tiktok; com uma conta só, o id é opcional.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "publish_to_tiktok",
+    description:
+      "Publica um vídeo no TikTok pela API oficial, usando a conta conectada do próprio usuário — não passa pela Zernio nem consome o limite dela. O envio é imediato, mas o TikTok processa o vídeo depois: confirme com get_tiktok_publish_status antes de dizer que está no ar. IMPORTANTE: enquanto o app TikTok do usuário não passar pela auditoria do TikTok, todo vídeo sai privado (só ele vê) — é regra do TikTok e não dá para contornar.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        video_url: { type: "string", description: "URL pública do vídeo a publicar (até 64 MB)." },
+        title: { type: "string", description: "A legenda do post, com as hashtags." },
+        account_id: { type: "string", description: "Conta a usar. Com uma só conectada, pode omitir." },
+        privacy: {
+          type: "string",
+          enum: ["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "SELF_ONLY"],
+          description: "Quem pode ver. Padrão SELF_ONLY (privado). Uma opção que a conta não aceita é trocada pela permitida, com aviso na resposta.",
+        },
+        disable_comment: { type: "boolean", description: "Desliga comentários no post." },
+        disable_duet: { type: "boolean", description: "Desliga dueto." },
+        disable_stitch: { type: "boolean", description: "Desliga stitch." },
+      },
+      required: ["video_url", "title"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_tiktok_publish_status",
+    description:
+      "Confere o andamento de um envio ao TikTok pelo publish_id devolvido por publish_to_tiktok. PUBLISH_COMPLETE = está no ar; FAILED vem com o motivo. Enquanto estiver processando, nem confirme nem dê como perdido.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        publish_id: { type: "string", description: "O publish_id devolvido por publish_to_tiktok." },
+        account_id: { type: "string", description: "Conta usada no envio. Com uma só conectada, pode omitir." },
+      },
+      required: ["publish_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_affiliate_links",
+    description:
+      "O catálogo de links de afiliado do usuário — os links que ELE gerou nos programas da Amazon e do Mercado Livre. Com 'query', procura o produto pelo nome e devolve o link já pronto; sem 'query', lista tudo. É por causa deste catálogo que create_article no modo review NÃO precisa de product_url: passe só o nome do produto em 'topic'. Quando não acha, devolve os candidatos parecidos em vez de escolher um — link do produto errado num review publicado é pior do que review sem link.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: { type: "string", description: "Nome do produto a procurar. Vazio lista o catálogo inteiro." },
+        profile_id: { type: "string", description: "Perfil cujo catálogo consultar. Padrão: o perfil ativo." },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "save_affiliate_link",
+    description:
+      "Cadastra (ou atualiza) um produto no catálogo de links de afiliado. Depois disso, basta pedir o review pelo NOME do produto — nunca mais é preciso passar URL. Para o Mercado Livre, informe affiliate_url com o link gerado na Central de Afiliados: o ML não permite montar link de afiliado a partir da URL do produto, então sem ele o review sai sem rastrear comissão (a resposta avisa quando isso acontece). Para a Amazon, product_url basta — o link é montado com a tag de associado configurada.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "Nome do produto — é por ele que a busca vai encontrar depois." },
+        product_url: { type: "string", description: "URL do produto na loja." },
+        affiliate_url: { type: "string", description: "Link de afiliado pronto. Obrigatório na prática para Mercado Livre." },
+        aliases: { type: "array", items: { type: "string" }, description: "Outros nomes pelos quais o produto pode ser pedido." },
+        notes: { type: "string", description: "Ficha técnica verificada — vira fato que o review tem direito de afirmar." },
+        id: { type: "string", description: "Informe para atualizar um cadastro existente." },
+      },
+      required: ["name", "product_url"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "create_article",
     description:
       "Escreve um artigo completo — review de produto ou artigo comum — otimizado para busca (SEO), resposta direta (AEO) e citação por IA (GEO). Use length='longo' ou 'completo' para 2.500–3.000+ palavras: acima de 'curto' o texto é escrito por partes (pauta primeiro, depois seção por seção), que é o que evita o corte no meio da frase e a repetição entre seções. Já sai com: imagem de capa gerada, pontos-chave, FAQ, dados estruturados (Article + FAQPage + trilha), palavra-chave e meta title/description para o plugin de SEO, e — quando você passa site_id — artigos relacionados e links internos para o próprio site. Link para domínio que não veio do material fornecido é removido, porque URL inventada é pior do que nenhuma. NÃO publica nada: devolve o html e o preflight para você revisar e então chamar publish_article, repassando featured_image_url, meta_title e focus_keyword.",
@@ -2374,7 +2886,11 @@ const TOOLS = [
           enum: ["research", "hands_on"],
           description: "research (padrão) proíbe o texto de afirmar que você testou o produto — e isso é verificado no resultado. Use hands_on só se o produto foi mesmo testado.",
         },
-        product_url: { type: "string", description: "URL do produto na Amazon ou Mercado Livre, para montar o link de afiliado." },
+        product_url: {
+          type: "string",
+          description:
+            "OPCIONAL. Sem ele, o link é descoberto sozinho: primeiro no catálogo de links do usuário (pelo nome em 'topic'), depois pela busca na Amazon. Passe apenas quando quiser forçar um produto específico — o que você passar vence o catálogo.",
+        },
         affiliate_url: { type: "string", description: "Link de afiliado já pronto. Obrigatório no Mercado Livre, que não permite montar o link a partir da URL." },
         product_facts: { type: "string", description: "Ficha técnica e observações verificadas. É o que o texto tem direito de afirmar como fato." },
         source_material: { type: "string", description: "Material de pesquisa (ex.: vindo de scrape_url) para embasar o artigo." },
@@ -2417,6 +2933,164 @@ const TOOLS = [
         focus_keyword: { type: "string", description: "Palavra-chave principal (rank_math_focus_keyword) — é o que o plugin usa para pontuar o texto." },
       },
       required: ["site_id", "title", "html"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_wordpress_posts",
+    description:
+      "Lista posts de um site WordPress conectado (id, título, status, slug, url, data) — inclui rascunhos. Diferente de list_sites, que só lista os sites: use isto para achar o post_id antes de editar ou excluir com update_wordpress_post/delete_wordpress_post.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        search: { type: "string", description: "Filtrar por texto no título/conteúdo (opcional)." },
+        status: { type: "string", enum: ["publish", "draft", "future", "pending", "private", "any"], description: "Filtrar por status (opcional)." },
+        per_page: { type: "number", description: "Resultados por página (padrão 20)." },
+        page: { type: "number", description: "Página (padrão 1)." },
+      },
+      required: ["site_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_wordpress_post",
+    description: "Lê o conteúdo completo (título, html cru, excerpt, categorias, tags) de um post já publicado — use antes de editar, para saber o que já está no ar.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        post_id: { type: "number", description: "Id do post (via list_wordpress_posts)." },
+      },
+      required: ["site_id", "post_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "update_wordpress_post",
+    description:
+      "Edita um post JÁ PUBLICADO (título, conteúdo html, excerpt, slug, status, categorias, tags, reagendamento) — diferente de publish_article, que só cria posts novos como rascunho. Passe apenas os campos que quer mudar; o resto do post fica como está.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        post_id: { type: "number", description: "Id do post (via list_wordpress_posts ou get_wordpress_post)." },
+        title: { type: "string", description: "Novo título (opcional)." },
+        content: { type: "string", description: "Novo conteúdo em HTML (opcional) — substitui o corpo inteiro do post." },
+        excerpt: { type: "string", description: "Novo resumo/meta description (opcional)." },
+        slug: { type: "string", description: "Novo slug da URL (opcional — muda o link do post)." },
+        status: { type: "string", enum: ["publish", "draft", "future", "pending", "private"], description: "Novo status (opcional)." },
+        categories: { type: "array", items: { type: "string" }, description: "Nomes de categoria (opcional) — cria a que não existir, substitui as categorias atuais." },
+        tags: { type: "array", items: { type: "string" }, description: "Nomes de tag (opcional) — substitui as tags atuais." },
+        scheduled_at: { type: "string", description: "Data/hora ISO 8601 — use junto de status='future' para reagendar." },
+      },
+      required: ["site_id", "post_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "delete_wordpress_post",
+    description: "Exclui um post do WordPress. Por padrão manda pra lixeira (recuperável); force=true apaga em definitivo.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        post_id: { type: "number", description: "Id do post (via list_wordpress_posts)." },
+        force: { type: "boolean", description: "true para apagar em definitivo, pulando a lixeira (padrão: false)." },
+      },
+      required: ["site_id", "post_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_wordpress_plugins",
+    description: "Lista os plugins instalados num site WordPress (nome, identificador, se está ativo).",
+    inputSchema: {
+      type: "object",
+      properties: { site_id: { type: "string", description: "Id do site (use list_sites)." } },
+      required: ["site_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "install_wordpress_plugin",
+    description: `Instala e ativa um plugin do WordPress.org — restrito a uma lista vetada de plugins conhecidos e seguros (não instala plugin arbitrário/pago/de terceiros): ${Object.entries(VETTED_PLUGINS).map(([slug, label]) => `${slug} (${label})`).join(", ")}. Precisa que o usuário conectado seja Administrador e que a hospedagem não bloqueie modificação de arquivos (DISALLOW_FILE_MODS).`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        slug: { type: "string", enum: Object.keys(VETTED_PLUGINS), description: "Slug do plugin no WordPress.org — só os da lista vetada." },
+      },
+      required: ["site_id", "slug"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "activate_wordpress_plugin",
+    description: "Ativa um plugin já instalado no site.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        plugin: { type: "string", description: "Identificador pasta/arquivo.php do plugin (via list_wordpress_plugins)." },
+      },
+      required: ["site_id", "plugin"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "deactivate_wordpress_plugin",
+    description: "Desativa um plugin instalado no site, sem desinstalar.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        plugin: { type: "string", description: "Identificador pasta/arquivo.php do plugin (via list_wordpress_plugins)." },
+      },
+      required: ["site_id", "plugin"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "update_wordpress_seo",
+    description:
+      "Define os campos de SEO do Rank Math/Yoast (título, meta description, palavra-chave focal, URL canônica) direto num post já publicado — publish_article só grava isso na hora de criar. Precisa que o site tenha registrado os campos para REST (mesmo aviso/conserto do publish_article: rank_math_snippet volta preenchido quando falta).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        post_id: { type: "number", description: "Id do post (via list_wordpress_posts)." },
+        title: { type: "string", description: "Título de SEO (rank_math_title / Yoast, ~60 caracteres)." },
+        description: { type: "string", description: "Meta description (rank_math_description)." },
+        focus_keyword: { type: "string", description: "Palavra-chave principal (rank_math_focus_keyword)." },
+        canonical_url: { type: "string", description: "URL canônica, se diferente da URL do post (opcional)." },
+      },
+      required: ["site_id", "post_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_wordpress_robots_txt",
+    description:
+      "Lê o robots.txt efetivo do site (custom, se já configurado, ou o padrão do WordPress). Precisa do conector instalado (wordpress-connector/postmulti-connector.php em wp-content/mu-plugins/) — sem ele, devolve erro pedindo pra instalar.",
+    inputSchema: {
+      type: "object",
+      properties: { site_id: { type: "string", description: "Id do site (use list_sites)." } },
+      required: ["site_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "update_wordpress_robots_txt",
+    description:
+      "Substitui o conteúdo do robots.txt do site — útil pra liberar explicitamente crawlers de IA (GPTBot, ClaudeBot, PerplexityBot, Google-Extended) ou bloquear rotas específicas. Precisa do conector instalado (ver get_wordpress_robots_txt).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        content: { type: "string", description: "Conteúdo completo do novo robots.txt." },
+      },
+      required: ["site_id", "content"],
       additionalProperties: false,
     },
   },
@@ -2628,10 +3302,42 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, o
       return toolListSites(env);
     case "search_products":
       return toolSearchProducts(env, args);
+    case "list_tiktok_accounts":
+      return toolListTikTokAccounts(env);
+    case "publish_to_tiktok":
+      return toolPublishTikTok(env, args);
+    case "get_tiktok_publish_status":
+      return toolTikTokPublishStatus(env, args);
+    case "list_affiliate_links":
+      return toolListAffiliateLinks(env, args);
+    case "save_affiliate_link":
+      return toolSaveAffiliateLink(env, args);
     case "create_article":
       return toolCreateArticle(env, args);
     case "publish_article":
       return toolPublishArticle(env, args);
+    case "list_wordpress_posts":
+      return toolListWordPressPosts(env, args);
+    case "get_wordpress_post":
+      return toolGetWordPressPost(env, args);
+    case "update_wordpress_post":
+      return toolUpdateWordPressPost(env, args);
+    case "delete_wordpress_post":
+      return toolDeleteWordPressPost(env, args);
+    case "list_wordpress_plugins":
+      return toolListWordPressPlugins(env, args);
+    case "install_wordpress_plugin":
+      return toolInstallWordPressPlugin(env, args);
+    case "activate_wordpress_plugin":
+      return toolSetWordPressPluginStatus(env, args, "active");
+    case "deactivate_wordpress_plugin":
+      return toolSetWordPressPluginStatus(env, args, "inactive");
+    case "update_wordpress_seo":
+      return toolUpdateWordPressSeo(env, args);
+    case "get_wordpress_robots_txt":
+      return toolGetWordPressRobotsTxt(env, args);
+    case "update_wordpress_robots_txt":
+      return toolUpdateWordPressRobotsTxt(env, args);
     case "list_linkedin_accounts":
       return toolListLinkedInAccounts(env);
     case "publish_to_linkedin":
@@ -2642,6 +3348,8 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, o
       return toolGenerateSocialCard(env, args);
     case "reformat_image":
       return toolReformatImage(env, args);
+    case "upload_media":
+      return toolUploadMedia(env, args, origin);
     case "generate_image":
       return toolGenerateImage(env, args);
     case "generate_video":
@@ -2728,9 +3436,12 @@ async function handleRpc(env: Env, message: JsonRpcRequest, origin: string): Pro
             "Servidor MCP do PostMulti IA. Zernio: list_accounts, create_post (publicar/agendar), list_posts (pesquisa), delete_post (despublicar/cancelar), get_analytics, remix_and_publish_video. " +
             "Direto (sem Zernio): list_meta_accounts/publish_to_meta (Facebook/Instagram), list_youtube_accounts/publish_to_youtube, list_linkedin_accounts/publish_to_linkedin. " +
             "Sites e artigos (Content Studio): list_sites mostra os sites WordPress conectados; search_products acha produtos na Amazon para review (o preço volta só como referência e NÃO deve ir para o texto); create_article escreve o artigo — review com CTA de afiliado ou artigo comum — otimizado para SEO/AEO/GEO e devolve o html SEM publicar; publish_article envia ao site, como rascunho por padrão. A divulgação de afiliado e a proibição de fingir teste pessoal são verificadas antes de publicar e bloqueiam o envio. " +
+            "Para review NÃO é preciso ter link de produto em mãos: create_article descobre sozinho pelo nome em 'topic', procurando primeiro no catálogo de links do usuário (list_affiliate_links / save_affiliate_link) e depois na busca da Amazon. Quando não dá para descobrir com segurança, o artigo volta com o aviso dizendo o que falta em vez de sair sem rastrear comissão. " +
+            "Gestão de site já publicado (além de criar com publish_article): list_wordpress_posts/get_wordpress_post acham e leem posts existentes; update_wordpress_post edita um post JÁ PUBLICADO (título/conteúdo/status/categorias/tags/reagendamento); delete_wordpress_post remove. Plugins: list_wordpress_plugins, install_wordpress_plugin (só de uma lista vetada de plugins seguros), activate_wordpress_plugin/deactivate_wordpress_plugin. SEO num post existente: update_wordpress_seo (título/description/palavra-chave/canonical do Rank Math/Yoast). robots.txt: get_wordpress_robots_txt/update_wordpress_robots_txt (ex.: liberar crawlers de IA). robots.txt e SEO exigem o conector wordpress-connector/postmulti-connector.php instalado no site (mu-plugins) — sem ele, a ferramenta avisa pra instalar em vez de falhar em silêncio. " +
             "Carrossel: generate_carousel gera as imagens dos slides (MarkupGo) — publique o resultado com create_post usando media_urls. " +
             "Reformatar foto: reformat_image adapta uma foto já existente pra proporção de cada rede via recorte com IA da Cloudinary (g_auto) — não gera imagem nova, só reenquadra. " +
             "Mídia com IA (Cloudflare/Kie.ai/OpenAI): generate_image (engine=\"workers-ai\" é grátis pela cota diária da Cloudflare; engine=\"kieai\" é pago), generate_video (Veo 3.1), generate_speech (narração) e generate_talking_video (Talking Objects — combina imagem+áudio com lip-sync) — mesmos motores das páginas do app, sem precisar abrir a UI. " +
+            "Publicar um arquivo que você mesmo gerou (não uma URL): upload_media hospeda os bytes em base64 e devolve o endereço público — é o caminho para um design/artifact criado nesta conversa virar media_urls em create_post. " +
             "Legenda: add_subtitles_to_video queima legendas no vídeo (transcrição automática via Whisper) — use ANTES de create_post ao publicar vídeo falado no TikTok/Reels/Shorts, passando a URL retornada em media_urls. " +
             "Edição profissional: edit_video roda ffmpeg de verdade (corte, legenda com karaokê real, marca d'água, transição entre clipes, faixa de áudio, ou filtro cru avançado) — é assíncrono, retorna job_id na hora; acompanhe e pegue a URL final com get_video_job. " +
             "Automações: list_automations/create_automation/set_automation_active/delete_automation — repost nativo ou webhook n8n disparado ao publicar. " +

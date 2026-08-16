@@ -24,7 +24,10 @@ export const ALL_PROFILES = "all";
 // convivem aqui: um site de conteúdo pertence ao nicho tanto quanto as contas
 // sociais dele, e quem toca vários nichos precisa que trocar de perfil troque
 // as duas coisas de uma vez.
-export type AccountSource = "zernio" | "meta" | "youtube" | "linkedin" | "wordpress";
+// "affiliate" não é uma rede social, mas é atribuível a um perfil pela mesma
+// mecânica: quem toca vários nichos não quer o link da cozinha aparecendo no
+// site de tecnologia.
+export type AccountSource = "zernio" | "meta" | "youtube" | "linkedin" | "wordpress" | "tiktok" | "affiliate";
 
 export interface Profile {
   id: string;

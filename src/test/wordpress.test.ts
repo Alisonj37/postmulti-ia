@@ -6,6 +6,16 @@ import {
   normalizeSiteUrl,
   resolveTermIds,
   wpEndpoint,
+  listPosts,
+  getPost,
+  updatePost,
+  deletePost,
+  listPlugins,
+  installPlugin,
+  setPluginStatus,
+  getRobotsTxt,
+  updateRobotsTxt,
+  VETTED_PLUGINS,
   type WordPressSite,
 } from "../../cf-shared/wordpress";
 
@@ -190,5 +200,135 @@ describe("resolveTermIds", () => {
       return { body: { id: 88 } };
     });
     expect(await resolveTermIds(site, "categories", ["Fone"])).toEqual([88]);
+  });
+});
+
+describe("listPosts", () => {
+  it("pede context=edit para enxergar rascunhos e devolve título decodificado", async () => {
+    const calls = stubFetch(() => ({
+      body: [{ id: 1, slug: "meu-post", link: "https://meusite.com.br/meu-post", status: "draft", date: "2026-08-01T00:00:00", title: { raw: "Título com &amp; comercial" } }],
+    }));
+    const posts = await listPosts(site, { status: "draft" });
+    expect(posts).toEqual([{ id: 1, title: "Título com & comercial", status: "draft", slug: "meu-post", url: "https://meusite.com.br/meu-post", date: "2026-08-01T00:00:00" }]);
+    expect(calls[0].url).toContain("context=edit");
+    expect(calls[0].url).toContain("status=draft");
+  });
+
+  it("status=any não filtra por status", async () => {
+    const calls = stubFetch(() => ({ body: [] }));
+    await listPosts(site, { status: "any" });
+    expect(calls[0].url).not.toContain("status=");
+  });
+});
+
+describe("getPost", () => {
+  it("devolve o conteúdo cru, não o renderizado", async () => {
+    stubFetch(() => ({
+      body: {
+        id: 5,
+        slug: "s",
+        link: "https://meusite.com.br/s",
+        status: "publish",
+        date: "2026-08-01T00:00:00",
+        title: { raw: "T" },
+        content: { raw: "<p>cru</p>", rendered: "<p>renderizado com filtro</p>" },
+        excerpt: { raw: "resumo" },
+        categories: [3],
+        tags: [7],
+      },
+    }));
+    const post = await getPost(site, 5);
+    expect(post.contentRaw).toBe("<p>cru</p>");
+    expect(post.categories).toEqual([3]);
+    expect(post.tags).toEqual([7]);
+  });
+});
+
+describe("updatePost", () => {
+  it("manda só os campos informados — post_id na URL, sem method sobrando no corpo", async () => {
+    const calls = stubFetch(() => ({ body: { id: 9, link: "https://meusite.com.br/9", status: "publish" } }));
+    await updatePost(site, 9, { title: "Novo título" });
+    expect(calls[0].url).toBe("https://meusite.com.br/wp-json/wp/v2/posts/9?context=edit");
+    expect(calls[0].init.method).toBe("POST");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ title: "Novo título" });
+  });
+
+  it("recusa update sem nenhum campo — silenciosamente não faria nada no WordPress", async () => {
+    stubFetch(() => ({ body: {} }));
+    await expect(updatePost(site, 9, {})).rejects.toThrow(/nada para atualizar/i);
+  });
+
+  it("passa a meta de SEO junto quando informada", async () => {
+    const calls = stubFetch(() => ({ body: { id: 9, link: "x", status: "publish", meta: { rank_math_title: "T" } } }));
+    await updatePost(site, 9, { meta: { rank_math_title: "T" } });
+    expect(JSON.parse(String(calls[0].init.body)).meta).toEqual({ rank_math_title: "T" });
+  });
+});
+
+describe("deletePost", () => {
+  it("manda pra lixeira por padrão (force=false)", async () => {
+    // Mandar pra lixeira devolve o post com status "trash" — sem campo `deleted`
+    // nenhum (esse campo só aparece quando force=true apaga em definitivo).
+    const calls = stubFetch(() => ({ body: { id: 9, status: "trash" } }));
+    const r = await deletePost(site, 9);
+    expect(calls[0].url).toContain("force=false");
+    expect(calls[0].init.method).toBe("DELETE");
+    expect(r.deleted).toBe(true); // ausência de `deleted:false` conta como removido do estado atual
+  });
+
+  it("force=true apaga em definitivo", async () => {
+    const calls = stubFetch(() => ({ body: { deleted: true } }));
+    await deletePost(site, 9, true);
+    expect(calls[0].url).toContain("force=true");
+  });
+});
+
+describe("plugins", () => {
+  it("listPlugins lista o que está instalado", async () => {
+    const calls = stubFetch(() => ({ body: [{ plugin: "akismet/akismet", status: "active", name: "Akismet" }] }));
+    const plugins = await listPlugins(site);
+    expect(plugins).toHaveLength(1);
+    expect(calls[0].url).toBe("https://meusite.com.br/wp-json/wp/v2/plugins?per_page=100");
+  });
+
+  it("installPlugin recusa slug fora da lista vetada, sem chamar o WordPress", async () => {
+    const calls = stubFetch(() => ({ body: {} }));
+    await expect(installPlugin(site, "plugin-qualquer-nao-vetado")).rejects.toThrow(/lista de plugins aprovados/i);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("installPlugin instala e ativa um slug vetado", async () => {
+    const slug = Object.keys(VETTED_PLUGINS)[0];
+    const calls = stubFetch(() => ({ body: { plugin: `${slug}/${slug}`, status: "active", name: VETTED_PLUGINS[slug] } }));
+    await installPlugin(site, slug);
+    const sent = JSON.parse(String(calls[0].init.body));
+    expect(sent).toEqual({ slug, status: "active" });
+  });
+
+  it("setPluginStatus troca o status de um plugin já instalado", async () => {
+    const calls = stubFetch(() => ({ body: { plugin: "akismet/akismet", status: "inactive", name: "Akismet" } }));
+    await setPluginStatus(site, "akismet/akismet", "inactive");
+    expect(calls[0].url).toBe("https://meusite.com.br/wp-json/wp/v2/plugins/akismet%2Fakismet");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ status: "inactive" });
+  });
+});
+
+describe("robots.txt (conector)", () => {
+  it("bate no namespace do conector, não no wp/v2", async () => {
+    const calls = stubFetch(() => ({ body: { content: "User-agent: *\nDisallow:", is_custom: false } }));
+    await getRobotsTxt(site);
+    expect(calls[0].url).toBe("https://meusite.com.br/wp-json/postmulti/v1/robots-txt");
+  });
+
+  it("404 vira mensagem pedindo pra instalar o conector, não um erro cru", async () => {
+    stubFetch(() => ({ status: 404, body: { code: "rest_no_route" } }));
+    await expect(getRobotsTxt(site)).rejects.toThrow(/conector do PostMulti IA instalado/i);
+  });
+
+  it("updateRobotsTxt manda o novo conteúdo por POST", async () => {
+    const calls = stubFetch(() => ({ body: { content: "User-agent: GPTBot\nAllow: /" } }));
+    await updateRobotsTxt(site, "User-agent: GPTBot\nAllow: /");
+    expect(calls[0].init.method).toBe("POST");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ content: "User-agent: GPTBot\nAllow: /" });
   });
 });

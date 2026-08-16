@@ -132,6 +132,48 @@ export async function copyToBucket(
   };
 }
 
+/**
+ * Guarda bytes recebidos em base64 (não uma URL) diretamente no bucket.
+ *
+ * Existe porque nem toda origem tem endereço público: quando a própria Claude
+ * desenha algo dentro da conversa (Artifacts, um pôster feito na hora), o
+ * resultado é um arquivo local — não uma URL que `copyToBucket` possa buscar.
+ * Sem este caminho, esse desenho ficava preso na conversa e não tinha como
+ * virar `media_urls` para `create_post`.
+ */
+export async function putBase64ToBucket(
+  bucket: R2Bucket,
+  base64: string,
+  contentType: string,
+  origin: string,
+): Promise<CopyResult> {
+  const clean = base64.includes(",") ? base64.slice(base64.indexOf(",") + 1) : base64;
+  let bin: Uint8Array;
+  try {
+    const raw = atob(clean);
+    bin = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bin[i] = raw.charCodeAt(i);
+  } catch {
+    throw new Error("O conteúdo enviado não é base64 válido.");
+  }
+  if (bin.byteLength === 0) throw new Error("O arquivo enviado está vazio.");
+  if (bin.byteLength > MAX_COPY_BYTES) {
+    throw new Error(
+      `Arquivo grande demais (${Math.round(bin.byteLength / 1048576)} MB, limite ${MAX_COPY_BYTES / 1048576} MB).`,
+    );
+  }
+
+  const key = makeObjectKey(extensionFor(contentType, ""));
+  await bucket.put(key, bin.buffer as ArrayBuffer, { httpMetadata: { contentType: contentType || "application/octet-stream" } });
+
+  return {
+    key,
+    url: `${origin.replace(/\/$/, "")}/media/${key}`,
+    bytes: bin.byteLength,
+    contentType: contentType || "application/octet-stream",
+  };
+}
+
 /** Formata bytes para exibição, sem casas quando não fazem diferença. */
 export function formatBytes(bytes?: number): string {
   if (!bytes || bytes < 0) return "";

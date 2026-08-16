@@ -31,6 +31,7 @@ import { fetchMetaAccounts } from "@/services/metaService";
 import { fetchYouTubeAccounts } from "@/services/youtubeService";
 import { fetchLinkedInAccounts } from "@/services/linkedinService";
 import { fetchSites } from "@/services/wordpressService";
+import { fetchTikTokAccounts } from "@/services/tiktokService";
 
 /**
  * One flat shape for accounts coming from all five backends, so the grid
@@ -52,13 +53,15 @@ const SOURCE_LABEL: Record<AccountSource, string> = {
   youtube: "YouTube Direto",
   linkedin: "LinkedIn Direto",
   wordpress: "Sites WordPress",
+  tiktok: "TikTok Direto",
+  affiliate: "Links de afiliado",
 };
 
 function build(source: AccountSource, id: string, name: string, platform: string): AssignableAccount {
   return { ref: accountRef(source, id), id, source, sourceLabel: SOURCE_LABEL[source], name, platform };
 }
 
-const SOURCE_ORDER: AccountSource[] = ["zernio", "meta", "youtube", "linkedin", "wordpress"];
+const SOURCE_ORDER: AccountSource[] = ["zernio", "meta", "youtube", "linkedin", "tiktok", "wordpress"];
 
 /**
  * Groups accounts under their backend. Two accounts can share a name across
@@ -73,11 +76,12 @@ function groupBySource(list: AssignableAccount[]): [AccountSource, AssignableAcc
 
 /** Loads every account from every backend, unfiltered — this page is where they get organised. */
 async function loadAllAccounts(): Promise<AssignableAccount[]> {
-  const [zernio, meta, youtube, linkedin, sites] = await Promise.all([
+  const [zernio, meta, youtube, linkedin, tiktok, sites] = await Promise.all([
     fetchAccounts(ALL_PROFILES).catch(() => []),
     fetchMetaAccounts(ALL_PROFILES).then((r) => r.accounts).catch(() => []),
     fetchYouTubeAccounts(ALL_PROFILES).then((r) => r.accounts).catch(() => []),
     fetchLinkedInAccounts(ALL_PROFILES).then((r) => r.accounts).catch(() => []),
+    fetchTikTokAccounts(ALL_PROFILES).then((r) => r.accounts).catch(() => []),
     fetchSites(ALL_PROFILES).then((r) => r.sites).catch(() => []),
   ]);
   return [
@@ -85,6 +89,7 @@ async function loadAllAccounts(): Promise<AssignableAccount[]> {
     ...meta.map((a) => build("meta", a.id, a.label, a.igUserId ? "instagram" : "facebook")),
     ...youtube.map((a) => build("youtube", a.id, a.label, "youtube")),
     ...linkedin.map((a) => build("linkedin", a.id, a.label, "linkedin")),
+    ...tiktok.map((a) => build("tiktok", a.id, a.displayName || a.label, "tiktok")),
     ...sites.map((s) => build("wordpress", s.id, s.label, "wordpress")),
   ];
 }

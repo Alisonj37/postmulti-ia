@@ -15,7 +15,7 @@ import {
   TITLE_MAX,
   type MediaItem,
 } from "../../cf-shared/mediaLibrary";
-import { extensionFor, formatBytes, makeObjectKey } from "../../cf-shared/mediaStore";
+import { extensionFor, formatBytes, makeObjectKey, putBase64ToBucket, MAX_COPY_BYTES } from "../../cf-shared/mediaStore";
 
 describe("inferKind", () => {
   it("reconhece vídeo por extensão e por caminho", () => {
@@ -183,6 +183,69 @@ describe("mediaStore", () => {
     expect(formatBytes(2048)).toBe("2 KB");
     expect(formatBytes(3 * 1048576)).toBe("3.0 MB");
     expect(formatBytes(undefined)).toBe("");
+  });
+});
+
+describe("putBase64ToBucket", () => {
+  // "hi" em base64 — pequeno de propósito, só para checar decodificação e roteamento.
+  const HI_B64 = "aGk=";
+
+  function fakeBucket() {
+    const puts: { key: string; bytes: number; contentType?: string }[] = [];
+    return {
+      puts,
+      put: async (key: string, value: ArrayBuffer, options?: { httpMetadata?: { contentType?: string } }) => {
+        puts.push({ key, bytes: (value as ArrayBuffer).byteLength, contentType: options?.httpMetadata?.contentType });
+      },
+      get: async () => null,
+      delete: async () => {},
+    };
+  }
+
+  it("decodifica e grava os bytes exatos no bucket", async () => {
+    const bucket = fakeBucket();
+    const r = await putBase64ToBucket(bucket, HI_B64, "image/png", "https://app.exemplo");
+    expect(bucket.puts).toHaveLength(1);
+    expect(bucket.puts[0].bytes).toBe(2); // "hi" tem 2 bytes
+    expect(r.bytes).toBe(2);
+    expect(r.contentType).toBe("image/png");
+  });
+
+  it("aceita o prefixo data: URI e usa só a parte depois da vírgula", async () => {
+    const bucket = fakeBucket();
+    const r = await putBase64ToBucket(bucket, `data:image/png;base64,${HI_B64}`, "image/png", "https://app.exemplo");
+    expect(r.bytes).toBe(2);
+  });
+
+  it("a URL devolvida usa a extensão do tipo declarado, não uma adivinhada", async () => {
+    const bucket = fakeBucket();
+    const r = await putBase64ToBucket(bucket, HI_B64, "image/webp", "https://app.exemplo/");
+    expect(r.url).toMatch(/^https:\/\/app\.exemplo\/media\/\d{4}-\d{2}-\d{2}\/[a-z0-9]+\.webp$/);
+  });
+
+  it("base64 inválido é erro claro, não um buffer corrompido salvo em silêncio", async () => {
+    const bucket = fakeBucket();
+    await expect(putBase64ToBucket(bucket, "isto não é base64 !!!", "image/png", "https://a")).rejects.toThrow(/base64 válido/i);
+    expect(bucket.puts).toHaveLength(0);
+  });
+
+  it("conteúdo vazio é recusado — um objeto de 0 bytes no bucket não ajudaria ninguém", async () => {
+    const bucket = fakeBucket();
+    await expect(putBase64ToBucket(bucket, "", "image/png", "https://a")).rejects.toThrow(/vazio/i);
+  });
+
+  it("acima do limite é recusado antes de gravar, com o tamanho na mensagem", async () => {
+    const bucket = fakeBucket();
+    // Um base64 de tamanho conhecido acima do teto, sem montar um arquivo real de 100MB+.
+    const grandeDemais = "A".repeat(Math.ceil((MAX_COPY_BYTES + 1024) / 3) * 4);
+    await expect(putBase64ToBucket(bucket, grandeDemais, "image/png", "https://a")).rejects.toThrow(/Arquivo grande demais/i);
+    expect(bucket.puts).toHaveLength(0);
+  });
+
+  it("sem tipo declarado, cai no padrão em vez de travar", async () => {
+    const bucket = fakeBucket();
+    const r = await putBase64ToBucket(bucket, HI_B64, "", "https://a");
+    expect(r.contentType).toBe("application/octet-stream");
   });
 });
 
