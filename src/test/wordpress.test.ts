@@ -19,6 +19,8 @@ import {
   updateRankMathOptions,
   getIndexNowKey,
   pingIndexNow,
+  listPages,
+  createPage,
   VETTED_PLUGINS,
   type WordPressSite,
 } from "../../cf-shared/wordpress";
@@ -413,5 +415,22 @@ describe("IndexNow", () => {
     const result = await pingIndexNow(site, []);
     expect(calls.length).toBe(0);
     expect(result).toEqual({ submitted: false });
+  });
+});
+
+describe("Páginas (wp/v2/pages)", () => {
+  it("listPages bate em wp/v2/pages, não em posts", async () => {
+    const calls = stubFetch(() => ({ body: [{ id: 5, link: "https://meusite.com.br/sobre/", title: { rendered: "Sobre" } }] }));
+    const pages = await listPages(site, "Sobre");
+    expect(calls[0].url).toBe("https://meusite.com.br/wp-json/wp/v2/pages?status=publish,draft&per_page=20&search=Sobre");
+    expect(pages).toEqual([{ id: 5, title: "Sobre", url: "https://meusite.com.br/sobre/" }]);
+  });
+
+  it("createPage publica em wp/v2/pages sem categorias/tags", async () => {
+    const calls = stubFetch(() => ({ body: { id: 9, link: "https://meusite.com.br/sobre/", status: "publish" } }));
+    const r = await createPage(site, { title: "Sobre", content: "<p>Quem somos</p>", status: "publish" });
+    expect(calls[0].url).toBe("https://meusite.com.br/wp-json/wp/v2/pages?context=edit");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ title: "Sobre", content: "<p>Quem somos</p>", status: "publish" });
+    expect(r).toEqual({ id: 9, link: "https://meusite.com.br/sobre/", status: "publish" });
   });
 });

@@ -600,3 +600,46 @@ export async function pingIndexNow(site: WordPressSite, urls: string[]): Promise
   });
   return { submitted: res.ok, status: res.status };
 }
+
+// ---- Páginas (wp/v2/pages) — diferente de posts: sem data de publicação em
+// destaque, sem categoria/tag, não entram no sitemap de notícias. É o tipo
+// certo para "Sobre" e "Política Editorial", páginas institucionais que o
+// Google News exige para aceitar um site como publicação.
+
+export interface WpPageInput {
+  title: string;
+  content: string;
+  status: WpPostStatus;
+  slug?: string;
+}
+
+/** Páginas já existentes, para não duplicar "Sobre"/"Política Editorial" ao publicar de novo. */
+export async function listPages(site: WordPressSite, search = "", perPage = 20): Promise<SitePost[]> {
+  const q = search.trim() ? `&search=${encodeURIComponent(search.trim())}` : "";
+  const pages = await wpRequest<{ id: number; link: string; title?: { rendered?: string } }[]>(
+    site,
+    `pages?status=publish,draft&per_page=${Math.min(perPage, 50)}${q}`,
+  );
+  return pages.map((p) => ({
+    id: p.id,
+    title: decodeEntities(p.title?.rendered || "").trim(),
+    url: p.link,
+  }));
+}
+
+export async function createPage(site: WordPressSite, input: WpPageInput): Promise<WpPostResult> {
+  if (!input.title.trim()) throw new Error("A página precisa de um título.");
+  const body: Record<string, unknown> = {
+    title: input.title,
+    content: input.content,
+    status: input.status,
+  };
+  if (input.slug) body.slug = input.slug;
+
+  const page = await wpRequest<{ id: number; link: string; status: string }>(site, "pages?context=edit", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return { id: page.id, link: page.link, status: page.status };
+}

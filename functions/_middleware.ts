@@ -39,6 +39,8 @@ import {
   getRankMathOptions,
   updateRankMathOptions,
   pingIndexNow,
+  listPages,
+  createPage,
   VETTED_PLUGINS,
   type WordPressSite,
   type WpPostStatus,
@@ -1710,6 +1712,23 @@ async function toolPingIndexNow(env: Env, args: Record<string, unknown>): Promis
   return { site: site.label, urls_enviadas: urls.length, ...result };
 }
 
+async function toolListWordPressPages(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const pages = await listPages(site, String(args.search ?? ""));
+  return { site: site.label, total: pages.length, pages };
+}
+
+async function toolCreateWordPressPage(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const title = String(args.title ?? "").trim();
+  if (!title) throw new Error("O campo 'title' é obrigatório.");
+  const content = String(args.html ?? "").trim();
+  if (!content) throw new Error("O campo 'html' é obrigatório.");
+  const status: WpPostStatus = args.status === "publish" ? "publish" : "draft";
+  const page = await createPage(site, { title, content, status, slug: args.slug ? String(args.slug) : undefined });
+  return { site: site.label, page_id: page.id, url: page.link, status: page.status };
+}
+
 // ---- Direct LinkedIn — separate from Zernio ----
 
 async function getLinkedInAccounts(env: Env): Promise<StoredLinkedInAccount[]> {
@@ -3190,6 +3209,37 @@ const TOOLS = [
     },
   },
   {
+    name: "list_wordpress_pages",
+    description:
+      "Lista as Páginas de um site WordPress (id, título, url) — diferente de list_wordpress_posts, que lista Posts/artigos. Use para checar se já existe uma página institucional (ex.: 'Sobre', 'Política Editorial') antes de criar outra igual.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        search: { type: "string", description: "Filtrar por texto no título (opcional)." },
+      },
+      required: ["site_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "create_wordpress_page",
+    description:
+      "Cria uma Página institucional (não um Post/artigo) — sem data de publicação em destaque, sem categoria/tag, fora do sitemap de notícias. É o tipo certo para 'Sobre', 'Política Editorial/Correções' e páginas de contato, que o Google News exige para aceitar um site como publicação confiável.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        title: { type: "string", description: "Título da página." },
+        html: { type: "string", description: "Conteúdo em HTML." },
+        slug: { type: "string", description: "Slug da URL (opcional)." },
+        status: { type: "string", enum: ["draft", "publish"], description: "Padrão: draft." },
+      },
+      required: ["site_id", "title", "html"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "get_video_job",
     description: "Consulta o andamento de uma edição iniciada com edit_video. Quando status='done', video_url traz o vídeo final pronto pra publicar com create_post.",
     inputSchema: {
@@ -3439,6 +3489,10 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, o
       return toolUpdateWordPressRankMathOptions(env, args);
     case "ping_indexnow":
       return toolPingIndexNow(env, args);
+    case "list_wordpress_pages":
+      return toolListWordPressPages(env, args);
+    case "create_wordpress_page":
+      return toolCreateWordPressPage(env, args);
     case "list_linkedin_accounts":
       return toolListLinkedInAccounts(env);
     case "publish_to_linkedin":
