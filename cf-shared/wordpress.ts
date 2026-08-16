@@ -546,6 +546,7 @@ export async function updateRobotsTxt(site: WordPressSite, content: string): Pro
 export interface RankMathOptions {
   titles: Record<string, unknown>;
   general: Record<string, unknown>;
+  sitemap: Record<string, unknown>;
 }
 
 /** Lê as opções cruas do Rank Math como estão salvas no site — base para descobrir os nomes de campo reais antes de gravar. */
@@ -554,17 +555,48 @@ export async function getRankMathOptions(site: WordPressSite): Promise<RankMathO
 }
 
 /**
- * Grava só os campos informados dentro de `titles`/`general` — faz merge com o
- * que já existe no site, nunca apaga configuração que a pessoa já tinha feito
- * manualmente no painel.
+ * Grava só os campos informados dentro de `titles`/`general`/`sitemap` — faz
+ * merge com o que já existe no site, nunca apaga configuração que a pessoa já
+ * tinha feito manualmente no painel.
  */
 export async function updateRankMathOptions(
   site: WordPressSite,
-  patch: { titles?: Record<string, unknown>; general?: Record<string, unknown> },
+  patch: { titles?: Record<string, unknown>; general?: Record<string, unknown>; sitemap?: Record<string, unknown> },
 ): Promise<RankMathOptions> {
   return connectorRequest(site, "rank-math-options", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),
   });
+}
+
+// ---- IndexNow — avisa o motor de busca (Bing, Yandex, Seznam, Naver) no
+// instante da publicação em vez de esperar o rastreador passar sozinho. O
+// Google não participa do protocolo; para o Google, o sitemap atualizado e o
+// Search Console (via Site Kit) continuam sendo o caminho.
+//
+// A chave de verificação é gerada e guardada pelo conector, que também serve
+// o arquivo <chave>.txt exigido pelo protocolo — aqui só lemos a chave e
+// batemos direto na API pública do IndexNow com a lista de URLs.
+
+export interface IndexNowKeyInfo {
+  key: string;
+  key_location: string;
+  host: string;
+}
+
+export async function getIndexNowKey(site: WordPressSite): Promise<IndexNowKeyInfo> {
+  return connectorRequest(site, "indexnow-key");
+}
+
+/** Avisa o IndexNow que as URLs mudaram. Falha aqui nunca deve travar uma publicação — é um extra, não um requisito. */
+export async function pingIndexNow(site: WordPressSite, urls: string[]): Promise<{ submitted: boolean; status?: number }> {
+  if (urls.length === 0) return { submitted: false };
+  const { key, key_location, host } = await getIndexNowKey(site);
+  const res = await fetch("https://api.indexnow.org/indexnow", {
+    method: "POST",
+    headers: { "Content-Type": "application/json; charset=utf-8" },
+    body: JSON.stringify({ host, key, keyLocation: key_location, urlList: urls }),
+  });
+  return { submitted: res.ok, status: res.status };
 }

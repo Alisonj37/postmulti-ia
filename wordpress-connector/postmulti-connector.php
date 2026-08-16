@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: PostMulti IA Connector
- * Description: Libera, para a REST API do WordPress, o que o PostMulti IA precisa para gestão completa do site: campos de SEO do Rank Math/Yoast (título, description, palavra-chave focal, URL canônica), um endpoint de robots.txt e um endpoint para as opções gerais do Rank Math (organização, logo, perfis sociais/sameAs). Sem isso instalado, o WordPress descarta esses campos silenciosamente e robots.txt/opções gerais não podem ser lidos/gravados pela API.
- * Version: 1.1.0
+ * Description: Libera, para a REST API do WordPress, o que o PostMulti IA precisa para gestão completa do site: campos de SEO do Rank Math/Yoast, robots.txt, opções gerais do Rank Math (organização, logo, perfis sociais, sitemap de notícias) e IndexNow (indexação instantânea no Bing/Yandex a cada publicação). Sem isso instalado, o WordPress descarta esses campos silenciosamente e os recursos acima não funcionam pela API.
+ * Version: 1.2.0
  *
  * INSTALAÇÃO (2 minutos, sem precisar de FTP se seu host tiver Gerenciador de Arquivos):
  *   1. Copie este arquivo para wp-content/mu-plugins/postmulti-connector.php no site
@@ -133,6 +133,7 @@ add_action(
 						return array(
 							'titles'  => get_option( 'rank-math-options-titles', array() ),
 							'general' => get_option( 'rank-math-options-general', array() ),
+							'sitemap' => get_option( 'rank-math-options-sitemap', array() ),
 						);
 					},
 				),
@@ -144,6 +145,7 @@ add_action(
 					'args'                => array(
 						'titles'  => array( 'required' => false, 'type' => 'object' ),
 						'general' => array( 'required' => false, 'type' => 'object' ),
+						'sitemap' => array( 'required' => false, 'type' => 'object' ),
 					),
 					'callback'            => function ( WP_REST_Request $request ) {
 						$result = array();
@@ -164,9 +166,74 @@ add_action(
 							$result['general'] = $merged;
 						}
 
+						$sitemap_patch = $request->get_param( 'sitemap' );
+						if ( is_array( $sitemap_patch ) ) {
+							$current           = get_option( 'rank-math-options-sitemap', array() );
+							$merged            = array_merge( $current, $sitemap_patch );
+							update_option( 'rank-math-options-sitemap', $merged );
+							$result['sitemap'] = $merged;
+						}
+
 						return $result;
 					},
 				),
+			)
+		);
+	}
+);
+
+// ---- 4. IndexNow — protocolo aberto (Bing, Yandex, Seznam, Naver) que avisa
+// o motor de busca no instante da publicação, em vez de esperar o rastreador
+// passar sozinho. O Google não participa do IndexNow; para o Google, o que
+// funciona é sitemap atualizado + Search Console (já cobertos pelo Site Kit).
+//
+// A chave é gerada uma vez e guardada como option. O protocolo exige que ela
+// fique acessível em https://SEU-SITE/<chave>.txt — por isso o template_redirect
+// abaixo intercepta essa URL específica e devolve a chave em texto puro, sem
+// precisar criar página nem mexer no tema.
+const POSTMULTI_INDEXNOW_KEY_OPTION = 'postmulti_indexnow_key';
+
+function postmulti_indexnow_key() {
+	$key = get_option( POSTMULTI_INDEXNOW_KEY_OPTION, '' );
+	if ( $key === '' ) {
+		$key = wp_generate_password( 32, false, false );
+		update_option( POSTMULTI_INDEXNOW_KEY_OPTION, $key );
+	}
+	return $key;
+}
+
+add_action(
+	'template_redirect',
+	function () {
+		$key = postmulti_indexnow_key();
+		$path = trim( (string) parse_url( $_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH ), '/' );
+		if ( $path === "{$key}.txt" ) {
+			header( 'Content-Type: text/plain; charset=utf-8' );
+			echo esc_html( $key );
+			exit;
+		}
+	},
+	1
+);
+
+add_action(
+	'rest_api_init',
+	function () {
+		register_rest_route(
+			'postmulti/v1',
+			'/indexnow-key',
+			array(
+				'methods'             => 'GET',
+				'permission_callback' => function () {
+					return current_user_can( 'manage_options' );
+				},
+				'callback'            => function () {
+					return array(
+						'key'          => postmulti_indexnow_key(),
+						'key_location' => home_url( postmulti_indexnow_key() . '.txt' ),
+						'host'         => wp_parse_url( home_url(), PHP_URL_HOST ),
+					);
+				},
 			)
 		);
 	}

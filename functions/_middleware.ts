@@ -38,6 +38,7 @@ import {
   updateRobotsTxt,
   getRankMathOptions,
   updateRankMathOptions,
+  pingIndexNow,
   VETTED_PLUGINS,
   type WordPressSite,
   type WpPostStatus,
@@ -1505,6 +1506,20 @@ async function toolPublishArticle(env: Env, args: Record<string, unknown>): Prom
     warnings.push(JSONLD_STRIPPED_HELP);
   }
 
+  // IndexNow avisa Bing/Yandex na hora — só faz sentido para o que já está no
+  // ar, e nunca deve derrubar a publicação: se o conector não estiver
+  // instalado ou o IndexNow estiver fora do ar, isso vira aviso, não erro.
+  let indexnow: string | undefined;
+  if (status === "publish") {
+    try {
+      const result = await pingIndexNow(site, [post.link]);
+      indexnow = result.submitted ? "enviado" : `resposta ${result.status}`;
+    } catch (e) {
+      indexnow = "não enviado";
+      warnings.push(`IndexNow não enviado: ${e instanceof Error ? e.message : "erro"}`);
+    }
+  }
+
   return {
     site: site.label,
     post_id: post.id,
@@ -1515,6 +1530,7 @@ async function toolPublishArticle(env: Env, args: Record<string, unknown>): Prom
     seo_aplicado: Object.keys(seoMeta).length > 0 && faltando.length === 0,
     dados_estruturados: hasJsonLd(post.contentRaw || content),
     rank_math_snippet: rankMathSnippet,
+    indexnow,
     warnings,
     avisos_preflight: issues.filter((i) => i.level === "warn").map((i) => i.message),
   };
@@ -1680,9 +1696,18 @@ async function toolUpdateWordPressRankMathOptions(env: Env, args: Record<string,
   const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
   const titles = args.titles && typeof args.titles === "object" ? (args.titles as Record<string, unknown>) : undefined;
   const general = args.general && typeof args.general === "object" ? (args.general as Record<string, unknown>) : undefined;
-  if (!titles && !general) throw new Error("Informe 'titles' e/ou 'general' com os campos a gravar.");
-  const result = await updateRankMathOptions(site, { titles, general });
+  const sitemap = args.sitemap && typeof args.sitemap === "object" ? (args.sitemap as Record<string, unknown>) : undefined;
+  if (!titles && !general && !sitemap) throw new Error("Informe 'titles', 'general' e/ou 'sitemap' com os campos a gravar.");
+  const result = await updateRankMathOptions(site, { titles, general, sitemap });
   return { site: site.label, ...result };
+}
+
+async function toolPingIndexNow(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const urls = Array.isArray(args.urls) ? args.urls.map(String).filter(Boolean) : [];
+  if (urls.length === 0) throw new Error("Informe 'urls' com pelo menos um endereço já publicado no site.");
+  const result = await pingIndexNow(site, urls);
+  return { site: site.label, urls_enviadas: urls.length, ...result };
 }
 
 // ---- Direct LinkedIn — separate from Zernio ----
@@ -3140,8 +3165,27 @@ const TOOLS = [
           description: "Campos a gravar na option 'rank-math-options-general' (ex.: social_url_facebook, social_url_instagram, social_url_youtube).",
           additionalProperties: true,
         },
+        sitemap: {
+          type: "object",
+          description: "Campos a gravar na option 'rank-math-options-sitemap' (ex.: os que ligam o módulo de sitemap de notícias do Rank Math PRO).",
+          additionalProperties: true,
+        },
       },
       required: ["site_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "ping_indexnow",
+    description:
+      "Avisa o IndexNow (Bing, Yandex, Seznam, Naver — não cobre o Google) que uma ou mais URLs já publicadas mudaram, pra indexação mais rápida do que esperar o rastreador passar sozinho. publish_article já chama isso automaticamente ao publicar; use esta ferramenta para reenviar posts antigos ou depois de editar um post com update_wordpress_post. Precisa do conector instalado (a chave de verificação é gerada e servida por ele).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        urls: { type: "array", items: { type: "string" }, description: "URLs já publicadas no site para reenviar ao IndexNow." },
+      },
+      required: ["site_id", "urls"],
       additionalProperties: false,
     },
   },
@@ -3393,6 +3437,8 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, o
       return toolGetWordPressRankMathOptions(env, args);
     case "update_wordpress_rank_math_options":
       return toolUpdateWordPressRankMathOptions(env, args);
+    case "ping_indexnow":
+      return toolPingIndexNow(env, args);
     case "list_linkedin_accounts":
       return toolListLinkedInAccounts(env);
     case "publish_to_linkedin":

@@ -17,6 +17,8 @@ import {
   updateRobotsTxt,
   getRankMathOptions,
   updateRankMathOptions,
+  getIndexNowKey,
+  pingIndexNow,
   VETTED_PLUGINS,
   type WordPressSite,
 } from "../../cf-shared/wordpress";
@@ -373,5 +375,43 @@ describe("rank-math-options (conector)", () => {
     const result = await updateRankMathOptions(site, { titles: { knowledgegraph_name: "Noticia Digital Tec" } });
     expect(result.titles.knowledgegraph_type).toBe("company");
     expect(result.general.social_url_instagram).toBe("https://instagram.com/noticiadigitaltec");
+  });
+});
+
+describe("IndexNow", () => {
+  it("getIndexNowKey bate no namespace do conector", async () => {
+    const calls = stubFetch(() => ({
+      body: { key: "abc123", key_location: "https://meusite.com.br/abc123.txt", host: "meusite.com.br" },
+    }));
+    const info = await getIndexNowKey(site);
+    expect(calls[0].url).toBe("https://meusite.com.br/wp-json/postmulti/v1/indexnow-key");
+    expect(info.key).toBe("abc123");
+  });
+
+  it("pingIndexNow busca a chave no conector e depois avisa a api.indexnow.org", async () => {
+    const calls = stubFetch((url) => {
+      if (url.includes("indexnow-key")) {
+        return { body: { key: "abc123", key_location: "https://meusite.com.br/abc123.txt", host: "meusite.com.br" } };
+      }
+      return { body: {} };
+    });
+    const result = await pingIndexNow(site, ["https://meusite.com.br/artigo-novo/"]);
+
+    expect(calls[0].url).toBe("https://meusite.com.br/wp-json/postmulti/v1/indexnow-key");
+    expect(calls[1].url).toBe("https://api.indexnow.org/indexnow");
+    expect(JSON.parse(String(calls[1].init.body))).toEqual({
+      host: "meusite.com.br",
+      key: "abc123",
+      keyLocation: "https://meusite.com.br/abc123.txt",
+      urlList: ["https://meusite.com.br/artigo-novo/"],
+    });
+    expect(result.submitted).toBe(true);
+  });
+
+  it("lista vazia não faz nenhuma chamada de rede", async () => {
+    const calls = stubFetch(() => ({ body: {} }));
+    const result = await pingIndexNow(site, []);
+    expect(calls.length).toBe(0);
+    expect(result).toEqual({ submitted: false });
   });
 });
