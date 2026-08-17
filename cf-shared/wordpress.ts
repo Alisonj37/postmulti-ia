@@ -97,7 +97,7 @@ export function basicAuthHeader(username: string, appPassword: string): string {
 }
 
 /** Traduz a resposta do WordPress para uma mensagem com conserto conhecido. */
-export function describeWpError(status: number, body: string, baseUrl: string): string {
+export function describeWpError(status: number, body: string, baseUrl: string, path = ""): string {
   const isHtml = /^\s*<(!doctype|html)/i.test(body);
   const parsed = (() => {
     try {
@@ -132,6 +132,16 @@ export function describeWpError(status: number, body: string, baseUrl: string): 
       .join(" ");
   }
   if (status === 403) {
+    if (/^plugins/.test(path)) {
+      return [
+        "O WordPress recusou instalar/ativar/desativar este plugin, mesmo com uma conta Administrador — isso não é falta de papel de usuário.",
+        "As causas mais comuns: a constante DISALLOW_FILE_MODS está definida em wp-config.php (hospedagens gerenciadas costumam usar isso pra travar mudança de plugin fora do painel delas); o site é uma instalação multisite, onde só o Super Admin da rede pode gerenciar plugins por padrão; ou algum outro plugin/mu-plugin no site está restringindo a capacidade activate_plugins/install_plugins dessa conta.",
+        "Teste ativar o mesmo plugin direto pelo wp-admin (painel visual) — se funcionar por lá mas não pela API, confirma que é uma dessas causas, não a conta em si.",
+        detail,
+      ]
+        .filter(Boolean)
+        .join(" ");
+    }
     return `Este usuário não tem permissão para publicar. Use uma conta com papel de Autor, Editor ou Administrador. ${detail}`.trim();
   }
   if (status === 404 || isHtml) {
@@ -155,7 +165,7 @@ async function wpRequest<T>(site: WordPressSite, path: string, init: RequestInit
     throw new Error(`Não consegui falar com ${site.baseUrl}: ${e instanceof Error ? e.message : "erro de rede"}`);
   }
   const text = await res.text();
-  if (!res.ok) throw new Error(describeWpError(res.status, text, site.baseUrl));
+  if (!res.ok) throw new Error(describeWpError(res.status, text, site.baseUrl, path));
   try {
     return JSON.parse(text) as T;
   } catch {
