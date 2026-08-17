@@ -38,6 +38,8 @@ import {
   updateRobotsTxt,
   getRankMathOptions,
   updateRankMathOptions,
+  getPluginOptions,
+  updatePluginOptions,
   pingIndexNow,
   listPages,
   createPage,
@@ -1707,6 +1709,23 @@ async function toolUpdateWordPressRankMathOptions(env: Env, args: Record<string,
   return { site: site.label, ...result };
 }
 
+async function toolGetWordPressPluginOptions(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const names = Array.isArray(args.names) ? args.names.map(String).filter(Boolean) : [];
+  if (names.length === 0) throw new Error("Informe 'names' com o(s) nome(s) exato(s) da option a ler (ex.: nome salvo pelo plugin no wp_options).");
+  const result = await getPluginOptions(site, names);
+  return { site: site.label, options: result };
+}
+
+async function toolUpdateWordPressPluginOptions(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const options = args.options && typeof args.options === "object" ? (args.options as Record<string, unknown>) : undefined;
+  if (!options || Object.keys(options).length === 0) throw new Error("Informe 'options' como um objeto { nome_da_option: valor }.");
+  const merge = args.merge === undefined ? true : Boolean(args.merge);
+  const result = await updatePluginOptions(site, options, merge);
+  return { site: site.label, options: result };
+}
+
 async function toolPingIndexNow(env: Env, args: Record<string, unknown>): Promise<unknown> {
   const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
   const urls = Array.isArray(args.urls) ? args.urls.map(String).filter(Boolean) : [];
@@ -3228,6 +3247,35 @@ const TOOLS = [
     },
   },
   {
+    name: "get_wordpress_plugin_options",
+    description:
+      "Lê uma ou mais options do WordPress pelo nome exato (wp_options) — serve pra configurar QUALQUER plugin instalado, não só o Rank Math, desde que ele guarde a própria configuração como uma option (é o caso da maioria: WP-Optimize, Akismet, WP Super Cache etc.). Use antes de gravar, pra ver o formato/valores já salvos. Options do núcleo do WordPress (endereço do site, tema, plugins ativos, permalinks) são bloqueadas por segurança e voltam com blocked:true. Precisa do conector instalado (wordpress-connector/postmulti-connector.php em wp-content/mu-plugins/, versão 1.3.0+).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        names: { type: "array", items: { type: "string" }, description: "Nome(s) exato(s) da option a ler, como o plugin salvou no wp_options (ex.: 'wpo_cache_config')." },
+      },
+      required: ["site_id", "names"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "update_wordpress_plugin_options",
+    description:
+      "Grava uma ou mais options do WordPress pelo nome exato — configura qualquer plugin cuja configuração viva em wp_options. Por padrão faz merge raso com o que já existe quando o valor é um objeto (nunca apaga o resto da configuração); passe merge:false pra substituir o valor inteiro. Options do núcleo do WordPress são bloqueadas e voltam com blocked:true, sem gravar nada. Use get_wordpress_plugin_options antes pra confirmar o nome e o formato certos.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        options: { type: "object", description: "Objeto { nome_da_option: valor } a gravar.", additionalProperties: true },
+        merge: { type: "boolean", description: "true (padrão) faz merge raso com o valor já salvo quando ambos são objeto; false substitui o valor inteiro." },
+      },
+      required: ["site_id", "options"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "ping_indexnow",
     description:
       "Avisa o IndexNow (Bing, Yandex, Seznam, Naver — não cobre o Google) que uma ou mais URLs já publicadas mudaram, pra indexação mais rápida do que esperar o rastreador passar sozinho. publish_article já chama isso automaticamente ao publicar; use esta ferramenta para reenviar posts antigos ou depois de editar um post com update_wordpress_post. Precisa do conector instalado (a chave de verificação é gerada e servida por ele).",
@@ -3564,6 +3612,10 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, o
       return toolGetWordPressRankMathOptions(env, args);
     case "update_wordpress_rank_math_options":
       return toolUpdateWordPressRankMathOptions(env, args);
+    case "get_wordpress_plugin_options":
+      return toolGetWordPressPluginOptions(env, args);
+    case "update_wordpress_plugin_options":
+      return toolUpdateWordPressPluginOptions(env, args);
     case "ping_indexnow":
       return toolPingIndexNow(env, args);
     case "list_wordpress_pages":
@@ -3675,7 +3727,7 @@ async function handleRpc(env: Env, message: JsonRpcRequest, origin: string): Pro
             "Direto (sem Zernio): list_meta_accounts/publish_to_meta (Facebook/Instagram), list_youtube_accounts/publish_to_youtube, list_linkedin_accounts/publish_to_linkedin. " +
             "Sites e artigos (Content Studio): list_sites mostra os sites WordPress conectados; search_products acha produtos na Amazon para review (o preço volta só como referência e NÃO deve ir para o texto); create_article escreve o artigo — review com CTA de afiliado ou artigo comum — otimizado para SEO/AEO/GEO e devolve o html SEM publicar; publish_article envia ao site, como rascunho por padrão. A divulgação de afiliado e a proibição de fingir teste pessoal são verificadas antes de publicar e bloqueiam o envio. " +
             "Para review NÃO é preciso ter link de produto em mãos: create_article descobre sozinho pelo nome em 'topic', procurando primeiro no catálogo de links do usuário (list_affiliate_links / save_affiliate_link) e depois na busca da Amazon. Quando não dá para descobrir com segurança, o artigo volta com o aviso dizendo o que falta em vez de sair sem rastrear comissão. " +
-            "Gestão de site já publicado (além de criar com publish_article): list_wordpress_posts/get_wordpress_post acham e leem posts existentes; update_wordpress_post edita um post JÁ PUBLICADO (título/conteúdo/status/categorias/tags/reagendamento); delete_wordpress_post remove. Plugins: list_wordpress_plugins, install_wordpress_plugin (só de uma lista vetada de plugins seguros), activate_wordpress_plugin/deactivate_wordpress_plugin. SEO num post existente: update_wordpress_seo (título/description/palavra-chave/canonical do Rank Math/Yoast). robots.txt: get_wordpress_robots_txt/update_wordpress_robots_txt (ex.: liberar crawlers de IA). Identidade do site (schema Organization/Person — Knowledge Graph): get_wordpress_rank_math_options lê as opções cruas do Rank Math (use antes de gravar, pra conferir os nomes de campo reais em uso no site); update_wordpress_rank_math_options grava só os campos informados dentro de titles/general, sempre fazendo merge — nunca apaga o resto da configuração de SEO já feita. robots.txt, SEO e rank-math-options exigem o conector wordpress-connector/postmulti-connector.php instalado no site (mu-plugins) — sem ele, a ferramenta avisa pra instalar em vez de falhar em silêncio. " +
+            "Gestão de site já publicado (além de criar com publish_article): list_wordpress_posts/get_wordpress_post acham e leem posts existentes; update_wordpress_post edita um post JÁ PUBLICADO (título/conteúdo/status/categorias/tags/reagendamento); delete_wordpress_post remove. Plugins: list_wordpress_plugins, install_wordpress_plugin (só de uma lista vetada de plugins seguros), activate_wordpress_plugin/deactivate_wordpress_plugin. SEO num post existente: update_wordpress_seo (título/description/palavra-chave/canonical do Rank Math/Yoast). robots.txt: get_wordpress_robots_txt/update_wordpress_robots_txt (ex.: liberar crawlers de IA). Identidade do site (schema Organization/Person — Knowledge Graph): get_wordpress_rank_math_options lê as opções cruas do Rank Math (use antes de gravar, pra conferir os nomes de campo reais em uso no site); update_wordpress_rank_math_options grava só os campos informados dentro de titles/general, sempre fazendo merge — nunca apaga o resto da configuração de SEO já feita. Configurar QUALQUER OUTRO plugin (não só Rank Math): get_wordpress_plugin_options/update_wordpress_plugin_options leem e gravam qualquer option do WordPress pelo nome exato (wp_options) — é como configurar WP-Optimize, Akismet, WP Super Cache etc. sem precisar de uma ferramenta feita sob medida para cada um; options do núcleo do WordPress (endereço do site, tema, plugins ativos) são bloqueadas por segurança. robots.txt, SEO, rank-math-options e plugin-options exigem o conector wordpress-connector/postmulti-connector.php instalado no site (mu-plugins, versão 1.3.0+ para plugin-options) — sem ele, a ferramenta avisa pra instalar em vez de falhar em silêncio. " +
             "Carrossel: generate_carousel gera as imagens dos slides (MarkupGo) — publique o resultado com create_post usando media_urls. " +
             "Reformatar foto: reformat_image adapta uma foto já existente pra proporção de cada rede via recorte com IA da Cloudinary (g_auto) — não gera imagem nova, só reenquadra. " +
             "Mídia com IA (Cloudflare/Kie.ai/OpenAI): generate_image (engine=\"workers-ai\" é grátis pela cota diária da Cloudflare; engine=\"kieai\" é pago), generate_video (Veo 3.1), generate_speech (narração) e generate_talking_video (Talking Objects — combina imagem+áudio com lip-sync) — mesmos motores das páginas do app, sem precisar abrir a UI. " +

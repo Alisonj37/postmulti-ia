@@ -17,6 +17,8 @@ import {
   updateRobotsTxt,
   getRankMathOptions,
   updateRankMathOptions,
+  getPluginOptions,
+  updatePluginOptions,
   getIndexNowKey,
   pingIndexNow,
   listPages,
@@ -380,6 +382,59 @@ describe("rank-math-options (conector)", () => {
     const result = await updateRankMathOptions(site, { titles: { knowledgegraph_name: "Noticia Digital Tec" } });
     expect(result.titles.knowledgegraph_type).toBe("company");
     expect(result.general.social_url_instagram).toBe("https://instagram.com/noticiadigitaltec");
+  });
+});
+
+describe("plugin-options (conector genérico)", () => {
+  it("getPluginOptions bate no namespace do conector com os nomes em query string", async () => {
+    const calls = stubFetch(() => ({ body: { wpo_cache_config: { exists: true, value: { enabled: true } } } }));
+    await getPluginOptions(site, ["wpo_cache_config"]);
+    expect(calls[0].url).toBe("https://meusite.com.br/wp-json/postmulti/v1/plugin-options?names=wpo_cache_config");
+  });
+
+  it("junta vários nomes com vírgula, sem repetir a chamada", async () => {
+    const calls = stubFetch(() => ({ body: {} }));
+    await getPluginOptions(site, ["akismet_strictness", "wpo_cache_config"]);
+    expect(calls).toHaveLength(1);
+    expect(decodeURIComponent(calls[0].url)).toBe(
+      "https://meusite.com.br/wp-json/postmulti/v1/plugin-options?names=akismet_strictness,wpo_cache_config",
+    );
+  });
+
+  it("404 vira mensagem pedindo pra instalar o conector, não um erro cru", async () => {
+    stubFetch(() => ({ status: 404, body: { code: "rest_no_route" } }));
+    await expect(getPluginOptions(site, ["wpo_cache_config"])).rejects.toThrow(/conector do PostMulti IA instalado/i);
+  });
+
+  it("updatePluginOptions manda options e merge por POST", async () => {
+    const calls = stubFetch(() => ({
+      body: { wpo_cache_config: { saved: true, value: { enabled: true, gzip: true } } },
+    }));
+    await updatePluginOptions(site, { wpo_cache_config: { enabled: true } });
+    expect(calls[0].init.method).toBe("POST");
+    expect(calls[0].url).toBe("https://meusite.com.br/wp-json/postmulti/v1/plugin-options");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({
+      options: { wpo_cache_config: { enabled: true } },
+      merge: true,
+    });
+  });
+
+  it("merge:false vai no corpo quando passado explicitamente", async () => {
+    const calls = stubFetch(() => ({ body: { minha_option: { saved: true, value: "novo" } } }));
+    await updatePluginOptions(site, { minha_option: "novo" }, false);
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({
+      options: { minha_option: "novo" },
+      merge: false,
+    });
+  });
+
+  it("devolve o resultado por option, incluindo blocked quando o conector recusa", async () => {
+    stubFetch(() => ({
+      body: { siteurl: { blocked: true, saved: false }, wpo_cache_config: { saved: true, value: { enabled: true } } },
+    }));
+    const result = await updatePluginOptions(site, { siteurl: "https://outro.com", wpo_cache_config: { enabled: true } });
+    expect(result.siteurl).toEqual({ blocked: true, saved: false });
+    expect(result.wpo_cache_config).toEqual({ saved: true, value: { enabled: true } });
   });
 });
 

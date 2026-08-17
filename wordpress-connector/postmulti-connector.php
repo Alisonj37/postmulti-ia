@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: PostMulti IA Connector
- * Description: Libera, para a REST API do WordPress, o que o PostMulti IA precisa para gestão completa do site: campos de SEO do Rank Math/Yoast, robots.txt, opções gerais do Rank Math (organização, logo, perfis sociais, sitemap de notícias) e IndexNow (indexação instantânea no Bing/Yandex a cada publicação). Sem isso instalado, o WordPress descarta esses campos silenciosamente e os recursos acima não funcionam pela API.
- * Version: 1.2.0
+ * Description: Libera, para a REST API do WordPress, o que o PostMulti IA precisa para gestão completa do site: campos de SEO do Rank Math/Yoast, robots.txt, opções gerais do Rank Math (organização, logo, perfis sociais, sitemap de notícias), IndexNow (indexação instantânea no Bing/Yandex a cada publicação) e leitura/gravação genérica de opções de plugin (para configurar plugins além do Rank Math, ex.: WP-Optimize, Akismet). Sem isso instalado, o WordPress descarta esses campos silenciosamente e os recursos acima não funcionam pela API.
+ * Version: 1.3.0
  *
  * INSTALAÇÃO (2 minutos, sem precisar de FTP se seu host tiver Gerenciador de Arquivos):
  *   1. Copie este arquivo para wp-content/mu-plugins/postmulti-connector.php no site
@@ -214,6 +214,116 @@ add_action(
 		}
 	},
 	1
+);
+
+// ---- 5. Opções genéricas de plugin (wp_options) — para configurar qualquer
+// plugin que guarde as configurações como uma option do WordPress (é o caso
+// da maioria: WP-Optimize, Akismet, Wordfence, WP Super Cache etc.), sem
+// precisar escrever uma rota nova pra cada plugin, do jeito que foi feito
+// pro Rank Math no bloco 3 acima.
+//
+// Restrito por uma lista de bloqueio: nomes de option do NÚCLEO do
+// WordPress (endereço do site, tema ativo, plugins ativos, permalinks,
+// cron, banco de dados) nunca podem ser lidos/gravados por aqui, porque um
+// valor errado nesses quebra o site inteiro ou tira o dono do ar. Qualquer
+// outra option — inclusive as de plugin ainda não previstas — é liberada.
+$postmulti_blocked_options = array(
+	'siteurl', 'home', 'blogname', 'blogdescription', 'admin_email',
+	'users_can_register', 'default_role', 'template', 'stylesheet',
+	'current_theme', 'stylesheet_root', 'template_root', 'active_plugins',
+	'db_version', 'db_upgraded', 'initial_db_version', 'permalink_structure',
+	'rewrite_rules', 'cron', 'uninstall_plugins', 'allowedthemes',
+	'recently_activated', 'WPLANG', 'timezone_string', 'sidebars_widgets',
+	'auth_key', 'auth_salt', 'logged_in_key', 'logged_in_salt',
+	'nonce_key', 'nonce_salt', 'secret_key',
+);
+
+function postmulti_option_is_blocked( $name ) {
+	global $postmulti_blocked_options;
+	$name = strtolower( (string) $name );
+	if ( in_array( $name, $postmulti_blocked_options, true ) ) {
+		return true;
+	}
+	// Options internas do WP (transients, caches) começam com "_" — não são
+	// configuração de plugin, e mexer nelas não ajuda em nada.
+	if ( strpos( $name, '_' ) === 0 ) {
+		return true;
+	}
+	if ( strpos( $name, 'secret' ) !== false || strpos( $name, 'salt' ) !== false ) {
+		return true;
+	}
+	return false;
+}
+
+add_action(
+	'rest_api_init',
+	function () {
+		register_rest_route(
+			'postmulti/v1',
+			'/plugin-options',
+			array(
+				array(
+					'methods'             => 'GET',
+					'permission_callback' => function () {
+						return current_user_can( 'manage_options' );
+					},
+					'args'                => array(
+						'names' => array( 'required' => true, 'type' => 'string' ),
+					),
+					'callback'            => function ( WP_REST_Request $request ) {
+						$names  = array_filter( array_map( 'trim', explode( ',', (string) $request->get_param( 'names' ) ) ) );
+						$result = array();
+						foreach ( $names as $name ) {
+							if ( postmulti_option_is_blocked( $name ) ) {
+								$result[ $name ] = array( 'blocked' => true );
+								continue;
+							}
+							$exists          = array_key_exists( $name, wp_load_alloptions() ) || get_option( $name, '__postmulti_missing__' ) !== '__postmulti_missing__';
+							$result[ $name ] = array(
+								'exists' => $exists,
+								'value'  => $exists ? get_option( $name ) : null,
+							);
+						}
+						return $result;
+					},
+				),
+				array(
+					'methods'             => 'POST',
+					'permission_callback' => function () {
+						return current_user_can( 'manage_options' );
+					},
+					'args'                => array(
+						'options' => array( 'required' => true, 'type' => 'object' ),
+						'merge'   => array( 'required' => false, 'type' => 'boolean', 'default' => true ),
+					),
+					'callback'            => function ( WP_REST_Request $request ) {
+						$options = $request->get_param( 'options' );
+						$merge   = (bool) $request->get_param( 'merge' );
+						if ( ! is_array( $options ) ) {
+							return new WP_Error( 'postmulti_invalid_options', 'Campo "options" precisa ser um objeto { nome: valor }.', array( 'status' => 400 ) );
+						}
+						$result = array();
+						foreach ( $options as $name => $value ) {
+							if ( postmulti_option_is_blocked( $name ) ) {
+								$result[ $name ] = array( 'blocked' => true, 'saved' => false );
+								continue;
+							}
+							$final = $value;
+							if ( $merge && is_array( $value ) ) {
+								$current = get_option( $name, array() );
+								if ( is_array( $current ) ) {
+									$final = array_merge( $current, $value );
+								}
+							}
+							update_option( $name, $final );
+							$result[ $name ] = array( 'saved' => true, 'value' => get_option( $name ) );
+						}
+						return $result;
+					},
+				),
+			)
+		);
+	}
 );
 
 add_action(

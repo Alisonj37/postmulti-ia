@@ -580,6 +580,50 @@ export async function updateRankMathOptions(
   });
 }
 
+// ---- Opções genéricas de plugin (wp_options) — configura qualquer plugin
+// que guarde as próprias configurações como uma option do WordPress (é o
+// caso da maioria: WP-Optimize, Akismet, WP Super Cache etc.), sem precisar
+// de uma rota nova por plugin como foi feito pro Rank Math acima. O conector
+// bloqueia um conjunto fixo de options do núcleo do WordPress (endereço do
+// site, tema, plugins ativos, permalinks) — essas nunca são lidas/gravadas
+// por aqui, mesmo que pedidas.
+
+export interface PluginOptionRead {
+  exists: boolean;
+  value: unknown;
+  blocked?: boolean;
+}
+
+export interface PluginOptionWriteResult {
+  saved: boolean;
+  value?: unknown;
+  blocked?: boolean;
+}
+
+/** Lê uma ou mais options de plugin pelo nome exato — use antes de gravar, pra ver o formato já salvo no site. */
+export async function getPluginOptions(site: WordPressSite, names: string[]): Promise<Record<string, PluginOptionRead>> {
+  const query = encodeURIComponent(names.join(","));
+  return connectorRequest(site, `plugin-options?names=${query}`);
+}
+
+/**
+ * Grava options de plugin pelo nome. Por padrão faz merge raso quando o
+ * valor novo e o já salvo são objetos/arrays (nunca apaga o resto da
+ * configuração existente); passe merge=false para substituir o valor
+ * inteiro.
+ */
+export async function updatePluginOptions(
+  site: WordPressSite,
+  options: Record<string, unknown>,
+  merge = true,
+): Promise<Record<string, PluginOptionWriteResult>> {
+  return connectorRequest(site, "plugin-options", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ options, merge }),
+  });
+}
+
 // ---- IndexNow — avisa o motor de busca (Bing, Yandex, Seznam, Naver) no
 // instante da publicação em vez de esperar o rastreador passar sozinho. O
 // Google não participa do protocolo; para o Google, o sitemap atualizado e o
