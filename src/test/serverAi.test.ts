@@ -64,4 +64,45 @@ describe("generateServerText", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]).toContain("api.openai.com");
   });
+
+  it("insiste no mesmo fornecedor em falha passageira, sem cair pro próximo à toa", async () => {
+    // "resposta vazia" e 5xx/429 costumam ser sobrecarga momentânea do
+    // provedor — vale insistir 2-3 vezes antes de desistir dele.
+    let openaiCalls = 0;
+    const calls = stubProviders((url) => {
+      if (!url.includes("api.openai.com")) return { content: "não deveria chamar" };
+      openaiCalls++;
+      return openaiCalls < 3 ? { content: "" } : { content: "veio na 3ª tentativa" };
+    });
+    const out = await generateServerText({ openai: "oa" }, "p");
+    expect(out).toBe("veio na 3ª tentativa");
+    expect(calls).toHaveLength(3);
+    expect(calls.every((u) => u.includes("api.openai.com"))).toBe(true);
+  });
+
+  it("erro 401 não gera retentativa — passa direto pro próximo fornecedor", async () => {
+    let openrouterCalls = 0;
+    const calls = stubProviders((url) => {
+      if (url.includes("openrouter")) {
+        openrouterCalls++;
+        return { status: 401, text: "chave inválida" };
+      }
+      return { content: "reserva" };
+    });
+    const out = await generateServerText({ openrouter: "or", openai: "oa" }, "p");
+    expect(out).toBe("reserva");
+    expect(openrouterCalls).toBe(1);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("desiste do fornecedor depois do limite de tentativas em falha persistente", async () => {
+    let openaiCalls = 0;
+    stubProviders((url) => {
+      if (!url.includes("api.openai.com")) return { content: "não deveria chamar" };
+      openaiCalls++;
+      return { content: "" };
+    });
+    await expect(generateServerText({ openai: "oa" }, "p")).rejects.toThrow(/resposta vazia/);
+    expect(openaiCalls).toBe(3);
+  });
 });

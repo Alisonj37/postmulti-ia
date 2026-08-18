@@ -46,6 +46,20 @@ function attemptsFor(keys: ServerAiKeys): Attempt[] {
   return list;
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Espera entre retentativas dentro do MESMO fornecedor. "resposta vazia" e
+// erro 429/5xx costumam ser falha passageira (sobrecarga momentânea do
+// provedor) — insistir 2-3 vezes em segundos resolve a maioria dos casos
+// sem precisar de um segundo fornecedor configurado. Erro 401/403/400 é
+// definitivo (chave errada, sem crédito, modelo inexistente): insistir não
+// muda o resultado, então passa direto pro próximo fornecedor.
+const RETRY_DELAYS_MS = [400, 1200];
+
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || status >= 500;
+}
+
 export async function generateServerText(
   keys: ServerAiKeys,
   prompt: string,
@@ -61,28 +75,45 @@ export async function generateServerText(
   const failures: string[] = [];
 
   for (const attempt of attempts) {
-    try {
-      const res = await fetch(attempt.url, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${attempt.key}`, "Content-Type": "application/json" },
-        body: JSON.stringify(
-          chatCompletionBody(attempt.vendor, {
-            model: attempt.model,
-            messages: [{ role: "user", content: prompt }],
-            maxTokens,
-          }),
-        ),
-      });
-      if (!res.ok) {
-        failures.push(`${attempt.vendor} [${res.status}]: ${(await res.text().catch(() => "")).slice(0, 200)}`);
-        continue;
+    for (let tryIndex = 0; tryIndex <= RETRY_DELAYS_MS.length; tryIndex++) {
+      const isLastTry = tryIndex === RETRY_DELAYS_MS.length;
+      try {
+        const res = await fetch(attempt.url, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${attempt.key}`, "Content-Type": "application/json" },
+          body: JSON.stringify(
+            chatCompletionBody(attempt.vendor, {
+              model: attempt.model,
+              messages: [{ role: "user", content: prompt }],
+              maxTokens,
+            }),
+          ),
+        });
+        if (!res.ok) {
+          const detail = `${attempt.vendor} [${res.status}]: ${(await res.text().catch(() => "")).slice(0, 200)}`;
+          if (isRetryableStatus(res.status) && !isLastTry) {
+            await sleep(RETRY_DELAYS_MS[tryIndex]);
+            continue;
+          }
+          failures.push(detail);
+          break;
+        }
+        const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+        const content = data.choices?.[0]?.message?.content?.trim();
+        if (content) return content;
+        if (!isLastTry) {
+          await sleep(RETRY_DELAYS_MS[tryIndex]);
+          continue;
+        }
+        failures.push(`${attempt.vendor}: resposta vazia (após ${RETRY_DELAYS_MS.length + 1} tentativas)`);
+      } catch (e) {
+        const detail = `${attempt.vendor}: ${e instanceof Error ? e.message : "erro de rede"}`;
+        if (!isLastTry) {
+          await sleep(RETRY_DELAYS_MS[tryIndex]);
+          continue;
+        }
+        failures.push(detail);
       }
-      const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-      const content = data.choices?.[0]?.message?.content?.trim();
-      if (content) return content;
-      failures.push(`${attempt.vendor}: resposta vazia`);
-    } catch (e) {
-      failures.push(`${attempt.vendor}: ${e instanceof Error ? e.message : "erro de rede"}`);
     }
   }
 
