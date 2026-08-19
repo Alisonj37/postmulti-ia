@@ -40,7 +40,11 @@ function attemptsFor(keys: ServerAiKeys): Attempt[] {
       vendor: "openai",
       url: "https://api.openai.com/v1/chat/completions",
       key: keys.openai,
-      model: "gpt-5.5",
+      // Terra (não Sol) de propósito: Sol é o modelo topo de linha da OpenAI
+      // para tarefas complexas (equivalente a Opus/Fable aqui), caro demais
+      // para gerar artigo de blog em volume diário. Terra dá conta da tarefa
+      // por uma fração do custo.
+      model: "gpt-5.6-terra",
     });
   }
   return list;

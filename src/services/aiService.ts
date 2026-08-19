@@ -43,7 +43,7 @@ export const AI_MODELS: ModelDef[] = [
   { id: "gpt-5.4", provider: "openai", label: "GPT-5.4", free: false },
 ];
 
-const FALLBACK_ORDER = ["openrouter/free", "openrouter/auto", "gpt-5.5"];
+const FALLBACK_ORDER = ["openrouter/free", "openrouter/auto", "gpt-5.6-terra"];
 
 const PLATFORM_HINTS: Record<string, string> = {
   instagram: "Use emojis, hashtags, short punchy sentences. Max ~2200 chars.",
