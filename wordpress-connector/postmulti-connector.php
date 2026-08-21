@@ -22,6 +22,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+// Nota para quem mexer neste arquivo: uma cópia dele fica em public/postmulti-connector.php
+// para o usuário baixar direto do site (link em Configurações → Integração MCP). As duas
+// precisam ficar idênticas — depois de editar aqui, copie de novo para public/.
+
 // ---- 1. Libera os campos do Rank Math/Yoast para leitura/escrita via REST API ----
 // (nenhum dos dois registra show_in_rest por padrão, então a REST API do
 // WordPress descarta esses campos silenciosamente sem isso.)

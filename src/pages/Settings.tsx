@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Key, Eye, EyeOff, Save, Trash2, CheckCircle, Loader2, XCircle, Copy, Plug, RefreshCw } from "lucide-react";
+import { Key, Eye, EyeOff, Save, Trash2, CheckCircle, Loader2, XCircle, Copy, Plug, RefreshCw, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
@@ -567,6 +567,29 @@ export default function Settings() {
         <div className="text-xs text-muted-foreground bg-accent/10 rounded-lg p-3 space-y-1">
           <p className="font-medium text-foreground">Onde colar o token no Cloudflare:</p>
           <p>Cloudflare → Workers &amp; Pages → seu projeto → Settings → Variables and Secrets → adicione <span className="font-mono">MCP_ACCESS_TOKEN</span> com o valor do token e faça um novo deploy.</p>
+        </div>
+
+        <div className="space-y-2 border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
+          <p className="text-xs font-semibold text-foreground">🔌 Conector para sites WordPress</p>
+          <p className="text-xs text-muted-foreground">
+            Libera pela API do WordPress o que a REST nativa não cobre: robots.txt, opções do Rank Math,
+            configurações de plugin, IndexNow e arquivos do tema (list_theme_files/update_theme_file).
+            Sem ele instalado, esses recursos falham dizendo que o conector não foi encontrado.
+          </p>
+          <a
+            href="/postmulti-connector.php"
+            download="postmulti-connector.php"
+            className="inline-flex items-center gap-2 text-xs font-medium text-primary hover:underline"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Baixar postmulti-connector.php
+          </a>
+          <p className="text-xs text-muted-foreground">
+            Instale copiando o arquivo para <span className="font-mono">wp-content/mu-plugins/postmulti-connector.php</span> no
+            seu site (crie a pasta "mu-plugins" se ela não existir — sem FTP, dá pra usar o Gerenciador de Arquivos da
+            hospedagem). mu-plugins carregam sozinhos, não precisa "ativar" em Plugins. Se você já tinha instalado antes,
+            baixe de novo e substitua o arquivo para pegar os recursos mais recentes.
+          </p>
         </div>
       </div>
 
