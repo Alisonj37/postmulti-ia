@@ -754,3 +754,294 @@ export async function deletePage(site: WordPressSite, id: number, force = false)
   });
   return { deleted: result.deleted !== false };
 }
+
+// ---- Tema ativo — usado para achar a option theme_mods_{stylesheet}
+// (localização de menu) e para restringir leitura/gravação de arquivo ao
+// diretório do tema certo.
+
+export interface WpActiveTheme {
+  stylesheet: string;
+  name: string;
+  version?: string;
+}
+
+export async function getActiveTheme(site: WordPressSite): Promise<WpActiveTheme> {
+  const themes = await wpRequest<{ stylesheet: string; name?: { rendered?: string } | string; version?: string }[]>(
+    site,
+    "themes?status=active",
+  );
+  const active = themes[0];
+  if (!active) throw new Error("Não encontrei o tema ativo do site.");
+  const name = typeof active.name === "string" ? active.name : active.name?.rendered ?? active.stylesheet;
+  return { stylesheet: active.stylesheet, name, version: active.version };
+}
+
+// ---- Favicon (site_icon) — campo nativo do core (wp/v2/settings) desde o
+// WP 5.9, sem precisar do conector. A imagem precisa virar mídia primeiro;
+// uploadFeaturedImage já faz exatamente esse passo para a imagem de capa
+// dos artigos, então é reaproveitada aqui também.
+
+export async function setSiteIcon(site: WordPressSite, mediaId: number): Promise<{ siteIcon: number }> {
+  const result = await wpRequest<{ site_icon: number }>(site, "settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ site_icon: mediaId }),
+  });
+  return { siteIcon: result.site_icon };
+}
+
+// ---- Categorias (wp/v2/categories) — resolveTermIds já cria por trás das
+// publicações; isto expõe listar/criar direto, para montar o Menu principal
+// e o rodapé com as categorias do site.
+
+export interface WpCategory {
+  id: number;
+  name: string;
+  slug: string;
+  count: number;
+  parent: number;
+}
+
+export async function listCategories(site: WordPressSite, search = ""): Promise<WpCategory[]> {
+  const q = search.trim() ? `&search=${encodeURIComponent(search.trim())}` : "";
+  return wpRequest<WpCategory[]>(site, `categories?per_page=100&orderby=count&order=desc${q}`);
+}
+
+export interface CreateCategoryInput {
+  name: string;
+  slug?: string;
+  parentId?: number;
+  description?: string;
+}
+
+export async function createCategory(site: WordPressSite, input: CreateCategoryInput): Promise<WpCategory> {
+  if (!input.name.trim()) throw new Error("O nome da categoria é obrigatório.");
+  const body: Record<string, unknown> = { name: input.name.trim() };
+  if (input.slug) body.slug = input.slug;
+  if (input.parentId) body.parent = input.parentId;
+  if (input.description) body.description = input.description;
+  return wpRequest<WpCategory>(site, "categories", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+// ---- Menus (wp/v2/menus e wp/v2/menu-items) — REST nativo desde o WP 5.9,
+// desde que o tema registre nav menus (praticamente todo tema registra).
+
+export interface WpMenu {
+  id: number;
+  name: string;
+  slug: string;
+}
+
+export async function listMenus(site: WordPressSite): Promise<WpMenu[]> {
+  return wpRequest<WpMenu[]>(site, "menus?per_page=100");
+}
+
+export async function createMenu(site: WordPressSite, name: string): Promise<WpMenu> {
+  if (!name.trim()) throw new Error("O nome do menu é obrigatório.");
+  return wpRequest<WpMenu>(site, "menus", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: name.trim() }),
+  });
+}
+
+export interface WpMenuItem {
+  id: number;
+  title: string;
+  url: string;
+  type: string;
+  object: string;
+  objectId: number;
+  parent: number;
+  order: number;
+}
+
+export async function listMenuItems(site: WordPressSite, menuId: number): Promise<WpMenuItem[]> {
+  const items = await wpRequest<
+    { id: number; title?: { rendered?: string }; url: string; type: string; object: string; object_id: number; parent: number; menu_order: number }[]
+  >(site, `menu-items?menus=${menuId}&per_page=100`);
+  return items.map((i) => ({
+    id: i.id,
+    title: decodeEntities(i.title?.rendered || "").trim(),
+    url: i.url,
+    type: i.type,
+    object: i.object,
+    objectId: i.object_id,
+    parent: i.parent,
+    order: i.menu_order,
+  }));
+}
+
+export interface MenuItemInput {
+  menuId: number;
+  title: string;
+  /** "custom" para um link qualquer; "post_type" para página/post; "taxonomy" para categoria/tag. Padrão: "custom". */
+  type?: "custom" | "post_type" | "taxonomy";
+  /** Obrigatório quando type="custom" — ignorado nos outros tipos (o WordPress monta o link a partir de objectId). */
+  url?: string;
+  /** "page"/"post" (type=post_type) ou "category"/"post_tag" (type=taxonomy). */
+  object?: string;
+  objectId?: number;
+  parentId?: number;
+  order?: number;
+}
+
+export async function createMenuItem(site: WordPressSite, input: MenuItemInput): Promise<WpMenuItem> {
+  if (!input.title.trim()) throw new Error("O título do item de menu é obrigatório.");
+  const type = input.type || "custom";
+  if (type === "custom" && !input.url?.trim()) throw new Error("Item do tipo 'custom' precisa de 'url'.");
+  if (type !== "custom" && !input.objectId) throw new Error("Informe 'object_id' (id da página/post/categoria) para este tipo de item.");
+
+  const body: Record<string, unknown> = {
+    title: input.title.trim(),
+    type,
+    status: "publish",
+    menus: input.menuId,
+  };
+  if (input.url) body.url = input.url;
+  if (input.object) body.object = input.object;
+  if (input.objectId) body.object_id = input.objectId;
+  if (input.parentId) body.parent = input.parentId;
+  if (input.order !== undefined) body.menu_order = input.order;
+
+  const item = await wpRequest<{
+    id: number;
+    title?: { rendered?: string };
+    url: string;
+    type: string;
+    object: string;
+    object_id: number;
+    parent: number;
+    menu_order: number;
+  }>(site, "menu-items", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+  return {
+    id: item.id,
+    title: decodeEntities(item.title?.rendered || input.title).trim(),
+    url: item.url,
+    type: item.type,
+    object: item.object,
+    objectId: item.object_id,
+    parent: item.parent,
+    order: item.menu_order,
+  };
+}
+
+// ---- Localização do menu (cabeçalho "primary", rodapé "footer" etc.) — o
+// core só LÊ localizações pela REST (wp/v2/menu-locations); atribuir um
+// menu a uma localização é um theme_mod, sem endpoint de escrita nativo.
+// Passa pelo endpoint genérico de opções do conector (plugin-options),
+// fazendo merge só da chave nav_menu_locations — as outras configurações do
+// tema já salvas em theme_mods_{tema} (cores, imagem de cabeçalho etc.) não
+// são tocadas.
+
+export interface WpMenuLocation {
+  location: string;
+  name: string;
+  description: string;
+  menuId: number;
+}
+
+export async function listMenuLocations(site: WordPressSite): Promise<WpMenuLocation[]> {
+  const raw = await wpRequest<Record<string, { name: string; description: string; menu: number }>>(site, "menu-locations");
+  return Object.entries(raw).map(([location, v]) => ({ location, name: v.name, description: v.description, menuId: v.menu }));
+}
+
+export async function setMenuLocation(site: WordPressSite, location: string, menuId: number): Promise<{ location: string; menuId: number }> {
+  const theme = await getActiveTheme(site);
+  const optionName = `theme_mods_${theme.stylesheet}`;
+  const current = await getPluginOptions(site, [optionName]);
+  const entry = current[optionName];
+  if (entry?.blocked) {
+    throw new Error(`A option "${optionName}" está bloqueada pelo conector — não é possível atribuir o menu por aqui.`);
+  }
+  const currentMods = entry?.exists && entry.value && typeof entry.value === "object" ? (entry.value as Record<string, unknown>) : {};
+  const currentLocations =
+    currentMods.nav_menu_locations && typeof currentMods.nav_menu_locations === "object"
+      ? (currentMods.nav_menu_locations as Record<string, number>)
+      : {};
+  const newLocations = { ...currentLocations, [location]: menuId };
+
+  await updatePluginOptions(site, { [optionName]: { nav_menu_locations: newLocations } }, true);
+  return { location, menuId };
+}
+
+// ---- Sidebars/widgets (wp/v2/sidebars, wp/v2/widgets) — REST nativo desde
+// o WP 5.8. Cobre temas clássicos com área de rodapé registrada; um tema de
+// bloco (FSE) sem sidebar clássica não aparece em listSidebars — nesse caso
+// o rodapé mora num template part, fora do que isto cobre.
+
+export interface WpSidebar {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export async function listSidebars(site: WordPressSite): Promise<WpSidebar[]> {
+  return wpRequest<WpSidebar[]>(site, "sidebars");
+}
+
+/** Adiciona um bloco de HTML (widget de bloco nativo do core) numa sidebar — tipicamente a de rodapé. */
+export async function addBlockWidget(site: WordPressSite, sidebarId: string, html: string): Promise<{ id: string; sidebar: string }> {
+  if (!html.trim()) throw new Error("O conteúdo do widget é obrigatório.");
+  const created = await wpRequest<{ id: string; sidebar: string }>(site, "widgets", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      id_base: "block",
+      sidebar: sidebarId,
+      instance: { raw: { content: html } },
+    }),
+  });
+  return { id: created.id, sidebar: created.sidebar };
+}
+
+// ---- Arquivos do tema (functions.php, style.css, footer.php etc.) — o core
+// REST não expõe leitura/gravação de arquivo nenhuma; passa pelo conector.
+// Um erro de sintaxe em functions.php derruba o site inteiro (tela branca),
+// então o conector roda "php -l" antes de gravar e recusa quando não
+// compila — a mesma cautela do Editor de Arquivos de Tema nativo do
+// wp-admin, só que pela API.
+
+export interface WpThemeFile {
+  path: string;
+  bytes: number;
+  modified?: string | null;
+}
+
+export async function listThemeFiles(site: WordPressSite, types?: string[]): Promise<WpThemeFile[]> {
+  const q = types?.length ? `?types=${encodeURIComponent(types.join(","))}` : "";
+  return connectorRequest<WpThemeFile[]>(site, `theme-files${q}`);
+}
+
+export async function getThemeFile(site: WordPressSite, path: string): Promise<{ path: string; content: string }> {
+  return connectorRequest(site, `theme-file?path=${encodeURIComponent(path)}`);
+}
+
+export interface UpdateThemeFileResult {
+  path: string;
+  saved: boolean;
+  previousContent: string;
+  syntaxChecked: boolean;
+}
+
+export async function updateThemeFile(site: WordPressSite, path: string, content: string): Promise<UpdateThemeFileResult> {
+  const result = await connectorRequest<{ path: string; saved: boolean; previous_content: string; syntax_checked: boolean }>(
+    site,
+    "theme-file",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ path, content }),
+    },
+  );
+  return { path: result.path, saved: result.saved, previousContent: result.previous_content, syntaxChecked: result.syntax_checked };
+}

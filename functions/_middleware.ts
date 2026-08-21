@@ -46,9 +46,25 @@ import {
   getPage,
   updatePage,
   deletePage,
+  getActiveTheme,
+  setSiteIcon,
+  listCategories,
+  createCategory,
+  listMenus,
+  createMenu,
+  listMenuItems,
+  createMenuItem,
+  listMenuLocations,
+  setMenuLocation,
+  listSidebars,
+  addBlockWidget,
+  listThemeFiles,
+  getThemeFile,
+  updateThemeFile,
   VETTED_PLUGINS,
   type WordPressSite,
   type WpPostStatus,
+  type MenuItemInput,
 } from "../cf-shared/wordpress";
 import { assembleArticleHtml, buildContentPrompt, parseGeneratedContent, slugify, type ContentMode, type ExperienceType } from "../cf-shared/contentStudio";
 import { buildArticleJsonLd, hasJsonLd, JSONLD_STRIPPED_HELP } from "../cf-shared/schema";
@@ -210,7 +226,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "2.8.0" };
+const SERVER_INFO = { name: "postmulti-ia", version: "2.9.0" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
@@ -1779,6 +1795,152 @@ async function toolDeleteWordPressPage(env: Env, args: Record<string, unknown>):
   const force = args.force === true;
   const result = await deletePage(site, id, force);
   return { site: site.label, ...result };
+}
+
+// ---- Identidade visual, categorias, menus e rodapé — a parte de "configurar
+// o tema" que faltava além de posts/páginas/SEO. Favicon e categorias usam
+// só a REST core do WordPress; menu/localização/widget de rodapé passam
+// pelo conector (theme_mods e plugin-options) quando o core não tem
+// endpoint de escrita nativo.
+
+async function toolSetWordPressFavicon(env: Env, args: Record<string, unknown>, origin: string): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const imageUrl = String(args.image_url ?? "").trim();
+  if (!imageUrl) throw new Error("O campo 'image_url' é obrigatório — gere/hospede a imagem antes (generate_image ou upload_media) e passe a URL aqui.");
+  const mediaId = await uploadFeaturedImage(site, imageUrl, "favicon.png");
+  const result = await setSiteIcon(site, mediaId);
+  return { site: site.label, media_id: mediaId, site_icon: result.siteIcon, aviso: "O favicon do navegador costuma ficar em cache — force um refresh (Ctrl+Shift+R) para ver a troca." };
+}
+
+async function toolListWordPressCategories(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const categories = await listCategories(site, String(args.search ?? ""));
+  return { site: site.label, total: categories.length, categories };
+}
+
+async function toolCreateWordPressCategory(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const category = await createCategory(site, {
+    name: String(args.name ?? ""),
+    slug: args.slug ? String(args.slug) : undefined,
+    parentId: args.parent_id ? Number(args.parent_id) : undefined,
+    description: args.description ? String(args.description) : undefined,
+  });
+  return { site: site.label, ...category };
+}
+
+async function toolListWordPressMenus(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const menus = await listMenus(site);
+  return { site: site.label, total: menus.length, menus };
+}
+
+async function toolCreateWordPressMenu(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const menu = await createMenu(site, String(args.name ?? ""));
+  return { site: site.label, ...menu };
+}
+
+async function toolListWordPressMenuItems(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const menuId = Number(args.menu_id ?? 0);
+  if (!menuId) throw new Error("O campo 'menu_id' é obrigatório (use list_wordpress_menus).");
+  const items = await listMenuItems(site, menuId);
+  return { site: site.label, menu_id: menuId, total: items.length, items };
+}
+
+const MENU_ITEM_TYPES = ["custom", "post_type", "taxonomy"] as const;
+
+async function toolAddWordPressMenuItem(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const menuId = Number(args.menu_id ?? 0);
+  if (!menuId) throw new Error("O campo 'menu_id' é obrigatório (use list_wordpress_menus).");
+  const type = args.type ? String(args.type) : "custom";
+  if (!MENU_ITEM_TYPES.includes(type as (typeof MENU_ITEM_TYPES)[number])) {
+    throw new Error(`type inválido. Use um de: ${MENU_ITEM_TYPES.join(", ")}.`);
+  }
+
+  const input: MenuItemInput = {
+    menuId,
+    title: String(args.title ?? ""),
+    type: type as MenuItemInput["type"],
+    url: args.url ? String(args.url) : undefined,
+    object: args.object ? String(args.object) : undefined,
+    objectId: args.object_id ? Number(args.object_id) : undefined,
+    parentId: args.parent_id ? Number(args.parent_id) : undefined,
+    order: args.order !== undefined ? Number(args.order) : undefined,
+  };
+  const item = await createMenuItem(site, input);
+  return { site: site.label, ...item };
+}
+
+async function toolListWordPressMenuLocations(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const locations = await listMenuLocations(site);
+  return { site: site.label, locations };
+}
+
+async function toolSetWordPressMenuLocation(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const menuId = Number(args.menu_id ?? 0);
+  if (!menuId) throw new Error("O campo 'menu_id' é obrigatório (use list_wordpress_menus).");
+  const location = String(args.location ?? "").trim();
+  if (!location) throw new Error("O campo 'location' é obrigatório (use list_wordpress_menu_locations para ver os nomes aceitos pelo tema).");
+  const result = await setMenuLocation(site, location, menuId);
+  return { site: site.label, ...result };
+}
+
+async function toolListWordPressSidebars(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const sidebars = await listSidebars(site);
+  return {
+    site: site.label,
+    total: sidebars.length,
+    sidebars,
+    aviso: sidebars.length === 0 ? "Este tema não tem sidebar/área de widgets clássica registrada (comum em temas de bloco/FSE) — o rodapé dele fica num template part, fora do que esta ferramenta cobre." : undefined,
+  };
+}
+
+async function toolAddWordPressFooterWidget(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const sidebarId = String(args.sidebar_id ?? "").trim();
+  if (!sidebarId) throw new Error("O campo 'sidebar_id' é obrigatório (use list_wordpress_sidebars).");
+  const html = String(args.html ?? "");
+  const result = await addBlockWidget(site, sidebarId, html);
+  return { site: site.label, ...result };
+}
+
+async function toolListThemeFiles(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const types = Array.isArray(args.types) ? args.types.map(String).filter(Boolean) : undefined;
+  const files = await listThemeFiles(site, types);
+  return { site: site.label, total: files.length, files };
+}
+
+async function toolGetThemeFile(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const path = String(args.path ?? "").trim();
+  if (!path) throw new Error("O campo 'path' é obrigatório (use list_theme_files para ver os caminhos).");
+  const file = await getThemeFile(site, path);
+  return { site: site.label, ...file };
+}
+
+async function toolUpdateThemeFile(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const site = await resolveWordPressSite(env, String(args.site_id ?? ""));
+  const path = String(args.path ?? "").trim();
+  if (!path) throw new Error("O campo 'path' é obrigatório (use list_theme_files para ver os caminhos).");
+  const content = args.content !== undefined ? String(args.content) : undefined;
+  if (content === undefined) throw new Error("O campo 'content' é obrigatório — o conteúdo NOVO e COMPLETO do arquivo (não é um diff).");
+  const result = await updateThemeFile(site, path, content);
+  const isPhp = path.toLowerCase().endsWith(".php");
+  return {
+    site: site.label,
+    ...result,
+    aviso:
+      isPhp && !result.syntaxChecked
+        ? "Não foi possível checar a sintaxe PHP antes de gravar nesta hospedagem (shell_exec desativado) — confira o site depois de salvar."
+        : undefined,
+  };
 }
 
 // ---- Direct LinkedIn — separate from Zernio ----
@@ -3365,6 +3527,196 @@ const TOOLS = [
     },
   },
   {
+    name: "set_wordpress_favicon",
+    description:
+      "Define o favicon/ícone do site (o que aparece na aba do navegador e nos favoritos). Gere ou hospede a imagem antes (generate_image ou upload_media) e passe a URL resultante aqui — o WordPress recorta/redimensiona sozinho a partir dela.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        image_url: { type: "string", description: "URL de uma imagem quadrada (idealmente 512x512 ou maior)." },
+      },
+      required: ["site_id", "image_url"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_wordpress_categories",
+    description: "Lista as categorias do site (id, nome, slug, quantidade de posts) — use antes de montar um Menu ou rodapé com links de categoria, ou antes de criar uma nova para não duplicar.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        search: { type: "string", description: "Filtrar por texto no nome (opcional)." },
+      },
+      required: ["site_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "create_wordpress_category",
+    description: "Cria uma categoria no site.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        name: { type: "string", description: "Nome da categoria." },
+        slug: { type: "string", description: "Slug da URL (opcional — o WordPress gera a partir do nome se faltar)." },
+        parent_id: { type: "number", description: "Id da categoria pai, para criar uma subcategoria (opcional)." },
+        description: { type: "string", description: "Descrição da categoria (opcional)." },
+      },
+      required: ["site_id", "name"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_wordpress_menus",
+    description: "Lista os menus de navegação já criados no site (id, nome, slug).",
+    inputSchema: {
+      type: "object",
+      properties: { site_id: { type: "string", description: "Id do site (use list_sites)." } },
+      required: ["site_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "create_wordpress_menu",
+    description: "Cria um menu de navegação vazio no site — depois use add_wordpress_menu_item para colocar links dentro dele, e set_wordpress_menu_location para exibi-lo no cabeçalho/rodapé do tema.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        name: { type: "string", description: "Nome do menu (ex.: 'Menu Principal', 'Rodapé')." },
+      },
+      required: ["site_id", "name"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_wordpress_menu_items",
+    description: "Lista os itens (links) já dentro de um menu, na ordem atual.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        menu_id: { type: "number", description: "Id do menu (via list_wordpress_menus)." },
+      },
+      required: ["site_id", "menu_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "add_wordpress_menu_item",
+    description:
+      "Adiciona um link a um menu já existente. Para linkar uma Página/Post use type='post_type' com object='page' (ou 'post') e object_id=<id, via list_wordpress_pages/list_wordpress_posts>. Para linkar uma categoria/tag use type='taxonomy' com object='category' (ou 'post_tag') e object_id=<id, via list_wordpress_categories>. Para um link qualquer (externo ou uma URL manual) use type='custom' com url. Repita a chamada para cada item — a ordem de chegada normalmente vira a ordem de exibição; use 'order' para forçar uma posição.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        menu_id: { type: "number", description: "Id do menu (via list_wordpress_menus)." },
+        title: { type: "string", description: "Texto do link como aparece no menu." },
+        type: { type: "string", enum: ["custom", "post_type", "taxonomy"], description: "Tipo do item. Padrão: 'custom'." },
+        url: { type: "string", description: "Obrigatório quando type='custom'." },
+        object: { type: "string", description: "'page'/'post' (type=post_type) ou 'category'/'post_tag' (type=taxonomy)." },
+        object_id: { type: "number", description: "Id da página/post/categoria — obrigatório quando type != 'custom'." },
+        parent_id: { type: "number", description: "Id de outro item deste menu, para criar um submenu (opcional)." },
+        order: { type: "number", description: "Posição do item no menu (opcional)." },
+      },
+      required: ["site_id", "menu_id", "title"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_wordpress_menu_locations",
+    description: "Lista as localizações de menu que o TEMA ATIVO registrou (ex.: 'primary' para o cabeçalho, 'footer' para o rodapé — os nomes exatos variam por tema) e qual menu está atribuído a cada uma hoje.",
+    inputSchema: {
+      type: "object",
+      properties: { site_id: { type: "string", description: "Id do site (use list_sites)." } },
+      required: ["site_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "set_wordpress_menu_location",
+    description: "Atribui um menu a uma localização do tema (ex.: colocar o 'Menu Principal' no cabeçalho, ou o 'Rodapé' na localização de rodapé) — use list_wordpress_menu_locations antes para saber os nomes de localização que o tema ativo aceita.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        menu_id: { type: "number", description: "Id do menu (via list_wordpress_menus)." },
+        location: { type: "string", description: "Nome da localização (via list_wordpress_menu_locations)." },
+      },
+      required: ["site_id", "menu_id", "location"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_wordpress_sidebars",
+    description: "Lista as áreas de widget (sidebars) registradas pelo tema ativo — normalmente inclui uma de rodapé. Só cobre temas clássicos com sidebar; um tema de bloco (FSE) pode não ter nenhuma.",
+    inputSchema: {
+      type: "object",
+      properties: { site_id: { type: "string", description: "Id do site (use list_sites)." } },
+      required: ["site_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "add_wordpress_footer_widget",
+    description:
+      "Adiciona um bloco de HTML numa área de widget do site (use list_wordpress_sidebars para achar o id da área de rodapé). Serve para montar um rodapé completo: copyright, links de contato, redes sociais, atalhos de categoria — monte o HTML e chame esta ferramenta uma vez por bloco que quiser no rodapé.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        sidebar_id: { type: "string", description: "Id da área de widget (via list_wordpress_sidebars)." },
+        html: { type: "string", description: "Conteúdo em HTML do widget." },
+      },
+      required: ["site_id", "sidebar_id", "html"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_theme_files",
+    description: "Lista os arquivos do tema ATIVO do site (caminho, tamanho, data). Exige o conector instalado e um usuário com permissão de editar temas.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        types: { type: "array", items: { type: "string" }, description: "Extensões a listar (padrão: php, css, js)." },
+      },
+      required: ["site_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_theme_file",
+    description: "Lê o conteúdo completo de um arquivo do tema ativo — use antes de update_theme_file, para editar a partir do que já existe em vez de reescrever do zero.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        path: { type: "string", description: "Caminho relativo à pasta do tema (via list_theme_files), ex.: 'functions.php' ou 'inc/custom.css'." },
+      },
+      required: ["site_id", "path"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "update_theme_file",
+    description:
+      "Grava o conteúdo COMPLETO (não um diff) de um arquivo do tema ativo — cria o arquivo se ainda não existir. ATENÇÃO: um erro num arquivo .php pode derrubar o site inteiro (tela branca); o conector roda uma checagem de sintaxe antes de gravar e recusa quando não compila, mas ainda assim use com cautela — leia o arquivo com get_theme_file antes de editar, mude só o necessário, e prefira testar num site de staging quando o tema for algo crítico. A resposta traz o conteúdo anterior (previous_content) para permitir reverter manualmente se algo sair errado visualmente mesmo com PHP válido.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Id do site (use list_sites)." },
+        path: { type: "string", description: "Caminho relativo à pasta do tema, ex.: 'functions.php' ou 'footer.php'. Extensões aceitas: php, css, js, txt." },
+        content: { type: "string", description: "Conteúdo NOVO e COMPLETO do arquivo." },
+      },
+      required: ["site_id", "path", "content"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "get_video_job",
     description: "Consulta o andamento de uma edição iniciada com edit_video. Quando status='done', video_url traz o vídeo final pronto pra publicar com create_post.",
     inputSchema: {
@@ -3628,6 +3980,34 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, o
       return toolUpdateWordPressPage(env, args);
     case "delete_wordpress_page":
       return toolDeleteWordPressPage(env, args);
+    case "set_wordpress_favicon":
+      return toolSetWordPressFavicon(env, args, origin);
+    case "list_wordpress_categories":
+      return toolListWordPressCategories(env, args);
+    case "create_wordpress_category":
+      return toolCreateWordPressCategory(env, args);
+    case "list_wordpress_menus":
+      return toolListWordPressMenus(env, args);
+    case "create_wordpress_menu":
+      return toolCreateWordPressMenu(env, args);
+    case "list_wordpress_menu_items":
+      return toolListWordPressMenuItems(env, args);
+    case "add_wordpress_menu_item":
+      return toolAddWordPressMenuItem(env, args);
+    case "list_wordpress_menu_locations":
+      return toolListWordPressMenuLocations(env, args);
+    case "set_wordpress_menu_location":
+      return toolSetWordPressMenuLocation(env, args);
+    case "list_wordpress_sidebars":
+      return toolListWordPressSidebars(env, args);
+    case "add_wordpress_footer_widget":
+      return toolAddWordPressFooterWidget(env, args);
+    case "list_theme_files":
+      return toolListThemeFiles(env, args);
+    case "get_theme_file":
+      return toolGetThemeFile(env, args);
+    case "update_theme_file":
+      return toolUpdateThemeFile(env, args);
     case "list_linkedin_accounts":
       return toolListLinkedInAccounts(env);
     case "publish_to_linkedin":
