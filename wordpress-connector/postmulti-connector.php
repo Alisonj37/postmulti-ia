@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: PostMulti IA Connector
- * Description: Libera, para a REST API do WordPress, o que o PostMulti IA precisa para gestão completa do site: campos de SEO do Rank Math/Yoast, robots.txt, opções gerais do Rank Math (organização, logo, perfis sociais, sitemap de notícias), IndexNow (indexação instantânea no Bing/Yandex a cada publicação) e leitura/gravação genérica de opções de plugin (para configurar plugins além do Rank Math, ex.: WP-Optimize, Akismet). Sem isso instalado, o WordPress descarta esses campos silenciosamente e os recursos acima não funcionam pela API.
- * Version: 1.3.0
+ * Description: Libera, para a REST API do WordPress, o que o PostMulti IA precisa para gestão completa do site: campos de SEO do Rank Math/Yoast, robots.txt, opções gerais do Rank Math (organização, logo, perfis sociais, sitemap de notícias), IndexNow (indexação instantânea no Bing/Yandex a cada publicação), leitura/gravação genérica de opções de plugin (para configurar plugins além do Rank Math, ex.: WP-Optimize, Akismet) e leitura/gravação de arquivos do tema ativo (functions.php, style.css etc., com checagem de sintaxe PHP antes de gravar). Sem isso instalado, o WordPress descarta esses campos silenciosamente e os recursos acima não funcionam pela API.
+ * Version: 1.4.0
  *
  * INSTALAÇÃO (2 minutos, sem precisar de FTP se seu host tiver Gerenciador de Arquivos):
  *   1. Copie este arquivo para wp-content/mu-plugins/postmulti-connector.php no site
@@ -319,6 +319,171 @@ add_action(
 							$result[ $name ] = array( 'saved' => true, 'value' => get_option( $name ) );
 						}
 						return $result;
+					},
+				),
+			)
+		);
+	}
+);
+
+// ---- 6. Arquivos do tema ativo (list_theme_files / get_theme_file /
+// update_theme_file) — o núcleo do WordPress não tem endpoint REST nenhum
+// para isto; o mais perto é o Editor de Arquivos de Tema do wp-admin
+// (Aparência → Editor de Arquivos de Tema), que não é REST. Restrito a
+// extensões de código/texto do tema (php, css, js, txt) e ao diretório do
+// tema ATIVO — nunca lê/escreve fora dele, e nunca mexe em wp-config.php,
+// .htaccess ou qualquer coisa fora de wp-content/themes.
+//
+// Exige a capacidade edit_themes (mais restrita que manage_options) —
+// mesma exigida pelo editor nativo, porque um erro aqui pode derrubar o
+// site inteiro.
+const POSTMULTI_THEME_FILE_EXTENSIONS = array( 'php', 'css', 'js', 'txt' );
+
+function postmulti_theme_file_path( $relative ) {
+	$relative = ltrim( (string) $relative, '/' );
+	if ( $relative === '' || validate_file( $relative ) !== 0 ) {
+		return new WP_Error( 'postmulti_invalid_path', 'Caminho de arquivo inválido.', array( 'status' => 400 ) );
+	}
+	$ext = strtolower( pathinfo( $relative, PATHINFO_EXTENSION ) );
+	if ( ! in_array( $ext, POSTMULTI_THEME_FILE_EXTENSIONS, true ) ) {
+		return new WP_Error(
+			'postmulti_invalid_extension',
+			'Só é permitido ler/gravar arquivos ' . implode( ', ', POSTMULTI_THEME_FILE_EXTENSIONS ) . ' do tema.',
+			array( 'status' => 400 )
+		);
+	}
+	$theme = wp_get_theme();
+	$full  = $theme->get_stylesheet_directory() . '/' . $relative;
+	return array( $relative, $full );
+}
+
+add_action(
+	'rest_api_init',
+	function () {
+		register_rest_route(
+			'postmulti/v1',
+			'/theme-files',
+			array(
+				'methods'             => 'GET',
+				'permission_callback' => function () {
+					return current_user_can( 'edit_themes' );
+				},
+				'callback'            => function ( WP_REST_Request $request ) {
+					$theme = wp_get_theme();
+					if ( $theme->errors() ) {
+						return new WP_Error( 'postmulti_theme_error', $theme->errors()->get_error_message(), array( 'status' => 500 ) );
+					}
+					$types_param = (string) $request->get_param( 'types' );
+					$types       = $types_param !== '' ? array_map( 'trim', explode( ',', $types_param ) ) : array( 'php', 'css', 'js' );
+
+					$files  = $theme->get_files( $types, 3, false );
+					$result = array();
+					foreach ( $files as $relative => $absolute ) {
+						$result[] = array(
+							'path'     => $relative,
+							'bytes'    => file_exists( $absolute ) ? filesize( $absolute ) : 0,
+							'modified' => file_exists( $absolute ) ? gmdate( 'c', filemtime( $absolute ) ) : null,
+						);
+					}
+					return $result;
+				},
+			)
+		);
+
+		register_rest_route(
+			'postmulti/v1',
+			'/theme-file',
+			array(
+				array(
+					'methods'             => 'GET',
+					'permission_callback' => function () {
+						return current_user_can( 'edit_themes' );
+					},
+					'args'                => array(
+						'path' => array( 'required' => true, 'type' => 'string' ),
+					),
+					'callback'            => function ( WP_REST_Request $request ) {
+						$resolved = postmulti_theme_file_path( $request->get_param( 'path' ) );
+						if ( is_wp_error( $resolved ) ) {
+							return $resolved;
+						}
+						list( $relative, $full ) = $resolved;
+						if ( ! file_exists( $full ) ) {
+							return new WP_Error( 'postmulti_not_found', 'Arquivo não encontrado no tema ativo.', array( 'status' => 404 ) );
+						}
+						$content = file_get_contents( $full );
+						if ( $content === false ) {
+							return new WP_Error( 'postmulti_read_error', 'Não consegui ler o arquivo.', array( 'status' => 500 ) );
+						}
+						return array( 'path' => $relative, 'content' => $content );
+					},
+				),
+				array(
+					'methods'             => 'POST',
+					'permission_callback' => function () {
+						return current_user_can( 'edit_themes' );
+					},
+					'args'                => array(
+						'path'    => array( 'required' => true, 'type' => 'string' ),
+						'content' => array( 'required' => true, 'type' => 'string' ),
+					),
+					'callback'            => function ( WP_REST_Request $request ) {
+						$resolved = postmulti_theme_file_path( $request->get_param( 'path' ) );
+						if ( is_wp_error( $resolved ) ) {
+							return $resolved;
+						}
+						list( $relative, $full ) = $resolved;
+						$new_content = (string) $request->get_param( 'content' );
+
+						$previous = file_exists( $full ) ? @file_get_contents( $full ) : '';
+						if ( $previous === false ) {
+							$previous = '';
+						}
+
+						// Checagem de sintaxe antes de gravar — só para PHP, e só quando
+						// shell_exec estiver disponível (muita hospedagem gerenciada
+						// desativa por segurança; nesse caso a gravação segue, mas o
+						// retorno avisa que não foi possível checar).
+						$syntax_checked = false;
+						$ext = strtolower( pathinfo( $relative, PATHINFO_EXTENSION ) );
+						if ( $ext === 'php' && function_exists( 'shell_exec' ) ) {
+							$tmp = wp_tempnam( 'postmulti-theme-lint' );
+							if ( $tmp ) {
+								file_put_contents( $tmp, $new_content );
+								$output = @shell_exec( 'php -l ' . escapeshellarg( $tmp ) . ' 2>&1' );
+								@unlink( $tmp );
+								if ( is_string( $output ) && $output !== '' ) {
+									$syntax_checked = true;
+									if ( strpos( $output, 'No syntax errors detected' ) === false ) {
+										return new WP_Error(
+											'postmulti_syntax_error',
+											'O PHP enviado tem erro de sintaxe — nada foi gravado, para não derrubar o site. Saída do "php -l": ' . trim( $output ),
+											array( 'status' => 400 )
+										);
+									}
+								}
+							}
+						}
+
+						$dir = dirname( $full );
+						if ( ! is_dir( $dir ) && ! wp_mkdir_p( $dir ) ) {
+							return new WP_Error( 'postmulti_write_error', 'Não consegui criar a pasta do arquivo.', array( 'status' => 500 ) );
+						}
+						$written = @file_put_contents( $full, $new_content, LOCK_EX );
+						if ( $written === false ) {
+							return new WP_Error(
+								'postmulti_write_error',
+								'Não consegui gravar o arquivo — confira a permissão de escrita da pasta do tema nesta hospedagem.',
+								array( 'status' => 500 )
+							);
+						}
+
+						return array(
+							'path'             => $relative,
+							'saved'            => true,
+							'previous_content' => $previous,
+							'syntax_checked'   => $syntax_checked,
+						);
 					},
 				),
 			)
