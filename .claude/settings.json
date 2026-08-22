@@ -14,6 +14,12 @@
       "mcp__Claude_Code_Remote__update_trigger",
       "mcp__Claude_Code_Remote__list_triggers",
       "mcp__Claude_Code_Remote__fire_trigger",
+      "mcp__Claude_Code_Remote__create_trigger",
+      "mcp__Notion__notion-search",
+      "mcp__Notion__notion-fetch",
+      "mcp__Notion__notion-query-data-sources",
+      "mcp__Notion__notion-update-page",
+      "mcp__Notion__notion-update-data-source",
       "Bash(sleep *)"
     ]
   }
