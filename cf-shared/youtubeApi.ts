@@ -156,3 +156,60 @@ export async function setYouTubeThumbnail(account: YouTubeAccount, videoId: stri
     throw new Error(detail);
   }
 }
+
+// videos.delete e commentThreads.insert exigem o escopo `youtube.force-ssl`
+// (ou o antigo `youtube`, mais amplo) — o `youtube.upload` usado só pra
+// enviar vídeo não é suficiente. Refresh tokens gerados só com youtube.upload
+// batem 403 aqui; a mensagem abaixo diz exatamente o que reautorizar, no
+// mesmo padrão do aviso já existente em directAnalytics.ts pra youtube.readonly.
+function insufficientScopeMessage(action: string, detail: string): string {
+  return `${detail} — ${action} exige o escopo "https://www.googleapis.com/auth/youtube.force-ssl". Se o refresh token desta conta foi gerado só com youtube.upload, refaça a autorização incluindo também youtube.force-ssl.`;
+}
+
+/** Apaga definitivamente um vídeo já publicado no canal. Ação irreversível. */
+export async function deleteYouTubeVideo(account: YouTubeAccount, videoId: string): Promise<void> {
+  const { accessToken } = await refreshGoogleAccessToken(account.clientId, account.clientSecret, account.refreshToken);
+
+  const res = await fetch(`https://www.googleapis.com/youtube/v3/videos?id=${encodeURIComponent(videoId)}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  if (res.status === 204 || res.ok) return;
+
+  const data = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+  const detail = data.error?.message || `erro ${res.status}`;
+  if (res.status === 403) throw new Error(insufficientScopeMessage("apagar um vídeo", detail));
+  if (res.status === 404) throw new Error(`Vídeo não encontrado (${videoId}) — já pode ter sido apagado.`);
+  throw new Error(detail);
+}
+
+/**
+ * Publica um comentário fixo no topo do vídeo (top-level, não resposta a outro
+ * comentário). A API do YouTube não tem endpoint pra "fixar" (pin) um
+ * comentário — isso só existe na interface do YouTube Studio. O comentário sai
+ * postado normalmente; se quiser ele fixado, é um clique manual no Studio
+ * (Comentários → ⋮ → Fixar comentário).
+ */
+export async function commentOnYouTubeVideo(account: YouTubeAccount, videoId: string, text: string): Promise<{ commentId: string }> {
+  if (!text.trim()) throw new Error("O texto do comentário é obrigatório.");
+
+  const { accessToken } = await refreshGoogleAccessToken(account.clientId, account.clientSecret, account.refreshToken);
+
+  const res = await fetch("https://www.googleapis.com/youtube/v3/commentThreads?part=snippet", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json; charset=UTF-8" },
+    body: JSON.stringify({
+      snippet: {
+        videoId,
+        topLevelComment: { snippet: { textOriginal: text } },
+      },
+    }),
+  });
+  const data = (await res.json().catch(() => ({}))) as { id?: string; error?: { message?: string } };
+  if (!res.ok || !data.id) {
+    const detail = data.error?.message || `erro ${res.status}`;
+    if (res.status === 403) throw new Error(insufficientScopeMessage("comentar num vídeo", detail));
+    throw new Error(detail);
+  }
+  return { commentId: data.id };
+}

@@ -21,7 +21,7 @@ import { zernioProxy, unpublishPostRaw, deletePostRaw } from "../cf-shared/zerni
 import { fetchAnalytics } from "../cf-shared/analytics";
 import { publishToMetaTargets, type MetaPostType } from "../cf-shared/metaGraph";
 import { extractAuto, searchAuto, extractUrl, searchQuery, PROVIDERS, type Provider, type ScrapeKeys, type SearchTopic } from "../cf-shared/scraping";
-import { publishToYouTube, type YouTubeAccount as YouTubeApiAccount } from "../cf-shared/youtubeApi";
+import { publishToYouTube, deleteYouTubeVideo, commentOnYouTubeVideo, type YouTubeAccount as YouTubeApiAccount } from "../cf-shared/youtubeApi";
 import {
   createPost,
   resolveTermIds,
@@ -944,6 +944,43 @@ async function toolPublishYouTube(env: Env, args: Record<string, unknown>): Prom
   });
 
   return { account: account.label, videoId: result.videoId, url: result.url };
+}
+
+async function toolDeleteYouTubeVideo(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const accountId = String(args.account_id ?? "").trim();
+  if (!accountId) throw new Error("O campo 'account_id' é obrigatório (use list_youtube_accounts para ver as contas).");
+  const videoId = String(args.video_id ?? "").trim();
+  if (!videoId) throw new Error("O campo 'video_id' é obrigatório (o id do vídeo, não a URL — ex.: em .../watch?v=ABC123, o id é ABC123).");
+
+  const accounts = await getYouTubeAccounts(env);
+  const account = accounts.find((a) => a.id === accountId);
+  if (!account) throw new Error("Conta do YouTube não encontrada. Use list_youtube_accounts para ver as contas disponíveis.");
+
+  const apiAccount: YouTubeApiAccount = { clientId: account.clientId, clientSecret: account.clientSecret, refreshToken: account.refreshToken };
+  await deleteYouTubeVideo(apiAccount, videoId);
+  return { account: account.label, videoId, deleted: true };
+}
+
+async function toolCommentYouTubeVideo(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const accountId = String(args.account_id ?? "").trim();
+  if (!accountId) throw new Error("O campo 'account_id' é obrigatório (use list_youtube_accounts para ver as contas).");
+  const videoId = String(args.video_id ?? "").trim();
+  if (!videoId) throw new Error("O campo 'video_id' é obrigatório (o id do vídeo, não a URL).");
+  const text = String(args.text ?? "").trim();
+  if (!text) throw new Error("O campo 'text' é obrigatório.");
+
+  const accounts = await getYouTubeAccounts(env);
+  const account = accounts.find((a) => a.id === accountId);
+  if (!account) throw new Error("Conta do YouTube não encontrada. Use list_youtube_accounts para ver as contas disponíveis.");
+
+  const apiAccount: YouTubeApiAccount = { clientId: account.clientId, clientSecret: account.clientSecret, refreshToken: account.refreshToken };
+  const result = await commentOnYouTubeVideo(apiAccount, videoId, text);
+  return {
+    account: account.label,
+    videoId,
+    commentId: result.commentId,
+    aviso: "Comentário publicado. Fixar (pin) não é possível pela API do YouTube — se quiser fixado, faça manualmente no YouTube Studio (Comentários → ⋮ → Fixar comentário).",
+  };
 }
 
 // ---- Content Studio — artigos de review e artigos comuns nos sites do usuário ----
@@ -2504,6 +2541,35 @@ const TOOLS = [
     },
   },
   {
+    name: "delete_youtube_video",
+    description:
+      "Apaga definitivamente um vídeo já publicado no canal (via list_youtube_accounts) — ação irreversível, sem lixeira. Exige o escopo youtube.force-ssl no refresh token da conta (o escopo youtube.upload usado só pra publicar não é suficiente); se der 403, a mensagem explica como reautorizar.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        account_id: { type: "string", description: "ID da conta do YouTube (via list_youtube_accounts)." },
+        video_id: { type: "string", description: "Id do vídeo a apagar (não a URL inteira — em .../watch?v=ABC123 o id é ABC123)." },
+      },
+      required: ["account_id", "video_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "comment_youtube_video",
+    description:
+      "Publica um comentário (top-level, não resposta) num vídeo do canal (via list_youtube_accounts) — útil pra deixar um comentário fixo padrão em cada vídeo publicado. A API do YouTube não fixa (pin) o comentário automaticamente, só publica; fixar é um clique manual no YouTube Studio. Exige o escopo youtube.force-ssl no refresh token da conta.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        account_id: { type: "string", description: "ID da conta do YouTube (via list_youtube_accounts)." },
+        video_id: { type: "string", description: "Id do vídeo a comentar (não a URL inteira)." },
+        text: { type: "string", description: "Texto do comentário." },
+      },
+      required: ["account_id", "video_id", "text"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "list_linkedin_accounts",
     description:
       "Lista as contas do LinkedIn cadastradas diretamente no app — separadas do Zernio. Para clientes que já têm seu próprio app do LinkedIn conectado (perfil pessoal ou Página da empresa).",
@@ -3298,6 +3364,10 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, o
       return toolListYouTubeAccounts(env);
     case "publish_to_youtube":
       return toolPublishYouTube(env, args);
+    case "delete_youtube_video":
+      return toolDeleteYouTubeVideo(env, args);
+    case "comment_youtube_video":
+      return toolCommentYouTubeVideo(env, args);
     case "list_sites":
       return toolListSites(env);
     case "search_products":
@@ -3435,6 +3505,7 @@ async function handleRpc(env: Env, message: JsonRpcRequest, origin: string): Pro
           instructions:
             "Servidor MCP do PostMulti IA. Zernio: list_accounts, create_post (publicar/agendar), list_posts (pesquisa), delete_post (despublicar/cancelar), get_analytics, remix_and_publish_video. " +
             "Direto (sem Zernio): list_meta_accounts/publish_to_meta (Facebook/Instagram), list_youtube_accounts/publish_to_youtube, list_linkedin_accounts/publish_to_linkedin. " +
+            "Gestão de vídeo já publicado no YouTube: delete_youtube_video apaga em definitivo (irreversível); comment_youtube_video publica um comentário fixo no topo (a API não fixa/pin automaticamente, isso é um clique manual no YouTube Studio). Ambos exigem o escopo youtube.force-ssl no refresh token da conta — youtube.upload sozinho não é suficiente e dá 403. " +
             "Sites e artigos (Content Studio): list_sites mostra os sites WordPress conectados; search_products acha produtos na Amazon para review (o preço volta só como referência e NÃO deve ir para o texto); create_article escreve o artigo — review com CTA de afiliado ou artigo comum — otimizado para SEO/AEO/GEO e devolve o html SEM publicar; publish_article envia ao site, como rascunho por padrão. A divulgação de afiliado e a proibição de fingir teste pessoal são verificadas antes de publicar e bloqueiam o envio. " +
             "Para review NÃO é preciso ter link de produto em mãos: create_article descobre sozinho pelo nome em 'topic', procurando primeiro no catálogo de links do usuário (list_affiliate_links / save_affiliate_link) e depois na busca da Amazon. Quando não dá para descobrir com segurança, o artigo volta com o aviso dizendo o que falta em vez de sair sem rastrear comissão. " +
             "Gestão de site já publicado (além de criar com publish_article): list_wordpress_posts/get_wordpress_post acham e leem posts existentes; update_wordpress_post edita um post JÁ PUBLICADO (título/conteúdo/status/categorias/tags/reagendamento); delete_wordpress_post remove. Plugins: list_wordpress_plugins, install_wordpress_plugin (só de uma lista vetada de plugins seguros), activate_wordpress_plugin/deactivate_wordpress_plugin. SEO num post existente: update_wordpress_seo (título/description/palavra-chave/canonical do Rank Math/Yoast). robots.txt: get_wordpress_robots_txt/update_wordpress_robots_txt (ex.: liberar crawlers de IA). robots.txt e SEO exigem o conector wordpress-connector/postmulti-connector.php instalado no site (mu-plugins) — sem ele, a ferramenta avisa pra instalar em vez de falhar em silêncio. " +
