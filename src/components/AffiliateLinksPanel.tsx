@@ -104,10 +104,14 @@ export function AffiliateLinksPanel({ onChanged }: { onChanged?: (links: Affilia
       );
       return;
     }
-    await setApiKeyLocal("ml_matt_word", params.mattWord);
-    await setApiKeyLocal("ml_matt_tool", params.mattTool);
+    const wordSynced = await setApiKeyLocal("ml_matt_word", params.mattWord);
+    const toolSynced = await setApiKeyLocal("ml_matt_tool", params.mattTool);
     setMlLink("");
-    toast.success(`Parâmetros do ML guardados (${params.mattWord}). Para usá-los, ligue a montagem automática em Configurações.`);
+    if (wordSynced && toolSynced) {
+      toast.success(`Parâmetros do ML guardados (${params.mattWord}). Para usá-los, ligue a montagem automática em Configurações.`);
+    } else {
+      toast.error("⚠️ Guardado só neste navegador — não sincronizou com o servidor. create_article ainda não vai enxergar estes parâmetros. Verifique sua conexão e tente de novo.", { duration: 14000 });
+    }
   };
 
   const semLinkMl = links.filter((l) => l.marketplace === "mercadolivre" && !l.affiliateUrl);

@@ -185,9 +185,20 @@ export default function ContentStudio() {
   const saveConfig = async () => {
     setSavingConfig(true);
     try {
-      await setApiKeyLocal(AMAZON_TAG_KEY, amazonTag.trim());
-      await setApiKeyLocal(DISCLOSURE_KEY, disclosure.trim());
-      toast.success("Configuração de afiliado salva");
+      // create_article roda no servidor e lê esta chave do KV do Cloudflare —
+      // se o POST falhar em silêncio, a tela mostraria "salvo" enquanto os
+      // artigos continuam saindo sem a tag (has_affiliate_url:false), sem
+      // ninguém perceber o motivo.
+      const tagSynced = await setApiKeyLocal(AMAZON_TAG_KEY, amazonTag.trim());
+      const disclosureSynced = await setApiKeyLocal(DISCLOSURE_KEY, disclosure.trim());
+      if (tagSynced && disclosureSynced) {
+        toast.success("Configuração de afiliado salva");
+      } else {
+        toast.error(
+          "⚠️ Salvo só neste navegador — não sincronizou com o servidor. create_article e a publicação automática ainda vão gerar links SEM a tag de afiliado. Verifique sua conexão e salve de novo.",
+          { duration: 14000 },
+        );
+      }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao salvar");
     } finally {

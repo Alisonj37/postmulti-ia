@@ -37,34 +37,49 @@ export async function syncApiKeysFromServer(): Promise<boolean> {
   return false;
 }
 
-/** Save a key: update the local cache immediately, then persist to the server. */
-export async function setApiKeyLocal(keyName: string, value: string) {
+/**
+ * Salva uma chave: atualiza o cache local na hora, depois grava no servidor.
+ *
+ * Devolve se a gravação no servidor deu certo. Isso importa porque chamadas
+ * de servidor (create_article, o MCP, qualquer /api/*) leem a chave do KV do
+ * Cloudflare, não deste cache do navegador — se só o cache local for
+ * atualizado, a tela mostraria a chave "salva" enquanto o resto do app
+ * continua sem enxergá-la. Foi exatamente o que aconteceu com a tag de
+ * afiliado da Amazon: salva no navegador, nunca chegou ao servidor, e
+ * create_article seguiu devolvendo has_affiliate_url:false sem ninguém saber
+ * por quê — o toast de sucesso escondia o problema.
+ */
+export async function setApiKeyLocal(keyName: string, value: string): Promise<boolean> {
   const map = readStore();
   map[keyName] = value;
   writeStore(map);
   try {
-    await apiFetch("/api/keys", {
+    const res = await apiFetch("/api/keys", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: keyName, value }),
     });
+    return res.ok;
   } catch {
     /* stays in local cache; will re-sync when the server is reachable */
+    return false;
   }
 }
 
-export async function removeApiKeyLocal(keyName: string) {
+export async function removeApiKeyLocal(keyName: string): Promise<boolean> {
   const map = readStore();
   delete map[keyName];
   writeStore(map);
   try {
-    await apiFetch("/api/keys", {
+    const res = await apiFetch("/api/keys", {
       method: "DELETE",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: keyName }),
     });
+    return res.ok;
   } catch {
     /* stays removed locally */
+    return false;
   }
 }
 
