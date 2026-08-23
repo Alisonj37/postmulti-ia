@@ -323,11 +323,21 @@ export default function Settings() {
         return;
       }
 
-      await setApiKeyLocal(cfg.apiKeyName, value);
+      const syncedToServer = await setApiKeyLocal(cfg.apiKeyName, value);
       invalidateApiKeyCache(cfg.apiKeyName);
       setSavedKeys((prev) => ({ ...prev, [cfg.apiKeyName]: value }));
       setInputValues((prev) => ({ ...prev, [id]: "" }));
-      toast.success(`✅ ${result.message} — Chave salva com sucesso`);
+      if (syncedToServer) {
+        toast.success(`✅ ${result.message} — Chave salva com sucesso`);
+      } else {
+        // Salvou só neste navegador — funções do servidor (create_article, o
+        // MCP, publicação automática) ainda não enxergam esta chave. Silenciar
+        // isso foi o que fez a tag de afiliado da Amazon "sumir" sem aviso.
+        toast.error(
+          `⚠️ ${cfg.label} salva só neste navegador — não sincronizou com o servidor. Funções automáticas (Content Studio, MCP) ainda não vão usar esta chave. Verifique sua conexão e salve de novo.`,
+          { duration: 14000 },
+        );
+      }
     } catch (err) {
       console.error("Error saving key:", err);
       toast.error(`Erro ao salvar chave ${cfg.label}`);
@@ -339,7 +349,7 @@ export default function Settings() {
   const handleRemove = async (id: string) => {
     const cfg = API_KEYS_CONFIG.find((c) => c.id === id)!;
     try {
-      await removeApiKeyLocal(cfg.apiKeyName);
+      const syncedToServer = await removeApiKeyLocal(cfg.apiKeyName);
       setSavedKeys((prev) => {
         const next = { ...prev };
         delete next[cfg.apiKeyName];
@@ -348,7 +358,11 @@ export default function Settings() {
       setInputValues((prev) => ({ ...prev, [id]: "" }));
       setValidation((prev) => ({ ...prev, [id]: null }));
       invalidateApiKeyCache(cfg.apiKeyName);
-      toast.success(`Chave ${cfg.label} removida`);
+      if (syncedToServer) {
+        toast.success(`Chave ${cfg.label} removida`);
+      } else {
+        toast.error(`⚠️ ${cfg.label} removida só neste navegador — não sincronizou com o servidor. O servidor ainda pode continuar usando o valor antigo.`, { duration: 14000 });
+      }
     } catch (err) {
       console.error("Error removing key:", err);
       toast.error(`Erro ao remover chave ${cfg.label}`);
