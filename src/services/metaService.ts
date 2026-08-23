@@ -45,6 +45,41 @@ export async function deleteMetaAccount(id: string): Promise<void> {
   if (!res.ok) throw new Error(`Erro ao remover conta: ${res.status}`);
 }
 
+// ── Login com Facebook — conectar Página/Instagram clicando, sem colar token.
+
+async function metaOAuth<T>(action: string, params: Record<string, unknown>): Promise<T> {
+  const res = await apiFetch("/api/meta-oauth", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action, ...params }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error || `Erro ${res.status}`);
+  return data as T;
+}
+
+export function startMetaLogin(redirectUri: string): Promise<{ url: string; state: string }> {
+  return metaOAuth("start", { redirectUri });
+}
+
+export interface MetaLoginPage {
+  pageId: string;
+  pageName: string;
+  hasInstagram: boolean;
+  igUsername?: string;
+}
+
+export function exchangeMetaCode(code: string, redirectUri: string): Promise<{ sessionKey: string; pages: MetaLoginPage[] }> {
+  return metaOAuth("exchange", { code, redirectUri });
+}
+
+export function saveMetaSelectedPages(
+  sessionKey: string,
+  selections: { pageId: string; label?: string }[],
+): Promise<{ ok: boolean; saved: number; accounts: MetaAccount[]; missing: string[] }> {
+  return metaOAuth("save", { sessionKey, selections });
+}
+
 /** Formato do post, igual nos dois provedores (Meta direta e Zernio) e no MCP. */
 export type PostFormat = "feed" | "reel" | "story";
 /** Quem publica: a Graph API da Meta direto, ou a fila do Zernio. */
