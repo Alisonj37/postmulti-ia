@@ -15,6 +15,8 @@
       "mcp__PostMulti_IA__list_media_library",
       "mcp__PostMulti_IA__upload_media",
       "mcp__PostMulti_IA__move_media_item",
+      "mcp__PostMulti_IA__delete_youtube_video",
+      "mcp__PostMulti_IA__comment_youtube_video",
       "mcp__Claude_Code_Remote__update_trigger",
       "mcp__Claude_Code_Remote__list_triggers",
       "mcp__Claude_Code_Remote__fire_trigger",
