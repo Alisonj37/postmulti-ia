@@ -14,7 +14,7 @@ interface Env {
   PMIA_KV?: KVNamespace;
 }
 
-const KV_KEY = "meta_accounts";
+export const KV_KEY = "meta_accounts";
 
 const cors: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",

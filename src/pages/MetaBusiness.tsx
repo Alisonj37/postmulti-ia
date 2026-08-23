@@ -1,9 +1,10 @@
 import { useEffect, useState, useRef } from "react";
-import { Facebook, Instagram, Plus, Trash2, Pencil, Loader2, Send, Clock, Upload, Link2, Info, X, History, CheckCircle2, XCircle } from "lucide-react";
+import { Facebook, Instagram, Plus, Trash2, Pencil, Loader2, Send, Clock, Upload, Link2, Info, X, History, CheckCircle2, XCircle, Zap, Check } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
 import {
   fetchMetaAccounts,
@@ -12,14 +13,21 @@ import {
   publishToMeta,
   fetchMetaHistory,
   deleteMetaHistory,
+  startMetaLogin,
+  exchangeMetaCode,
+  saveMetaSelectedPages,
   type MetaAccount,
   type MetaHistoryEntry,
+  type MetaLoginPage,
 } from "@/services/metaService";
 import { uploadMedia, getCloudinaryConfig, toDirectUrl } from "@/services/cloudinaryService";
 import { apiFetch } from "@/lib/apiClient";
 import MetaTokenCheck from "@/components/MetaTokenCheck";
 
 const emptyForm = { id: "", label: "", pageId: "", pageAccessToken: "", igAccessToken: "", igUserId: "", appId: "" };
+// Só o state fica guardado entre a ida e a volta do login — nenhum segredo:
+// o App ID e o App Secret ficam no servidor, o navegador nunca os vê.
+const META_OAUTH_STATE_KEY = "pmia_meta_oauth_state";
 
 export default function MetaBusiness() {
   const [accounts, setAccounts] = useState<MetaAccount[]>([]);
@@ -34,6 +42,17 @@ export default function MetaBusiness() {
   // ao recarregar a tela, mas poupa a repetição ao cadastrar várias páginas seguidas.
   const [lastPageToken, setLastPageToken] = useState("");
   const [lastIgToken, setLastIgToken] = useState("");
+
+  // Login com Facebook: depois do "exchange", o usuário escolhe aqui quais
+  // Páginas quer ligar — não salva tudo de uma vez, porque nem sempre são
+  // todas as Páginas do login que interessam ao PostMulti.
+  const [oauthConnecting, setOauthConnecting] = useState(false);
+  const [pickerPages, setPickerPages] = useState<MetaLoginPage[] | null>(null);
+  const [pickerSessionKey, setPickerSessionKey] = useState("");
+  const [pickerSelected, setPickerSelected] = useState<Set<string>>(new Set());
+  const [pickerLabels, setPickerLabels] = useState<Record<string, string>>({});
+  const [pickerSaving, setPickerSaving] = useState(false);
+  const redirectUri = `${window.location.origin}/meta-business`;
 
   const [selectedId, setSelectedId] = useState<string>("");
   const [targets, setTargets] = useState<Set<"facebook" | "instagram">>(new Set(["facebook"]));
@@ -108,6 +127,90 @@ export default function MetaBusiness() {
 
   useEffect(load, []);
   useEffect(loadHistory, []);
+
+  // Volta do login da Meta: ?code=...&state=... na própria URL desta página.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get("code");
+    const state = params.get("state");
+    const erro = params.get("error");
+
+    if (erro) {
+      toast.error(`A Meta recusou a autorização: ${params.get("error_description") || erro}`, { duration: 12000 });
+      window.history.replaceState({}, "", redirectUri);
+      return;
+    }
+    if (!code) return;
+
+    const stateEsperado = sessionStorage.getItem(META_OAUTH_STATE_KEY);
+    window.history.replaceState({}, "", redirectUri);
+    sessionStorage.removeItem(META_OAUTH_STATE_KEY);
+    // Conferir o state é o que impede alguém de forjar este retorno.
+    if (!stateEsperado || state !== stateEsperado) {
+      toast.error("O retorno da Meta não confere com o pedido feito aqui. Por segurança, refaça o login.", { duration: 12000 });
+      return;
+    }
+
+    setOauthConnecting(true);
+    exchangeMetaCode(code, redirectUri)
+      .then((r) => {
+        setPickerPages(r.pages);
+        setPickerSessionKey(r.sessionKey);
+        setPickerSelected(new Set(r.pages.map((p) => p.pageId)));
+        setPickerLabels(Object.fromEntries(r.pages.map((p) => [p.pageId, p.pageName])));
+      })
+      .catch((e) => toast.error(e instanceof Error ? e.message : "Erro ao conectar com a Meta", { duration: 12000 }))
+      .finally(() => setOauthConnecting(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const conectarComFacebook = async () => {
+    setOauthConnecting(true);
+    try {
+      const { url, state } = await startMetaLogin(redirectUri);
+      sessionStorage.setItem(META_OAUTH_STATE_KEY, state);
+      window.location.href = url;
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Erro ao iniciar o login com a Meta — confira se o App ID/App Secret estão cadastrados em Configurações", { duration: 12000 });
+      setOauthConnecting(false);
+    }
+  };
+
+  const togglePickerPage = (pageId: string) =>
+    setPickerSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(pageId)) next.delete(pageId);
+      else next.add(pageId);
+      return next;
+    });
+
+  const closePicker = () => {
+    setPickerPages(null);
+    setPickerSessionKey("");
+    setPickerSelected(new Set());
+    setPickerLabels({});
+  };
+
+  const savePickerSelection = async () => {
+    if (pickerSelected.size === 0) {
+      toast.error("Escolha ao menos uma Página");
+      return;
+    }
+    setPickerSaving(true);
+    try {
+      const r = await saveMetaSelectedPages(
+        pickerSessionKey,
+        [...pickerSelected].map((pageId) => ({ pageId, label: pickerLabels[pageId] })),
+      );
+      toast.success(`${r.saved} conta(s) conectada(s)!`);
+      closePicker();
+      load();
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Erro ao salvar as contas escolhidas", { duration: 12000 });
+    } finally {
+      setPickerSaving(false);
+    }
+  };
 
   const selectedAccount = accounts.find((a) => a.id === selectedId);
 
@@ -296,13 +399,13 @@ export default function MetaBusiness() {
       <div className="glass rounded-xl p-4 border border-emerald-500/20 flex gap-3">
         <Info className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
         <div className="text-xs text-muted-foreground space-y-1">
-          <p><strong className="text-foreground">Recomendado — um token que não expira, para todas as suas Páginas e contas do Instagram de uma vez:</strong></p>
-          <p>1. No <strong>Business Manager</strong> → Configurações do negócio → Usuários → <strong>Usuários do sistema</strong> → crie um (ex.: "PostMulti IA").</p>
-          <p>2. Atribua a esse usuário do sistema <strong>todas</strong> as Páginas do Facebook e as contas do Instagram que você quer publicar por aqui — não precisa criar um usuário por página.</p>
-          <p>3. Clique em <strong>Gerar novo token</strong>, selecione o App, marque <code>pages_manage_posts</code>, <code>pages_read_engagement</code>, <code>read_insights</code>, <code>instagram_basic</code>, <code>instagram_content_publish</code> e <code>instagram_manage_insights</code>, e escolha <strong>"Nunca expira"</strong>.</p>
-          <p>4. Cole esse <strong>mesmo token</strong> em "Token da Página do Facebook" ao cadastrar cada uma das suas Páginas abaixo — o token funciona em qualquer Página/conta atribuída ao usuário do sistema, não é preciso um token diferente por página. O campo já vem pré-preenchido com o último token usado para facilitar. O ID da Página fica em Configurações da Página → Sobre; o ID da conta comercial do Instagram aparece ao vincular a Página ao Instagram no Business Manager.</p>
+          <p><strong className="text-foreground">Recomendado — clique em "Conectar com Facebook" acima e escolha as Páginas na tela de login da Meta, sem colar token nenhum:</strong></p>
+          <p>1. Crie um app em <strong>developers.facebook.com/apps</strong> (gratuito, é só para autenticação — não precisa publicar nada nele).</p>
+          <p>2. Em Configurações → Básico, copie o <strong>App ID</strong> e a <strong>Chave Secreta do App</strong> e cadastre os dois em <strong>Configurações → Meta App ID / Meta App Secret</strong> deste app, uma única vez.</p>
+          <p>3. No produto <strong>Login do Facebook</strong> do seu app, cadastre esta URL como Redirecionamento OAuth válido: <code className="break-all">{redirectUri}</code>.</p>
+          <p>4. Volte aqui e clique em <strong>Conectar com Facebook</strong> — a Meta mostra suas Páginas e contas do Instagram para você escolher, e o app já grava os tokens sozinho.</p>
           <p className="text-muted-foreground/70">
-            Alternativa mais simples, mas que expira a cada 60 dias e obriga a trocar de novo: gerar um token de usuário comum no <strong>Graph API Explorer</strong> (developers.facebook.com/tools/explorer) e trocá-lo por um token de página de longa duração.
+            Alternativas manuais, para quem prefere não usar o login: um token de <strong>Usuário do Sistema</strong> do Business Manager (marcado "Nunca expira", cobre várias Páginas de uma vez — Configurações do negócio → Usuários → Usuários do sistema) colado em "Colar token manualmente"; ou um token gerado no <strong>Graph API Explorer</strong>, que expira a cada 60 dias.
           </p>
         </div>
       </div>
@@ -311,10 +414,54 @@ export default function MetaBusiness() {
       <div className="glass rounded-xl p-5 space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="text-lg font-semibold text-foreground">Contas Meta configuradas</h3>
-          <Button size="sm" variant="outline" className="gap-1" onClick={() => (showForm ? setShowForm(false) : openNewAccountForm())}>
-            <Plus className="w-4 h-4" /> {showForm ? "Cancelar" : "Adicionar conta"}
-          </Button>
+          <div className="flex gap-2">
+            <Button size="sm" className="gap-1" onClick={conectarComFacebook} disabled={oauthConnecting}>
+              {oauthConnecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
+              Conectar com Facebook
+            </Button>
+            <Button size="sm" variant="outline" className="gap-1" onClick={() => (showForm ? setShowForm(false) : openNewAccountForm())}>
+              <Plus className="w-4 h-4" /> {showForm ? "Cancelar" : "Colar token manualmente"}
+            </Button>
+          </div>
         </div>
+
+        {pickerPages && (
+          <div className="rounded-lg border border-primary/30 bg-primary/5 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-medium text-foreground">Escolha quais Páginas ligar ao PostMulti</p>
+              <button onClick={closePicker} className="text-muted-foreground hover:text-foreground" title="Cancelar">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2 max-h-72 overflow-y-auto">
+              {pickerPages.map((p) => (
+                <div key={p.pageId} className="flex items-center gap-2 rounded-lg border border-border p-2">
+                  <Checkbox checked={pickerSelected.has(p.pageId)} onCheckedChange={() => togglePickerPage(p.pageId)} />
+                  <div className="flex-1 min-w-0">
+                    <Input
+                      value={pickerLabels[p.pageId] ?? p.pageName}
+                      onChange={(e) => setPickerLabels((prev) => ({ ...prev, [p.pageId]: e.target.value }))}
+                      className="h-8 text-sm bg-background/60 border-border"
+                    />
+                    <p className="text-[11px] text-muted-foreground mt-1 flex items-center gap-1">
+                      {p.hasInstagram ? (
+                        <>
+                          <Instagram className="w-3 h-3" /> Instagram vinculado{p.igUsername ? ` (@${p.igUsername})` : ""}
+                        </>
+                      ) : (
+                        "Sem Instagram vinculado a esta Página"
+                      )}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <Button size="sm" onClick={savePickerSelection} disabled={pickerSaving} className="gap-2">
+              {pickerSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+              Conectar {pickerSelected.size > 0 ? `(${pickerSelected.size})` : ""}
+            </Button>
+          </div>
+        )}
 
         {showForm && (
           <div className="rounded-lg border border-border p-4 space-y-3">
