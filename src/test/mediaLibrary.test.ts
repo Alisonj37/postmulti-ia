@@ -11,8 +11,11 @@ import {
   storedKeysOf,
   attachCopy,
   renameItem,
+  moveToFolder,
+  listFolders,
   suggestFileName,
   TITLE_MAX,
+  FOLDER_MAX,
   type MediaItem,
 } from "../../cf-shared/mediaLibrary";
 import { extensionFor, formatBytes, makeObjectKey, putBase64ToBucket, MAX_COPY_BYTES } from "../../cf-shared/mediaStore";
@@ -118,6 +121,12 @@ describe("makeItem", () => {
     const item = makeItem({ url: "  https://x/1.png  ", title: "   " });
     expect(item.url).toBe("https://x/1.png");
     expect(item.title).toBeUndefined();
+  });
+
+  it("guarda a pasta informada, e descarta pasta em branco", () => {
+    expect(makeItem({ url: "https://x/1.png", folder: "  Frutas em Cena  " }).folder).toBe("Frutas em Cena");
+    expect(makeItem({ url: "https://x/1.png", folder: "   " }).folder).toBeUndefined();
+    expect(makeItem({ url: "https://x/1.png" }).folder).toBeUndefined();
   });
 });
 
@@ -280,6 +289,46 @@ describe("renameItem", () => {
   it("id desconhecido não mexe em nada", () => {
     const list = [item({ title: "intacto" })];
     expect(renameItem(list, "nao-existe", "x")[0].title).toBe("intacto");
+  });
+});
+
+describe("moveToFolder", () => {
+  it("move só o item pedido para a pasta", () => {
+    const list = [item(), item({ id: "i2", folder: "outro projeto" })];
+    const next = moveToFolder(list, "i1", "Frutas em Cena");
+    expect(next[0].folder).toBe("Frutas em Cena");
+    expect(next[1].folder).toBe("outro projeto");
+  });
+
+  it("pasta vazia tira o item de qualquer pasta, em vez de virar string vazia", () => {
+    const next = moveToFolder([item({ folder: "tinha pasta" })], "i1", "   ");
+    expect(next[0].folder).toBeUndefined();
+  });
+
+  it("corta o nome da pasta no limite", () => {
+    const next = moveToFolder([item()], "i1", "a".repeat(200));
+    expect(next[0].folder).toHaveLength(FOLDER_MAX);
+  });
+
+  it("id desconhecido não mexe em nada", () => {
+    const list = [item({ folder: "intacta" })];
+    expect(moveToFolder(list, "nao-existe", "x")[0].folder).toBe("intacta");
+  });
+});
+
+describe("listFolders", () => {
+  it("lista as pastas em uso, sem repetir e em ordem alfabética", () => {
+    const list = [
+      item({ id: "i1", folder: "Frutas em Cena" }),
+      item({ id: "i2", folder: "Lançamento X" }),
+      item({ id: "i3", folder: "Frutas em Cena" }),
+      item({ id: "i4" }), // sem pasta
+    ];
+    expect(listFolders(list)).toEqual(["Frutas em Cena", "Lançamento X"]);
+  });
+
+  it("acervo sem pasta nenhuma devolve lista vazia", () => {
+    expect(listFolders([item(), item({ id: "i2" })])).toEqual([]);
   });
 });
 

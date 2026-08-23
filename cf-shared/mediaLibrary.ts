@@ -23,6 +23,8 @@ export interface MediaItem {
   title?: string;
   /** De onde veio: workers-ai, kieai, markupgo, carrossel, cartao, upload… */
   source?: string;
+  /** Agrupamento livre ("Frutas em Cena", "Lançamento X") — evita misturar vídeos de projetos diferentes no mesmo acervo. */
+  folder?: string;
   width?: number;
   height?: number;
   /** ISO. Ordena o acervo do mais novo para o mais antigo. */
@@ -80,11 +82,20 @@ export interface MediaInput {
   kind?: MediaKind;
   title?: string;
   source?: string;
+  folder?: string;
   width?: number;
   height?: number;
   storedKey?: string;
   storedUrl?: string;
   bytes?: number;
+}
+
+/** Teto da pasta — mesmo raciocínio do título: o acervo inteiro é um valor só no KV. */
+export const FOLDER_MAX = 80;
+
+function cleanFolder(folder: string | undefined): string | undefined {
+  const v = (folder || "").trim().slice(0, FOLDER_MAX);
+  return v || undefined;
 }
 
 function newId(): string {
@@ -103,6 +114,7 @@ export function makeItem(input: MediaInput): MediaItem {
     kind: input.kind || inferKind(url),
     title: input.title?.trim() || undefined,
     source: input.source,
+    folder: cleanFolder(input.folder),
     width: input.width,
     height: input.height,
     createdAt: new Date().toISOString(),
@@ -169,6 +181,24 @@ export const TITLE_MAX = 120;
 export function renameItem(existing: MediaItem[], id: string, title: string): MediaItem[] {
   const clean = title.trim().slice(0, TITLE_MAX);
   return existing.map((i) => (i.id === id ? { ...i, title: clean || undefined } : i));
+}
+
+/**
+ * Move um item para outra pasta (ou tira da pasta, com uma string vazia).
+ *
+ * Mesma ideia do renameItem: pasta vazia volta ao estado "sem pasta" (campo
+ * ausente) em vez de virar uma string vazia guardada à toa.
+ */
+export function moveToFolder(existing: MediaItem[], id: string, folder: string): MediaItem[] {
+  const clean = cleanFolder(folder);
+  return existing.map((i) => (i.id === id ? { ...i, folder: clean } : i));
+}
+
+/** Pastas em uso no acervo, em ordem alfabética — para preencher o filtro sem duplicar nomes. */
+export function listFolders(items: MediaItem[]): string[] {
+  const set = new Set<string>();
+  for (const i of items) if (i.folder) set.add(i.folder);
+  return [...set].sort((a, b) => a.localeCompare(b, "pt-BR"));
 }
 
 /** Aplica a cópia recém-guardada a um item já existente. */

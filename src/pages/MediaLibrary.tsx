@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import {
   Images, Loader2, RefreshCw, Trash2, Search, Download, Copy, Send,
   Film, Music, ImageIcon, CheckSquare, Square, X, ImageOff, HardDrive, CloudOff, ShieldCheck, Crop,
-  Upload, Pencil, Check,
+  Upload, Pencil, Check, FolderOpen,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,12 +17,13 @@ import {
   copyToStorage,
   saveMedia,
   renameMedia,
+  moveMedia,
   bestUrl,
   withoutCopy,
   type MediaItem,
   type MediaKind,
 } from "@/services/mediaLibraryService";
-import { suggestFileName, TITLE_MAX } from "../../cf-shared/mediaLibrary";
+import { suggestFileName, TITLE_MAX, FOLDER_MAX, listFolders } from "../../cf-shared/mediaLibrary";
 import { formatBytes } from "../../cf-shared/mediaStore";
 import { reformatImage, SMART_CROP_FORMATS } from "@/services/smartCropService";
 import { uploadMedia } from "@/services/cloudinaryService";
@@ -63,6 +64,11 @@ export default function MediaLibrary() {
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<Filter>("all");
   const [query, setQuery] = useState("");
+  // "" = todas as pastas. Fica lembrado entre uploads: quem está carregando
+  // vários vídeos do mesmo projeto ("Frutas em Cena") não quer redigitar o
+  // nome da pasta a cada arquivo.
+  const [folderFilter, setFolderFilter] = useState("");
+  const [uploadFolder, setUploadFolder] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [deleting, setDeleting] = useState(false);
   // Apagar é irreversível: o segundo clique confirma, e o alvo fica explícito
@@ -87,6 +93,11 @@ export default function MediaLibrary() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
   const [savingTitle, setSavingTitle] = useState(false);
+  // Mesma lógica do título, num campo separado — mover de pasta é uma ação
+  // diferente de renomear, então tem seu próprio estado de edição inline.
+  const [movingId, setMovingId] = useState<string | null>(null);
+  const [movingFolder, setMovingFolder] = useState("");
+  const [savingFolder, setSavingFolder] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -106,14 +117,18 @@ export default function MediaLibrary() {
     load();
   }, [load]);
 
+  const folders = useMemo(() => listFolders(items), [items]);
+
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return items.filter((i) => {
       if (filter !== "all" && i.kind !== filter) return false;
+      if (folderFilter === "__none__" && i.folder) return false;
+      if (folderFilter && folderFilter !== "__none__" && i.folder !== folderFilter) return false;
       if (!q) return true;
       return `${i.title || ""} ${i.source || ""}`.toLowerCase().includes(q);
     });
-  }, [items, filter, query]);
+  }, [items, filter, query, folderFilter]);
 
   const toggle = (id: string) => {
     setConfirming(false);
@@ -201,6 +216,7 @@ export default function MediaLibrary() {
           kind: "image",
           title: `${reformatTarget.title || "Imagem"} — ${img.label}`,
           source: "reformat_image",
+          folder: reformatTarget.folder,
           width: img.width,
           height: img.height,
         }))
@@ -240,6 +256,7 @@ export default function MediaLibrary() {
               kind: kindOfFile(file),
               title: file.name.replace(/\.[^.]+$/, "").slice(0, TITLE_MAX),
               source: "upload",
+              folder: uploadFolder.trim() || undefined,
             },
           ]);
           setItems(saved);
@@ -318,6 +335,30 @@ export default function MediaLibrary() {
     }
   };
 
+  const startMove = (item: MediaItem) => {
+    setMovingId(item.id);
+    setMovingFolder(item.folder || "");
+  };
+
+  const commitMove = async () => {
+    if (!movingId) return;
+    const target = items.find((i) => i.id === movingId);
+    if (!target || (target.folder || "") === movingFolder.trim()) {
+      setMovingId(null);
+      return;
+    }
+    setSavingFolder(true);
+    try {
+      setItems(await moveMedia(movingId, movingFolder));
+      toast.success("Pasta atualizada");
+      setMovingId(null);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao mover");
+    } finally {
+      setSavingFolder(false);
+    }
+  };
+
   const markBroken = (id: string) =>
     setBroken((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
 
@@ -350,7 +391,17 @@ export default function MediaLibrary() {
             Tudo que você gerou ou enviou fica aqui para reaproveitar.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 items-center">
+        <div className="relative">
+          <FolderOpen className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={uploadFolder}
+            onChange={(e) => setUploadFolder(e.target.value.slice(0, FOLDER_MAX))}
+            placeholder="Pasta (opcional)"
+            title="Nome do projeto/pasta para os próximos arquivos enviados — ex.: Frutas em Cena"
+            className="pl-7 h-9 w-40 bg-accent/30 border-border text-xs"
+          />
+        </div>
         <Button size="sm" onClick={() => uploadRef.current?.click()} disabled={uploading > 0} className="gap-2">
           {uploading > 0 ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
           {uploading > 0 ? `Enviando (${uploading})...` : "Enviar do dispositivo"}
@@ -446,6 +497,22 @@ export default function MediaLibrary() {
               </button>
             );
           })}
+          {folders.length > 0 && (
+            <select
+              value={folderFilter}
+              onChange={(e) => setFolderFilter(e.target.value)}
+              className="h-8 px-2.5 rounded-lg text-xs font-medium bg-accent/30 text-muted-foreground border-0 focus:outline-none focus:ring-1 focus:ring-primary"
+              title="Filtrar por pasta/projeto"
+            >
+              <option value="">Todas as pastas</option>
+              <option value="__none__">Sem pasta</option>
+              {folders.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+            </select>
+          )}
           <div className="relative flex-1 min-w-[180px]">
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -603,6 +670,39 @@ export default function MediaLibrary() {
                     <span className="truncate">{item.source || item.kind}</span>
                     <span className="ml-auto shrink-0">{formatDate(item.createdAt)}</span>
                   </div>
+                  {movingId === item.id ? (
+                    <div className="flex items-center gap-1">
+                      <Input
+                        autoFocus
+                        value={movingFolder}
+                        maxLength={FOLDER_MAX}
+                        onChange={(e) => setMovingFolder(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") commitMove();
+                          if (e.key === "Escape") setMovingId(null);
+                        }}
+                        placeholder="Nome da pasta"
+                        className="h-6 text-[10px] bg-background/60 border-border px-1.5"
+                      />
+                      <button
+                        onClick={commitMove}
+                        disabled={savingFolder}
+                        className="p-1 rounded bg-primary/20 text-primary hover:bg-primary/30 transition shrink-0"
+                        title="Salvar pasta"
+                      >
+                        {savingFolder ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => startMove(item)}
+                      className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground transition"
+                      title="Clique para mudar a pasta/projeto"
+                    >
+                      <FolderOpen className="w-3 h-3 shrink-0" />
+                      <span className={cn("truncate", !item.folder && "italic")}>{item.folder || "Sem pasta"}</span>
+                    </button>
+                  )}
                   <div className="flex items-center gap-1.5 text-[10px]">
                     {item.storedUrl ? (
                       <span className="flex items-center gap-1 text-emerald-500" title="Cópia guardada no seu armazenamento">

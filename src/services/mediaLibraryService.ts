@@ -69,6 +69,18 @@ export async function renameMedia(id: string, title: string): Promise<MediaItem[
   return Array.isArray(data.items) ? (data.items as MediaItem[]) : [];
 }
 
+/** Move um item para outra pasta/projeto. Pasta vazia tira o item de qualquer pasta. */
+export async function moveMedia(id: string, folder: string): Promise<MediaItem[]> {
+  const res = await apiFetch("/api/media-library", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id, folder }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error || `Não consegui mover (${res.status})`);
+  return Array.isArray(data.items) ? (data.items as MediaItem[]) : [];
+}
+
 export async function deleteMedia(ids: string[]): Promise<MediaItem[]> {
   const res = await apiFetch("/api/media-library", {
     method: "DELETE",
