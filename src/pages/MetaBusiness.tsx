@@ -28,6 +28,12 @@ export default function MetaBusiness() {
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [saving, setSaving] = useState(false);
+  // Um token de Usuário do Sistema cobre todas as Páginas/contas do Instagram
+  // atribuídas a ele — não precisa ser digitado de novo a cada página. Fica só
+  // na memória desta sessão (nunca em localStorage, por ser um segredo) e some
+  // ao recarregar a tela, mas poupa a repetição ao cadastrar várias páginas seguidas.
+  const [lastPageToken, setLastPageToken] = useState("");
+  const [lastIgToken, setLastIgToken] = useState("");
 
   const [selectedId, setSelectedId] = useState<string>("");
   const [targets, setTargets] = useState<Set<"facebook" | "instagram">>(new Set(["facebook"]));
@@ -120,7 +126,10 @@ export default function MetaBusiness() {
   }, [selectedAccount]);
 
   const openNewAccountForm = () => {
-    setForm(emptyForm);
+    // Pré-preenche com o último token usado — quem tem um token de Usuário do
+    // Sistema válido para várias páginas não precisa colar de novo em cada uma,
+    // só trocar o nome e o ID da Página.
+    setForm({ ...emptyForm, pageAccessToken: lastPageToken, igAccessToken: lastIgToken });
     setShowForm(true);
   };
 
@@ -150,6 +159,8 @@ export default function MetaBusiness() {
         appId: form.appId || undefined,
       });
       toast.success(form.id ? "Conta atualizada!" : "Conta Meta salva!");
+      if (form.pageAccessToken) setLastPageToken(form.pageAccessToken);
+      if (form.igAccessToken) setLastIgToken(form.igAccessToken);
       setForm(emptyForm);
       setShowForm(false);
       load();
@@ -282,13 +293,17 @@ export default function MetaBusiness() {
         </div>
       )}
 
-      <div className="glass rounded-xl p-4 border border-blue-500/20 flex gap-3">
-        <Info className="w-5 h-5 text-blue-400 shrink-0 mt-0.5" />
+      <div className="glass rounded-xl p-4 border border-emerald-500/20 flex gap-3">
+        <Info className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
         <div className="text-xs text-muted-foreground space-y-1">
-          <p><strong className="text-foreground">Como conseguir o Token de Acesso da Página:</strong></p>
-          <p>1. Acesse o <strong>Meta Business Suite</strong> → Configurações → Contas → Páginas.</p>
-          <p>2. Ou use o <strong>Graph API Explorer</strong> (developers.facebook.com/tools/explorer), selecione seu App, gere um token de usuário com as permissões <code>pages_manage_posts</code>, <code>pages_read_engagement</code> e <code>instagram_content_publish</code>, depois troque por um <strong>token de página de longa duração</strong>.</p>
-          <p>3. O ID da Página fica em Configurações da Página → Sobre. O ID da conta comercial do Instagram aparece ao vincular a página ao Instagram no Business Manager.</p>
+          <p><strong className="text-foreground">Recomendado — um token que não expira, para todas as suas Páginas e contas do Instagram de uma vez:</strong></p>
+          <p>1. No <strong>Business Manager</strong> → Configurações do negócio → Usuários → <strong>Usuários do sistema</strong> → crie um (ex.: "PostMulti IA").</p>
+          <p>2. Atribua a esse usuário do sistema <strong>todas</strong> as Páginas do Facebook e as contas do Instagram que você quer publicar por aqui — não precisa criar um usuário por página.</p>
+          <p>3. Clique em <strong>Gerar novo token</strong>, selecione o App, marque <code>pages_manage_posts</code>, <code>pages_read_engagement</code>, <code>read_insights</code>, <code>instagram_basic</code>, <code>instagram_content_publish</code> e <code>instagram_manage_insights</code>, e escolha <strong>"Nunca expira"</strong>.</p>
+          <p>4. Cole esse <strong>mesmo token</strong> em "Token da Página do Facebook" ao cadastrar cada uma das suas Páginas abaixo — o token funciona em qualquer Página/conta atribuída ao usuário do sistema, não é preciso um token diferente por página. O campo já vem pré-preenchido com o último token usado para facilitar. O ID da Página fica em Configurações da Página → Sobre; o ID da conta comercial do Instagram aparece ao vincular a Página ao Instagram no Business Manager.</p>
+          <p className="text-muted-foreground/70">
+            Alternativa mais simples, mas que expira a cada 60 dias e obriga a trocar de novo: gerar um token de usuário comum no <strong>Graph API Explorer</strong> (developers.facebook.com/tools/explorer) e trocá-lo por um token de página de longa duração.
+          </p>
         </div>
       </div>
 
@@ -314,7 +329,7 @@ export default function MetaBusiness() {
                 <Input value={form.pageId} onChange={(e) => setForm({ ...form, pageId: e.target.value })} placeholder="1234567890" className="text-sm bg-accent/20 border-border" />
               </div>
               <div className="md:col-span-2">
-                <Label className="text-xs">Token da Página do Facebook (long-lived) {!form.id && "*"}</Label>
+                <Label className="text-xs">Token da Página do Facebook (Usuário do Sistema ou long-lived) {!form.id && "*"}</Label>
                 <Input
                   type="password"
                   value={form.pageAccessToken}
