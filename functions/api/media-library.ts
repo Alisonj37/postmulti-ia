@@ -16,6 +16,7 @@ import {
   MEDIA_KEY,
   addItems,
   attachCopy,
+  moveToFolder,
   removeItems,
   renameItem,
   sortByNewest,
@@ -117,6 +118,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
         kind: i.kind === "video" || i.kind === "audio" || i.kind === "image" ? i.kind : undefined,
         title: typeof i.title === "string" ? i.title : undefined,
         source: typeof i.source === "string" ? i.source : undefined,
+        folder: typeof i.folder === "string" ? i.folder : undefined,
         width: typeof i.width === "number" ? i.width : undefined,
         height: typeof i.height === "number" ? i.height : undefined,
       }));
@@ -151,12 +153,16 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   }
 
   if (request.method === "PATCH") {
-    const body = (await request.json().catch(() => ({}))) as { id?: unknown; title?: unknown };
+    const body = (await request.json().catch(() => ({}))) as { id?: unknown; title?: unknown; folder?: unknown };
     if (typeof body.id !== "string" || !body.id) return json({ error: "Informe 'id'." }, 400);
-    if (typeof body.title !== "string") return json({ error: "Informe 'title'." }, 400);
+    if (typeof body.title !== "string" && typeof body.folder !== "string") {
+      return json({ error: "Informe 'title' e/ou 'folder'." }, 400);
+    }
     if (!current.some((i) => i.id === body.id)) return json({ error: "Item não encontrado no acervo." }, 404);
 
-    const next = renameItem(current, body.id, body.title);
+    let next = current;
+    if (typeof body.title === "string") next = renameItem(next, body.id, body.title);
+    if (typeof body.folder === "string") next = moveToFolder(next, body.id, body.folder);
     await writeList(kv, MEDIA_KEY, next);
     return json({ items: sortByNewest(next), storageReady: !!bucket });
   }

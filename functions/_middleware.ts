@@ -162,7 +162,7 @@ import {
 } from "../cf-shared/kieai";
 import { generateFreeImage, FREE_ENGINE, WORKERS_AI_IMAGE_MODELS, type WorkersAiBinding } from "../cf-shared/workersAi";
 import { putBase64ToBucket, type R2Bucket } from "../cf-shared/mediaStore";
-import { MEDIA_KEY, addItems, type MediaKind } from "../cf-shared/mediaLibrary";
+import { MEDIA_KEY, addItems, bestUrl, listFolders, sortByNewest, type MediaItem, type MediaKind } from "../cf-shared/mediaLibrary";
 import {
   fetchFacebookAnalytics,
   fetchInstagramAnalytics,
@@ -226,7 +226,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "2.9.0" };
+const SERVER_INFO = { name: "postmulti-ia", version: "2.10.0" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
@@ -2260,13 +2260,14 @@ async function toolUploadMedia(env: Env, args: Record<string, unknown>, origin: 
   // aparecer na tela e ser reaproveitável depois, não só nesta chamada.
   if (env.PMIA_KV) {
     const kind: MediaKind = contentType.startsWith("video/") ? "video" : contentType.startsWith("audio/") ? "audio" : "image";
-    const existing = await readList<import("../cf-shared/mediaLibrary").MediaItem>(env.PMIA_KV, MEDIA_KEY);
+    const existing = await readList<MediaItem>(env.PMIA_KV, MEDIA_KEY);
     const updated = addItems(existing, [
       {
         url: copy.url,
         kind,
         title: typeof args.title === "string" ? args.title : undefined,
         source: "mcp-upload",
+        folder: typeof args.folder === "string" ? args.folder : undefined,
         storedKey: copy.key,
         storedUrl: copy.url,
         bytes: copy.bytes,
@@ -2280,6 +2281,45 @@ async function toolUploadMedia(env: Env, args: Record<string, unknown>, origin: 
     bytes: copy.bytes,
     contentType: copy.contentType,
     note: "Publique com create_post usando media_urls, ou use como input_image/image_url em outras ferramentas.",
+  };
+}
+
+async function toolListMediaFolders(env: Env): Promise<unknown> {
+  if (!env.PMIA_KV) return { folders: [] };
+  const items = await readList<MediaItem>(env.PMIA_KV, MEDIA_KEY);
+  const counts = new Map<string, number>();
+  for (const i of items) if (i.folder) counts.set(i.folder, (counts.get(i.folder) || 0) + 1);
+  const folders = listFolders(items).map((folder) => ({ folder, items: counts.get(folder) || 0 }));
+  const semPasta = items.length - items.filter((i) => i.folder).length;
+  return { folders, sem_pasta: semPasta };
+}
+
+async function toolListMediaLibrary(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  if (!env.PMIA_KV) return { total: 0, items: [] };
+  const items = sortByNewest(await readList<MediaItem>(env.PMIA_KV, MEDIA_KEY));
+
+  const folder = typeof args.folder === "string" ? args.folder.trim() : "";
+  const kind = args.kind === "video" || args.kind === "audio" || args.kind === "image" ? args.kind : undefined;
+  const search = typeof args.search === "string" ? args.search.trim().toLowerCase() : "";
+  const limit = Math.min(Math.max(Number(args.limit) || 30, 1), 100);
+
+  const filtered = items.filter((i) => {
+    if (folder && i.folder !== folder) return false;
+    if (kind && i.kind !== kind) return false;
+    if (search && !`${i.title || ""} ${i.source || ""}`.toLowerCase().includes(search)) return false;
+    return true;
+  });
+
+  return {
+    total: filtered.length,
+    items: filtered.slice(0, limit).map((i) => ({
+      id: i.id,
+      title: i.title,
+      kind: i.kind,
+      folder: i.folder,
+      url: bestUrl(i),
+      created_at: i.createdAt,
+    })),
   };
 }
 
@@ -2981,8 +3021,29 @@ const TOOLS = [
         base64: { type: "string", description: "Conteúdo do arquivo em base64 (aceita também com o prefixo data:...;base64,)." },
         content_type: { type: "string", description: "Tipo MIME do arquivo, ex.: image/png, image/jpeg, video/mp4." },
         title: { type: "string", description: "Rótulo curto opcional, para reconhecer o arquivo depois na Biblioteca de Mídia." },
+        folder: { type: "string", description: "Pasta/projeto opcional para agrupar o arquivo na Biblioteca de Mídia (ex.: 'Frutas em Cena'), em vez de misturar com o resto do acervo. Use list_media_folders para ver as pastas já existentes." },
       },
       required: ["base64", "content_type"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_media_folders",
+    description: "Lista as pastas/projetos já usados na Biblioteca de Mídia (ex.: 'Frutas em Cena'), com a contagem de itens em cada uma. Use antes de list_media_library ou upload_media para saber os nomes exatos já em uso, em vez de criar uma pasta nova por engano com nome parecido.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "list_media_library",
+    description:
+      "Busca fotos, vídeos ou áudios já guardados na Biblioteca de Mídia do usuário, para reaproveitar num post ou artigo em vez de gerar um arquivo novo — o caso de uso típico é 'pegue o vídeo X da pasta Y e publique no Instagram'. Devolve a URL definitiva (já pronta para create_post/publish_to_meta/publish_to_youtube/create_article) de cada item que bater com o filtro.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        folder: { type: "string", description: "Filtra por pasta/projeto exata (via list_media_folders). Omitido = busca em todas as pastas." },
+        kind: { type: "string", enum: ["image", "video", "audio"], description: "Filtra por tipo de mídia (opcional)." },
+        search: { type: "string", description: "Filtra por texto no título ou na origem do item (opcional)." },
+        limit: { type: "number", description: "Máximo de itens a devolver (padrão 30, teto 100)." },
+      },
       additionalProperties: false,
     },
   },
@@ -4090,6 +4151,10 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, o
       return toolReformatImage(env, args);
     case "upload_media":
       return toolUploadMedia(env, args, origin);
+    case "list_media_folders":
+      return toolListMediaFolders(env);
+    case "list_media_library":
+      return toolListMediaLibrary(env, args);
     case "generate_image":
       return toolGenerateImage(env, args);
     case "generate_video":
