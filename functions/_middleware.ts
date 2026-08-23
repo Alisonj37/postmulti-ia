@@ -162,7 +162,7 @@ import {
 } from "../cf-shared/kieai";
 import { generateFreeImage, FREE_ENGINE, WORKERS_AI_IMAGE_MODELS, type WorkersAiBinding } from "../cf-shared/workersAi";
 import { putBase64ToBucket, type R2Bucket } from "../cf-shared/mediaStore";
-import { MEDIA_KEY, addItems, bestUrl, listFolders, sortByNewest, type MediaItem, type MediaKind } from "../cf-shared/mediaLibrary";
+import { MEDIA_KEY, addItems, bestUrl, listFolders, moveToFolder, sortByNewest, type MediaItem, type MediaKind } from "../cf-shared/mediaLibrary";
 import {
   fetchFacebookAnalytics,
   fetchInstagramAnalytics,
@@ -226,7 +226,7 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 type Ctx = { request: Request; env: Env; next: () => Promise<Response> };
 
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-const SERVER_INFO = { name: "postmulti-ia", version: "2.10.0" };
+const SERVER_INFO = { name: "postmulti-ia", version: "2.11.0" };
 const ACCESS_TOKEN_TTL = 60 * 60 * 24 * 90; // 90 days
 const CODE_TTL = 600; // 10 minutes
 
@@ -2323,6 +2323,21 @@ async function toolListMediaLibrary(env: Env, args: Record<string, unknown>): Pr
   };
 }
 
+async function toolMoveMediaItem(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado neste servidor.");
+  const id = String(args.id ?? "").trim();
+  if (!id) throw new Error("O campo 'id' é obrigatório (use list_media_library para ver os ids).");
+  if (typeof args.folder !== "string") throw new Error("O campo 'folder' é obrigatório (pode ser uma string vazia, para tirar de qualquer pasta).");
+
+  const existing = await readList<MediaItem>(env.PMIA_KV, MEDIA_KEY);
+  if (!existing.some((i) => i.id === id)) throw new Error("Item não encontrado na Biblioteca de Mídia.");
+
+  const updated = moveToFolder(existing, id, args.folder);
+  await writeList(env.PMIA_KV, MEDIA_KEY, updated);
+  const moved = updated.find((i) => i.id === id);
+  return { id, folder: moved?.folder, moved: true };
+}
+
 // ---- AI media generation (Kie.ai + OpenAI TTS) — same engines behind the
 // app's "Vídeo com IA", "Gerar Imagem com IA" and "Talking Objects" pages, so
 // an MCP client can create the same media without going through the UI. ----
@@ -3044,6 +3059,20 @@ const TOOLS = [
         search: { type: "string", description: "Filtra por texto no título ou na origem do item (opcional)." },
         limit: { type: "number", description: "Máximo de itens a devolver (padrão 30, teto 100)." },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "move_media_item",
+    description:
+      "Move um item já existente na Biblioteca de Mídia para outra pasta/projeto (ou tira de qualquer pasta, com folder=\"\"). Serve para marcar um item como já usado — ex.: depois de publicar um vídeo com publish_to_youtube, mova-o para uma pasta \"Publicado\" (ou acrescente '- publicado' ao nome da pasta), assim uma automação que roda todo dia não pega o mesmo vídeo de novo no próximo dia.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "Id do item (via list_media_library)." },
+        folder: { type: "string", description: "Nome da pasta de destino. Vazio tira o item de qualquer pasta." },
+      },
+      required: ["id", "folder"],
       additionalProperties: false,
     },
   },
@@ -4155,6 +4184,8 @@ async function callTool(env: Env, name: string, args: Record<string, unknown>, o
       return toolListMediaFolders(env);
     case "list_media_library":
       return toolListMediaLibrary(env, args);
+    case "move_media_item":
+      return toolMoveMediaItem(env, args);
     case "generate_image":
       return toolGenerateImage(env, args);
     case "generate_video":
