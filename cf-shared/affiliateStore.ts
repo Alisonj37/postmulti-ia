@@ -42,6 +42,9 @@ export async function saveAffiliateLink(kv: KVNamespace, entry: Partial<Affiliat
     productUrl,
     affiliateUrl: entry.affiliateUrl?.trim() || undefined,
     notes: entry.notes?.trim() || undefined,
+    // Só https: a foto vai para dentro do artigo publicado, e um endereço
+    // http quebraria o cadeado do site do usuário.
+    imageUrl: /^https:\/\//i.test((entry.imageUrl || "").trim()) ? entry.imageUrl!.trim() : undefined,
     createdAt: entry.createdAt || new Date().toISOString(),
   };
 

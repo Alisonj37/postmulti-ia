@@ -33,6 +33,14 @@ export interface AffiliateLink {
   affiliateUrl?: string;
   /** Ficha/observações que entram como fatos verificados no review. */
   notes?: string;
+  /**
+   * Foto do produto para o card do artigo.
+   *
+   * Cadastrada pelo usuário — na Amazon, é o caminho SEGURO de ter imagem no
+   * review, porque a imagem copiada do SiteStripe vem de canal oficial, ao
+   * contrário da que um raspador devolve. Ver decideProductImage.
+   */
+  imageUrl?: string;
   createdAt?: string;
 }
 

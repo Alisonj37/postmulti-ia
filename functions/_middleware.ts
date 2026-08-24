@@ -87,7 +87,7 @@ import {
   injectContextualLinks,
   scoreRelated,
 } from "../cf-shared/internalLinks";
-import { ensureDisclosure, ML_PANEL_URL, type AffiliateConfig } from "../cf-shared/affiliate";
+import { decideProductImage, ensureDisclosure, ML_PANEL_URL, type AffiliateConfig } from "../cf-shared/affiliate";
 import {
   TIKTOK_AUDIT_NOTICE,
   fetchCreatorInfo as tiktokCreatorInfo,
@@ -1074,7 +1074,12 @@ async function amazonSearchFor(env: Env): Promise<((query: string) => Promise<Am
     const { url, headers } = searchRequest({ key, host, country: "BR" }, query);
     const res = await fetch(url, { headers });
     if (!res.ok) throw new Error(`O provedor de dados respondeu ${res.status}.`);
-    return parseSearchResults(await res.json()).map((p) => ({ title: p.title, url: p.url, brand: p.brand }));
+    return parseSearchResults(await res.json()).map((p) => ({
+      title: p.title,
+      url: p.url,
+      brand: p.brand,
+      imageUrl: p.imageUrl,
+    }));
   };
 }
 
@@ -1374,6 +1379,18 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
 
   const bodyComLinks = internos.length > 0 ? injectContextualLinks(content.bodyHtml, internos) : content.bodyHtml;
 
+  // Foto do produto: a política decide por loja. Imagem da Amazon vinda de
+  // raspador é risco para a conta de Associado, então só passa quando o dono
+  // ligou explicitamente — e mesmo assim o aviso vai junto na resposta.
+  const fotoDecidida =
+    mode === "review"
+      ? decideProductImage(resolvido?.imageUrl, affiliate?.marketplace ?? "outro", {
+          allowScrapedAmazonImages: (await getStoredKey(env, "amazon_scraped_images")) === "1",
+          imageFromOfficialSource: resolvido?.imageFromOfficialSource,
+        })
+      : {};
+  if (fotoDecidida.warning) avisos.push(fotoDecidida.warning);
+
   const assembled = assembleArticleHtml(
     { ...content, bodyHtml: bodyComLinks },
     {
@@ -1398,6 +1415,7 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
       // estrela no resultado de busca). Num artigo comum não há produto nem
       // nota, e o schema não sai.
       productName: mode === "review" ? topic : undefined,
+      productImageUrl: fotoDecidida.url,
       publisher: site?.label,
     },
   );

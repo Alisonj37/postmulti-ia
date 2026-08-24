@@ -12,6 +12,7 @@ import {
   resolveAffiliateUrl,
   extractMlMattParams,
   buildMlAffiliateUrl,
+  decideProductImage,
 } from "../../cf-shared/affiliate";
 
 describe("detectMarketplace", () => {
@@ -284,5 +285,49 @@ describe("resolveAffiliateUrl — origem do link", () => {
     const especial = "https://www.amazon.com.br/dp/B0ABCDEFGH?tag=x-20";
     expect(resolveAffiliateUrl({ url: especial, affiliateUrl: especial, fromCatalog: true }, {}).source).toBe("catalogo");
     expect(resolveAffiliateUrl({ url: especial, affiliateUrl: especial }, {}).source).toBe("colado");
+  });
+});
+
+describe("decideProductImage", () => {
+  it("Mercado Livre publica normalmente — o programa não restringe imagem", () => {
+    const d = decideProductImage("https://http2.mlstatic.com/x.jpg", "mercadolivre");
+    expect(d.url).toBe("https://http2.mlstatic.com/x.jpg");
+    expect(d.warning).toBeUndefined();
+  });
+
+  it("Amazon vinda de raspador é BARRADA por padrão", () => {
+    // O contrato de Associados exige canal oficial para imagem de produto, e
+    // publicar fora dele é motivo de encerramento da conta — que é a fonte de
+    // renda de quem usa isto. Por isso o padrão é não publicar.
+    const d = decideProductImage("https://m.media-amazon.com/x.jpg", "amazon");
+    expect(d.url).toBeUndefined();
+    expect(d.warning).toMatch(/canal oficial|SiteStripe/i);
+  });
+
+  it("Amazon passa quando o dono ligou — mas o aviso vai junto", () => {
+    const d = decideProductImage("https://m.media-amazon.com/x.jpg", "amazon", {
+      allowScrapedAmazonImages: true,
+    });
+    expect(d.url).toBe("https://m.media-amazon.com/x.jpg");
+    expect(d.warning).toBeTruthy();
+  });
+
+  it("foto cadastrada pelo usuário (SiteStripe) passa sem trava e sem aviso", () => {
+    // O problema nunca foi a imagem — foi a ORIGEM dela.
+    const d = decideProductImage("https://m.media-amazon.com/x.jpg", "amazon", {
+      imageFromOfficialSource: true,
+    });
+    expect(d.url).toBe("https://m.media-amazon.com/x.jpg");
+    expect(d.warning).toBeUndefined();
+  });
+
+  it("http é recusado — quebraria o cadeado do site publicado", () => {
+    const d = decideProductImage("http://loja/x.jpg", "mercadolivre");
+    expect(d.url).toBeUndefined();
+    expect(d.warning).toMatch(/https/i);
+  });
+
+  it("sem foto nenhuma não vira aviso à toa", () => {
+    expect(decideProductImage(undefined, "amazon")).toEqual({});
   });
 });

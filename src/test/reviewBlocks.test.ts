@@ -2,7 +2,9 @@ import { describe, it, expect } from "vitest";
 import {
   SCORE_MAX,
   buildAudienceBlock,
+  buildCtaButton,
   buildExpertTip,
+  buildProductCard,
   buildProsConsTable,
   buildReviewJsonLd,
   buildScoreBlock,
@@ -180,5 +182,56 @@ describe("buildReviewJsonLd", () => {
     const ld = buildReviewJsonLd({ productName: "Fone </script><img>", score: 8 });
     expect(ld).not.toContain("</script><img>");
     expect(ld).toContain("\\u003c");
+  });
+});
+
+describe("buildCtaButton", () => {
+  it("sai com rel=sponsored nofollow noopener", () => {
+    // Link pago sem esse rel é o erro que faz o Google rebaixar o site inteiro.
+    expect(buildCtaButton("https://amzn/x?tag=a-20", "Ver na Amazon")).toContain(
+      'rel="sponsored nofollow noopener"',
+    );
+  });
+
+  it("URL vazia não vira botão morto", () => {
+    expect(buildCtaButton("  ", "Ver")).toBe("");
+  });
+
+  it("escapa o texto e a URL", () => {
+    const html = buildCtaButton('https://x/?a="b', "<script>alert(1)</script>");
+    expect(html).not.toContain("<script>alert");
+    expect(html).not.toContain('?a="b"');
+  });
+});
+
+describe("buildProductCard", () => {
+  it("mostra foto, nome, nota e botão", () => {
+    const html = buildProductCard({
+      title: "Fone XYZ",
+      imageUrl: "https://img/fone.jpg",
+      ctaUrl: "https://amzn/x?tag=a-20",
+      ctaLabel: "Ver preço",
+      score: 8.2,
+    });
+    expect(html).toContain("https://img/fone.jpg");
+    expect(html).toContain("Fone XYZ");
+    expect(html).toContain("8.2");
+    expect(html).toContain("Ver preço");
+  });
+
+  it("a foto também leva ao link — quem clica na imagem espera ir para a loja", () => {
+    const html = buildProductCard({ title: "Fone", imageUrl: "https://img/f.jpg", ctaUrl: "https://amzn/x" });
+    expect(html).toMatch(/<a href="https:\/\/amzn\/x"[^>]*><img/);
+  });
+
+  it("sem foto ainda sai o card — a CTA do topo não pode sumir por falta de imagem", () => {
+    const html = buildProductCard({ title: "Fone", ctaUrl: "https://amzn/x", ctaLabel: "Ver" });
+    expect(html).toContain("Fone");
+    expect(html).toContain("Ver");
+    expect(html).not.toContain("<img");
+  });
+
+  it("sem nome não há card", () => {
+    expect(buildProductCard({ title: "  ", imageUrl: "https://img/f.jpg" })).toBe("");
   });
 });

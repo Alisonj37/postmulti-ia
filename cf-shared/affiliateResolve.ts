@@ -29,6 +29,8 @@ export interface AmazonSearchHit {
   title: string;
   url: string;
   brand?: string;
+  /** Foto devolvida pela busca. Raspada — ver decideProductImage antes de publicar. */
+  imageUrl?: string;
 }
 
 export interface ResolveProductInput {
@@ -56,6 +58,13 @@ export interface ResolvedProduct {
   warning?: string;
   /** Quando o pedido foi ambíguo, quem eram os candidatos. */
   candidates?: AffiliateLink[];
+  /** Foto do produto encontrada. Ainda NÃO passou pela política de publicação. */
+  imageUrl?: string;
+  /**
+   * A foto veio do cadastro do próprio usuário (SiteStripe, por exemplo), e
+   * não de um raspador — é o que libera imagem da Amazon no artigo.
+   */
+  imageFromOfficialSource?: boolean;
 }
 
 /**
@@ -101,6 +110,8 @@ export async function resolveProductForReview(input: ResolveProductInput): Promi
       notes: achado.entry.notes,
       problem: resolution.problem,
       warning: resolution.warning,
+      imageUrl: achado.entry.imageUrl,
+      imageFromOfficialSource: true,
     };
   }
 
@@ -136,6 +147,7 @@ export async function resolveProductForReview(input: ResolveProductInput): Promi
         resolution,
         problem: resolution.problem,
         warning: resolution.warning,
+        imageUrl: bom.imageUrl,
       };
     }
 

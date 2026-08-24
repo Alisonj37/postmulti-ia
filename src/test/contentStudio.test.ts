@@ -238,6 +238,61 @@ describe("assembleArticleHtml — estrutura do review", () => {
   it("sem productName não emite Review schema — não há o que declarar como avaliado", () => {
     expect(assembleArticleHtml(REVIEW_CONTENT)).not.toContain('"@type":"Review"');
   });
+
+  it("review individual leva TRÊS chamadas para a loja: topo, pós prós/contras e final", () => {
+    // Uma CTA só, no fim, é vista por uma fração de quem abre a página.
+    const html = assembleArticleHtml(REVIEW_CONTENT, {
+      productName: "Fone XYZ",
+      productImageUrl: "https://img/fone.jpg",
+      ctaUrl: "https://amzn/x?tag=a-20",
+      ctaLabel: "Ver na Amazon",
+    });
+    // Uma no card do topo e duas soltas (depois dos prós/contras e no fim).
+    expect(html).toContain("pmia-product-card");
+    expect(html.match(/class="pmia-cta"/g)).toHaveLength(2);
+    // 4 âncoras porque, no card, a própria foto também leva à loja.
+    expect(html.match(/href="https:\/\/amzn\/x\?tag=a-20"/g)).toHaveLength(4);
+  });
+
+  it("a CTA do meio fica logo depois dos prós e contras — o ponto em que se decide", () => {
+    const html = assembleArticleHtml(REVIEW_CONTENT, {
+      productName: "Fone XYZ",
+      ctaUrl: "https://amzn/x?tag=a-20",
+      ctaLabel: "Ver na Amazon",
+    });
+    const prosCons = html.indexOf("Bateria de 30 h");
+    const publico = html.indexOf("Quem viaja muito");
+    const ctaMeio = html.indexOf('class="pmia-cta"');
+    expect(prosCons).toBeLessThan(ctaMeio);
+    expect(ctaMeio).toBeLessThan(publico);
+  });
+
+  it("a foto do produto entra no card do topo", () => {
+    const html = assembleArticleHtml(REVIEW_CONTENT, {
+      productName: "Fone XYZ",
+      productImageUrl: "https://img/fone.jpg",
+      ctaUrl: "https://amzn/x?tag=a-20",
+    });
+    expect(html).toContain("https://img/fone.jpg");
+    expect(html.indexOf("https://img/fone.jpg")).toBeLessThan(html.indexOf("Corpo"));
+  });
+
+  it("link que não rastreia não gera CTA nenhuma, nem no card do topo", () => {
+    const html = assembleArticleHtml(REVIEW_CONTENT, {
+      productName: "Fone XYZ",
+      productImageUrl: "https://img/fone.jpg",
+      ctaUrl: "https://loja/x",
+      ctaProblem: "sem tag",
+    });
+    expect(html).not.toContain("https://loja/x");
+    // O card ainda sai, com a foto — só sem botão.
+    expect(html).toContain("https://img/fone.jpg");
+  });
+
+  it("artigo comum não ganha card de produto", () => {
+    const html = assembleArticleHtml(CONTENT, { ctaUrl: "https://amzn/x?tag=a-20" });
+    expect(html).not.toContain("pmia-product-card");
+  });
 });
 
 describe("parseGeneratedContent — estrutura do review", () => {

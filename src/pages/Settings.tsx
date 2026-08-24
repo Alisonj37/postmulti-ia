@@ -174,6 +174,17 @@ const API_KEYS_CONFIG = [
     docsUrl: "https://www.mercadolivre.com.br/afiliados/linkbuilder",
   },
   {
+    id: "amazon_scraped_images",
+    label: "Amazon — publicar foto do produto vinda da busca",
+    apiKeyName: "amazon_scraped_images",
+    envKey: undefined,
+    icon: "⚠️",
+    description:
+      "Escreva 1 para ligar. ATENÇÃO: a foto vinda da busca (RapidAPI) NÃO é canal oficial, e o contrato de Associados exige canal oficial para imagem de produto — publicar assim é motivo de encerramento da conta. O caminho seguro é copiar a imagem pelo SiteStripe e colar no campo Foto do catálogo de links",
+    placeholder: "vazio = desligado (recomendado)",
+    docsUrl: "https://associados.amazon.com.br/help/operating/agreement",
+  },
+  {
     id: "ml_auto_link",
     label: "Mercado Livre — montar link automaticamente",
     apiKeyName: "ml_auto_link",
