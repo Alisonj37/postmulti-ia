@@ -309,6 +309,59 @@ export function resolveAffiliateUrl(target: AffiliateTarget, config: AffiliateCo
   };
 }
 
+// ── Foto do produto no artigo ────────────────────────────────────────────
+//
+// As duas lojas tratam imagem de formas diferentes, e a diferença é de RISCO,
+// não de gosto:
+//
+// • Amazon: o contrato de Associados exige que a imagem do produto venha de um
+//   canal oficial (SiteStripe ou a API de Creators). Foto pega de um raspador
+//   de terceiro — que é o que as APIs do RapidAPI são — está fora desse
+//   contrato e é motivo de encerramento da conta de Associado. Como a conta é
+//   a fonte de renda de quem usa isto, o padrão aqui é NÃO publicar, e o
+//   usuário precisa ligar explicitamente sabendo do risco.
+//
+// • Mercado Livre: o programa não impõe essa restrição, e a imagem vem do CDN
+//   público da própria loja. Publicar é o comportamento normal.
+
+export const AMAZON_IMAGE_WARNING =
+  "A foto do produto veio de um raspador de terceiro, não do SiteStripe nem da API oficial da Amazon. O contrato de Associados exige canal oficial para imagem de produto, e publicar assim é motivo de encerramento da conta. O caminho seguro é copiar a imagem pelo SiteStripe e colar no catálogo.";
+
+export interface ProductImageDecision {
+  /** A URL a publicar. Vazio quando a política barrou. */
+  url?: string;
+  /** Por que foi barrada, ou o risco de tê-la liberado. */
+  warning?: string;
+}
+
+/**
+ * Decide se a foto encontrada pode ir para o artigo publicado.
+ *
+ * `imageFromOfficialSource` marca a foto que o próprio usuário cadastrou (via
+ * SiteStripe, por exemplo): essa não passa pela trava, porque o problema nunca
+ * foi a imagem em si — foi a ORIGEM dela.
+ */
+export function decideProductImage(
+  imageUrl: string | undefined,
+  marketplace: Marketplace,
+  opts: { allowScrapedAmazonImages?: boolean; imageFromOfficialSource?: boolean } = {},
+): ProductImageDecision {
+  const url = (imageUrl || "").trim();
+  if (!url) return {};
+  if (!/^https:\/\//i.test(url)) {
+    return { warning: "A foto do produto foi ignorada: só endereço https é aceito." };
+  }
+
+  if (marketplace === "amazon" && !opts.imageFromOfficialSource) {
+    if (!opts.allowScrapedAmazonImages) {
+      return { warning: `Foto do produto não publicada. ${AMAZON_IMAGE_WARNING}` };
+    }
+    return { url, warning: AMAZON_IMAGE_WARNING };
+  }
+
+  return { url };
+}
+
 /** Marcador usado para reconhecer a divulgação já inserida e não duplicá-la. */
 export const DISCLOSURE_MARKER = "data-pmia-disclosure";
 

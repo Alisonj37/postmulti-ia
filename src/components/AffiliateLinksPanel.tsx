@@ -24,7 +24,7 @@ import { setApiKeyLocal } from "@/services/apiKeyService";
 import { AMAZON_PANEL_URL, ML_PANEL_URL, extractMlMattParams, detectMarketplace } from "../../cf-shared/affiliate";
 import type { AffiliateLink } from "../../cf-shared/affiliateCatalog";
 
-const VAZIO = { name: "", productUrl: "", affiliateUrl: "", aliases: "", notes: "" };
+const VAZIO = { name: "", productUrl: "", affiliateUrl: "", aliases: "", notes: "", imageUrl: "" };
 
 export function AffiliateLinksPanel({ onChanged }: { onChanged?: (links: AffiliateLink[]) => void }) {
   const [links, setLinks] = useState<AffiliateLink[]>([]);
@@ -66,6 +66,7 @@ export function AffiliateLinksPanel({ onChanged }: { onChanged?: (links: Affilia
           affiliateUrl: form.affiliateUrl || undefined,
           aliases: form.aliases.split(",").map((a) => a.trim()).filter(Boolean),
           notes: form.notes || undefined,
+          imageUrl: form.imageUrl || undefined,
         }),
       });
       const data = await res.json();
@@ -196,6 +197,20 @@ export function AffiliateLinksPanel({ onChanged }: { onChanged?: (links: Affilia
             </p>
           </div>
         )}
+
+        <div>
+          <Label className="text-xs">Foto do produto (opcional)</Label>
+          <Input
+            value={form.imageUrl}
+            onChange={(e) => setForm({ ...form, imageUrl: e.target.value })}
+            placeholder="https://... (na Amazon, copie pelo SiteStripe)"
+            className="text-sm bg-accent/20 border-border"
+          />
+          <p className="text-[11px] text-muted-foreground mt-1">
+            Aparece no card do topo do review. Na Amazon, use a imagem do <strong>SiteStripe</strong> — é o canal
+            oficial que o contrato de Associados exige. Foto pega de outro lugar é risco para a sua conta.
+          </p>
+        </div>
 
         <div>
           <Label className="text-xs">Ficha do produto (vira fato no texto)</Label>

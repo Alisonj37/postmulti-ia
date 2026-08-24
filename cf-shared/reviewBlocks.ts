@@ -183,6 +183,85 @@ export function buildVerdictBlock(verdict: string, total: number | null): string
     .join("\n");
 }
 
+// ── CTAs e card do produto ──────────────────────────────────────────────
+//
+// Um review individual leva três chamadas para a loja, e não uma: o card no
+// topo (para quem já decidiu e só quer o link), uma depois da tabela de prós e
+// contras (o ponto exato em que a pessoa decide) e a final, depois do
+// veredito. Uma CTA só, no fim, é vista por uma fração de quem abre a página.
+//
+// Todas saem com rel="sponsored nofollow noopener": link pago sem esse rel é o
+// erro que faz o Google rebaixar o site inteiro, não só o artigo.
+
+const CTA_BG = "#f59e0b";
+
+/** Só a âncora — usada solta dentro do card e embrulhada num <p> fora dele. */
+function ctaAnchor(ctaUrl: string, label: string): string {
+  return [
+    `<a href="${escapeHtml(ctaUrl.trim())}" rel="sponsored nofollow noopener" target="_blank"`,
+    ` style="display:inline-block;background:${CTA_BG};color:#111;font-weight:700;padding:14px 28px;border-radius:8px;text-decoration:none">`,
+    escapeHtml(label || "Ver na loja"),
+    `</a>`,
+  ].join("");
+}
+
+/** Botão de compra. É o mesmo em todas as posições — só o texto muda. */
+export function buildCtaButton(ctaUrl: string, label: string): string {
+  if (!ctaUrl.trim()) return "";
+  return `<p class="pmia-cta" style="margin:24px 0;text-align:center">${ctaAnchor(ctaUrl, label)}</p>`;
+}
+
+export interface ProductCardInput {
+  title: string;
+  imageUrl?: string;
+  ctaUrl?: string;
+  ctaLabel?: string;
+  /** Nota geral, quando já calculada — aparece ao lado do nome. */
+  score?: number | null;
+}
+
+/**
+ * Card do produto no topo: foto, nome, nota e botão.
+ *
+ * É o bloco que atende quem chegou pelo nome do produto e já decidiu comprar —
+ * essa pessoa não vai rolar o artigo inteiro atrás do link.
+ *
+ * Sai mesmo sem foto (vira card de texto): a foto é a parte que depende de uma
+ * origem externa, e sumir com o card inteiro por falta dela tiraria a CTA do
+ * topo junto.
+ */
+export function buildProductCard(input: ProductCardInput): string {
+  const title = input.title.trim();
+  if (!title) return "";
+  const hasLink = !!input.ctaUrl?.trim();
+
+  const img = input.imageUrl?.trim()
+    ? `<img src="${escapeHtml(input.imageUrl.trim())}" alt="${escapeHtml(title)}" loading="lazy" style="max-width:220px;height:auto;border-radius:8px" />`
+    : "";
+  const imgCell = img
+    ? hasLink
+      ? `<a href="${escapeHtml(input.ctaUrl!.trim())}" rel="sponsored nofollow noopener" target="_blank">${img}</a>`
+      : img
+    : "";
+
+  const nota =
+    input.score !== null && input.score !== undefined
+      ? `<p style="margin:0 0 10px"><strong>Nota ${input.score.toFixed(1)}/${SCORE_MAX}</strong> — ${escapeHtml(scoreLabel(input.score))}</p>`
+      : "";
+
+  return [
+    `<div class="pmia-product-card" style="display:flex;flex-wrap:wrap;gap:20px;align-items:center;border:1px solid ${BAR_BG};border-radius:10px;padding:16px;margin:24px 0">`,
+    imgCell ? `<div style="flex:0 0 auto">${imgCell}</div>` : "",
+    `<div style="flex:1 1 240px">`,
+    `<h2 style="margin:0 0 8px;font-size:20px">${escapeHtml(title)}</h2>`,
+    nota,
+    hasLink ? ctaAnchor(input.ctaUrl!, input.ctaLabel || "Ver preço atual") : "",
+    `</div></div>`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 export interface ReviewSchemaInput {
   productName: string;
   brand?: string;

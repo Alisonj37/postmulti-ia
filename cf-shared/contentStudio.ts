@@ -20,7 +20,9 @@
 import { VIDEO_PENDING_MARKER } from "./videoEmbed";
 import {
   buildAudienceBlock,
+  buildCtaButton,
   buildExpertTip,
+  buildProductCard,
   buildProsConsTable,
   buildReviewJsonLd,
   buildScoreBlock,
@@ -519,6 +521,15 @@ export interface AssembleOptions {
   /** Nome do produto avaliado — habilita os dados estruturados de Review. */
   productName?: string;
   productBrand?: string;
+  /**
+   * Foto do produto para o card do topo.
+   *
+   * Vem de fora porque a origem tem regra própria por loja: imagem da Amazon
+   * raspada de terceiro é risco para a conta de Associado (o contrato exige
+   * canal oficial), enquanto a do Mercado Livre não tem essa restrição. Quem
+   * chama decide se pode usar; aqui só se monta o que veio.
+   */
+  productImageUrl?: string;
   /** Quem assina o review nos dados estruturados (o site). */
   publisher?: string;
 }
@@ -548,6 +559,24 @@ export function assembleArticleHtml(content: GeneratedContent, options: Assemble
   else if (options.videoPending) blocks.push(VIDEO_PENDING_MARKER);
 
   const review = content.review;
+  // Link só entra quando rastreia: CTA para um link sem tag de afiliado dá
+  // trabalho ao leitor e não paga comissão nenhuma.
+  const ctaUrl = options.ctaUrl && !options.ctaProblem ? options.ctaUrl : "";
+  const ctaLabel = options.ctaLabel || "Ver na loja";
+
+  // Card do produto no topo: foto, nota e o primeiro botão. Atende quem chegou
+  // pelo nome do produto e já decidiu — essa pessoa não rola o artigo inteiro
+  // atrás do link.
+  if (options.productName && (ctaUrl || options.productImageUrl)) {
+    const card = buildProductCard({
+      title: options.productName,
+      imageUrl: options.productImageUrl,
+      ctaUrl: ctaUrl || undefined,
+      ctaLabel,
+      score: review?.overall ?? null,
+    });
+    if (card) blocks.push(card);
+  }
 
   // A caixa de notas vem ANTES do corpo: é o primeiro dado que quem decide uma
   // compra procura, e enterrá-la no fim do artigo faz essa pessoa sair da
@@ -565,6 +594,10 @@ export function assembleArticleHtml(content: GeneratedContent, options: Assemble
     const prosCons = buildProsConsTable(review.pros, review.cons);
     if (prosCons) blocks.push(prosCons);
 
+    // Segunda CTA logo depois dos prós e contras — é o ponto exato em que a
+    // pessoa termina de decidir, e onde o link converte mais.
+    if (prosCons && ctaUrl) blocks.push(buildCtaButton(ctaUrl, ctaLabel));
+
     const audience = buildAudienceBlock(review.forWhom, review.notForWhom);
     if (audience) blocks.push(audience);
 
@@ -575,14 +608,10 @@ export function assembleArticleHtml(content: GeneratedContent, options: Assemble
     if (verdict) blocks.push(verdict);
   }
 
-  if (options.ctaUrl && !options.ctaProblem) {
-    const label = escapeHtml(options.ctaLabel || "Ver na loja");
-    // rel="sponsored nofollow" é o que o Google pede para link pago. Omitir
-    // isso é o erro clássico que faz um site de review inteiro ser rebaixado.
-    blocks.push(
-      `<p class="pmia-cta"><a href="${escapeHtml(options.ctaUrl)}" rel="sponsored nofollow noopener" target="_blank">${label}</a></p>`,
-    );
-  }
+  // CTA final, depois do veredito. rel="sponsored nofollow" vem de dentro do
+  // buildCtaButton — link pago sem esse rel é o erro clássico que faz um site
+  // de review inteiro ser rebaixado.
+  if (ctaUrl) blocks.push(buildCtaButton(ctaUrl, ctaLabel));
 
   // O script vai junto do artigo porque é lá que o clique acontece — o post
   // vive no site do usuário, fora do alcance de qualquer código do app. Ele
