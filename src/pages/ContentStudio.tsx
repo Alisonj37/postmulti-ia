@@ -73,6 +73,9 @@ export default function ContentStudio() {
   const navigate = useNavigate();
 
   const [mode, setMode] = useState<ContentMode>("review");
+  // Nomes dos produtos do comparativo. Cada um é resolvido no catálogo, do
+  // mesmo jeito que o review individual — é o que dá uma CTA por linha.
+  const [comparedNames, setComparedNames] = useState<string[]>(["", ""]);
   const [modelId, setModelId] = useState(getStoredModel());
   const [topic, setTopic] = useState("");
   const [keyword, setKeyword] = useState("");
@@ -132,6 +135,12 @@ export default function ContentStudio() {
   const [socialBusy, setSocialBusy] = useState(false);
   const [stats, setStats] = useState<{ summary: EventSummary; semCliques: { slug: string; title?: string }[]; totalPublicados: number } | null>(null);
   const [statsOpen, setStatsOpen] = useState(false);
+
+  /** Nomes preenchidos, sem repetidos — é o que vale como lista do comparativo. */
+  const comparadosLimpos = useMemo(
+    () => [...new Set(comparedNames.map((n) => n.trim()).filter(Boolean))],
+    [comparedNames],
+  );
 
   const loadSites = useCallback(async () => {
     try {
@@ -328,6 +337,10 @@ export default function ContentStudio() {
       toast.error(mode === "review" ? "Informe o produto" : "Informe o tema do artigo");
       return;
     }
+    if (mode === "comparativo" && comparadosLimpos.length < 2) {
+      toast.error("O comparativo precisa de pelo menos 2 produtos");
+      return;
+    }
     setGenerating(true);
     setResult(null);
     try {
@@ -348,6 +361,7 @@ export default function ContentStudio() {
                 productUrl: productUrl.trim() || undefined,
               }
             : undefined,
+        products: mode === "comparativo" ? comparadosLimpos.map((name) => ({ name })) : undefined,
       };
       const prompt = buildContentPrompt(brief);
 
@@ -453,6 +467,36 @@ export default function ContentStudio() {
     }
   };
 
+  /**
+   * Link de afiliado de cada produto do comparativo, casado pelo nome.
+   *
+   * Usa o mesmo catálogo do review individual: sem isso a tabela sairia com
+   * uma coluna "onde comprar" vazia, que é o ponto inteiro do comparativo.
+   */
+  const comparedLinks = useMemo(() => {
+    if (mode !== "comparativo") return undefined;
+    const mapa: Record<string, { ctaUrl?: string; ctaLabel?: string; imageUrl?: string }> = {};
+    for (const nome of comparadosLimpos) {
+      const achado = findInCatalog(catalog, nome);
+      if (!achado) {
+        mapa[nome] = {};
+        continue;
+      }
+      const r = resolveAffiliateUrl(
+        { url: achado.entry.productUrl, affiliateUrl: achado.entry.affiliateUrl, fromCatalog: true },
+        { amazonTag: amazonTag.trim() || undefined, disclosure },
+      );
+      mapa[nome] = {
+        // Link sem rastreio não vira botão: mandaria o leitor à loja sem pagar
+        // comissão, que é o pior resultado num artigo monetizado.
+        ctaUrl: r.problem ? undefined : r.url,
+        ctaLabel: r.marketplace === "amazon" ? "Ver na Amazon" : "Ver preço",
+        imageUrl: achado.entry.imageUrl,
+      };
+    }
+    return mapa;
+  }, [mode, comparadosLimpos, catalog, amazonTag, disclosure]);
+
   const finalHtml = useMemo(() => {
     if (!content) return "";
     // A divulgação entra JÁ na prévia, e não só no servidor: quem revisa
@@ -493,9 +537,11 @@ export default function ContentStudio() {
       // modo review, onde existe produto avaliado e nota.
       productName: mode === "review" ? topic.trim() || undefined : undefined,
       publisher: sites.find((s) => s.id === siteId)?.label,
+      comparedLinks,
     });
-    return mode === "review" ? ensureDisclosure(html, disclosure) : html;
-  }, [content, affiliate, mode, disclosure, videoEmbed, videoMode, siteId, productUrl, featuredImageUrl, sites, topic]);
+    return mode === "review" || mode === "comparativo" ? ensureDisclosure(html, disclosure) : html;
+  }, [content, affiliate, mode, disclosure, videoEmbed, videoMode, siteId, productUrl, featuredImageUrl, sites, topic, comparedLinks]);
+
 
   const preflight: PreflightIssue[] = useMemo(() => {
     if (!content) return [];
@@ -506,7 +552,7 @@ export default function ContentStudio() {
       html: finalHtml,
       siteId,
       affiliateProblem: affiliate?.problem,
-      monetized: mode === "review",
+      monetized: mode === "review" || mode === "comparativo",
       metaDescription: content.metaDescription,
     });
   }, [content, finalHtml, mode, experience, siteId, affiliate]);
@@ -576,7 +622,7 @@ export default function ContentStudio() {
         scheduledAt: publishStatus === "future" && scheduledAt ? new Date(scheduledAt).toISOString() : undefined,
         categories: categories.split(",").map((c) => c.trim()).filter(Boolean),
         tags: content.tags,
-        affiliate: mode === "review",
+        affiliate: mode === "review" || mode === "comparativo",
         disclosure,
         featuredImageUrl: featuredImageUrl || undefined,
         // Os campos do plugin de SEO: sem eles o Rank Math fica vazio e
@@ -824,13 +870,13 @@ export default function ContentStudio() {
       {/* ── Briefing */}
       <div className="glass rounded-xl p-5 space-y-4">
         <div className="flex flex-wrap gap-2">
-          {(["review", "article"] as ContentMode[]).map((m) => (
+          {(["review", "comparativo", "article"] as ContentMode[]).map((m) => (
             <button
               key={m}
               onClick={() => setMode(m)}
               className={`px-3 py-1.5 rounded-lg border text-xs transition ${mode === m ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground"}`}
             >
-              {m === "review" ? "Review de produto" : "Artigo comum"}
+              {m === "review" ? "Review de produto" : m === "comparativo" ? "Comparativo" : "Artigo comum"}
             </button>
           ))}
         </div>
@@ -969,10 +1015,53 @@ export default function ContentStudio() {
           </>
         )}
 
+        {mode === "comparativo" && (
+          <div className="rounded-lg border border-border p-3 space-y-2">
+            <Label className="text-xs">Produtos a comparar (2 a 6) *</Label>
+            <p className="text-[11px] text-muted-foreground">
+              Cada nome é procurado no seu catálogo de links e depois na busca da Amazon — é assim que cada linha da
+              tabela sai com o link de afiliado do produto certo. Nome que não for encontrado entra sem botão.
+            </p>
+            {comparedNames.map((nome, i) => (
+              <div key={i} className="flex gap-2">
+                <Input
+                  value={nome}
+                  onChange={(e) =>
+                    setComparedNames((prev) => prev.map((n, j) => (j === i ? e.target.value : n)))
+                  }
+                  placeholder={`Produto ${i + 1}`}
+                  className="text-sm bg-accent/20 border-border"
+                />
+                {comparedNames.length > 2 && (
+                  <button
+                    onClick={() => setComparedNames((prev) => prev.filter((_, j) => j !== i))}
+                    className="p-2 rounded text-muted-foreground hover:text-destructive shrink-0"
+                    title="Remover"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            ))}
+            {comparedNames.length < 6 && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-1.5 text-xs"
+                onClick={() => setComparedNames((prev) => [...prev, ""])}
+              >
+                <Plus className="w-3.5 h-3.5" /> Adicionar produto
+              </Button>
+            )}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div>
-            <Label className="text-xs">{mode === "review" ? "Nome do produto *" : "Tema do artigo *"}</Label>
-            <Input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder={mode === "review" ? "Fone Bluetooth XYZ Pro" : "Como economizar energia em casa"} className="text-sm bg-accent/20 border-border" />
+            <Label className="text-xs">
+              {mode === "review" ? "Nome do produto *" : mode === "comparativo" ? "Tema da comparação *" : "Tema do artigo *"}
+            </Label>
+            <Input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder={mode === "review" ? "Fone Bluetooth XYZ Pro" : mode === "comparativo" ? "melhor fone bluetooth até R$300" : "Como economizar energia em casa"} className="text-sm bg-accent/20 border-border" />
           </div>
           <div>
             <Label className="text-xs">Palavra-chave principal</Label>
