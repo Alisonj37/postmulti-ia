@@ -174,15 +174,15 @@ const API_KEYS_CONFIG = [
     docsUrl: "https://www.mercadolivre.com.br/afiliados/linkbuilder",
   },
   {
-    id: "artigos_por_dia",
-    label: "Artigos por dia (teto de gasto)",
-    apiKeyName: "artigos_por_dia",
+    id: "modelo_servidor",
+    label: "Modelo da IA no servidor (MCP e automações)",
+    apiKeyName: "modelo_servidor",
     envKey: undefined,
-    icon: "🧯",
+    icon: "🧠",
     description:
-      "Quantos artigos a IA pode gerar por dia. Um artigo 'padrão' faz 5 chamadas à API e um 'completo' faz 9 — sem teto, um dia de testes vira uma conta alta. Em branco usa 10. Escreva 0 para desligar o limite",
-    placeholder: "10",
-    docsUrl: "https://platform.openai.com/usage",
+      "Em branco usa gpt-5.6-luna ($0,20 entrada / $1,20 saída por 1M de tokens) — o mais barato. Só preencha para usar outro: gpt-5.6-terra custa 10x ($2 / $12) e gpt-5.6-sol mais ainda. O MCP NUNCA troca de modelo sozinho, nem quando o barato falha",
+    placeholder: "gpt-5.6-luna (padrão)",
+    docsUrl: "https://platform.openai.com/docs/pricing",
   },
   {
     id: "amazon_scraped_images",
