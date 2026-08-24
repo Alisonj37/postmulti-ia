@@ -176,7 +176,7 @@ const REVIEW_VOICE = `Voz do texto — escreva como um analista de produtos que 
  * corrido. Quem decide uma compra procura nota, prós/contras e veredito antes
  * de ler qualquer parágrafo.
  */
-const REVIEW_STRUCTURE_FORMAT = `Além dos campos acima, o modo review EXIGE também estes:
+export const REVIEW_STRUCTURE_FORMAT = `Além dos campos acima, o modo review EXIGE também estes:
 
 NOTAS:
 - <critério>: <nota de 0 a 10 com uma casa decimal>
@@ -394,7 +394,14 @@ function parseScores(block: string): ScoreEntry[] {
   return entries;
 }
 
-function parseReviewStructure(text: string): ReviewStructure | undefined {
+/**
+ * Lê a estrutura do review de uma resposta.
+ *
+ * Exportada porque o artigo longo é montado por outro caminho (a pauta em
+ * longForm.ts, com as seções escritas em chamadas separadas) e precisa ler os
+ * mesmos campos — sem isto, review longo sairia sem nota nem veredito.
+ */
+export function parseReviewStructure(text: string): ReviewStructure | undefined {
   const scores = parseScores(blockAfter(text, "NOTAS"));
   const pros = bulletList(blockAfter(text, "PROS|PR[ÓO]S"));
   const cons = bulletList(blockAfter(text, "CONTRAS"));

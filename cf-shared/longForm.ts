@@ -20,7 +20,13 @@
 // então nenhuma é cortada, e o texto não repete porque cada uma recebe a pauta
 // completa e a ordem de NÃO repetir.
 
-import type { ContentBrief, FaqItem } from "./contentStudio";
+import {
+  REVIEW_STRUCTURE_FORMAT,
+  parseReviewStructure,
+  type ContentBrief,
+  type FaqItem,
+  type ReviewStructure,
+} from "./contentStudio";
 
 export type ArticleLength = "curto" | "padrao" | "longo" | "completo";
 
@@ -69,6 +75,14 @@ export interface ArticlePlan {
   imageAlt: string;
   sections: PlannedSection[];
   faq: FaqItem[];
+  /**
+   * Nota, prós/contras e veredito — só no modo review.
+   *
+   * Vem na pauta, e não numa chamada própria: são dados do artigo inteiro
+   * (como título e FAQ já eram), então pegam carona na chamada que já
+   * acontece, sem custar uma requisição a mais por artigo.
+   */
+  review?: ReviewStructure;
 }
 
 /**
@@ -135,6 +149,10 @@ P: <pergunta>
 R: <resposta de 2 a 4 linhas>
 P: <pergunta>
 R: <resposta>`);
+
+  // A estrutura do review sai junto da pauta: são dados do artigo inteiro, e
+  // pedir numa chamada separada dobraria o custo sem melhorar o resultado.
+  if (isReview) parts.push(REVIEW_STRUCTURE_FORMAT);
 
   return parts.join("\n\n");
 }
@@ -208,6 +226,7 @@ export function parseOutline(raw: string, wordsEach: number): ArticlePlan {
     imageAlt: pick(text, "IMAGEM_ALT"),
     sections,
     faq: parseFaqBlock(text),
+    review: parseReviewStructure(text),
   };
 }
 
