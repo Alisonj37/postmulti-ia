@@ -35,6 +35,16 @@ export interface ChatBodyOptions {
   /** Ignored for OpenAI, which only accepts its default. */
   temperature?: number;
   stream?: boolean;
+  /**
+   * How much hidden reasoning the model may spend before answering.
+   *
+   * This is the main cost lever on gpt-5.x: reasoning tokens are invisible but
+   * billed as output, and output costs several times more than input. A blog
+   * section does not need deep reasoning, so "low" cuts the bill without
+   * changing the visible result. OpenAI only — OpenRouter's auto route does
+   * not take this parameter.
+   */
+  reasoningEffort?: "minimal" | "low" | "medium" | "high";
 }
 
 export function chatCompletionBody(vendor: ChatVendor, opts: ChatBodyOptions): Record<string, unknown> {
@@ -46,6 +56,7 @@ export function chatCompletionBody(vendor: ChatVendor, opts: ChatBodyOptions): R
 
   if (vendor === "openai") {
     body.max_completion_tokens = opts.maxTokens;
+    if (opts.reasoningEffort) body.reasoning_effort = opts.reasoningEffort;
     // temperature deliberately omitted — see the header comment.
     return body;
   }

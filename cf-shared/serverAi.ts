@@ -64,10 +64,22 @@ function isRetryableStatus(status: number): boolean {
   return status === 429 || status >= 500;
 }
 
+/** O parâmetro que a OpenAI recusa quando o modelo não suporta raciocínio ajustável. */
+function rejectsReasoningEffort(status: number, body: string): boolean {
+  return status === 400 && /reasoning_effort/i.test(body);
+}
+
 export async function generateServerText(
   keys: ServerAiKeys,
   prompt: string,
   maxTokens = 4000,
+  /**
+   * Padrão "low": o raciocínio invisível é cobrado como saída, e saída custa
+   * várias vezes mais que entrada. Escrever uma seção de blog não precisa de
+   * raciocínio profundo — deixar no padrão do modelo era o que fazia um artigo
+   * custar mais do que deveria.
+   */
+  reasoningEffort: "minimal" | "low" | "medium" | "high" | undefined = "low",
 ): Promise<string> {
   const attempts = attemptsFor(keys);
   if (attempts.length === 0) {
@@ -79,6 +91,9 @@ export async function generateServerText(
   const failures: string[] = [];
 
   for (const attempt of attempts) {
+    // Desligado só para ESTE fornecedor quando ele recusa o parâmetro — assim
+    // um modelo sem raciocínio ajustável não derruba a geração inteira.
+    let esforco: "minimal" | "low" | "medium" | "high" | undefined = reasoningEffort;
     for (let tryIndex = 0; tryIndex <= RETRY_DELAYS_MS.length; tryIndex++) {
       const isLastTry = tryIndex === RETRY_DELAYS_MS.length;
       try {
@@ -90,11 +105,22 @@ export async function generateServerText(
               model: attempt.model,
               messages: [{ role: "user", content: prompt }],
               maxTokens,
+              reasoningEffort: esforco,
             }),
           ),
         });
         if (!res.ok) {
-          const detail = `${attempt.vendor} [${res.status}]: ${(await res.text().catch(() => "")).slice(0, 200)}`;
+          const corpo = (await res.text().catch(() => "")).slice(0, 400);
+          // Modelo que não aceita reasoning_effort: tenta de novo sem ele, em
+          // vez de contar como falha do fornecedor.
+          if (esforco && rejectsReasoningEffort(res.status, corpo)) {
+            esforco = undefined;
+            // Não consome tentativa: o pedido foi recusado pela FORMA, não por
+            // falha do fornecedor, e o modelo nem chegou a processá-lo.
+            tryIndex--;
+            continue;
+          }
+          const detail = `${attempt.vendor} [${res.status}]: ${corpo.slice(0, 200)}`;
           if (isRetryableStatus(res.status) && !isLastTry) {
             await sleep(RETRY_DELAYS_MS[tryIndex]);
             continue;

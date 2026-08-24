@@ -89,6 +89,15 @@ import {
 } from "../cf-shared/internalLinks";
 import { decideProductImage, ensureDisclosure, ML_PANEL_URL, type AffiliateConfig } from "../cf-shared/affiliate";
 import {
+  DEFAULT_DAILY_ARTICLES,
+  OUTLINE_MAX_TOKENS,
+  checkDailyQuota,
+  maxTokensForWords,
+  readQuota,
+  recordArticle,
+} from "../cf-shared/articleQuota";
+
+import {
   TIKTOK_AUDIT_NOTICE,
   fetchCreatorInfo as tiktokCreatorInfo,
   fetchPublishStatus as tiktokPublishStatus,
@@ -1237,6 +1246,13 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
   const experience: ExperienceType = args.experience === "hands_on" ? "hands_on" : "research";
   const chaves = { openrouter: await getStoredKey(env, "openrouter"), openai: await getStoredKey(env, "openai") };
   const avisos: string[] = [];
+
+  // Teto diário ANTES de qualquer chamada: barrar depois de gastar não
+  // protege de nada. 0 desliga o limite.
+  const limiteConfig = await getStoredKey(env, "artigos_por_dia");
+  const limiteDiario = limiteConfig !== null && limiteConfig.trim() !== "" ? Number(limiteConfig) : DEFAULT_DAILY_ARTICLES;
+  const cota = checkDailyQuota(await readQuota(env.PMIA_KV), Number.isFinite(limiteDiario) ? limiteDiario : DEFAULT_DAILY_ARTICLES);
+  if (!cota.allowed) throw new Error(cota.message);
   const sourceMaterial = args.source_material ? String(args.source_material) : undefined;
 
   // ── O link do produto, sem ninguém precisar abrir a Amazon nem o ML.
@@ -1330,20 +1346,33 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
 
   if (length === "curto") {
     // Curto cabe numa chamada só — e uma chamada é mais rápida e mais barata.
-    content = parseGeneratedContent(await generateServerText(chaves, buildContentPrompt(brief)));
+    content = parseGeneratedContent(
+      await generateServerText(chaves, buildContentPrompt(brief), maxTokensForWords(alvo)),
+    );
   } else {
     // Roteiro primeiro, seções depois: é o que impede o corte no meio da frase
     // e a repetição entre seções.
     const budget = planSectionBudget(alvo);
+    // Cada chamada recebe o orçamento do texto que ela escreve. O valor fixo
+    // de 4.000 era o desperdício central: a folga não sobra, vira raciocínio
+    // invisível cobrado como saída.
     const plan = parseOutline(
-      await generateServerText(chaves, buildOutlinePrompt(brief, alvo, budget.count)),
+      await generateServerText(chaves, buildOutlinePrompt(brief, alvo, budget.count), OUTLINE_MAX_TOKENS),
       budget.wordsEach,
     );
 
     const partes: string[] = [];
     for (let i = 0; i < plan.sections.length; i++) {
       try {
-        partes.push(cleanSectionHtml(await generateServerText(chaves, buildSectionPrompt(brief, plan, i))));
+        partes.push(
+          cleanSectionHtml(
+            await generateServerText(
+              chaves,
+              buildSectionPrompt(brief, plan, i),
+              maxTokensForWords(plan.sections[i].targetWords),
+            ),
+          ),
+        );
       } catch (e) {
         // Uma seção que falha não pode derrubar o artigo inteiro — mas some do
         // texto, então precisa aparecer no aviso.
@@ -1426,6 +1455,12 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
       avisos.push(`Capa não gerada: ${e instanceof Error ? e.message : "erro"}`);
     }
   }
+
+  // Registra o consumo do dia. A estimativa sai do texto realmente devolvido
+  // (~1,6 token por palavra) — não é a fatura, mas é o número que permite ver
+  // o gasto subir antes de ele virar surpresa no fim do mês.
+  const tokensEstimados = Math.round(countWords(content.bodyHtml) * 1.6);
+  const cotaDepois = await recordArticle(env.PMIA_KV, tokensEstimados);
 
   const bodyComLinks = internos.length > 0 ? injectContextualLinks(content.bodyHtml, internos) : content.bodyHtml;
 
@@ -1515,6 +1550,12 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
     links_internos: internos.length,
     palavras: countWords(content.bodyHtml),
     tamanho: length,
+    // O custo fica visível a cada artigo, em vez de só na fatura.
+    uso_hoje: {
+      artigos: cotaDepois.articles,
+      limite: cota.limit || "sem limite",
+      chamadas_de_ia: length === "curto" ? 1 : 1 + planSectionBudget(alvo).count,
+    },
     html,
     affiliate_url: affiliate?.url,
     affiliate_problem: affiliate?.problem,
