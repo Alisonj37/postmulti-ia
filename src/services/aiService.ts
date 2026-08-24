@@ -45,6 +45,16 @@ export const AI_MODELS: ModelDef[] = [
 
 const FALLBACK_ORDER = ["openrouter/free", "openrouter/auto", "gpt-5.6-terra"];
 
+/**
+ * Orçamento de saída padrão — dimensionado para um post de rede social.
+ *
+ * Antes eram 4.096 para TUDO, inclusive uma legenda de Instagram. Num modelo
+ * de raciocínio a folga não sobra: vira raciocínio invisível, cobrado como
+ * saída (que custa várias vezes o preço da entrada). Quem gera texto longo
+ * passa o próprio valor.
+ */
+const DEFAULT_MAX_TOKENS = 1600;
+
 const PLATFORM_HINTS: Record<string, string> = {
   instagram: "Use emojis, hashtags, short punchy sentences. Max ~2200 chars.",
   facebook: "Conversational tone, can be longer. Use emojis moderately.",
@@ -55,7 +65,7 @@ const PLATFORM_HINTS: Record<string, string> = {
   pinterest: "Descriptive, keyword-rich, inspirational tone.",
 };
 
-async function callModel(modelId: string, provider: Provider, prompt: string): Promise<string> {
+async function callModel(modelId: string, provider: Provider, prompt: string, maxTokens: number): Promise<string> {
   const cfg = PROVIDERS[provider];
   const apiKey = await getApiKey(cfg.keyName, cfg.envVar);
 
@@ -76,15 +86,20 @@ async function callModel(modelId: string, provider: Provider, prompt: string): P
   const res = await fetch(cfg.baseUrl, {
     method: "POST",
     headers,
-    // 4096 rather than 1024: on reasoning models the budget also covers the
-    // hidden reasoning tokens, and a post that runs out mid-thought comes
-    // back empty instead of short.
     body: JSON.stringify(
       chatCompletionBody(provider, {
         model: modelId,
         messages: [{ role: "user", content: prompt }],
-        maxTokens: 4096,
+        // Dimensionado por quem chama, com o mesmo teto do servidor. O 4096
+        // fixo para TUDO era o desperdício: num modelo de raciocínio a folga
+        // não sobra, vira raciocínio invisível cobrado como saída — e por
+        // aqui passa a geração pela tela, que é a mais usada.
+        maxTokens,
         temperature: 0.8,
+        // "low" pelo mesmo motivo do servidor: escrever post ou seção de blog
+        // não precisa de raciocínio profundo, e raciocínio custa preço de
+        // saída, várias vezes o de entrada.
+        reasoningEffort: "low",
       })
     ),
   });
@@ -108,7 +123,9 @@ async function generateFromPrompt(
   // stripMarkdown não estragaria as tags, mas transformaria "- item" dentro de
   // um <li> em "• item" e comeria asteriscos legítimos. Quem gera HTML pede
   // para receber o texto como veio.
-  transform: (text: string) => string = stripMarkdown
+  transform: (text: string) => string = stripMarkdown,
+  /** Orçamento de saída. Padrão dimensionado para um post; artigo pede o seu. */
+  maxTokens: number = DEFAULT_MAX_TOKENS,
 ): Promise<{ content: string; model_used: string }> {
   const model = AI_MODELS.find((m) => m.id === modelId) ?? AI_MODELS[0];
 
@@ -126,7 +143,7 @@ async function generateFromPrompt(
 
   // Try requested model first
   try {
-    const content = await callModel(model.id, model.provider, fullPrompt);
+    const content = await callModel(model.id, model.provider, fullPrompt, maxTokens);
     return { content: transform(content), model_used: model.label };
   } catch (err) {
     record(model.id, err);
@@ -138,7 +155,7 @@ async function generateFromPrompt(
     const fb = AI_MODELS.find((m) => m.id === fallbackId);
     if (!fb) continue;
     try {
-      const content = await callModel(fb.id, fb.provider, fullPrompt);
+      const content = await callModel(fb.id, fb.provider, fullPrompt, maxTokens);
       return { content: transform(content), model_used: `${fb.label} (fallback)` };
     } catch (err) {
       record(fb.id, err);
@@ -170,8 +187,13 @@ export async function generateContent(
  * errado para um artigo, que sai em HTML e num formato rotulado. Aqui o prompt
  * vai inteiro como foi escrito e a resposta volta como veio.
  */
-export async function generateRaw(prompt: string, modelId: string): Promise<{ content: string; model_used: string }> {
-  return generateFromPrompt(prompt, modelId, (t) => t.trim());
+export async function generateRaw(
+  prompt: string,
+  modelId: string,
+  /** Orçamento de saída. O Content Studio passa o tamanho da seção que pediu. */
+  maxTokens?: number,
+): Promise<{ content: string; model_used: string }> {
+  return generateFromPrompt(prompt, modelId, (t) => t.trim(), maxTokens);
 }
 
 const GEO_SEO_INSTRUCTIONS = `You are an expert content strategist who writes social media posts optimized simultaneously for:
