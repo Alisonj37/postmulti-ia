@@ -43,7 +43,17 @@ export const AI_MODELS: ModelDef[] = [
   { id: "gpt-5.4", provider: "openai", label: "GPT-5.4", free: false },
 ];
 
-const FALLBACK_ORDER = ["openrouter/free", "openrouter/auto", "gpt-5.6-terra"];
+/**
+ * Para onde cair quando o modelo escolhido falha.
+ *
+ * Só opções BARATAS, e nesta ordem de propósito. Antes a lista terminava em
+ * "gpt-5.6-terra" (10x o preço do luna) e passava por "openrouter/auto", que
+ * escolhe o modelo sozinho e pode escolher um caro — as duas coisas gastavam
+ * dinheiro numa escolha que o dono não fez, justamente no momento em que ele
+ * já está lidando com um erro. Fallback existe para salvar a geração, não
+ * para trocar a fatura.
+ */
+const FALLBACK_ORDER = ["openrouter/free", "gpt-5.6-luna"];
 
 /**
  * Orçamento de saída padrão — dimensionado para um post de rede social.

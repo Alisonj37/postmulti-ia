@@ -8,10 +8,18 @@
 // chatCompletionBody (que sabe das exigências de cada fornecedor).
 
 import { chatCompletionBody, type ChatVendor } from "./openaiChat";
+import { DEFAULT_SERVER_MODEL, openRouterIdFor } from "./aiModels";
 
 export interface ServerAiKeys {
   openrouter?: string | null;
   openai?: string | null;
+  /**
+   * Modelo escolhido pelo dono. Vazio = o padrão barato.
+   *
+   * Vem de fora, e não de uma constante aqui, porque quem paga a conta é ele:
+   * o servidor não escolhe modelo caro por conta própria (ver aiModels.ts).
+   */
+  model?: string | null;
 }
 
 interface Attempt {
@@ -27,12 +35,18 @@ interface Attempt {
  */
 function attemptsFor(keys: ServerAiKeys): Attempt[] {
   const list: Attempt[] = [];
+  // O MESMO modelo nos dois fornecedores. Antes o OpenRouter ia com
+  // "openrouter/auto", que escolhe o modelo sozinho e pode escolher um caro —
+  // e a OpenAI ia fixa no Terra, 10x o preço do padrão. Nos dois casos o dono
+  // pagava por uma escolha que não fez.
+  const model = (keys.model || "").trim() || DEFAULT_SERVER_MODEL;
+
   if (keys.openrouter) {
     list.push({
       vendor: "openrouter",
       url: "https://openrouter.ai/api/v1/chat/completions",
       key: keys.openrouter,
-      model: "openrouter/auto",
+      model: openRouterIdFor(model),
     });
   }
   if (keys.openai) {
@@ -40,11 +54,7 @@ function attemptsFor(keys: ServerAiKeys): Attempt[] {
       vendor: "openai",
       url: "https://api.openai.com/v1/chat/completions",
       key: keys.openai,
-      // Terra (não Sol) de propósito: Sol é o modelo topo de linha da OpenAI
-      // para tarefas complexas (equivalente a Opus/Fable aqui), caro demais
-      // para gerar artigo de blog em volume diário. Terra dá conta da tarefa
-      // por uma fração do custo.
-      model: "gpt-5.6-terra",
+      model,
     });
   }
   return list;

@@ -88,14 +88,8 @@ import {
   scoreRelated,
 } from "../cf-shared/internalLinks";
 import { decideProductImage, ensureDisclosure, ML_PANEL_URL, type AffiliateConfig } from "../cf-shared/affiliate";
-import {
-  DEFAULT_DAILY_ARTICLES,
-  OUTLINE_MAX_TOKENS,
-  checkDailyQuota,
-  maxTokensForWords,
-  readQuota,
-  recordArticle,
-} from "../cf-shared/articleQuota";
+import { OUTLINE_MAX_TOKENS, maxTokensForWords } from "../cf-shared/articleQuota";
+import { resolveServerModel } from "../cf-shared/aiModels";
 
 import {
   TIKTOK_AUDIT_NOTICE,
@@ -1244,15 +1238,19 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
   }
 
   const experience: ExperienceType = args.experience === "hands_on" ? "hands_on" : "research";
-  const chaves = { openrouter: await getStoredKey(env, "openrouter"), openai: await getStoredKey(env, "openai") };
+  // O modelo do servidor sai das configurações do dono, com padrão barato: o
+  // MCP não escolhe modelo caro sozinho (ver cf-shared/aiModels.ts).
+  const modelo = resolveServerModel(await getStoredKey(env, "modelo_servidor"));
+  const chaves = {
+    openrouter: await getStoredKey(env, "openrouter"),
+    openai: await getStoredKey(env, "openai"),
+    model: modelo.model,
+  };
   const avisos: string[] = [];
+  // Modelo caro escolhido pelo dono: declarado na resposta, para o gasto extra
+  // nunca ser silencioso.
+  if (modelo.notice) avisos.push(modelo.notice);
 
-  // Teto diário ANTES de qualquer chamada: barrar depois de gastar não
-  // protege de nada. 0 desliga o limite.
-  const limiteConfig = await getStoredKey(env, "artigos_por_dia");
-  const limiteDiario = limiteConfig !== null && limiteConfig.trim() !== "" ? Number(limiteConfig) : DEFAULT_DAILY_ARTICLES;
-  const cota = checkDailyQuota(await readQuota(env.PMIA_KV), Number.isFinite(limiteDiario) ? limiteDiario : DEFAULT_DAILY_ARTICLES);
-  if (!cota.allowed) throw new Error(cota.message);
   const sourceMaterial = args.source_material ? String(args.source_material) : undefined;
 
   // ── O link do produto, sem ninguém precisar abrir a Amazon nem o ML.
@@ -1456,12 +1454,6 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
     }
   }
 
-  // Registra o consumo do dia. A estimativa sai do texto realmente devolvido
-  // (~1,6 token por palavra) — não é a fatura, mas é o número que permite ver
-  // o gasto subir antes de ele virar surpresa no fim do mês.
-  const tokensEstimados = Math.round(countWords(content.bodyHtml) * 1.6);
-  const cotaDepois = await recordArticle(env.PMIA_KV, tokensEstimados);
-
   const bodyComLinks = internos.length > 0 ? injectContextualLinks(content.bodyHtml, internos) : content.bodyHtml;
 
   // Foto do produto: a política decide por loja. Imagem da Amazon vinda de
@@ -1551,9 +1543,8 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
     palavras: countWords(content.bodyHtml),
     tamanho: length,
     // O custo fica visível a cada artigo, em vez de só na fatura.
-    uso_hoje: {
-      artigos: cotaDepois.articles,
-      limite: cota.limit || "sem limite",
+    custo: {
+      modelo: modelo.model,
       chamadas_de_ia: length === "curto" ? 1 : 1 + planSectionBudget(alvo).count,
     },
     html,
