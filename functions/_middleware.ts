@@ -1221,9 +1221,18 @@ async function toolSaveAffiliateLink(env: Env, args: Record<string, unknown>): P
 }
 
 async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promise<unknown> {
-  const mode: ContentMode = args.mode === "article" ? "article" : "review";
+  const mode: ContentMode =
+    args.mode === "article" ? "article" : args.mode === "comparativo" ? "comparativo" : "review";
   const topic = String(args.topic ?? "").trim();
-  if (!topic) throw new Error("O campo 'topic' é obrigatório (o produto, no modo review; o tema, no modo article).");
+  if (!topic) throw new Error("O campo 'topic' é obrigatório (o produto, no modo review; o tema, no modo article/comparativo).");
+
+  const comparedNames =
+    mode === "comparativo"
+      ? (Array.isArray(args.products) ? args.products.map(String).map((n) => n.trim()).filter(Boolean) : []).slice(0, 6)
+      : [];
+  if (mode === "comparativo" && comparedNames.length < 2) {
+    throw new Error("O modo comparativo precisa de 'products' com pelo menos 2 nomes de produto.");
+  }
 
   const experience: ExperienceType = args.experience === "hands_on" ? "hands_on" : "research";
   const chaves = { openrouter: await getStoredKey(env, "openrouter"), openai: await getStoredKey(env, "openai") };
@@ -1235,7 +1244,8 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
   // Antes, review sem `product_url` saía sem CTA de afiliado. Com automação
   // rodando sozinha em vários sites não há quem abra painel e copie link, então
   // era o gargalo inteiro: ou passava a URL na mão, ou o artigo não monetizava.
-  const affiliateConfig = mode === "review" ? await affiliateConfigFrom(env) : {};
+  const monetizado = mode === "review" || mode === "comparativo";
+  const affiliateConfig = monetizado ? await affiliateConfigFrom(env) : {};
   const resolvido =
     mode === "review"
       ? await resolveProductForReview({
@@ -1256,6 +1266,44 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
   // mais do que o que o modelo lembra do produto.
   const fatosDoCatalogo = resolvido?.notes;
 
+  // Cada produto do comparativo passa pela MESMA descoberta de link do review
+  // individual: catálogo primeiro, busca depois. É o que faz cada linha da
+  // tabela sair com o link certo em vez de mandar todo mundo para o mesmo item.
+  const comparedLinks: Record<string, { ctaUrl?: string; ctaLabel?: string; imageUrl?: string }> = {};
+  const comparedFacts: { name: string; notes?: string }[] = [];
+  if (mode === "comparativo") {
+    const catalogo = await loadAffiliateLinks(env.PMIA_KV, args.profile_id ? String(args.profile_id) : null);
+    const buscar = await amazonSearchFor(env);
+    const permiteFotoAmazon = (await getStoredKey(env, "amazon_scraped_images")) === "1";
+
+    for (const nome of comparedNames) {
+      const r = await resolveProductForReview({
+        productName: nome,
+        catalog: catalogo,
+        config: affiliateConfig,
+        searchAmazon: buscar,
+      });
+      comparedFacts.push({ name: nome, notes: r.notes });
+
+      if (r.problem) {
+        avisos.push(`"${nome}": ${r.problem}`);
+      }
+      const foto = decideProductImage(r.imageUrl, r.resolution?.marketplace ?? "outro", {
+        allowScrapedAmazonImages: permiteFotoAmazon,
+        imageFromOfficialSource: r.imageFromOfficialSource,
+      });
+      if (foto.warning) avisos.push(`"${nome}": ${foto.warning}`);
+
+      comparedLinks[nome] = {
+        // Link sem rastreio não vira botão: mandaria o leitor à loja sem pagar
+        // comissão, que é o pior resultado possível num artigo monetizado.
+        ctaUrl: r.resolution && !r.resolution.problem ? r.resolution.url : undefined,
+        ctaLabel: r.resolution?.marketplace === "amazon" ? "Ver na Amazon" : "Ver preço",
+        imageUrl: foto.url,
+      };
+    }
+  }
+
   const brief = {
     mode,
     topic,
@@ -1273,6 +1321,7 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
             productUrl: productUrl || undefined,
           }
         : undefined,
+    products: mode === "comparativo" ? comparedFacts.map((p) => ({ name: p.name, notes: p.notes })) : undefined,
   };
 
   const length = normalizeLength(args.length);
@@ -1317,6 +1366,7 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
       imagePrompt: plan.imagePrompt,
       imageAlt: plan.imageAlt,
       review: plan.review,
+      comparison: plan.comparison,
     };
   }
 
@@ -1416,11 +1466,12 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
       // nota, e o schema não sai.
       productName: mode === "review" ? topic : undefined,
       productImageUrl: fotoDecidida.url,
+      comparedLinks: mode === "comparativo" ? comparedLinks : undefined,
       publisher: site?.label,
     },
   );
 
-  const comDisclosure = mode === "review" ? ensureDisclosure(assembled, disclosure) : assembled;
+  const comDisclosure = monetizado ? ensureDisclosure(assembled, disclosure) : assembled;
 
   // ── Política de link externo: sobrevive só o domínio que veio do material
   // de pesquisa, do produto ou do próprio site. URL que o modelo inventou
@@ -1446,7 +1497,7 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
     // Sem site escolhido ainda: o bloqueio de site é do publish, não daqui.
     siteId: "pendente",
     affiliateProblem: affiliate?.problem,
-    monetized: mode === "review",
+    monetized: monetizado,
     metaDescription: content.metaDescription,
   });
 
@@ -3332,8 +3383,14 @@ const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        mode: { type: "string", enum: ["review", "article"], description: "review = análise de produto com CTA de afiliado; article = artigo comum. Padrão: review." },
-        topic: { type: "string", description: "No modo review, o nome do produto. No modo article, o tema." },
+        mode: { type: "string", enum: ["review", "article", "comparativo"], description: "review = análise de um produto com CTA de afiliado; comparativo = vários produtos lado a lado, com tabela comparativa e uma CTA por produto (informe 'products'); article = artigo comum. Padrão: review." },
+        topic: { type: "string", description: "No modo review, o nome do produto. No comparativo, o tema da comparação (ex.: 'melhor fone bluetooth até R$300'). No modo article, o tema." },
+        products: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Só no modo comparativo: os nomes dos produtos a comparar (2 a 6). Cada um é procurado no catálogo de links do usuário e depois na busca da Amazon, igual ao review individual — então cada linha da tabela sai com o link de afiliado do SEU produto. Nome que não for encontrado entra na tabela sem botão, e o motivo vai nos avisos.",
+        },
         keyword: { type: "string", description: "Palavra-chave principal para o SEO." },
         audience: { type: "string", description: "Público-alvo, ex.: 'quem quer o primeiro fone sem fio'." },
         experience: {

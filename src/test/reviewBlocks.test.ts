@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   SCORE_MAX,
   buildAudienceBlock,
+  buildComparisonTable,
   buildCtaButton,
   buildExpertTip,
   buildProductCard,
@@ -233,5 +234,49 @@ describe("buildProductCard", () => {
 
   it("sem nome não há card", () => {
     expect(buildProductCard({ title: "  ", imageUrl: "https://img/f.jpg" })).toBe("");
+  });
+});
+
+describe("buildComparisonTable", () => {
+  const produtos = [
+    { name: "Fone A", score: 8.5, bestFor: "Melhor autonomia", highlights: ["30 h"], ctaUrl: "https://amzn/a?tag=t", imageUrl: "https://img/a.jpg" },
+    { name: "Fone B", score: 7, bestFor: "Melhor preço", highlights: ["Mais leve"], ctaUrl: "https://amzn/b?tag=t" },
+  ];
+
+  it("dá uma CTA para CADA produto — não um botão só para todos", () => {
+    // Um comparativo com um botão só desperdiça a comparação e costuma mandar
+    // o leitor para o produto errado.
+    const html = buildComparisonTable(produtos);
+    expect(html).toContain("https://amzn/a?tag=t");
+    expect(html).toContain("https://amzn/b?tag=t");
+  });
+
+  it("todo link da tabela sai com rel=sponsored nofollow", () => {
+    expect(buildComparisonTable(produtos).match(/rel="sponsored nofollow noopener"/g)).toHaveLength(2);
+  });
+
+  it("mostra nota, 'melhor para' e destaques de cada um", () => {
+    const html = buildComparisonTable(produtos);
+    expect(html).toContain("8.5");
+    expect(html).toContain("Melhor autonomia");
+    expect(html).toContain("30 h");
+  });
+
+  it("produto sem link entra na tabela mesmo assim, só sem botão", () => {
+    // Sumir com a linha esconderia do leitor que o produto foi comparado.
+    const html = buildComparisonTable([produtos[0], { name: "Fone C", score: 6 }]);
+    expect(html).toContain("Fone C");
+  });
+
+  it("menos de dois produtos não é comparativo", () => {
+    expect(buildComparisonTable([produtos[0]])).toBe("");
+  });
+
+  it("escapa nome e destaques", () => {
+    const html = buildComparisonTable([
+      { name: "<script>alert(1)</script>", score: 8 },
+      { name: "Fone B", score: 7 },
+    ]);
+    expect(html).not.toContain("<script>alert(1)</script>");
   });
 });

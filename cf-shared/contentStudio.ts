@@ -20,6 +20,7 @@
 import { VIDEO_PENDING_MARKER } from "./videoEmbed";
 import {
   buildAudienceBlock,
+  buildComparisonTable,
   buildCtaButton,
   buildExpertTip,
   buildProductCard,
@@ -29,10 +30,12 @@ import {
   buildVerdictBlock,
   normalizeScore,
   overallScore,
+  type ComparedProduct,
   type ScoreEntry,
 } from "./reviewBlocks";
 
-export type ContentMode = "review" | "article";
+/** "comparativo" avalia VÁRIOS produtos lado a lado, com uma CTA por item. */
+export type ContentMode = "review" | "article" | "comparativo";
 /** Como o autor conhece o produto. Muda o que o texto tem direito de afirmar. */
 export type ExperienceType = "research" | "hands_on";
 
@@ -58,6 +61,8 @@ export interface ContentBrief {
   tone?: string;
   experience?: ExperienceType;
   product?: ProductFacts;
+  /** Produtos do comparativo (2 a 6). Ignorado fora do modo "comparativo". */
+  products?: ProductFacts[];
   /** Texto trazido da Central de Scraping, quando houver. */
   sourceMaterial?: string;
   ctaUrl?: string;
@@ -94,6 +99,17 @@ export interface GeneratedContent {
    * gerado antes desta seção existir continuar válido.
    */
   review?: ReviewStructure;
+  /** Um veredito por produto — só no modo comparativo. */
+  comparison?: ComparedItem[];
+}
+
+/** O que a IA decidiu sobre cada produto do comparativo. */
+export interface ComparedItem {
+  name: string;
+  /** Em que este produto ganha dos outros. */
+  bestFor?: string;
+  score?: number | null;
+  highlights: string[];
 }
 
 /** A parte escaneável do review: o que o leitor procura antes de ler o texto. */
@@ -201,6 +217,22 @@ VEREDITO: <2 a 3 frases honestas fechando a análise>
 REGRA DAS NOTAS: a nota reflete o que os dados fornecidos sustentam, não o desejo de vender. Um produto com limitação séria recebe nota baixa no critério afetado, e o texto explica o porquê. Notas idênticas em todos os critérios denunciam avaliação preguiçosa — diferencie.
 REGRA DOS CONTRAS: é PROIBIDO deixar CONTRAS vazio ou preenchê-lo com falso defeito ("o único problema é que é bom demais"). Se os dados não apontarem defeito, aponte a limitação de escopo real (para que este produto NÃO serve).`;
 
+const COMPARISON_SECTIONS = `Seções obrigatórias, nesta ordem:
+- Qual escolher, em uma frase por perfil de comprador (a resposta que quase todo mundo veio buscar)
+- Como os produtos se comparam nos pontos que decidem a escolha
+- Um bloco por produto: o que ele faz melhor e onde ele perde
+- Para quem cada um vale a pena
+- Veredito final, dizendo qual ganha no geral E deixando claro que o "melhor" muda conforme o uso`;
+
+export const COMPARISON_FORMAT = `Além dos campos acima, o modo comparativo EXIGE também este bloco, com uma entrada por produto comparado:
+
+COMPARATIVO:
+- PRODUTO: <nome exato do produto, como fornecido> | NOTA: <0 a 10, uma casa> | MELHOR_PARA: <em que ele ganha dos outros, 3 a 8 palavras> | DESTAQUES: <2 ou 3 pontos decisivos separados por ponto e vírgula>
+- PRODUTO: <...> | NOTA: <...> | MELHOR_PARA: <...> | DESTAQUES: <...>
+
+REGRA DO COMPARATIVO: cada produto precisa ganhar em ALGUMA coisa — se um item não é o melhor para ninguém, diga isso no texto em vez de inventar uma vantagem. Notas iguais para todos denunciam avaliação preguiçosa; diferencie de acordo com o que os dados sustentam.
+REGRA DO NOME: repita o nome do produto EXATAMENTE como foi fornecido — é por ele que o link de cada um é encontrado.`;
+
 const RESEARCH_RULES = `IMPORTANTE — este texto é uma ANÁLISE BASEADA EM PESQUISA, não um teste próprio.
 É PROIBIDO escrever qualquer coisa que dê a entender uso pessoal: "eu testei", "nos meus testes", "usei por X dias", "comprovei", "na minha experiência", "quando recebi o produto".
 Escreva como quem comparou informações públicas: "segundo as especificações", "usuários relatam", "a ficha técnica indica".`;
@@ -235,12 +267,32 @@ R: <resposta>`;
 export function buildContentPrompt(brief: ContentBrief): string {
   const parts: string[] = [];
   const isReview = brief.mode === "review";
+  const isComparison = brief.mode === "comparativo";
+  const compared = isComparison ? (brief.products || []).filter((p) => p.name?.trim()) : [];
 
   parts.push(
     isReview
       ? `Escreva um artigo de review completo sobre o produto: "${brief.topic}".`
-      : `Escreva um artigo completo e útil sobre: "${brief.topic}".`,
+      : isComparison
+        ? `Escreva um comparativo entre estes produtos: ${compared.map((p) => `"${p.name}"`).join(", ")}. O tema do artigo é: "${brief.topic}".`
+        : `Escreva um artigo completo e útil sobre: "${brief.topic}".`,
   );
+
+  if (isComparison && compared.length > 0) {
+    parts.push(
+      [
+        "Informações verificadas de cada produto — use SOMENTE estas como fatos:",
+        ...compared.map((p) => {
+          const specs = p.specs && Object.keys(p.specs).length > 0
+            ? Object.entries(p.specs).map(([k, v]) => `  - ${k}: ${v}`).join("\n")
+            : "  (sem especificação verificada)";
+          return [`PRODUTO: ${p.name}`, p.brand ? `  Marca: ${p.brand}` : "", specs, p.notes ? `  Observações: ${p.notes}` : ""]
+            .filter(Boolean)
+            .join("\n");
+        }),
+      ].join("\n\n"),
+    );
+  }
 
   if (brief.keyword) parts.push(`Palavra-chave principal: "${brief.keyword}".`);
   if (brief.audience) parts.push(`Público-alvo: ${brief.audience}.`);
@@ -275,12 +327,15 @@ export function buildContentPrompt(brief: ContentBrief): string {
 
   parts.push(OPTIMIZATION_RULES);
   parts.push(ARTICLE_STRUCTURE);
-  parts.push(isReview ? REVIEW_SECTIONS : ARTICLE_SECTIONS);
-  if (isReview) parts.push(REVIEW_VOICE);
+  parts.push(isReview ? REVIEW_SECTIONS : isComparison ? COMPARISON_SECTIONS : ARTICLE_SECTIONS);
+  if (isReview || isComparison) parts.push(REVIEW_VOICE);
   parts.push(FORBIDDEN_DATA);
-  if (isReview) parts.push(brief.experience === "hands_on" ? HANDS_ON_RULES : RESEARCH_RULES);
+  // O comparativo também é conteúdo monetizado escrito por pesquisa: a mesma
+  // proibição de fingir teste pessoal vale, senão o texto mente igual.
+  if (isReview || isComparison) parts.push(brief.experience === "hands_on" ? HANDS_ON_RULES : RESEARCH_RULES);
   parts.push(OUTPUT_FORMAT);
   if (isReview) parts.push(REVIEW_STRUCTURE_FORMAT);
+  if (isComparison) parts.push(COMPARISON_FORMAT);
 
   return parts.join("\n\n");
 }
@@ -422,6 +477,43 @@ export function parseReviewStructure(text: string): ReviewStructure | undefined 
   return { scores, overall: overallScore(scores), pros, cons, forWhom, notForWhom, verdict, expertTip };
 }
 
+/**
+ * Um veredito por produto do comparativo.
+ *
+ * O nome é lido exatamente como veio para o link de cada produto poder ser
+ * casado depois — é por ele que a CTA da linha é encontrada.
+ */
+export function parseComparison(text: string): ComparedItem[] {
+  const bloco = blockAfter(text, "COMPARATIVO");
+  const items: ComparedItem[] = [];
+
+  for (const linha of bloco.split("\n")) {
+    const limpa = linha.replace(/^\s*[-*•]\s*/, "").trim();
+    if (!/PRODUTO\s*:/i.test(limpa)) continue;
+
+    const campo = (nome: string) =>
+      new RegExp(`${nome}\\s*:\\s*([^|]+)`, "i").exec(limpa)?.[1].trim() ?? "";
+
+    const name = campo("PRODUTO");
+    if (!name) continue;
+
+    const destaques = campo("DESTAQUES")
+      .split(";")
+      .map((d) => d.trim())
+      .filter((d) => d.length > 2)
+      .slice(0, 4);
+
+    items.push({
+      name,
+      bestFor: campo("MELHOR_PARA") || undefined,
+      score: normalizeScore(campo("NOTA")),
+      highlights: destaques,
+    });
+    if (items.length >= 6) break;
+  }
+  return items;
+}
+
 export function parseGeneratedContent(raw: string): GeneratedContent {
   const text = (raw || "").replace(/\r\n/g, "\n").trim();
   if (!text) throw new Error("A IA não devolveu nada. Tente de novo ou troque o modelo em Configurações.");
@@ -443,6 +535,7 @@ export function parseGeneratedContent(raw: string): GeneratedContent {
   const slugRaw = pick(text, "SLUG");
 
   const takeawaysBlock = blockAfter(text, "PONTOS_CHAVE");
+  const comparison = parseComparison(text);
 
   return {
     title,
@@ -468,6 +561,7 @@ export function parseGeneratedContent(raw: string): GeneratedContent {
     imagePrompt: pick(text, "IMAGEM_PROMPT"),
     imageAlt: pick(text, "IMAGEM_ALT"),
     review: parseReviewStructure(text),
+    comparison: comparison.length > 0 ? comparison : undefined,
   };
 }
 
@@ -530,6 +624,14 @@ export interface AssembleOptions {
    * chama decide se pode usar; aqui só se monta o que veio.
    */
   productImageUrl?: string;
+  /**
+   * Link e foto de cada produto do comparativo, casados pelo NOME.
+   *
+   * Vem de fora porque quem resolve link de afiliado é o chamador (cada
+   * produto passa pela mesma política de imagem e de rastreio do review
+   * individual) — aqui só se monta a tabela com o que já foi decidido.
+   */
+  comparedLinks?: Record<string, { ctaUrl?: string; ctaLabel?: string; imageUrl?: string }>;
   /** Quem assina o review nos dados estruturados (o site). */
   publisher?: string;
 }
@@ -563,6 +665,26 @@ export function assembleArticleHtml(content: GeneratedContent, options: Assemble
   // trabalho ao leitor e não paga comissão nenhuma.
   const ctaUrl = options.ctaUrl && !options.ctaProblem ? options.ctaUrl : "";
   const ctaLabel = options.ctaLabel || "Ver na loja";
+
+  // Comparativo: a tabela vem ANTES do corpo, pelo mesmo motivo da nota no
+  // review — é o que quem compara veio buscar, e enterrá-la faz a pessoa
+  // procurar a comparação em outro site.
+  if (content.comparison && content.comparison.length >= 2) {
+    const linhas: ComparedProduct[] = content.comparison.map((item) => {
+      const link = options.comparedLinks?.[item.name];
+      return {
+        name: item.name,
+        bestFor: item.bestFor,
+        score: item.score ?? null,
+        highlights: item.highlights,
+        imageUrl: link?.imageUrl,
+        ctaUrl: link?.ctaUrl,
+        ctaLabel: link?.ctaLabel,
+      };
+    });
+    const tabela = buildComparisonTable(linhas);
+    if (tabela) blocks.push(tabela);
+  }
 
   // Card do produto no topo: foto, nota e o primeiro botão. Atende quem chegou
   // pelo nome do produto e já decidiu — essa pessoa não rola o artigo inteiro

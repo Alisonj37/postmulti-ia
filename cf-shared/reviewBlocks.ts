@@ -262,6 +262,76 @@ export function buildProductCard(input: ProductCardInput): string {
     .join("\n");
 }
 
+// ── Comparativo de vários produtos ──────────────────────────────────────
+//
+// A tabela é o formato certo aqui por dois motivos que se somam: é como quem
+// compara realmente lê (varrendo a coluna, não o parágrafo), e é o formato que
+// os mecanismos de resposta extraem com mais confiança — dado em <table> é
+// citado onde a mesma informação em prosa é ignorada.
+//
+// Cada linha leva a CTA do SEU produto. Um comparativo com um botão só manda
+// todo mundo para o mesmo item, o que desperdiça a comparação inteira e
+// costuma mandar o leitor para o produto errado.
+
+export interface ComparedProduct {
+  name: string;
+  /** O que este item ganha dos outros — a razão de alguém escolher ele. */
+  bestFor?: string;
+  score?: number | null;
+  imageUrl?: string;
+  ctaUrl?: string;
+  ctaLabel?: string;
+  /** Destaques curtos: preço-referência, spec decisiva, o que quiser na coluna. */
+  highlights?: string[];
+}
+
+/** Tabela comparativa, com uma chamada para a loja por produto. */
+export function buildComparisonTable(products: ComparedProduct[]): string {
+  const usable = products.filter((p) => p.name.trim());
+  if (usable.length < 2) return "";
+
+  const rows = usable
+    .map((p) => {
+      const nome = escapeHtml(p.name.trim());
+      const foto = p.imageUrl?.trim()
+        ? `<img src="${escapeHtml(p.imageUrl.trim())}" alt="${nome}" loading="lazy" style="max-width:90px;height:auto;border-radius:6px;display:block;margin-bottom:6px" />`
+        : "";
+      const nota =
+        p.score !== null && p.score !== undefined
+          ? `<strong>${p.score.toFixed(1)}</strong><br /><span style="opacity:.7">${escapeHtml(scoreLabel(p.score))}</span>`
+          : "—";
+      const destaques = p.highlights?.length
+        ? `<ul style="margin:0;padding-left:18px">${p.highlights.map((h) => `<li>${escapeHtml(h)}</li>`).join("")}</ul>`
+        : "";
+      const melhorPara = p.bestFor?.trim() ? `<p style="margin:0 0 6px"><strong>${escapeHtml(p.bestFor.trim())}</strong></p>` : "";
+      const botao = p.ctaUrl?.trim() ? ctaAnchor(p.ctaUrl, p.ctaLabel || "Ver preço") : "—";
+
+      return [
+        `<tr>`,
+        `<td style="vertical-align:top;padding:12px;border:1px solid ${BAR_BG}">${foto}<strong>${nome}</strong></td>`,
+        `<td style="vertical-align:top;padding:12px;border:1px solid ${BAR_BG};text-align:center;white-space:nowrap">${nota}</td>`,
+        `<td style="vertical-align:top;padding:12px;border:1px solid ${BAR_BG}">${melhorPara}${destaques}</td>`,
+        `<td style="vertical-align:top;padding:12px;border:1px solid ${BAR_BG};text-align:center">${botao}</td>`,
+        `</tr>`,
+      ].join("");
+    })
+    .join("\n");
+
+  return [
+    `<div style="overflow-x:auto">`,
+    `<table class="pmia-comparativo" style="width:100%;border-collapse:collapse;margin:24px 0">`,
+    `<thead><tr>`,
+    `<th style="text-align:left;padding:10px;border:1px solid ${BAR_BG}">Produto</th>`,
+    `<th style="padding:10px;border:1px solid ${BAR_BG}">Nota</th>`,
+    `<th style="text-align:left;padding:10px;border:1px solid ${BAR_BG}">Melhor para</th>`,
+    `<th style="padding:10px;border:1px solid ${BAR_BG}">Onde comprar</th>`,
+    `</tr></thead>`,
+    `<tbody>`,
+    rows,
+    `</tbody></table></div>`,
+  ].join("\n");
+}
+
 export interface ReviewSchemaInput {
   productName: string;
   brand?: string;

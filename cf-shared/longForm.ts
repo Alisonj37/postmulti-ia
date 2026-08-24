@@ -21,8 +21,11 @@
 // completa e a ordem de NÃO repetir.
 
 import {
+  COMPARISON_FORMAT,
   REVIEW_STRUCTURE_FORMAT,
+  parseComparison,
   parseReviewStructure,
+  type ComparedItem,
   type ContentBrief,
   type FaqItem,
   type ReviewStructure,
@@ -83,6 +86,8 @@ export interface ArticlePlan {
    * acontece, sem custar uma requisição a mais por artigo.
    */
   review?: ReviewStructure;
+  /** Um veredito por produto — só no modo comparativo, pelo mesmo motivo do review. */
+  comparison?: ComparedItem[];
 }
 
 /**
@@ -109,10 +114,14 @@ const OUTLINE_RULES = `Regras da pauta:
 
 export function buildOutlinePrompt(brief: ContentBrief, targetWords: number, sectionCount: number): string {
   const isReview = brief.mode === "review";
+  const isComparison = brief.mode === "comparativo";
+  const compared = (brief.products || []).filter((p) => p.name?.trim());
   const parts: string[] = [
     isReview
       ? `Planeje a pauta de um artigo de review completo sobre o produto: "${brief.topic}".`
-      : `Planeje a pauta de um artigo completo e aprofundado sobre: "${brief.topic}".`,
+      : isComparison
+        ? `Planeje a pauta de um comparativo entre: ${compared.map((p) => `"${p.name}"`).join(", ")}. Tema: "${brief.topic}".`
+        : `Planeje a pauta de um artigo completo e aprofundado sobre: "${brief.topic}".`,
     `O artigo terá cerca de ${targetWords} palavras, divididas em ${sectionCount} seções.`,
   ];
 
@@ -153,6 +162,7 @@ R: <resposta>`);
   // A estrutura do review sai junto da pauta: são dados do artigo inteiro, e
   // pedir numa chamada separada dobraria o custo sem melhorar o resultado.
   if (isReview) parts.push(REVIEW_STRUCTURE_FORMAT);
+  if (isComparison) parts.push(COMPARISON_FORMAT);
 
   return parts.join("\n\n");
 }
@@ -227,6 +237,7 @@ export function parseOutline(raw: string, wordsEach: number): ArticlePlan {
     sections,
     faq: parseFaqBlock(text),
     review: parseReviewStructure(text),
+    comparison: parseComparison(text).length > 0 ? parseComparison(text) : undefined,
   };
 }
 
