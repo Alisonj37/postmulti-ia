@@ -191,6 +191,151 @@ describe("assembleArticleHtml", () => {
   });
 });
 
+// ── Estrutura do review: nota, prós/contras, público, dica e veredito.
+
+const REVIEW_CONTENT: GeneratedContent = {
+  ...CONTENT,
+  review: {
+    scores: [
+      { label: "Qualidade", score: 8 },
+      { label: "Custo-benefício", score: 7 },
+    ],
+    overall: 7.5,
+    pros: ["Bateria de 30 h"],
+    cons: ["Sem cancelamento de ruído"],
+    forWhom: ["Quem viaja muito"],
+    notForWhom: ["Quem grava podcast"],
+    verdict: "Bom pelo preço.",
+    expertTip: "Compre a capa junto.",
+  },
+};
+
+describe("assembleArticleHtml — estrutura do review", () => {
+  it("a nota vem ANTES do corpo e o resto DEPOIS, na ordem em que se decide a compra", () => {
+    const html = assembleArticleHtml(REVIEW_CONTENT);
+    expect(html.indexOf("7.5")).toBeLessThan(html.indexOf("Corpo"));
+    expect(html.indexOf("Corpo")).toBeLessThan(html.indexOf("Bateria de 30 h"));
+    expect(html.indexOf("Bateria de 30 h")).toBeLessThan(html.indexOf("Quem viaja muito"));
+    expect(html.indexOf("Quem viaja muito")).toBeLessThan(html.indexOf("Compre a capa junto."));
+    expect(html.indexOf("Compre a capa junto.")).toBeLessThan(html.indexOf("Bom pelo preço."));
+  });
+
+  it("artigo sem estrutura de review continua saindo igual a antes", () => {
+    const html = assembleArticleHtml(CONTENT);
+    expect(html).toContain("Corpo");
+    expect(html).not.toContain("Prós");
+    expect(html).not.toContain("Veredito");
+  });
+
+  it("emite o Review schema quando há produto nomeado e nota", () => {
+    const html = assembleArticleHtml(REVIEW_CONTENT, { productName: "Fone XYZ", publisher: "Meu Site" });
+    expect(html).toContain('"@type":"Review"');
+    expect(html).toContain('"ratingValue":7.5');
+    // Continua valendo a regra de sempre: nota agregada de terceiros, nunca.
+    expect(html).not.toContain("aggregateRating");
+  });
+
+  it("sem productName não emite Review schema — não há o que declarar como avaliado", () => {
+    expect(assembleArticleHtml(REVIEW_CONTENT)).not.toContain('"@type":"Review"');
+  });
+});
+
+describe("parseGeneratedContent — estrutura do review", () => {
+  const RAW = `TITULO: Fone XYZ vale a pena?
+META_DESCRIPTION: desc
+SLUG: fone-xyz
+PALAVRA_CHAVE: fone xyz
+RESPOSTA_RAPIDA: Vale para quem viaja.
+CORPO_HTML:
+<p>Corpo do artigo</p>
+FAQ:
+P: Tem cancelamento de ruído?
+R: Não tem.
+NOTAS:
+- Qualidade de construção: 8.5
+- Custo-benefício: 7,0
+- Autonomia: 9
+PROS:
+- Bateria dura 30 h
+- Leve, com 250 g
+CONTRAS:
+- Não tem cancelamento de ruído
+PARA_QUEM:
+- Quem viaja muito e precisa de autonomia
+NAO_PARA_QUEM:
+- Quem grava podcast profissional
+DICA_ESPECIALISTA: Compre a capa junto, o estojo não vem incluso.
+VEREDITO: Bom fone pelo preço, desde que você não precise de cancelamento.`;
+
+  it("lê notas com ponto e com vírgula decimal", () => {
+    const r = parseGeneratedContent(RAW).review!;
+    expect(r.scores).toEqual([
+      { label: "Qualidade de construção", score: 8.5 },
+      { label: "Custo-benefício", score: 7 },
+      { label: "Autonomia", score: 9 },
+    ]);
+  });
+
+  it("calcula a nota geral em vez de confiar na aritmética do modelo", () => {
+    expect(parseGeneratedContent(RAW).review!.overall).toBe(8.2);
+  });
+
+  it("lê prós, contras, públicos, dica e veredito", () => {
+    const r = parseGeneratedContent(RAW).review!;
+    expect(r.pros).toEqual(["Bateria dura 30 h", "Leve, com 250 g"]);
+    expect(r.cons).toEqual(["Não tem cancelamento de ruído"]);
+    expect(r.forWhom).toEqual(["Quem viaja muito e precisa de autonomia"]);
+    expect(r.notForWhom).toEqual(["Quem grava podcast profissional"]);
+    expect(r.expertTip).toContain("Compre a capa junto");
+    expect(r.verdict).toContain("Bom fone pelo preço");
+  });
+
+  it("a FAQ continua sendo lida, mesmo com os campos do review vindo depois dela", () => {
+    expect(parseGeneratedContent(RAW).faq).toEqual([
+      { question: "Tem cancelamento de ruído?", answer: "Não tem." },
+    ]);
+  });
+
+  it("o corpo não engole os campos do review", () => {
+    const body = parseGeneratedContent(RAW).bodyHtml;
+    expect(body).toContain("Corpo do artigo");
+    expect(body).not.toContain("NOTAS");
+    expect(body).not.toContain("VEREDITO");
+  });
+
+  it("artigo comum (sem os campos) não ganha estrutura de review vazia", () => {
+    const semReview = `TITULO: Como economizar energia
+CORPO_HTML:
+<p>Texto</p>`;
+    expect(parseGeneratedContent(semReview).review).toBeUndefined();
+  });
+});
+
+describe("buildContentPrompt — estrutura e voz do review", () => {
+  it("modo review pede as notas, prós/contras e veredito", () => {
+    const p = buildContentPrompt({ mode: "review", topic: "Fone XYZ" });
+    expect(p).toContain("NOTAS:");
+    expect(p).toContain("CONTRAS:");
+    expect(p).toContain("VEREDITO:");
+  });
+
+  it("proíbe contras vazio — review sem defeito nenhum é propaganda", () => {
+    const p = buildContentPrompt({ mode: "review", topic: "Fone XYZ" });
+    expect(p).toMatch(/PROIBIDO deixar CONTRAS vazio/i);
+  });
+
+  it("carrega a voz que evita o tom de IA", () => {
+    const p = buildContentPrompt({ mode: "review", topic: "Fone XYZ" });
+    expect(p).toContain("é importante notar que");
+  });
+
+  it("artigo comum não carrega nada disso", () => {
+    const p = buildContentPrompt({ mode: "article", topic: "Economizar energia" });
+    expect(p).not.toContain("NOTAS:");
+    expect(p).not.toContain("VEREDITO:");
+  });
+});
+
 describe("buildFaqJsonLd", () => {
   it("sem perguntas, não emite bloco vazio", () => {
     expect(buildFaqJsonLd([])).toBe("");

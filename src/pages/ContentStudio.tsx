@@ -488,9 +488,13 @@ export default function ContentStudio() {
         faq: content.faq,
         wordCount: content.bodyHtml.replace(/<[^>]+>/g, " ").split(/\s+/).filter(Boolean).length,
       }),
+      // Habilita os dados estruturados de Review (a estrela na busca) — só no
+      // modo review, onde existe produto avaliado e nota.
+      productName: mode === "review" ? topic.trim() || undefined : undefined,
+      publisher: sites.find((s) => s.id === siteId)?.label,
     });
     return mode === "review" ? ensureDisclosure(html, disclosure) : html;
-  }, [content, affiliate, mode, disclosure, videoEmbed, videoMode, siteId, productUrl, featuredImageUrl, sites]);
+  }, [content, affiliate, mode, disclosure, videoEmbed, videoMode, siteId, productUrl, featuredImageUrl, sites, topic]);
 
   const preflight: PreflightIssue[] = useMemo(() => {
     if (!content) return [];

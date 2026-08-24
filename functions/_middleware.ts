@@ -1393,6 +1393,11 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
         faq: content.faq,
         wordCount: countWords(content.bodyHtml),
       }),
+      // Só no review: é o que habilita os dados estruturados de Review (a
+      // estrela no resultado de busca). Num artigo comum não há produto nem
+      // nota, e o schema não sai.
+      productName: mode === "review" ? topic : undefined,
+      publisher: site?.label,
     },
   );
 

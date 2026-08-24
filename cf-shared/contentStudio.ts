@@ -18,6 +18,17 @@
 // gerado, com o modelo tendo que ser reescrito quando escorrega.
 
 import { VIDEO_PENDING_MARKER } from "./videoEmbed";
+import {
+  buildAudienceBlock,
+  buildExpertTip,
+  buildProsConsTable,
+  buildReviewJsonLd,
+  buildScoreBlock,
+  buildVerdictBlock,
+  normalizeScore,
+  overallScore,
+  type ScoreEntry,
+} from "./reviewBlocks";
 
 export type ContentMode = "review" | "article";
 /** Como o autor conhece o produto. Muda o que o texto tem direito de afirmar. */
@@ -73,6 +84,27 @@ export interface GeneratedContent {
   /** Descrição da imagem de capa, para gerar e para o alt. */
   imagePrompt: string;
   imageAlt: string;
+  /**
+   * Estrutura visual do review (nota por critério, prós/contras, veredito).
+   *
+   * Só existe no modo review — num artigo comum não há o que pontuar. Fica
+   * opcional para o modo artigo não carregar campos vazios e para o conteúdo
+   * gerado antes desta seção existir continuar válido.
+   */
+  review?: ReviewStructure;
+}
+
+/** A parte escaneável do review: o que o leitor procura antes de ler o texto. */
+export interface ReviewStructure {
+  scores: ScoreEntry[];
+  /** Média dos critérios, calculada aqui — nunca a que o modelo escreveu. */
+  overall: number | null;
+  pros: string[];
+  cons: string[];
+  forWhom: string[];
+  notForWhom: string[];
+  verdict: string;
+  expertTip: string;
 }
 
 export const META_TITLE_MAX = 60;
@@ -123,6 +155,49 @@ const REVIEW_SECTIONS = `Seções obrigatórias, nesta ordem:
 - Veredito`;
 
 const ARTICLE_SECTIONS = `Seções: de 4 a 7 blocos com <h2>, cada um respondendo a uma dúvida real de quem busca o assunto. Termine com uma conclusão prática.`;
+
+/**
+ * Estilo de quem escreve review de verdade.
+ *
+ * Sem isto o texto sai tecnicamente correto e absolutamente sem graça — o
+ * "tom de IA" que faz o leitor fechar a aba. As proibições são específicas de
+ * propósito: pedir "escreva natural" não muda nada, listar as muletas que o
+ * modelo usa muda.
+ */
+const REVIEW_VOICE = `Voz do texto — escreva como um analista de produtos que conversa com o leitor, não como um catálogo:
+- Frases de tamanhos diferentes. Uma curta depois de uma longa muda o ritmo e prende quem lê.
+- Fale direto com a pessoa ("se você usa o notebook fora de casa, isso importa"), em vez de descrever no vácuo.
+- PROIBIDAS as muletas de IA: "é importante notar que", "vale ressaltar", "em suma", "em conclusão", "no mundo de hoje", "quando se trata de", "não é à toa que".
+- Nada de elogio genérico. Em vez de "ótimo custo-benefício", escreva o que justifica isso.
+- Honestidade vende mais que entusiasmo: aponte a limitação real e diga para quem ela pesa.`;
+
+/**
+ * A estrutura escaneável — a diferença entre um review profissional e um texto
+ * corrido. Quem decide uma compra procura nota, prós/contras e veredito antes
+ * de ler qualquer parágrafo.
+ */
+const REVIEW_STRUCTURE_FORMAT = `Além dos campos acima, o modo review EXIGE também estes:
+
+NOTAS:
+- <critério>: <nota de 0 a 10 com uma casa decimal>
+- <critério>: <nota>
+(de 3 a 6 critérios que façam sentido PARA ESTE produto — ex.: Qualidade de construção, Custo-benefício, Facilidade de uso, Autonomia de bateria, Suporte do fabricante. Não invente critério que os dados fornecidos não permitem julgar.)
+PROS:
+- <ponto forte concreto, com o que o sustenta>
+- <ponto forte>
+CONTRAS:
+- <limitação real — todo produto tem pelo menos uma>
+- <limitação real>
+PARA_QUEM:
+- <perfil de quem se beneficia, e por quê>
+- <perfil>
+NAO_PARA_QUEM:
+- <perfil para quem este produto é a escolha errada, e por quê>
+DICA_ESPECIALISTA: <um conselho prático de uso, cuidado ou compra, em 2 ou 3 frases>
+VEREDITO: <2 a 3 frases honestas fechando a análise>
+
+REGRA DAS NOTAS: a nota reflete o que os dados fornecidos sustentam, não o desejo de vender. Um produto com limitação séria recebe nota baixa no critério afetado, e o texto explica o porquê. Notas idênticas em todos os critérios denunciam avaliação preguiçosa — diferencie.
+REGRA DOS CONTRAS: é PROIBIDO deixar CONTRAS vazio ou preenchê-lo com falso defeito ("o único problema é que é bom demais"). Se os dados não apontarem defeito, aponte a limitação de escopo real (para que este produto NÃO serve).`;
 
 const RESEARCH_RULES = `IMPORTANTE — este texto é uma ANÁLISE BASEADA EM PESQUISA, não um teste próprio.
 É PROIBIDO escrever qualquer coisa que dê a entender uso pessoal: "eu testei", "nos meus testes", "usei por X dias", "comprovei", "na minha experiência", "quando recebi o produto".
@@ -199,9 +274,11 @@ export function buildContentPrompt(brief: ContentBrief): string {
   parts.push(OPTIMIZATION_RULES);
   parts.push(ARTICLE_STRUCTURE);
   parts.push(isReview ? REVIEW_SECTIONS : ARTICLE_SECTIONS);
+  if (isReview) parts.push(REVIEW_VOICE);
   parts.push(FORBIDDEN_DATA);
   if (isReview) parts.push(brief.experience === "hands_on" ? HANDS_ON_RULES : RESEARCH_RULES);
   parts.push(OUTPUT_FORMAT);
+  if (isReview) parts.push(REVIEW_STRUCTURE_FORMAT);
 
   return parts.join("\n\n");
 }
@@ -240,8 +317,15 @@ export function findFirsthandClaims(text: string, experience: ExperienceType = "
 
 // ─────────────────────────────────────────── parsing
 
+/**
+ * Valor de um rótulo "CHAVE: valor".
+ *
+ * O rótulo entra num grupo não-capturante porque vários deles são alternativas
+ * ("VEREDITO|VEREDICTO"): sem o grupo, o "|" separaria a expressão inteira e o
+ * segundo nome casaria em qualquer lugar da linha, não só no começo.
+ */
 function pick(text: string, label: string): string {
-  const re = new RegExp(`^\\s*${label}\\s*:\\s*(.+)$`, "im");
+  const re = new RegExp(`^\\s*(?:${label})\\s*:\\s*(.+)$`, "im");
   return text.match(re)?.[1].trim() ?? "";
 }
 
@@ -269,6 +353,66 @@ function parseFaq(block: string): FaqItem[] {
   return items;
 }
 
+/**
+ * Recorta o bloco de um rótulo até o próximo rótulo em MAIÚSCULAS.
+ *
+ * Recortar por linha em branco perderia a lista quando o modelo não pula
+ * linha — que é boa parte das vezes.
+ */
+function blockAfter(text: string, label: string): string {
+  const parts = text.split(new RegExp(`^\\s*(?:${label})\\s*:?\\s*$`, "im"));
+  if (parts.length < 2) return "";
+  return parts[1].split(/^\s*[A-Z_]{4,}\s*:/m)[0];
+}
+
+/** Itens de uma lista com hífen/asterisco, já limpos. */
+function bulletList(block: string, minLength = 3): string[] {
+  return block
+    .split("\n")
+    .map((l) => l.replace(/^\s*[-*•]\s*/, "").trim())
+    .filter((l) => l.length >= minLength && !/^\(/.test(l))
+    .slice(0, 8);
+}
+
+/**
+ * Notas por critério, no formato "- Critério: 8.5".
+ *
+ * Aceita vírgula decimal porque o modelo escreve em português e alterna entre
+ * "8.5" e "8,5" na mesma resposta.
+ */
+function parseScores(block: string): ScoreEntry[] {
+  const entries: ScoreEntry[] = [];
+  for (const line of block.split("\n")) {
+    const m = line.match(/^\s*[-*•]?\s*([^:]{2,40}?)\s*:\s*([0-9]+(?:[.,][0-9]+)?)\s*(?:\/\s*10)?\s*$/);
+    if (!m) continue;
+    const score = normalizeScore(m[2]);
+    const label = m[1].trim();
+    if (score === null || !label) continue;
+    entries.push({ label, score });
+    if (entries.length >= 6) break;
+  }
+  return entries;
+}
+
+function parseReviewStructure(text: string): ReviewStructure | undefined {
+  const scores = parseScores(blockAfter(text, "NOTAS"));
+  const pros = bulletList(blockAfter(text, "PROS|PR[ÓO]S"));
+  const cons = bulletList(blockAfter(text, "CONTRAS"));
+  const forWhom = bulletList(blockAfter(text, "PARA_QUEM"));
+  const notForWhom = bulletList(blockAfter(text, "NAO_PARA_QUEM|N[ÃA]O_PARA_QUEM"));
+  const verdict = pick(text, "VEREDITO|VEREDICTO");
+  const expertTip = pick(text, "DICA_ESPECIALISTA");
+
+  // Sem nenhum campo da estrutura, o artigo é tratado como texto corrido — é o
+  // caso de um modelo que ignorou o formato, e um bloco vazio na página seria
+  // pior do que bloco nenhum.
+  const hasAny =
+    scores.length > 0 || pros.length > 0 || cons.length > 0 || forWhom.length > 0 || notForWhom.length > 0 || !!verdict;
+  if (!hasAny) return undefined;
+
+  return { scores, overall: overallScore(scores), pros, cons, forWhom, notForWhom, verdict, expertTip };
+}
+
 export function parseGeneratedContent(raw: string): GeneratedContent {
   const text = (raw || "").replace(/\r\n/g, "\n").trim();
   if (!text) throw new Error("A IA não devolveu nada. Tente de novo ou troque o modelo em Configurações.");
@@ -289,12 +433,7 @@ export function parseGeneratedContent(raw: string): GeneratedContent {
   const metaDescription = pick(text, "META_DESCRIPTION").slice(0, META_DESCRIPTION_MAX);
   const slugRaw = pick(text, "SLUG");
 
-  // Os pontos-chave ficam entre o rótulo e o próximo rótulo em MAIÚSCULAS —
-  // recortar por linha em branco perderia a lista quando o modelo não pula
-  // linha, que é a metade das vezes.
-  const takeawaysBlock = (text.split(/^\s*PONTOS_CHAVE\s*:?\s*$/im)[1] ?? "").split(
-    /^\s*[A-Z_]{4,}\s*:/m,
-  )[0];
+  const takeawaysBlock = blockAfter(text, "PONTOS_CHAVE");
 
   return {
     title,
@@ -319,6 +458,7 @@ export function parseGeneratedContent(raw: string): GeneratedContent {
       .slice(0, 5),
     imagePrompt: pick(text, "IMAGEM_PROMPT"),
     imageAlt: pick(text, "IMAGEM_ALT"),
+    review: parseReviewStructure(text),
   };
 }
 
@@ -369,6 +509,11 @@ export interface AssembleOptions {
   relatedHtml?: string;
   /** JSON-LD completo do artigo, montado por buildArticleJsonLd. */
   jsonLd?: string;
+  /** Nome do produto avaliado — habilita os dados estruturados de Review. */
+  productName?: string;
+  productBrand?: string;
+  /** Quem assina o review nos dados estruturados (o site). */
+  publisher?: string;
 }
 
 /** Junta resposta rápida, corpo, FAQ, CTA e dados estruturados no HTML final. */
@@ -395,7 +540,33 @@ export function assembleArticleHtml(content: GeneratedContent, options: Assemble
   if (options.videoHtml) blocks.push(options.videoHtml);
   else if (options.videoPending) blocks.push(VIDEO_PENDING_MARKER);
 
+  const review = content.review;
+
+  // A caixa de notas vem ANTES do corpo: é o primeiro dado que quem decide uma
+  // compra procura, e enterrá-la no fim do artigo faz essa pessoa sair da
+  // página para procurar a nota em outro site.
+  if (review) {
+    const scoreBlock = buildScoreBlock(review.scores, review.overall);
+    if (scoreBlock) blocks.push(scoreBlock);
+  }
+
   blocks.push(content.bodyHtml);
+
+  // Prós/contras, público e dica vêm depois do corpo e antes da CTA: o leitor
+  // já tem o contexto para julgar, e é exatamente o ponto em que ele decide.
+  if (review) {
+    const prosCons = buildProsConsTable(review.pros, review.cons);
+    if (prosCons) blocks.push(prosCons);
+
+    const audience = buildAudienceBlock(review.forWhom, review.notForWhom);
+    if (audience) blocks.push(audience);
+
+    const tip = buildExpertTip(review.expertTip);
+    if (tip) blocks.push(tip);
+
+    const verdict = buildVerdictBlock(review.verdict, review.overall);
+    if (verdict) blocks.push(verdict);
+  }
 
   if (options.ctaUrl && !options.ctaProblem) {
     const label = escapeHtml(options.ctaLabel || "Ver na loja");
@@ -437,6 +608,20 @@ export function assembleArticleHtml(content: GeneratedContent, options: Assemble
   // não passa o schema completo.
   if (options.jsonLd) blocks.push(options.jsonLd);
   else if (content.faq.length > 0) blocks.push(buildFaqJsonLd(content.faq));
+
+  // Review schema: a nota que ESTE artigo deu, e só quando há um produto
+  // nomeado e uma nota calculada. É o que rende a estrela no resultado de
+  // busca — ver buildReviewJsonLd sobre por que nunca sai aggregateRating.
+  if (review?.overall !== null && review?.overall !== undefined && options.productName) {
+    const reviewLd = buildReviewJsonLd({
+      productName: options.productName,
+      brand: options.productBrand,
+      score: review.overall,
+      publisher: options.publisher,
+      reviewBody: review.verdict || content.quickAnswer,
+    });
+    if (reviewLd) blocks.push(reviewLd);
+  }
 
   return blocks.filter(Boolean).join("\n\n");
 }
