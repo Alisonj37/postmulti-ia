@@ -390,6 +390,7 @@ export default function ContentStudio() {
           keyTakeaways: plan.keyTakeaways,
           imagePrompt: plan.imagePrompt,
           imageAlt: plan.imageAlt,
+          review: plan.review,
         };
       }
       setContent(parsed);

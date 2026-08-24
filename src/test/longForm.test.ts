@@ -115,6 +115,58 @@ describe("buildOutlinePrompt", () => {
   it("proíbe seção genérica de conclusão", () => {
     expect(buildOutlinePrompt(BRIEF, 2500, 6)).toMatch(/Conclusão/);
   });
+
+  it("no modo review, pede a estrutura (nota, prós/contras, veredito) na PRÓPRIA pauta", () => {
+    // Sem isto, review de tamanho padrão/longo — que é o caminho default —
+    // sairia sem nota nem veredito, porque só o caminho "curto" passa pelo
+    // buildContentPrompt. E tem que vir na pauta, não numa chamada própria:
+    // uma requisição a mais por artigo dobraria o custo à toa.
+    const p = buildOutlinePrompt({ ...BRIEF, mode: "review", topic: "Fone XYZ" }, 2500, 6);
+    expect(p).toContain("NOTAS:");
+    expect(p).toContain("CONTRAS:");
+    expect(p).toContain("VEREDITO:");
+  });
+
+  it("artigo comum não carrega a estrutura de review", () => {
+    expect(buildOutlinePrompt(BRIEF, 2500, 6)).not.toContain("VEREDITO:");
+  });
+});
+
+describe("parseOutline — estrutura do review no artigo longo", () => {
+  const PAUTA_REVIEW = `TITULO: Fone XYZ vale a pena?
+RESPOSTA_RAPIDA: Vale para quem viaja.
+SECOES:
+1. TITULO: O que é o Fone XYZ? | ANGULO: apresentação
+2. TITULO: Vale a pena? | ANGULO: decisão
+NOTAS:
+- Qualidade: 8.0
+- Autonomia: 9,0
+PROS:
+- Bateria dura 30 h
+CONTRAS:
+- Sem cancelamento de ruído
+PARA_QUEM:
+- Quem viaja muito
+NAO_PARA_QUEM:
+- Quem grava podcast
+DICA_ESPECIALISTA: Compre a capa junto.
+VEREDITO: Bom pelo preço.`;
+
+  it("a pauta de review devolve nota, prós/contras e veredito", () => {
+    const plan = parseOutline(PAUTA_REVIEW, 400);
+    expect(plan.review?.overall).toBe(8.5);
+    expect(plan.review?.pros).toEqual(["Bateria dura 30 h"]);
+    expect(plan.review?.cons).toEqual(["Sem cancelamento de ruído"]);
+    expect(plan.review?.verdict).toContain("Bom pelo preço");
+  });
+
+  it("as seções continuam sendo lidas, sem se confundir com os campos do review", () => {
+    expect(parseOutline(PAUTA_REVIEW, 400).sections).toHaveLength(2);
+  });
+
+  it("pauta de artigo comum não ganha estrutura de review vazia", () => {
+    expect(parseOutline(PAUTA, 400).review).toBeUndefined();
+  });
 });
 
 describe("buildSectionPrompt", () => {

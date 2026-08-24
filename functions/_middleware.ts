@@ -1311,6 +1311,7 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
       keyTakeaways: plan.keyTakeaways,
       imagePrompt: plan.imagePrompt,
       imageAlt: plan.imageAlt,
+      review: plan.review,
     };
   }
 
