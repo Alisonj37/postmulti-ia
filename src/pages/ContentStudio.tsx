@@ -52,6 +52,7 @@ import {
   planSectionBudget,
   type ArticleLength,
 } from "../../cf-shared/longForm";
+import { OUTLINE_MAX_TOKENS, maxTokensForWords } from "../../cf-shared/articleQuota";
 import { edgeErrorMessage, fetchApiKeysForEdge, invokeEdgeFunction, type GenerateImageResponse } from "@/services/edgeFunctionDebug";
 
 import { searchProducts, getProductDetails, type ProductCandidate } from "@/services/productLookupService";
@@ -367,14 +368,14 @@ export default function ContentStudio() {
 
       let parsed;
       if (length === "curto") {
-        parsed = parseGeneratedContent((await generateRaw(prompt, modelId)).content);
+        parsed = parseGeneratedContent((await generateRaw(prompt, modelId, maxTokensForWords(LENGTH_TARGETS[length]))).content);
       } else {
         // Pauta primeiro, seções depois: uma chamada só para 3.000 palavras é
         // cortada no meio e as últimas seções repetem as primeiras.
         const budget = planSectionBudget(LENGTH_TARGETS[length]);
         setProgress("Montando a pauta...");
         const plan = parseOutline(
-          (await generateRaw(buildOutlinePrompt(brief, LENGTH_TARGETS[length], budget.count), modelId)).content,
+          (await generateRaw(buildOutlinePrompt(brief, LENGTH_TARGETS[length], budget.count), modelId, OUTLINE_MAX_TOKENS)).content,
           budget.wordsEach,
         );
 
@@ -382,7 +383,11 @@ export default function ContentStudio() {
         for (let i = 0; i < plan.sections.length; i++) {
           setProgress(`Escrevendo ${i + 1} de ${plan.sections.length}: ${plan.sections[i].heading}`);
           try {
-            partes.push(cleanSectionHtml((await generateRaw(buildSectionPrompt(brief, plan, i), modelId)).content));
+            partes.push(
+            cleanSectionHtml(
+              (await generateRaw(buildSectionPrompt(brief, plan, i), modelId, maxTokensForWords(plan.sections[i].targetWords))).content,
+            ),
+          );
           } catch (e) {
             // Uma seção que falha não derruba o artigo, mas some do texto —
             // então precisa aparecer, não sumir junto.
