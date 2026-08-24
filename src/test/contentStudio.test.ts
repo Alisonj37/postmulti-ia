@@ -403,3 +403,69 @@ describe("buildFaqJsonLd", () => {
     expect(json.mainEntity[0].acceptedAnswer.text).toBe("R.");
   });
 });
+
+describe("modo comparativo", () => {
+  const BRIEF_COMP = {
+    mode: "comparativo" as const,
+    topic: "melhor fone bluetooth até R$300",
+    products: [{ name: "Fone A" }, { name: "Fone B" }],
+  };
+
+  it("o prompt nomeia os produtos e pede o bloco COMPARATIVO", () => {
+    const p = buildContentPrompt(BRIEF_COMP);
+    expect(p).toContain("Fone A");
+    expect(p).toContain("Fone B");
+    expect(p).toContain("COMPARATIVO:");
+    expect(p).toContain("MELHOR_PARA");
+  });
+
+  it("comparativo também é conteúdo monetizado: proíbe fingir teste pessoal", () => {
+    expect(buildContentPrompt(BRIEF_COMP)).toContain("ANÁLISE BASEADA EM PESQUISA");
+  });
+
+  it("lê um veredito por produto, com nota e destaques", () => {
+    const raw = `TITULO: Melhor fone até R$300
+CORPO_HTML:
+<p>Corpo</p>
+COMPARATIVO:
+- PRODUTO: Fone A | NOTA: 8,5 | MELHOR_PARA: Melhor autonomia | DESTAQUES: 30 h de bateria; leve
+- PRODUTO: Fone B | NOTA: 7 | MELHOR_PARA: Melhor preço | DESTAQUES: mais barato`;
+    const c = parseGeneratedContent(raw);
+    expect(c.comparison).toHaveLength(2);
+    expect(c.comparison![0]).toMatchObject({ name: "Fone A", score: 8.5, bestFor: "Melhor autonomia" });
+    expect(c.comparison![0].highlights).toEqual(["30 h de bateria", "leve"]);
+    expect(c.comparison![1].score).toBe(7);
+  });
+
+  it("artigo sem o bloco não ganha comparativo vazio", () => {
+    expect(parseGeneratedContent("TITULO: x\nCORPO_HTML:\n<p>y</p>").comparison).toBeUndefined();
+  });
+
+  it("monta a tabela antes do corpo, com a CTA de cada produto", () => {
+    const content: GeneratedContent = {
+      ...CONTENT,
+      comparison: [
+        { name: "Fone A", score: 8.5, bestFor: "Autonomia", highlights: ["30 h"] },
+        { name: "Fone B", score: 7, bestFor: "Preço", highlights: ["barato"] },
+      ],
+    };
+    const html = assembleArticleHtml(content, {
+      comparedLinks: {
+        "Fone A": { ctaUrl: "https://amzn/a?tag=t", ctaLabel: "Ver na Amazon" },
+        "Fone B": { ctaUrl: "https://amzn/b?tag=t", ctaLabel: "Ver na Amazon" },
+      },
+    });
+    expect(html).toContain("pmia-comparativo");
+    expect(html).toContain("https://amzn/a?tag=t");
+    expect(html).toContain("https://amzn/b?tag=t");
+    expect(html.indexOf("pmia-comparativo")).toBeLessThan(html.indexOf("Corpo"));
+  });
+
+  it("um produto só não vira tabela de comparação", () => {
+    const content: GeneratedContent = {
+      ...CONTENT,
+      comparison: [{ name: "Fone A", score: 8, highlights: [] }],
+    };
+    expect(assembleArticleHtml(content)).not.toContain("pmia-comparativo");
+  });
+});

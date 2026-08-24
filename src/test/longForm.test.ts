@@ -217,3 +217,32 @@ describe("countWords", () => {
   });
 });
 
+
+describe("comparativo no artigo longo", () => {
+  it("a pauta do comparativo pede o bloco COMPARATIVO", () => {
+    // Mesma armadilha do review: sem isto, comparativo de tamanho padrão (o
+    // default) sairia sem tabela, porque só o caminho "curto" passa pelo
+    // buildContentPrompt.
+    const p = buildOutlinePrompt(
+      { ...BRIEF, mode: "comparativo", topic: "melhor fone", products: [{ name: "Fone A" }, { name: "Fone B" }] },
+      2500,
+      6,
+    );
+    expect(p).toContain("Fone A");
+    expect(p).toContain("COMPARATIVO:");
+  });
+
+  it("a pauta devolve o veredito de cada produto", () => {
+    const pauta = `TITULO: Melhor fone
+SECOES:
+1. TITULO: Qual escolher | ANGULO: decisão
+2. TITULO: Como comparam | ANGULO: specs
+COMPARATIVO:
+- PRODUTO: Fone A | NOTA: 8.5 | MELHOR_PARA: Autonomia | DESTAQUES: 30 h
+- PRODUTO: Fone B | NOTA: 7 | MELHOR_PARA: Preço | DESTAQUES: barato`;
+    const plan = parseOutline(pauta, 400);
+    expect(plan.comparison).toHaveLength(2);
+    expect(plan.comparison![0].name).toBe("Fone A");
+    expect(plan.sections).toHaveLength(2);
+  });
+});
