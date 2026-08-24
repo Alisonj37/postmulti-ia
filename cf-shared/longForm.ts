@@ -55,6 +55,14 @@ export function normalizeLength(value: unknown): ArticleLength {
 
 /** Acima disso, uma chamada só passa a cortar o texto no meio. */
 const MAX_WORDS_PER_CALL = 700;
+
+/**
+ * Quanto do material de pesquisa vai em CADA seção.
+ *
+ * É menor que o da pauta porque este trecho é reenviado a cada chamada: num
+ * artigo de 9 seções, cada 1.000 caracteres aqui viram 9.000 pagos.
+ */
+const SECTION_SOURCE_CHARS = 4000;
 /** Menos que isso vira uma seção sem substância, só para cumprir tabela. */
 const MIN_WORDS_PER_SECTION = 250;
 
@@ -286,7 +294,14 @@ export function buildSectionPrompt(brief: ContentBrief, plan: ArticlePlan, index
   }
 
   if (brief.sourceMaterial) {
-    parts.push(`Material de pesquisa (reescreva com suas palavras, nunca copie):\n${brief.sourceMaterial.slice(0, 10000)}`);
+    // Menos material por seção do que na pauta, de propósito: este trecho é
+    // reenviado em TODAS as chamadas de seção, então 10.000 caracteres viravam
+    // 90.000 num artigo de 9 seções — o mesmo texto pago nove vezes. A pauta
+    // (que a seção recebe inteira acima) já carrega o que foi decidido a
+    // partir do material; aqui basta a base factual para não inventar dado.
+    parts.push(
+      `Material de pesquisa (reescreva com suas palavras, nunca copie):\n${brief.sourceMaterial.slice(0, SECTION_SOURCE_CHARS)}`,
+    );
   }
 
   if (brief.mode === "review" && brief.experience !== "hands_on") {

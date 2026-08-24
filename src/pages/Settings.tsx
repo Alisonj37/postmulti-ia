@@ -174,6 +174,17 @@ const API_KEYS_CONFIG = [
     docsUrl: "https://www.mercadolivre.com.br/afiliados/linkbuilder",
   },
   {
+    id: "artigos_por_dia",
+    label: "Artigos por dia (teto de gasto)",
+    apiKeyName: "artigos_por_dia",
+    envKey: undefined,
+    icon: "🧯",
+    description:
+      "Quantos artigos a IA pode gerar por dia. Um artigo 'padrão' faz 5 chamadas à API e um 'completo' faz 9 — sem teto, um dia de testes vira uma conta alta. Em branco usa 10. Escreva 0 para desligar o limite",
+    placeholder: "10",
+    docsUrl: "https://platform.openai.com/usage",
+  },
+  {
     id: "amazon_scraped_images",
     label: "Amazon — publicar foto do produto vinda da busca",
     apiKeyName: "amazon_scraped_images",
