@@ -24,7 +24,13 @@ export interface ChatMessage {
 
 export interface ChatBodyOptions {
   model: string;
-  messages: ChatMessage[];
+  /**
+   * Quase todo chamador manda uma conversa simples (ChatMessage). O laço do
+   * agente Max manda também mensagens de ferramenta — role "tool" com
+   * tool_call_id, e mensagens do assistente com tool_calls — que não cabem
+   * naquela forma. A forma solta existe para esse caso; prefira ChatMessage.
+   */
+  messages: ChatMessage[] | Record<string, unknown>[];
   /**
    * Output budget. On reasoning models this also covers the hidden reasoning
    * tokens, so a budget sized for the visible answer alone can be consumed

@@ -1,10 +1,15 @@
 // Cloudflare replacement for the Supabase "max-chat" edge function.
-// Streams the MAX assistant (OpenAI gpt-5.5) using the key sent in the body
-// (managed in Settings). No DB — the frontend keeps the conversation locally.
+// Streams the MAX assistant using the key sent in the body (managed in
+// Settings). No DB — the frontend keeps the conversation locally.
 // Route: /api/max-chat
+//
+// Este é o Max de BOLSO (a bolinha de chat), que só conversa. O Max que
+// EXECUTA — com as ferramentas do MCP, memória e várias conversas — está em
+// max-agent.ts.
 
 import { requireSession } from "../../cf-shared/session";
 import { chatCompletionBody } from "../../cf-shared/openaiChat";
+import { DEFAULT_SERVER_MODEL } from "../../cf-shared/aiModels";
 
 interface Env {
   APP_PASSWORD?: string;
@@ -40,10 +45,14 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify(
         chatCompletionBody("openai", {
-          model: "gpt-5.5",
+          // Estava cravado em gpt-5.5, um modelo caro, numa bolinha de chat
+          // que só bate papo — e sem o dono ter escolhido isso em lugar
+          // nenhum. Conversa vai no modelo barato como todo o resto.
+          model: DEFAULT_SERVER_MODEL,
           messages: [{ role: "system", content: SYSTEM_PROMPT }, ...messages.slice(-20)],
           stream: true,
-          maxTokens: 4000,
+          maxTokens: 1600,
+          reasoningEffort: "low",
           temperature: 0.8,
         })
       ),

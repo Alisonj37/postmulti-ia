@@ -1,0 +1,290 @@
+// O agente Max: o mesmo poder do servidor MCP, com memória e várias conversas.
+//
+// O QUE MUDA EM RELAÇÃO AO /api/max-chat ANTIGO:
+//
+// O Max era só conversa — sabia falar sobre publicar, mas não publicava. As 84
+// ferramentas existiam apenas para quem conectava um cliente MCP de fora, o
+// que deixava o próprio aplicativo como o lugar MENOS capaz de usar as
+// próprias funções. Aqui ele roda o laço de agente com as MESMAS ferramentas
+// (importadas do _middleware, não copiadas — ver TOOLS lá).
+//
+// POR QUE O LAÇO RODA NO SERVIDOR, E NÃO NO NAVEGADOR:
+//
+// O pedido era deixar um chat trabalhando e abrir outro. Um laço no navegador
+// morre quando a aba troca de tela, e a tarefa morre junto. Aqui cada passo é
+// gravado no KV antes do seguinte, então:
+//
+//   • trocar de conversa não interrompe nada — o laço continua no servidor;
+//   • se a conexão cair no meio, o que já foi feito está gravado, e a conversa
+//     volta exatamente de onde parou em vez de recomeçar (e repetir efeitos
+//     que já aconteceram, como publicar duas vezes).
+//
+// Rota: /api/max-agent
+//   POST { conversationId?, message, autoApprove? } -> { conversation }
+//   GET  ?id=<id>   -> { conversation }   (para a tela buscar o andamento)
+//   GET             -> { conversations }  (índice da barra lateral)
+//   DELETE { id }   -> { ok }
+
+import { requireSession } from "../../cf-shared/session";
+import { readList, readRecord, writeList, type KVNamespace } from "../../cf-shared/kvStore";
+import { chatCompletionBody } from "../../cf-shared/openaiChat";
+import { resolveServerModel } from "../../cf-shared/aiModels";
+import { toChatTools, isWriteTool } from "../../cf-shared/maxTools";
+import {
+  MAX_INDEX_KEY,
+  conversationKey,
+  newConversation,
+  summarize,
+  titleFrom,
+  toApiMessages,
+  trimMessages,
+  upsertSummary,
+  type MaxConversation,
+  type MaxConversationSummary,
+  type MaxMessage,
+  type MaxToolCall,
+} from "../../cf-shared/maxChat";
+import { TOOLS, callTool, type Env as McpEnv } from "../_middleware";
+
+/**
+ * O KV do Cloudflare tem delete(), mas a interface compartilhada só declara
+ * get/put — nada mais no aplicativo apaga chave. Apagar conversa precisa, e
+ * fica opcional para o tipo continuar valendo onde o binding é um dublê.
+ */
+interface KVWithDelete extends KVNamespace {
+  delete?(key: string): Promise<void>;
+}
+
+type Env = McpEnv & { PMIA_KV?: KVWithDelete; APP_PASSWORD?: string };
+
+const cors: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+  "Access-Control-Allow-Headers": "authorization, content-type",
+};
+
+function json(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
+}
+
+const SYSTEM_PROMPT = `Você é MAX, o agente do PostMulti IA. Você não só aconselha — você EXECUTA, usando as ferramentas disponíveis.
+
+Como trabalhar:
+- Antes de agir, descubra o estado real com as ferramentas de leitura (list_sites, list_accounts, list_wordpress_posts, list_media_library...). Não pergunte ao usuário o que você mesmo pode consultar.
+- Faça uma coisa de cada vez e verifique o resultado antes de seguir.
+- Se uma ferramenta devolver aviso ou erro, LEIA o aviso: ele diz o que fazer. Não repita a mesma chamada esperando resultado diferente.
+- Quando terminar, diga em português o que foi feito, com os links e ids do que foi criado.
+- Nunca invente que fez algo: se uma ferramenta não foi chamada, aquilo não aconteceu.
+
+Sobre publicar: artigos vão como RASCUNHO por padrão. Só publique de verdade quando o usuário pedir com clareza.
+
+Responda sempre em português do Brasil, direto e sem enrolação.`;
+
+/** Teto de idas ao modelo numa mesma tarefa. */
+const MAX_STEPS = 12;
+
+async function loadConversation(kv: KVWithDelete | undefined, id: string): Promise<MaxConversation | null> {
+  return (await readRecord<MaxConversation>(kv, conversationKey(id))) ?? null;
+}
+
+async function saveConversation(kv: KVWithDelete | undefined, c: MaxConversation): Promise<void> {
+  if (!kv) return;
+  c.updatedAt = new Date().toISOString();
+  c.messages = trimMessages(c.messages);
+  await kv.put(conversationKey(c.id), JSON.stringify(c));
+  const index = await readList<MaxConversationSummary>(kv, MAX_INDEX_KEY);
+  await writeList(kv, MAX_INDEX_KEY, upsertSummary(index, summarize(c)));
+}
+
+interface ChatChoice {
+  message?: { content?: string | null; tool_calls?: { id: string; function?: { name?: string; arguments?: string } }[] };
+}
+
+/**
+ * Um passo: manda a conversa ao modelo e devolve o que ele decidiu.
+ *
+ * O laço fica fora desta função para cada passo poder ser GRAVADO antes do
+ * seguinte — é o que permite retomar de onde parou.
+ */
+async function askModel(
+  apiKey: string,
+  model: string,
+  messages: MaxMessage[],
+): Promise<{ content: string; toolCalls: MaxToolCall[] }> {
+  const res = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ...chatCompletionBody("openai", {
+        model,
+        messages: [{ role: "system", content: SYSTEM_PROMPT }, ...toApiMessages(messages)],
+        maxTokens: 3000,
+        reasoningEffort: "low",
+      }),
+      tools: toChatTools(TOOLS),
+      tool_choice: "auto",
+    }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`A OpenAI respondeu ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`);
+  }
+
+  const data = (await res.json()) as { choices?: ChatChoice[] };
+  const msg = data.choices?.[0]?.message;
+  return {
+    content: (msg?.content || "").trim(),
+    toolCalls: (msg?.tool_calls || []).map((t) => ({
+      id: t.id,
+      name: t.function?.name || "",
+      arguments: t.function?.arguments || "{}",
+    })),
+  };
+}
+
+/**
+ * Roda a tarefa até o modelo parar de pedir ferramentas.
+ *
+ * Grava a cada passo, de propósito: se o processo morrer no meio, o que já
+ * aconteceu de verdade (um post publicado, um artigo criado) está registrado —
+ * recomeçar do zero republicaria.
+ */
+async function runAgent(env: Env, conversation: MaxConversation, origin: string, autoApprove: boolean): Promise<void> {
+  const apiKey = (await getKey(env, "openai")) || "";
+  const modelo = resolveServerModel(await getKey(env, "modelo_servidor"));
+
+  try {
+    for (let step = 0; step < MAX_STEPS; step++) {
+      const { content, toolCalls } = await askModel(apiKey, modelo.model, conversation.messages);
+
+      conversation.messages.push({
+        role: "assistant",
+        content,
+        toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
+        at: new Date().toISOString(),
+      });
+      await saveConversation(env.PMIA_KV, conversation);
+
+      if (toolCalls.length === 0) break;
+
+      for (const call of toolCalls) {
+        let resultado: unknown;
+        try {
+          // Ferramenta que muda algo fora do aplicativo não roda sozinha sem
+          // permissão: o post já foi para a rede, não dá para desfazer daqui.
+          if (isWriteTool(call.name) && !autoApprove) {
+            resultado = {
+              recusado: true,
+              motivo:
+                `A ferramenta "${call.name}" altera algo fora do aplicativo (publica, apaga ou mexe no site) e a ` +
+                `execução automática está desligada nesta conversa. Explique ao usuário o que você faria e peça para ` +
+                `ele ligar "Executar ações automaticamente" se quiser que você siga.`,
+            };
+          } else {
+            const args = JSON.parse(call.arguments || "{}") as Record<string, unknown>;
+            resultado = await callTool(env, call.name, args, origin);
+          }
+        } catch (e) {
+          // O erro volta para o modelo como resultado, não como exceção: as
+          // ferramentas deste app explicam o conserto na própria mensagem, e é
+          // lendo isso que o agente corrige o rumo sozinho.
+          resultado = { erro: e instanceof Error ? e.message : "erro desconhecido" };
+        }
+
+        conversation.messages.push({
+          role: "tool",
+          toolCallId: call.id,
+          name: call.name,
+          content: JSON.stringify(resultado).slice(0, 12000),
+          at: new Date().toISOString(),
+        });
+        await saveConversation(env.PMIA_KV, conversation);
+      }
+    }
+    conversation.status = "idle";
+  } catch (e) {
+    conversation.status = "error";
+    conversation.error = e instanceof Error ? e.message : "erro desconhecido";
+  }
+  await saveConversation(env.PMIA_KV, conversation);
+}
+
+async function getKey(env: Env, name: string): Promise<string | null> {
+  if (!env.PMIA_KV) return null;
+  try {
+    const blob = await env.PMIA_KV.get("api_keys");
+    if (!blob) return null;
+    return (JSON.parse(blob) as Record<string, string>)[name] || null;
+  } catch {
+    return null;
+  }
+}
+
+export const onRequest = async (context: {
+  request: Request;
+  env: Env;
+  waitUntil?: (p: Promise<unknown>) => void;
+}): Promise<Response> => {
+  const { request, env } = context;
+  if (request.method === "OPTIONS") return new Response(null, { headers: cors });
+  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  if (!env.PMIA_KV) return json({ error: "Armazenamento (KV) não configurado no Cloudflare" }, 503);
+
+  const url = new URL(request.url);
+
+  if (request.method === "GET") {
+    const id = url.searchParams.get("id");
+    if (id) {
+      const c = await loadConversation(env.PMIA_KV, id);
+      return c ? json({ conversation: c }) : json({ error: "Conversa não encontrada" }, 404);
+    }
+    return json({ conversations: await readList<MaxConversationSummary>(env.PMIA_KV, MAX_INDEX_KEY) });
+  }
+
+  if (request.method === "DELETE") {
+    const { id } = (await request.json().catch(() => ({}))) as { id?: string };
+    if (!id) return json({ error: "Informe 'id'." }, 400);
+    await env.PMIA_KV.delete?.(conversationKey(id));
+    const index = await readList<MaxConversationSummary>(env.PMIA_KV, MAX_INDEX_KEY);
+    await writeList(env.PMIA_KV, MAX_INDEX_KEY, index.filter((s) => s.id !== id));
+    return json({ ok: true });
+  }
+
+  if (request.method !== "POST") return json({ error: "Método não suportado" }, 405);
+
+  const body = (await request.json().catch(() => ({}))) as {
+    conversationId?: string;
+    message?: string;
+    autoApprove?: boolean;
+  };
+  const texto = (body.message || "").trim();
+  if (!texto) return json({ error: "Informe 'message'." }, 400);
+
+  if (!(await getKey(env, "openai"))) {
+    return json({ error: "Chave da OpenAI não configurada. Cadastre em Configurações." }, 400);
+  }
+
+  const conversation =
+    (body.conversationId ? await loadConversation(env.PMIA_KV, body.conversationId) : null) ??
+    newConversation(body.conversationId || crypto.randomUUID());
+
+  if (conversation.status === "running") {
+    return json({ error: "Esta conversa já está trabalhando. Espere terminar ou abra uma nova.", conversation }, 409);
+  }
+
+  if (conversation.messages.length === 0) conversation.title = titleFrom(texto);
+  conversation.messages.push({ role: "user", content: texto, at: new Date().toISOString() });
+  conversation.status = "running";
+  conversation.error = undefined;
+  await saveConversation(env.PMIA_KV, conversation);
+
+  // waitUntil é o que faz o trabalho continuar depois da resposta sair: a tela
+  // recebe a conversa marcada como "running" na hora, o usuário troca de chat,
+  // e o laço segue aqui até o fim. Sem ele, fechar a tela mataria a tarefa no
+  // meio — que é exatamente o que o usuário pediu para não acontecer.
+  const tarefa = runAgent(env, conversation, url.origin, body.autoApprove === true);
+  if (context.waitUntil) context.waitUntil(tarefa);
+  else await tarefa;
+
+  return json({ conversation });
+};
