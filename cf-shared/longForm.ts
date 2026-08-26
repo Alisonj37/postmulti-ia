@@ -113,6 +113,60 @@ export function planSectionBudget(targetWords: number): { count: number; wordsEa
   };
 }
 
+/**
+ * Quantas seções escrever ao mesmo tempo.
+ *
+ * Não é "quanto mais melhor": disparar dez chamadas juntas convida 429, e aí a
+ * espera do retry devolve o tempo que a paralelização economizou.
+ */
+export const SECTION_CONCURRENCY = 4;
+
+/**
+ * Escreve as seções do artigo em paralelo, algumas de cada vez.
+ *
+ * POR QUE NÃO EM FILA:
+ *
+ * As seções são independentes — cada prompt recebe a pauta INTEIRA para saber
+ * o que não repetir (ver buildSectionPrompt), e nenhuma lê o texto da anterior.
+ * Em fila, um artigo de dez seções eram dez idas ao modelo esperando uma pela
+ * outra: minutos de relógio para um trabalho que não tinha ordem nenhuma a
+ * respeitar. E tempo de relógio é o que mata a tarefa do agente, que roda
+ * dentro de um worker com prazo para terminar.
+ *
+ * O texto sai NA ORDEM DA PAUTA de qualquer jeito: quem termina primeiro não
+ * fura a fila do artigo, só a da escrita.
+ *
+ * Uma seção que falha não derruba o artigo, mas some do texto — por isso o
+ * erro é avisado em vez de engolido.
+ */
+export async function writeSections(
+  plan: ArticlePlan,
+  write: (index: number) => Promise<string>,
+  onError: (heading: string, message: string) => void,
+  concurrency = SECTION_CONCURRENCY,
+): Promise<string[]> {
+  const escritas: (string | null)[] = plan.sections.map(() => null);
+  let proxima = 0;
+
+  const trabalhador = async (): Promise<void> => {
+    for (;;) {
+      const i = proxima++;
+      if (i >= plan.sections.length) return;
+      try {
+        escritas[i] = await write(i);
+      } catch (e) {
+        onError(plan.sections[i].heading, e instanceof Error ? e.message : "erro desconhecido");
+      }
+    }
+  };
+
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, plan.sections.length) }, trabalhador),
+  );
+
+  return escritas.filter((s): s is string => s !== null);
+}
+
 const OUTLINE_RULES = `Regras da pauta:
 - Cada seção responde a UMA dúvida diferente de quem busca o assunto. Duas seções não podem responder à mesma coisa com outras palavras.
 - Pelo menos metade dos títulos em forma de pergunta real de busca.

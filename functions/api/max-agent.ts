@@ -35,6 +35,7 @@ import {
   closeDanglingToolCalls,
   conversationKey,
   newConversation,
+  recoverIfStale,
   summarize,
   titleFrom,
   toApiMessages,
@@ -85,7 +86,14 @@ Responda sempre em português do Brasil, direto e sem enrolação.`;
 const MAX_STEPS = 12;
 
 async function loadConversation(kv: KVWithDelete | undefined, id: string): Promise<MaxConversation | null> {
-  return (await readRecord<MaxConversation>(kv, conversationKey(id))) ?? null;
+  const guardada = await readRecord<MaxConversation>(kv, conversationKey(id));
+  if (!guardada) return null;
+
+  // Destrava aqui, na leitura, porque é o único momento em que alguém volta a
+  // olhar a conversa: quem morreu no meio não escreve o próprio atestado.
+  const c = recoverIfStale(guardada);
+  if (c.status !== guardada.status) await saveConversation(kv, c);
+  return c;
 }
 
 async function saveConversation(kv: KVWithDelete | undefined, c: MaxConversation): Promise<void> {

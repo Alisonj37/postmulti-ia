@@ -72,6 +72,7 @@ import {
   LENGTH_TARGETS,
   buildOutlinePrompt,
   buildSectionPrompt,
+  writeSections,
   cleanSectionHtml,
   countWords,
   normalizeLength,
@@ -1365,24 +1366,18 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
       budget.wordsEach,
     );
 
-    const partes: string[] = [];
-    for (let i = 0; i < plan.sections.length; i++) {
-      try {
-        partes.push(
-          cleanSectionHtml(
-            await generateServerText(
-              chaves,
-              buildSectionPrompt(brief, plan, i),
-              maxTokensForWords(plan.sections[i].targetWords),
-            ),
+    const partes = await writeSections(
+      plan,
+      async (i) =>
+        cleanSectionHtml(
+          await generateServerText(
+            chaves,
+            buildSectionPrompt(brief, plan, i),
+            maxTokensForWords(plan.sections[i].targetWords),
           ),
-        );
-      } catch (e) {
-        // Uma seção que falha não pode derrubar o artigo inteiro — mas some do
-        // texto, então precisa aparecer no aviso.
-        avisos.push(`Seção "${plan.sections[i].heading}" não foi escrita: ${e instanceof Error ? e.message : "erro"}`);
-      }
-    }
+        ),
+      (heading, motivo) => avisos.push(`Seção "${heading}" não foi escrita: ${motivo}`),
+    );
     if (partes.length === 0) throw new Error("Nenhuma seção foi escrita. Tente de novo ou troque o modelo.");
 
     content = {

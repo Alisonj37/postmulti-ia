@@ -9,6 +9,9 @@ import {
   parseOutline,
   parseSections,
   planSectionBudget,
+  writeSections,
+  SECTION_CONCURRENCY,
+  type ArticlePlan,
 } from "../../cf-shared/longForm";
 
 const BRIEF = { mode: "article" as const, topic: "Como funciona a DeepMind", keyword: "deepmind" };
@@ -244,5 +247,97 @@ COMPARATIVO:
     expect(plan.comparison).toHaveLength(2);
     expect(plan.comparison![0].name).toBe("Fone A");
     expect(plan.sections).toHaveLength(2);
+  });
+});
+
+describe("writeSections", () => {
+  const plano = (n: number): ArticlePlan =>
+    ({
+      title: "t",
+      sections: Array.from({ length: n }, (_, i) => ({ heading: `S${i}`, angle: "", targetWords: 300 })),
+    }) as ArticlePlan;
+
+  it("devolve as seções NA ORDEM DA PAUTA, não na ordem em que ficaram prontas", () => {
+    // Quem termina primeiro não pode furar a fila do artigo: com escrita
+    // paralela, a última seção costuma voltar antes da primeira.
+    return (async () => {
+      const r = await writeSections(
+        plano(4),
+        async (i) => {
+          await new Promise((ok) => setTimeout(ok, (4 - i) * 10));
+          return `texto ${i}`;
+        },
+        () => {},
+      );
+      expect(r).toEqual(["texto 0", "texto 1", "texto 2", "texto 3"]);
+    })();
+  });
+
+  it("escreve várias ao mesmo tempo — é o que tira minutos do relógio", () => {
+    // Em fila, dez seções esperando uma pela outra estouram o prazo do worker
+    // e a tarefa do agente morre pendurada.
+    return (async () => {
+      let simultaneas = 0;
+      let pico = 0;
+      await writeSections(
+        plano(8),
+        async (i) => {
+          pico = Math.max(pico, ++simultaneas);
+          await new Promise((ok) => setTimeout(ok, 5));
+          simultaneas--;
+          return `t${i}`;
+        },
+        () => {},
+        3,
+      );
+      expect(pico).toBe(3);
+    })();
+  });
+
+  it("não dispara todas de uma vez — rajada em bloco vira 429", () => {
+    return (async () => {
+      let pico = 0;
+      let simultaneas = 0;
+      await writeSections(
+        plano(10),
+        async () => {
+          pico = Math.max(pico, ++simultaneas);
+          await new Promise((ok) => setTimeout(ok, 5));
+          simultaneas--;
+          return "t";
+        },
+        () => {},
+      );
+      expect(pico).toBeLessThanOrEqual(SECTION_CONCURRENCY);
+    })();
+  });
+
+  it("uma seção que falha não derruba o artigo, mas é avisada", () => {
+    return (async () => {
+      const avisos: string[] = [];
+      const r = await writeSections(
+        plano(3),
+        async (i) => {
+          if (i === 1) throw new Error("sem crédito");
+          return `t${i}`;
+        },
+        (heading, motivo) => avisos.push(`${heading}: ${motivo}`),
+      );
+      expect(r).toEqual(["t0", "t2"]);
+      expect(avisos).toEqual(["S1: sem crédito"]);
+    })();
+  });
+
+  it("todas falhando devolve lista vazia, para quem chama poder recusar o artigo", () => {
+    return (async () => {
+      const r = await writeSections(
+        plano(3),
+        async () => {
+          throw new Error("x");
+        },
+        () => {},
+      );
+      expect(r).toEqual([]);
+    })();
   });
 });
