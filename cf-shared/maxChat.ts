@@ -164,6 +164,40 @@ export function closeDanglingToolCalls(messages: MaxMessage[]): MaxMessage[] {
   return saida;
 }
 
+/**
+ * Quanto tempo sem sinal de vida até dar a tarefa por morta.
+ *
+ * O laço grava a cada passo, então updatedAt é o batimento. O prazo é longo
+ * porque UMA chamada pode demorar de verdade — escrever um artigo é uma
+ * sequência de idas ao modelo — e matar uma tarefa viva é pior do que esperar.
+ */
+export const STALE_MS = 8 * 60 * 1000;
+
+/**
+ * Destrava a conversa que ficou marcada como "trabalhando" sem estar.
+ *
+ * O worker do Cloudflare tem prazo para terminar. Quando ele morre no meio,
+ * ninguém volta para escrever o estado final — e "running" é gravado, não
+ * calculado. Resultado: a conversa fica trabalhando para sempre, a tela bloqueia
+ * a digitação, e aquele chat morre sem nada indicando o motivo.
+ *
+ * Como o estado real não dá para saber daqui, o aviso diz o que checar em vez
+ * de afirmar que nada aconteceu: a tarefa pode ter publicado antes de morrer.
+ */
+export function recoverIfStale(c: MaxConversation, now = Date.now()): MaxConversation {
+  if (c.status !== "running") return c;
+  if (now - new Date(c.updatedAt).getTime() < STALE_MS) return c;
+
+  return {
+    ...c,
+    status: "error",
+    error:
+      "A tarefa parou sem terminar — o servidor tem prazo para concluir cada execução e este foi excedido. " +
+      "Parte do trabalho pode ter sido feita: confira no site antes de repetir, para não duplicar. " +
+      "Pode mandar outra mensagem nesta conversa normalmente.",
+  };
+}
+
 export function summarize(c: MaxConversation): MaxConversationSummary {
   return { id: c.id, title: c.title, updatedAt: c.updatedAt, status: c.status };
 }

@@ -47,6 +47,7 @@ import {
   LENGTH_TARGETS,
   buildOutlinePrompt,
   buildSectionPrompt,
+  writeSections,
   cleanSectionHtml,
   parseOutline,
   planSectionBudget,
@@ -379,21 +380,24 @@ export default function ContentStudio() {
           budget.wordsEach,
         );
 
-        const partes: string[] = [];
-        for (let i = 0; i < plan.sections.length; i++) {
-          setProgress(`Escrevendo ${i + 1} de ${plan.sections.length}: ${plan.sections[i].heading}`);
-          try {
-            partes.push(
-            cleanSectionHtml(
+        // Em paralelo, algumas de cada vez. O contador conta o que TERMINOU,
+        // não o que começou: com várias no ar ao mesmo tempo, "escrevendo a
+        // seção 3" não quer mais dizer nada.
+        let prontas = 0;
+        setProgress(`Escrevendo ${plan.sections.length} seções…`);
+        const partes = await writeSections(
+          plan,
+          async (i) => {
+            const html = cleanSectionHtml(
               (await generateRaw(buildSectionPrompt(brief, plan, i), modelId, maxTokensForWords(plan.sections[i].targetWords))).content,
-            ),
-          );
-          } catch (e) {
-            // Uma seção que falha não derruba o artigo, mas some do texto —
-            // então precisa aparecer, não sumir junto.
-            toast.warning(`Seção "${plan.sections[i].heading}" falhou: ${e instanceof Error ? e.message : "erro"}`);
-          }
-        }
+            );
+            setProgress(`${++prontas} de ${plan.sections.length} seções prontas`);
+            return html;
+          },
+          // Uma seção que falha não derruba o artigo, mas some do texto —
+          // então precisa aparecer, não sumir junto.
+          (heading, motivo) => toast.warning(`Seção "${heading}" falhou: ${motivo}`),
+        );
         if (partes.length === 0) throw new Error("Nenhuma seção foi escrita. Tente de novo ou troque o modelo.");
 
         parsed = {

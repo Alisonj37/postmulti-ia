@@ -4,11 +4,14 @@ import {
   closeDanglingToolCalls,
   conversationKey,
   newConversation,
+  recoverIfStale,
+  STALE_MS,
   summarize,
   titleFrom,
   toApiMessages,
   trimMessages,
   upsertSummary,
+  type MaxConversation,
   type MaxConversationSummary,
   type MaxMessage,
 } from "../../cf-shared/maxChat";
@@ -138,6 +141,43 @@ describe("closeDanglingToolCalls", () => {
     const respondidas = r.filter((m) => m.role === "tool").map((m) => m.toolCallId);
     expect(respondidas.sort()).toEqual(["a", "b"]);
     for (const id of respondidas) expect(pedidas.has(id!)).toBe(true);
+  });
+});
+
+describe("recoverIfStale", () => {
+  const rodando = (updatedAt: string): MaxConversation => ({
+    ...newConversation("x"),
+    status: "running",
+    updatedAt,
+  });
+
+  it("destrava a conversa que ficou 'trabalhando' sem estar", () => {
+    // O worker do Cloudflare tem prazo. Quando morre no meio, ninguém volta
+    // para escrever o estado final — e a conversa ficava trabalhando para
+    // sempre, com a digitação bloqueada e sem dizer por quê.
+    const c = recoverIfStale(rodando(new Date(Date.now() - STALE_MS - 1000).toISOString()));
+    expect(c.status).toBe("error");
+    expect(c.error).toBeTruthy();
+  });
+
+  it("o aviso manda CONFERIR, não afirma que nada aconteceu", () => {
+    // A tarefa pode ter publicado antes de morrer; mandar repetir às cegas
+    // duplicaria o post.
+    const c = recoverIfStale(rodando(new Date(Date.now() - STALE_MS - 1000).toISOString()));
+    expect(c.error).toMatch(/confira/i);
+    expect(c.error).toMatch(/duplicar/i);
+  });
+
+  it("não mata tarefa que ainda está viva", () => {
+    // Uma chamada só pode demorar de verdade — escrever um artigo é uma
+    // sequência de idas ao modelo. Matar uma tarefa viva é pior que esperar.
+    const c = rodando(new Date(Date.now() - 60_000).toISOString());
+    expect(recoverIfStale(c)).toBe(c);
+  });
+
+  it("não mexe em conversa parada, por mais antiga que seja", () => {
+    const c: MaxConversation = { ...newConversation("x"), updatedAt: "2020-01-01T00:00:00.000Z" };
+    expect(recoverIfStale(c)).toBe(c);
   });
 });
 
