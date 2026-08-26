@@ -49,8 +49,12 @@ export interface ChatBodyOptions {
    * section does not need deep reasoning, so "low" cuts the bill without
    * changing the visible result. OpenAI only — OpenRouter's auto route does
    * not take this parameter.
+   *
+   * "none" existe por causa das ferramentas: em /v1/chat/completions a OpenAI
+   * RECUSA (400) qualquer raciocínio junto de function tools, e manda usar
+   * "none". Sem isso o laço do agente não chega nem a começar.
    */
-  reasoningEffort?: "minimal" | "low" | "medium" | "high";
+  reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high";
 }
 
 export function chatCompletionBody(vendor: ChatVendor, opts: ChatBodyOptions): Record<string, unknown> {

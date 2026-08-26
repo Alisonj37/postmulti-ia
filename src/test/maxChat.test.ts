@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   MAX_CONVERSATIONS,
+  closeDanglingToolCalls,
   conversationKey,
   newConversation,
   summarize,
@@ -69,6 +70,74 @@ describe("trimMessages", () => {
     const r = trimMessages(messages, 3);
     expect(r.every((m) => m.role !== "tool")).toBe(true);
     expect(r[0].content).toBe("pronto");
+  });
+});
+
+describe("closeDanglingToolCalls", () => {
+  it("fecha o pedido que ficou sem resposta — senão a conversa trava em 400 para sempre", () => {
+    // Foi o que aconteceu de verdade: a OpenAI recusou o pedido, a tarefa
+    // morreu com uma chamada pendurada, e toda mensagem nova naquele chat
+    // voltaria erro.
+    const r = closeDanglingToolCalls([
+      msg("user", "publica"),
+      msg("assistant", "", { toolCalls: [{ id: "a", name: "publish_to_meta", arguments: "{}" }] }),
+    ]);
+    expect(r).toHaveLength(3);
+    expect(r[2].role).toBe("tool");
+    expect(r[2].toolCallId).toBe("a");
+  });
+
+  it("o resultado inventado diz NÃO SEI, não diz que falhou", () => {
+    // A chamada pode ter chegado a publicar. "Falhou" faria o agente publicar
+    // de novo; "deu certo" faria ele seguir em cima do que talvez não exista.
+    const r = closeDanglingToolCalls([
+      msg("assistant", "", { toolCalls: [{ id: "a", name: "publish_to_meta", arguments: "{}" }] }),
+    ]);
+    const dado = JSON.parse(r[1].content) as { interrompido: boolean; aviso: string };
+    expect(dado.interrompido).toBe(true);
+    expect(dado.aviso).toMatch(/NÃO presuma/);
+  });
+
+  it("completa só o que falta quando parte das chamadas respondeu", () => {
+    const r = closeDanglingToolCalls([
+      msg("assistant", "", {
+        toolCalls: [
+          { id: "a", name: "list_sites", arguments: "{}" },
+          { id: "b", name: "list_accounts", arguments: "{}" },
+        ],
+      }),
+      msg("tool", '{"ok":1}', { toolCallId: "a", name: "list_sites" }),
+    ]);
+    expect(r).toHaveLength(3);
+    expect(r[1].content).toBe('{"ok":1}');
+    expect(r[2].toolCallId).toBe("b");
+  });
+
+  it("não mexe em conversa que está inteira", () => {
+    const messages = [
+      msg("assistant", "", { toolCalls: [{ id: "a", name: "list_sites", arguments: "{}" }] }),
+      msg("tool", "{}", { toolCallId: "a", name: "list_sites" }),
+      msg("assistant", "pronto"),
+    ];
+    expect(closeDanglingToolCalls(messages)).toEqual(messages);
+  });
+
+  it("conversa sem ferramenta nenhuma passa igual", () => {
+    const messages = [msg("user", "oi"), msg("assistant", "olá")];
+    expect(closeDanglingToolCalls(messages)).toEqual(messages);
+  });
+
+  it("depois de fechar, toda mensagem de ferramenta tem a chamada que a originou", () => {
+    // É essa a regra que a API cobra; o teste checa a propriedade, não o
+    // formato do conserto.
+    const r = closeDanglingToolCalls([
+      msg("assistant", "", { toolCalls: [{ id: "a", name: "x", arguments: "{}" }] }),
+      msg("assistant", "", { toolCalls: [{ id: "b", name: "y", arguments: "{}" }] }),
+    ]);
+    const pedidas = new Set(r.flatMap((m) => m.toolCalls?.map((t) => t.id) || []));
+    const respondidas = r.filter((m) => m.role === "tool").map((m) => m.toolCallId);
+    expect(respondidas.sort()).toEqual(["a", "b"]);
+    for (const id of respondidas) expect(pedidas.has(id!)).toBe(true);
   });
 });
 
