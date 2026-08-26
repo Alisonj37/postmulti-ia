@@ -109,6 +109,61 @@ export function trimMessages(messages: MaxMessage[], limit = MAX_MESSAGES): MaxM
   return cortado.slice(inicio);
 }
 
+/**
+ * O que fica no lugar de um resultado que a tarefa não chegou a registrar.
+ *
+ * Diz "não sei" de propósito. A chamada pode ter chegado a acontecer — um post
+ * publicado, um arquivo gravado — e escrever "falhou" faria o agente refazer e
+ * publicar duas vezes; escrever "deu certo" faria ele seguir em cima de algo
+ * que talvez não exista.
+ */
+export const INTERRUPTED_RESULT = JSON.stringify({
+  interrompido: true,
+  aviso:
+    "A tarefa parou antes de registrar o resultado desta chamada. NÃO presuma que deu certo nem que falhou: " +
+    "confira o estado real com uma ferramenta de leitura antes de tentar de novo.",
+});
+
+/**
+ * Fecha pedidos de ferramenta que ficaram sem resposta.
+ *
+ * A API exige que toda mensagem com tool_calls venha seguida do resultado de
+ * CADA chamada. Se a tarefa morreu no meio — erro da OpenAI, worker reciclado,
+ * gravação que não completou —, sobra um pedido pendurado e a conversa fica
+ * INUTILIZÁVEL: toda mensagem nova depois disso volta 400, e para o usuário
+ * parece que aquele chat quebrou de vez.
+ *
+ * Só pode rodar entre tarefas, nunca durante: no meio do laço um pedido sem
+ * resposta é o estado NORMAL de uma ferramenta que ainda está executando.
+ */
+export function closeDanglingToolCalls(messages: MaxMessage[]): MaxMessage[] {
+  const saida: MaxMessage[] = [];
+
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    saida.push(m);
+    if (!m.toolCalls?.length) continue;
+
+    // Os resultados vêm logo depois da chamada, sempre — é assim que o laço
+    // grava.
+    const respondidas = new Set<string>();
+    let j = i + 1;
+    for (; j < messages.length && messages[j].role === "tool"; j++) {
+      respondidas.add(messages[j].toolCallId || "");
+      saida.push(messages[j]);
+    }
+
+    for (const t of m.toolCalls) {
+      if (!respondidas.has(t.id)) {
+        saida.push({ role: "tool", toolCallId: t.id, name: t.name, content: INTERRUPTED_RESULT });
+      }
+    }
+    i = j - 1;
+  }
+
+  return saida;
+}
+
 export function summarize(c: MaxConversation): MaxConversationSummary {
   return { id: c.id, title: c.title, updatedAt: c.updatedAt, status: c.status };
 }

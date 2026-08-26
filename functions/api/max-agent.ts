@@ -32,6 +32,7 @@ import { resolveServerModel } from "../../cf-shared/aiModels";
 import { toChatTools, isWriteTool } from "../../cf-shared/maxTools";
 import {
   MAX_INDEX_KEY,
+  closeDanglingToolCalls,
   conversationKey,
   newConversation,
   summarize,
@@ -111,35 +112,53 @@ async function askModel(
   model: string,
   messages: MaxMessage[],
 ): Promise<{ content: string; toolCalls: MaxToolCall[] }> {
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      ...chatCompletionBody("openai", {
-        model,
-        messages: [{ role: "system", content: SYSTEM_PROMPT }, ...toApiMessages(messages)],
-        maxTokens: 3000,
-        reasoningEffort: "low",
-      }),
-      tools: toChatTools(TOOLS),
-      tool_choice: "auto",
-    }),
-  });
-
-  if (!res.ok) {
-    throw new Error(`A OpenAI respondeu ${res.status}: ${(await res.text().catch(() => "")).slice(0, 300)}`);
-  }
-
-  const data = (await res.json()) as { choices?: ChatChoice[] };
-  const msg = data.choices?.[0]?.message;
-  return {
-    content: (msg?.content || "").trim(),
-    toolCalls: (msg?.tool_calls || []).map((t) => ({
-      id: t.id,
-      name: t.function?.name || "",
-      arguments: t.function?.arguments || "{}",
-    })),
+  const corpo = {
+    messages: [{ role: "system", content: SYSTEM_PROMPT }, ...toApiMessages(messages)],
+    maxTokens: 3000,
   };
+
+  // "none" e não "low": nesta rota a OpenAI recusa com 400 qualquer raciocínio
+  // junto de function tools ("use /v1/responses or set reasoning_effort to
+  // 'none'"), e o agente SEMPRE manda ferramentas. Sai mais barato de quebra —
+  // raciocínio invisível é cobrado como saída.
+  let esforco: "none" | undefined = "none";
+
+  for (;;) {
+    const res = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...chatCompletionBody("openai", { model, ...corpo, reasoningEffort: esforco }),
+        tools: toChatTools(TOOLS),
+        tool_choice: "auto",
+      }),
+    });
+
+    if (res.ok) {
+      const data = (await res.json()) as { choices?: ChatChoice[] };
+      const msg = data.choices?.[0]?.message;
+      return {
+        content: (msg?.content || "").trim(),
+        toolCalls: (msg?.tool_calls || []).map((t) => ({
+          id: t.id,
+          name: t.function?.name || "",
+          arguments: t.function?.arguments || "{}",
+        })),
+      };
+    }
+
+    const texto = (await res.text().catch(() => "")).slice(0, 400);
+
+    // Modelo que nem "none" aceita: manda sem o parâmetro nenhum, em vez de
+    // derrubar a tarefa por causa da forma do pedido. Cada modelo trata este
+    // campo de um jeito, e o dono pode trocar de modelo a qualquer momento.
+    if (esforco && res.status === 400 && /reasoning_effort/i.test(texto)) {
+      esforco = undefined;
+      continue;
+    }
+
+    throw new Error(`A OpenAI respondeu ${res.status}: ${texto.slice(0, 300)}`);
+  }
 }
 
 /**
@@ -273,6 +292,11 @@ export const onRequest = async (context: {
   }
 
   if (conversation.messages.length === 0) conversation.title = titleFrom(texto);
+
+  // Uma tarefa anterior pode ter morrido no meio de uma chamada de ferramenta.
+  // Fechar o pedido pendurado AQUI — entre tarefas, com a conversa parada — é
+  // o que impede a conversa de ficar travada em 400 para sempre.
+  conversation.messages = closeDanglingToolCalls(conversation.messages);
   conversation.messages.push({ role: "user", content: texto, at: new Date().toISOString() });
   conversation.status = "running";
   conversation.error = undefined;
