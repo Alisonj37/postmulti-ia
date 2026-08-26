@@ -183,6 +183,12 @@ interface StoredMetaAccount {
   label: string;
   pageId: string;
   pageAccessToken: string;
+  /**
+   * Token próprio do Instagram, quando a conta não usa o mesmo da Página.
+   * A tela de contas grava este campo desde sempre; faltava aqui, e o
+   * publish_to_meta o perdia no caminho (ver o uso em toolPublishToMeta).
+   */
+  igAccessToken?: string;
   igUserId?: string;
   appId?: string;
 }
@@ -199,7 +205,7 @@ interface StoredLinkedInAccount {
   accessToken: string;
   authorUrn: string;
 }
-interface Env {
+export interface Env {
   MCP_ACCESS_TOKEN?: string;
   ZERNIO_API_KEY?: string;
   PMIA_KV?: KVNamespace;
@@ -2785,7 +2791,15 @@ async function toolSearchWeb(env: Env, args: Record<string, unknown>): Promise<u
   return { total: results.length, results };
 }
 
-const TOOLS = [
+/**
+ * As ferramentas do servidor MCP.
+ *
+ * Exportadas porque o agente Max (functions/api/max-chat.ts) usa EXATAMENTE
+ * as mesmas: duplicar a lista faria as duas divergirem na primeira ferramenta
+ * nova, e o usuário teria capacidades diferentes dependendo de por onde
+ * entrasse. Uma lista só, dois consumidores.
+ */
+export const TOOLS = [
   {
     name: "list_accounts",
     description:
@@ -4165,7 +4179,8 @@ const TOOLS = [
   },
 ];
 
-async function callTool(env: Env, name: string, args: Record<string, unknown>, origin: string): Promise<unknown> {
+/** Executa uma ferramenta pelo nome. Compartilhada com o agente Max — ver TOOLS. */
+export async function callTool(env: Env, name: string, args: Record<string, unknown>, origin: string): Promise<unknown> {
   switch (name) {
     case "list_accounts":
       return toolListAccounts(env, args);

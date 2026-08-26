@@ -158,7 +158,13 @@ export interface LinkPolicyResult {
  *
  * Links internos (mesmo host do site) e âncoras relativas passam intocados.
  */
-export function applyLinkPolicy(html: string, allowedHosts: string[], siteHost?: string): LinkPolicyResult {
+// siteHost aceita null porque quem o calcula (hostOf) devolve null para URL
+// inválida — e o filtro logo abaixo já descarta vazio.
+export function applyLinkPolicy(
+  html: string,
+  allowedHosts: string[],
+  siteHost?: string | null,
+): LinkPolicyResult {
   const permitidos = new Set(
     [...allowedHosts, ...(siteHost ? [siteHost] : [])]
       .map((h) => (h || "").trim().toLowerCase().replace(/^www\./, ""))
@@ -193,7 +199,9 @@ export function applyLinkPolicy(html: string, allowedHosts: string[], siteHost?:
 }
 
 /** Domínios citáveis extraídos do material de pesquisa que a pessoa forneceu. */
-export function hostsFromSources(...sources: (string | undefined)[]): string[] {
+// Aceita null junto de undefined: os campos que chegam aqui vêm de registros
+// guardados, onde "não tem" às vezes é null. O laço já ignora os dois.
+export function hostsFromSources(...sources: (string | undefined | null)[]): string[] {
   const hosts = new Set<string>();
   for (const src of sources) {
     if (!src) continue;
