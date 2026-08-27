@@ -1,0 +1,178 @@
+// Publicação DIRETA — Meta, YouTube e LinkedIn sem passar pelo Zernio.
+//
+// POR QUE ISTO VIROU UM SERVIÇO:
+//
+// A lógica nasceu dentro da tela Publicar Direto. Quando a tela Criar Post
+// também precisou publicar direto, copiar o laço para lá criaria duas versões
+// da mesma regra — e a primeira correção só chegaria numa delas. As duas telas
+// agora chamam daqui.
+//
+// A REGRA CENTRAL: UMA REDE QUE CAI NÃO DERRUBA AS OUTRAS.
+//
+// Publicar em quatro contas são quatro chamadas independentes. Se o token do
+// Instagram expirou, isso não é motivo para o YouTube não receber o vídeo. Por
+// isso cada destino é tentado dentro do seu próprio try, e o resultado volta
+// como uma LISTA de linhas — o que deu certo e o que não deu, com o motivo.
+// Um "publicado com sucesso" genérico escondendo uma falha é pior que o erro.
+
+import { publishToMeta, type MetaAccount } from "@/services/metaService";
+import { publishToYouTube, type YouTubeAccount } from "@/services/youtubeService";
+import { publishToLinkedIn, type LinkedInAccount } from "@/services/linkedinService";
+
+export type DirectPlatform = "meta" | "youtube" | "linkedin";
+
+/** Identificador de um destino selecionado: "meta:abc123". */
+export type DirectKey = `${DirectPlatform}:${string}`;
+
+export type MetaTarget = "facebook" | "instagram";
+
+export interface DirectResultRow {
+  label: string;
+  ok: boolean;
+  detail: string;
+}
+
+export interface DirectAccounts {
+  meta: MetaAccount[];
+  youtube: YouTubeAccount[];
+  linkedin: LinkedInAccount[];
+}
+
+export interface DirectPublishInput {
+  selected: DirectKey[];
+  accounts: DirectAccounts;
+  /** Facebook, Instagram ou os dois, por conta da Meta. Sem entrada, vai só para o Facebook. */
+  metaTargets: Record<string, MetaTarget[]>;
+  /** Legenda / corpo do post. No YouTube vira a descrição. */
+  message: string;
+  media: { url: string; type: "image" | "video" }[];
+  /** Só YouTube. */
+  title?: string;
+  tags?: string[];
+  postFormat?: "feed" | "reel" | "story";
+  scheduledAt?: string;
+  onProgress?: (texto: string) => void;
+}
+
+const FORMAT_LABEL: Record<string, string> = { story: "Story", reel: "Reel", feed: "Feed" };
+
+const erro = (e: unknown): string => (e instanceof Error ? e.message : "Erro desconhecido");
+
+/**
+ * Publica em cada destino selecionado e devolve o resultado de cada um.
+ *
+ * Nunca lança por falha de um destino: quem chama precisa da lista inteira para
+ * mostrar na tela, e não do primeiro erro que apareceu.
+ */
+export async function publishToDirectTargets(input: DirectPublishInput): Promise<DirectResultRow[]> {
+  const { selected, accounts, metaTargets, message, media, onProgress } = input;
+  const rows: DirectResultRow[] = [];
+
+  const video = media.find((m) => m.type === "video");
+  // O filtro precisa do predicado de tipo: o LinkedIn só aceita imagem, e sem
+  // isto o compilador deixaria passar um vídeo por ali.
+  const imagens = media.filter((m): m is { url: string; type: "image" } => m.type === "image");
+
+  for (let i = 0; i < selected.length; i++) {
+    const [plataforma, id] = selected[i].split(":") as [DirectPlatform, string];
+    const passo = `(${i + 1}/${selected.length})`;
+
+    if (plataforma === "meta") {
+      const conta = accounts.meta.find((a) => a.id === id);
+      if (!conta) continue;
+      onProgress?.(`Publicando em ${conta.label} ${passo}...`);
+
+      // Sem escolha explícita, só o Facebook: o Instagram exige mídia e
+      // recusaria um post de texto, virando erro numa rede que o usuário nem
+      // pediu.
+      const alvos = metaTargets[id]?.length ? metaTargets[id] : (["facebook"] as MetaTarget[]);
+      const formato = FORMAT_LABEL[input.postFormat || "feed"];
+
+      try {
+        const r = await publishToMeta({
+          accountId: id,
+          message,
+          mediaUrls: media.length > 0 ? media : undefined,
+          targets: alvos,
+          postType: input.postFormat,
+          scheduledAt: input.scheduledAt,
+        });
+        for (const alvo of alvos) {
+          const label = `${conta.label} (${alvo === "facebook" ? "Facebook" : "Instagram"} · ${formato})`;
+          rows.push(
+            r.results?.[alvo]
+              ? { label, ok: true, detail: "Publicado" }
+              : { label, ok: false, detail: r.errors?.[alvo] || "Erro desconhecido" },
+          );
+        }
+      } catch (e) {
+        rows.push({ label: conta.label, ok: false, detail: erro(e) });
+      }
+      continue;
+    }
+
+    if (plataforma === "youtube") {
+      const conta = accounts.youtube.find((a) => a.id === id);
+      if (!conta) continue;
+
+      // O YouTube é o único que não aceita post sem vídeo. Recusar aqui, com a
+      // linha dizendo o porquê, é melhor que deixar a API devolver um erro
+      // técnico depois de o usuário ter esperado o upload.
+      if (!video) {
+        rows.push({ label: conta.label, ok: false, detail: "O YouTube precisa de um vídeo — este post não tem." });
+        continue;
+      }
+
+      onProgress?.(`Enviando ao YouTube: ${conta.label} ${passo}...`);
+      try {
+        const r = await publishToYouTube({
+          accountId: id,
+          videoUrl: video.url,
+          title: (input.title || message.split("\n")[0] || "").trim().slice(0, 100),
+          description: message,
+          tags: input.tags,
+          scheduledAt: input.scheduledAt,
+        });
+        rows.push({ label: conta.label, ok: r.ok, detail: r.ok ? "Publicado" : r.error || "Erro desconhecido" });
+      } catch (e) {
+        rows.push({ label: conta.label, ok: false, detail: erro(e) });
+      }
+      continue;
+    }
+
+    const conta = accounts.linkedin.find((a) => a.id === id);
+    if (!conta) continue;
+    onProgress?.(`Publicando no LinkedIn: ${conta.label} ${passo}...`);
+    try {
+      const r = await publishToLinkedIn({
+        accountId: id,
+        message,
+        mediaUrls: imagens.length > 0 ? imagens : undefined,
+      });
+      rows.push({ label: conta.label, ok: r.ok, detail: r.ok ? "Publicado" : r.error || "Erro desconhecido" });
+    } catch (e) {
+      rows.push({ label: conta.label, ok: false, detail: erro(e) });
+    }
+  }
+
+  return rows;
+}
+
+/** Carrega as contas das três integrações diretas, sem deixar uma falha esconder as outras. */
+export async function fetchDirectAccounts(): Promise<DirectAccounts> {
+  const [meta, youtube, linkedin] = await Promise.all([
+    import("@/services/metaService")
+      .then((m) => m.fetchMetaAccounts())
+      .then((r) => r.accounts)
+      .catch(() => []),
+    import("@/services/youtubeService")
+      .then((m) => m.fetchYouTubeAccounts())
+      .then((r) => r.accounts)
+      .catch(() => []),
+    import("@/services/linkedinService")
+      .then((m) => m.fetchLinkedInAccounts())
+      .then((r) => r.accounts)
+      .catch(() => []),
+  ]);
+  return { meta, youtube, linkedin };
+}
