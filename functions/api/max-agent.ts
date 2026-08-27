@@ -46,6 +46,7 @@ import {
   type MaxMessage,
   type MaxToolCall,
 } from "../../cf-shared/maxChat";
+import { CoalescingKvWriter } from "../../cf-shared/kvWriter";
 import { TOOLS, callTool, type Env as McpEnv } from "../_middleware";
 
 /**
@@ -85,25 +86,62 @@ Responda sempre em português do Brasil, direto e sem enrolação.`;
 /** Teto de idas ao modelo numa mesma tarefa. */
 const MAX_STEPS = 12;
 
-async function loadConversation(kv: KVWithDelete | undefined, id: string): Promise<MaxConversation | null> {
+async function loadConversation(
+  kv: KVWithDelete | undefined,
+  writer: CoalescingKvWriter,
+  id: string,
+): Promise<MaxConversation | null> {
   const guardada = await readRecord<MaxConversation>(kv, conversationKey(id));
   if (!guardada) return null;
 
   // Destrava aqui, na leitura, porque é o único momento em que alguém volta a
   // olhar a conversa: quem morreu no meio não escreve o próprio atestado.
   const c = recoverIfStale(guardada);
-  if (c.status !== guardada.status) await saveConversation(kv, c);
+  if (c.status !== guardada.status) {
+    await saveConversation(kv, writer, c);
+    await writer.flush();
+  }
   return c;
 }
 
-async function saveConversation(kv: KVWithDelete | undefined, c: MaxConversation): Promise<void> {
-  if (!kv) return;
+/**
+ * Grava a conversa.
+ *
+ * Duas coisas aqui existem por causa do limite de uma escrita por segundo por
+ * chave no KV (ver cf-shared/kvWriter.ts):
+ *
+ *   • a conversa vai pelo escritor que junta gravações seguidas numa só;
+ *   • o ÍNDICE só é reescrito quando o que ele mostra muda — título ou estado.
+ *     Ele era reescrito a cada mensagem, e é uma chave só, compartilhada por
+ *     todas as conversas: dois chats trabalhando ao mesmo tempo (justamente o
+ *     que o Max promete) batiam nela juntos o tempo inteiro.
+ */
+async function saveConversation(
+  kv: KVWithDelete | undefined,
+  writer: CoalescingKvWriter | null,
+  c: MaxConversation,
+): Promise<void> {
+  if (!kv || !writer) return;
   c.updatedAt = new Date().toISOString();
   c.messages = trimMessages(c.messages);
-  await kv.put(conversationKey(c.id), JSON.stringify(c));
-  const index = await readList<MaxConversationSummary>(kv, MAX_INDEX_KEY);
-  await writeList(kv, MAX_INDEX_KEY, upsertSummary(index, summarize(c)));
+  await writer.write(conversationKey(c.id), JSON.stringify(c));
+
+  const resumo = summarize(c);
+  const anterior = ultimoResumo.get(c.id);
+  if (anterior?.title === resumo.title && anterior.status === resumo.status) return;
+  ultimoResumo.set(c.id, resumo);
+
+  try {
+    const index = await readList<MaxConversationSummary>(kv, MAX_INDEX_KEY);
+    await writeList(kv, MAX_INDEX_KEY, upsertSummary(index, resumo));
+  } catch {
+    // A lista lateral é enfeite; a conversa em si já está gravada. Derrubar a
+    // tarefa porque o índice não entrou seria trocar o essencial pelo cosmético.
+  }
 }
+
+/** O que o índice já mostra de cada conversa, para não reescrevê-lo à toa. */
+const ultimoResumo = new Map<string, MaxConversationSummary>();
 
 interface ChatChoice {
   message?: { content?: string | null; tool_calls?: { id: string; function?: { name?: string; arguments?: string } }[] };
@@ -176,7 +214,13 @@ async function askModel(
  * aconteceu de verdade (um post publicado, um artigo criado) está registrado —
  * recomeçar do zero republicaria.
  */
-async function runAgent(env: Env, conversation: MaxConversation, origin: string, autoApprove: boolean): Promise<void> {
+async function runAgent(
+  env: Env,
+  writer: CoalescingKvWriter,
+  conversation: MaxConversation,
+  origin: string,
+  autoApprove: boolean,
+): Promise<void> {
   const apiKey = (await getKey(env, "openai")) || "";
   const modelo = resolveServerModel(await getKey(env, "modelo_servidor"));
 
@@ -190,7 +234,7 @@ async function runAgent(env: Env, conversation: MaxConversation, origin: string,
         toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
         at: new Date().toISOString(),
       });
-      await saveConversation(env.PMIA_KV, conversation);
+      await saveConversation(env.PMIA_KV, writer, conversation);
 
       if (toolCalls.length === 0) break;
 
@@ -225,7 +269,7 @@ async function runAgent(env: Env, conversation: MaxConversation, origin: string,
           content: JSON.stringify(resultado).slice(0, 12000),
           at: new Date().toISOString(),
         });
-        await saveConversation(env.PMIA_KV, conversation);
+        await saveConversation(env.PMIA_KV, writer, conversation);
       }
     }
     conversation.status = "idle";
@@ -233,7 +277,12 @@ async function runAgent(env: Env, conversation: MaxConversation, origin: string,
     conversation.status = "error";
     conversation.error = e instanceof Error ? e.message : "erro desconhecido";
   }
-  await saveConversation(env.PMIA_KV, conversation);
+
+  await saveConversation(env.PMIA_KV, writer, conversation);
+  // Sem o flush a tarefa termina com o estado final ainda na fila de espera do
+  // intervalo entre escritas — e o worker morre levando junto justamente a
+  // gravação que diz que acabou.
+  await writer.flush();
 }
 
 async function getKey(env: Env, name: string): Promise<string | null> {
@@ -258,11 +307,12 @@ export const onRequest = async (context: {
   if (!env.PMIA_KV) return json({ error: "Armazenamento (KV) não configurado no Cloudflare" }, 503);
 
   const url = new URL(request.url);
+  const writer = new CoalescingKvWriter(env.PMIA_KV);
 
   if (request.method === "GET") {
     const id = url.searchParams.get("id");
     if (id) {
-      const c = await loadConversation(env.PMIA_KV, id);
+      const c = await loadConversation(env.PMIA_KV, writer, id);
       return c ? json({ conversation: c }) : json({ error: "Conversa não encontrada" }, 404);
     }
     return json({ conversations: await readList<MaxConversationSummary>(env.PMIA_KV, MAX_INDEX_KEY) });
@@ -292,7 +342,7 @@ export const onRequest = async (context: {
   }
 
   const conversation =
-    (body.conversationId ? await loadConversation(env.PMIA_KV, body.conversationId) : null) ??
+    (body.conversationId ? await loadConversation(env.PMIA_KV, writer, body.conversationId) : null) ??
     newConversation(body.conversationId || crypto.randomUUID());
 
   if (conversation.status === "running") {
@@ -308,13 +358,13 @@ export const onRequest = async (context: {
   conversation.messages.push({ role: "user", content: texto, at: new Date().toISOString() });
   conversation.status = "running";
   conversation.error = undefined;
-  await saveConversation(env.PMIA_KV, conversation);
+  await saveConversation(env.PMIA_KV, writer, conversation);
 
   // waitUntil é o que faz o trabalho continuar depois da resposta sair: a tela
   // recebe a conversa marcada como "running" na hora, o usuário troca de chat,
   // e o laço segue aqui até o fim. Sem ele, fechar a tela mataria a tarefa no
   // meio — que é exatamente o que o usuário pediu para não acontecer.
-  const tarefa = runAgent(env, conversation, url.origin, body.autoApprove === true);
+  const tarefa = runAgent(env, writer, conversation, url.origin, body.autoApprove === true);
   if (context.waitUntil) context.waitUntil(tarefa);
   else await tarefa;
 
