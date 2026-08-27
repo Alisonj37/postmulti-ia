@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { DESCRIPTION_MAX, firstSentence, isWriteTool, toChatTools } from "../../cf-shared/maxTools";
+import { DESCRIPTION_MAX, firstSentence, handoffFor, isHeavyTool, isWriteTool, toChatTools } from "../../cf-shared/maxTools";
 import { TOOLS } from "../../functions/_middleware";
 
 describe("firstSentence", () => {
@@ -120,5 +120,67 @@ describe("isWriteTool", () => {
     );
     expect(arriscadas.length).toBeGreaterThan(15);
     for (const nome of arriscadas) expect(isWriteTool(nome), nome).toBe(true);
+  });
+});
+
+describe("handoffFor", () => {
+  it("manda publicação para a tela que publica de verdade", () => {
+    // O Max é assistente de consulta: publicar mora em /publicar-direto, que
+    // faz o trabalho inteiro e mostra o resultado de cada rede na hora.
+    const r = handoffFor("publish_to_meta");
+    expect(r).toContain("/publicar-direto");
+  });
+
+  it("manda artigo para o Content Studio", () => {
+    expect(handoffFor("create_article")).toContain("/estudio");
+    expect(handoffFor("publish_article")).toContain("/estudio");
+  });
+
+  it("manda cada tipo de mídia para a sua tela", () => {
+    expect(handoffFor("generate_video")).toContain("/create-video");
+    expect(handoffFor("edit_video")).toContain("/editor-video");
+    expect(handoffFor("generate_image")).toContain("/design-tools");
+    expect(handoffFor("create_automation")).toContain("/automations");
+  });
+
+  it("a recusa DIZ O QUE FAZER — uma que só diz 'não posso' é pior que inútil", () => {
+    const r = handoffFor("publish_to_youtube") || "";
+    expect(r).toMatch(/preencher/i);
+    // E impede o desvio: sem isto o modelo tenta outra ferramenta para
+    // contornar, gastando passos até bater no teto.
+    expect(r).toMatch(/não tente outra ferramenta/i);
+  });
+
+  it("leitura e pesquisa passam livres — é o que o Max faz", () => {
+    for (const nome of [
+      "list_sites",
+      "list_media_library",
+      "list_meta_accounts",
+      "get_wordpress_post",
+      "list_wordpress_posts",
+      "search_products",
+      "search_web",
+      "scrape_url",
+      "get_analytics",
+      "list_affiliate_links",
+    ]) {
+      expect(handoffFor(nome), nome).toBeNull();
+    }
+  });
+
+  it("as lentas ficam de fora mesmo sem mudar nada lá fora", () => {
+    // create_article só devolve HTML, não publica. O problema dela é o
+    // relógio: foi ela que deixou a conversa "trabalhando" sem terminar.
+    expect(isWriteTool("create_article")).toBe(false);
+    expect(isHeavyTool("create_article")).toBe(true);
+    expect(handoffFor("create_article")).not.toBeNull();
+  });
+
+  it("toda ferramenta do MCP ou roda ou tem para onde mandar", () => {
+    // Varre a lista real: nenhuma pode cair num limbo de recusa sem destino.
+    for (const t of TOOLS) {
+      const r = handoffFor(t.name);
+      if (r !== null) expect(r, t.name).not.toContain("a tela correspondente do aplicativo");
+    }
   });
 });

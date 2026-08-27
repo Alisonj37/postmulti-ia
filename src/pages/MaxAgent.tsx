@@ -17,29 +17,28 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, Send, Trash2, Sparkles, Plus, Wrench, ShieldAlert, Loader2, AlertTriangle, Menu, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Switch } from "@/components/ui/switch";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Label } from "@/components/ui/label";
 import { toast } from "@/hooks/use-toast";
 import { apiFetch } from "@/lib/apiClient";
 import ReactMarkdown from "react-markdown";
 import type { MaxConversation, MaxConversationSummary, MaxMessage } from "../../cf-shared/maxChat";
-
-const AUTO_APPROVE_KEY = "pmia_max_auto_approve";
 
 /** De quanto em quanto tempo a tela volta para ver se a tarefa andou. */
 const POLL_MS = 2500;
 
 const WELCOME = `🔥 **Fala! Eu sou o MAX.**
 
-Agora eu não só falo — eu **faço**. Tenho as mesmas ferramentas do MCP: seus sites WordPress, suas contas de Instagram, Facebook, YouTube, TikTok e LinkedIn, a biblioteca de mídia, geração de artigo, imagem e vídeo.
+Eu enxergo tudo que é seu aqui dentro: os sites WordPress, as contas de Instagram, Facebook, YouTube, TikTok e LinkedIn, a biblioteca de mídia, seus links de afiliado e suas métricas.
 
-Pode pedir a tarefa inteira, por exemplo:
-- *"lista meus sites e me diz quantos posts tem em cada um"*
-- *"cria um artigo de review do fone XYZ e deixa como rascunho no meu site"*
-- *"pega o último vídeo da pasta frutasemcena1 e prepara a legenda para o Instagram"*
+Pergunte à vontade:
+- *"quantos posts tem em cada um dos meus sites?"*
+- *"que vídeos estão na pasta IA Falando?"*
+- *"escreve a legenda e as hashtags desse vídeo para o Instagram"*
+- *"acha o link de afiliado do fone XYZ e monta o plano do review"*
 
-Deixe uma conversa trabalhando e abra outra: a tarefa continua no servidor.`;
+**Publicar e gerar mídia ficam nas telas próprias** — elas fazem o trabalho inteiro, com progresso na tela. Eu levanto os dados, escrevo o texto pronto e te digo exatamente onde colar.
+
+Pode deixar uma conversa trabalhando e abrir outra.`;
 
 function statusDot(status: string): string {
   if (status === "running") return "bg-amber-500 animate-pulse";
@@ -126,7 +125,6 @@ export default function MaxAgent() {
   const [active, setActive] = useState<MaxConversation | null>(null);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
-  const [autoApprove, setAutoApprove] = useState(() => localStorage.getItem(AUTO_APPROVE_KEY) === "1");
   const [gavetaAberta, setGavetaAberta] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -176,10 +174,6 @@ export default function MaxAgent() {
     if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
   }, [active]);
 
-  useEffect(() => {
-    localStorage.setItem(AUTO_APPROVE_KEY, autoApprove ? "1" : "0");
-  }, [autoApprove]);
-
   const send = useCallback(async () => {
     const texto = input.trim();
     if (!texto || sending || rodando) return;
@@ -197,7 +191,7 @@ export default function MaxAgent() {
       const r = await apiFetch("/api/max-agent", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ conversationId: active?.id, message: texto, autoApprove }),
+        body: JSON.stringify({ conversationId: active?.id, message: texto }),
       });
       const d = (await r.json()) as { conversation?: MaxConversation; error?: string };
       if (!r.ok) throw new Error(d.error || `Erro ${r.status}`);
@@ -214,15 +208,14 @@ export default function MaxAgent() {
     } finally {
       setSending(false);
     }
-  }, [input, sending, rodando, active, autoApprove, loadIndex, openConversation]);
+  }, [input, sending, rodando, active, loadIndex, openConversation]);
 
   /**
    * Para a tarefa em andamento.
    *
    * O estado volta na hora como "parado", em vez de esperar o laço perceber:
-   * quem apertou parar precisa poder digitar já. O que estiver no meio de uma
-   * ferramenta ainda termina — o aviso diz isso, porque um post que já saiu
-   * para a rede não volta.
+   * quem apertou parar precisa poder digitar já. A busca que estiver no meio
+   * do caminho ainda termina — só ninguém mais espera por ela.
    */
   const parar = useCallback(async () => {
     if (!active) return;
@@ -318,7 +311,7 @@ export default function MaxAgent() {
             <div className="flex items-center gap-2">
               <h1 className="text-lg font-bold text-foreground">MAX</h1>
               <span className="text-xs px-2 py-0.5 rounded-full bg-primary/10 text-primary font-medium">
-                Agente com ferramentas
+                Assistente de consulta
               </span>
             </div>
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -332,28 +325,8 @@ export default function MaxAgent() {
               Parar
             </Button>
           )}
-          {/* A trava fica à vista, e não escondida em Configurações: é ela que
-              decide se o Max publica de verdade ou só propõe. */}
-          <div className="flex items-center gap-2 shrink-0">
-            <Switch id="auto" checked={autoApprove} onCheckedChange={setAutoApprove} />
-            {/* Só o RÓTULO encolhe no celular, nunca o botão: é ele que decide
-                se o Max publica de verdade, e some daí seria tirar do usuário a
-                única trava que ele controla. */}
-            <Label htmlFor="auto" className="text-xs text-muted-foreground cursor-pointer">
-              <span className="hidden lg:inline">Executar ações automaticamente</span>
-              <span className="lg:hidden">Auto</span>
-            </Label>
-          </div>
         </div>
 
-        {autoApprove && (
-          <div className="flex items-start gap-2 px-4 sm:px-6 py-2 text-xs bg-amber-500/10 text-amber-700 dark:text-amber-400">
-            <ShieldAlert className="w-4 h-4 shrink-0 mt-px" />
-            <span>
-              Ligado: o Max publica, apaga e altera seus sites sem perguntar. Nada disso volta atrás daqui.
-            </span>
-          </div>
-        )}
 
         <div className="flex-1 overflow-y-auto" ref={scrollRef}>
           <div className="max-w-3xl mx-auto px-4 sm:px-6 py-4 space-y-4">
@@ -428,10 +401,7 @@ export default function MaxAgent() {
             {active?.status === "stopped" && (
               <div className="flex items-start gap-2 rounded-lg px-3 py-2 text-sm bg-muted text-muted-foreground">
                 <Square className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>
-                  Você parou esta tarefa. Se alguma ação já estava no meio do caminho, ela pode ter terminado —
-                  confira antes de repetir. Pode continuar digitando normalmente.
-                </span>
+                <span>Você parou esta consulta. Pode continuar digitando normalmente.</span>
               </div>
             )}
 
@@ -471,7 +441,7 @@ export default function MaxAgent() {
               placeholder={
                 rodando
                   ? "O Max está trabalhando nesta conversa — abra outra para pedir algo em paralelo"
-                  : "Peça a tarefa inteira: publicar, criar artigo, organizar o site…"
+                  : "Pergunte sobre seus sites, contas e mídia — ou peça o texto pronto de um post"
               }
               className="resize-none min-h-[44px] max-h-[150px]"
               rows={1}

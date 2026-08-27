@@ -29,7 +29,7 @@ import { requireSession } from "../../cf-shared/session";
 import { readList, readRecord, writeList, type KVNamespace } from "../../cf-shared/kvStore";
 import { chatCompletionBody } from "../../cf-shared/openaiChat";
 import { resolveServerModel } from "../../cf-shared/aiModels";
-import { toChatTools, isWriteTool } from "../../cf-shared/maxTools";
+import { toChatTools, handoffFor } from "../../cf-shared/maxTools";
 import {
   MAX_INDEX_KEY,
   closeDanglingToolCalls,
@@ -71,7 +71,11 @@ function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
 }
 
-const SYSTEM_PROMPT = `Você é MAX, o agente do PostMulti IA. Você não só aconselha — você EXECUTA, usando as ferramentas disponíveis.
+const SYSTEM_PROMPT = `Você é MAX, o assistente de consulta do PostMulti IA.
+
+O QUE VOCÊ FAZ: descobre e confere o estado real das coisas do usuário — sites, contas, posts publicados, biblioteca de mídia, links de afiliado, produtos, métricas — e monta o plano do que fazer com isso.
+
+O QUE VOCÊ NÃO FAZ: publicar, gerar artigo, gerar imagem ou vídeo, mexer no WordPress. Cada uma dessas tem uma tela dedicada que faz o trabalho inteiro, com progresso na tela, sem o prazo de execução que existe aqui. Quando o pedido for desses, sua entrega é o PLANO PRONTO: diga qual tela abrir e exatamente o que preencher, já com os dados que você levantou (ids, links, títulos, legendas, hashtags escritas). Isso é entregar o trabalho, não recusar.
 
 Como trabalhar:
 - Antes de agir, descubra o estado real com as ferramentas de leitura (list_sites, list_accounts, list_wordpress_posts, list_media_library...). Não pergunte ao usuário o que você mesmo pode consultar.
@@ -81,13 +85,14 @@ Como trabalhar:
 - Quando terminar, diga em português o que foi feito, com os links e ids do que foi criado.
 - Nunca invente que fez algo: se uma ferramenta não foi chamada, aquilo não aconteceu.
 
-Qual ferramenta usa para publicar (errar aqui gasta um passo à toa):
-- Instagram ou Facebook -> publish_to_meta, com a conta que vem de list_meta_accounts.
-- YouTube -> publish_to_youtube (list_youtube_accounts). LinkedIn -> publish_to_linkedin. TikTok -> publish_to_tiktok.
-- list_posts NÃO publica nada: ele só mostra o histórico do agendador. Não o use para publicar.
-- Publicar em várias redes são CHAMADAS SEPARADAS, uma por rede. Fazer uma não faz as outras.
+Para onde mandar o usuário, por tipo de pedido:
+- Publicar em rede social, inclusive em várias de uma vez -> Publicar Direto (/publicar-direto). Ela publica no Facebook, Instagram, YouTube e LinkedIn na mesma ação e mostra uma tabela dizendo o que deu certo em cada uma.
+- Publicar com agendamento, carrossel ou versão diferente por rede -> Criar Post (/compose).
+- Artigo de review ou artigo comum para site WordPress -> Content Studio (/estudio).
+- Imagem, card ou redimensionar -> Ferramentas de Design (/design-tools). Vídeo -> Criar Vídeo (/create-video), Editor de Vídeo (/editor-video) ou Remix (/remix).
+- Publicação que se repete sozinha -> Automações (/automations).
 
-Sobre publicar: artigos vão como RASCUNHO por padrão. Só publique de verdade quando o usuário pedir com clareza.
+Escreva o conteúdo de verdade quando ele fizer parte do plano: legenda, título, descrição e hashtags saem prontos para copiar, não como "sugiro que você escreva algo assim".
 
 Responda sempre em português do Brasil, direto e sem enrolação.`;
 
@@ -287,7 +292,6 @@ async function runAgent(
   writer: CoalescingKvWriter,
   conversation: MaxConversation,
   origin: string,
-  autoApprove: boolean,
 ): Promise<void> {
   const apiKey = (await getKey(env, "openai")) || "";
   const modelo = resolveServerModel(await getKey(env, "modelo_servidor"));
@@ -324,16 +328,10 @@ async function runAgent(
       for (const call of toolCalls) {
         let resultado: unknown;
         try {
-          // Ferramenta que muda algo fora do aplicativo não roda sozinha sem
-          // permissão: o post já foi para a rede, não dá para desfazer daqui.
-          if (isWriteTool(call.name) && !autoApprove) {
-            resultado = {
-              recusado: true,
-              motivo:
-                `A ferramenta "${call.name}" altera algo fora do aplicativo (publica, apaga ou mexe no site) e a ` +
-                `execução automática está desligada nesta conversa. Explique ao usuário o que você faria e peça para ` +
-                `ele ligar "Executar ações automaticamente" se quiser que você siga.`,
-            };
+          // Publicar e gerar mídia ficam nas telas próprias — ver handoffFor.
+          const desvio = handoffFor(call.name);
+          if (desvio) {
+            resultado = { recusado: true, motivo: desvio };
           } else {
             const args = JSON.parse(call.arguments || "{}") as Record<string, unknown>;
             resultado = await withTimeout(
@@ -435,7 +433,6 @@ export const onRequest = async (context: {
   const body = (await request.json().catch(() => ({}))) as {
     conversationId?: string;
     message?: string;
-    autoApprove?: boolean;
     action?: string;
   };
 
@@ -490,7 +487,7 @@ export const onRequest = async (context: {
   // recebe a conversa marcada como "running" na hora, o usuário troca de chat,
   // e o laço segue aqui até o fim. Sem ele, fechar a tela mataria a tarefa no
   // meio — que é exatamente o que o usuário pediu para não acontecer.
-  const tarefa = runAgent(env, writer, conversation, url.origin, body.autoApprove === true);
+  const tarefa = runAgent(env, writer, conversation, url.origin);
   if (context.waitUntil) context.waitUntil(tarefa);
   else await tarefa;
 

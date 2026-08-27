@@ -102,3 +102,78 @@ const WRITE_PREFIXES = [
 export function isWriteTool(name: string): boolean {
   return WRITE_PREFIXES.some((p) => name === p || name.startsWith(p));
 }
+
+/**
+ * Ferramentas que demoram DEMAIS para caber numa conversa.
+ *
+ * Não mudam nada lá fora — gerar artigo devolve HTML, gerar vídeo devolve
+ * arquivo. O problema é o relógio: são minutos de espera dentro de um servidor
+ * que trabalha em tempo emprestado. Foram elas que fizeram o Max ficar
+ * "trabalhando" sem nunca terminar.
+ *
+ * Cada uma tem uma tela dedicada que faz o mesmo trabalho melhor, com barra de
+ * progresso e sem prazo para acabar. Mandar para lá é honesto; fingir que cabe
+ * aqui não é.
+ */
+const HEAVY_PREFIXES = ["create_article", "generate_", "edit_video", "add_subtitles_to_video", "reformat_image"];
+
+export function isHeavyTool(name: string): boolean {
+  return HEAVY_PREFIXES.some((p) => name === p || name.startsWith(p));
+}
+
+/**
+ * Qual tela do aplicativo faz o trabalho que esta ferramenta faria.
+ *
+ * A ordem importa: o primeiro que casar vence, então o mais específico vem
+ * antes do mais geral.
+ */
+const TELA_POR_FERRAMENTA: [string, string][] = [
+  ["publish_article", "Content Studio (/estudio)"],
+  ["create_article", "Content Studio (/estudio)"],
+  ["remix_and_publish_video", "Remix de Vídeo (/remix)"],
+  ["generate_talking_video", "Talking Objects (/talking-objects)"],
+  ["generate_video", "Criar Vídeo (/create-video)"],
+  ["generate_carousel", "Criar Post (/compose)"],
+  ["generate_speech", "Criar Vídeo (/create-video)"],
+  ["generate_image", "Ferramentas de Design (/design-tools)"],
+  ["generate_social_card", "Ferramentas de Design (/design-tools)"],
+  ["reformat_image", "Ferramentas de Design (/design-tools)"],
+  ["edit_video", "Editor de Vídeo (/editor-video)"],
+  ["add_subtitles_to_video", "Editor de Vídeo (/editor-video)"],
+  ["publish_to_", "Publicar Direto (/publicar-direto)"],
+  ["create_post", "Criar Post (/compose)"],
+  ["delete_post", "Criar Post (/compose)"],
+  ["delete_youtube_video", "YouTube Direto (/youtube-direto)"],
+  ["comment_youtube_video", "YouTube Direto (/youtube-direto)"],
+  ["delete_profile", "Perfis (/perfis)"],
+  ["ping_indexnow", "Content Studio (/estudio)"],
+  ["create_automation", "Automações (/automations)"],
+  ["set_automation_active", "Automações (/automations)"],
+  ["delete_automation", "Automações (/automations)"],
+  ["_wordpress_", "Content Studio (/estudio)"],
+  ["_theme_file", "Content Studio (/estudio)"],
+];
+
+function telaPara(name: string): string {
+  const achou = TELA_POR_FERRAMENTA.find(([chave]) => name.startsWith(chave) || name.includes(chave));
+  return achou ? achou[1] : "a tela correspondente do aplicativo";
+}
+
+/**
+ * A recusa, quando a ferramenta não é para ser usada aqui — ou null quando ela
+ * pode rodar normalmente.
+ *
+ * O Max é assistente de CONSULTA: ele lê, procura, confere e planeja. Publicar
+ * e gerar mídia ficam nas telas próprias, que já fazem isso e mostram o
+ * resultado na hora. A mensagem diz PARA ONDE IR, porque uma recusa que só diz
+ * "não posso" é pior que inútil.
+ */
+export function handoffFor(name: string): string | null {
+  if (!isWriteTool(name) && !isHeavyTool(name)) return null;
+  return (
+    `A ferramenta "${name}" não roda aqui no chat. Eu sou o assistente de consulta: leio seus sites e contas, ` +
+    `procuro, confiro e monto o plano — mas quem executa isto é a tela ${telaPara(name)}, que faz o trabalho ` +
+    `inteiro e mostra o resultado na hora. Diga ao usuário exatamente o que ele deve preencher lá, com os dados ` +
+    `que você já levantou (ids, links, textos prontos). Não tente outra ferramenta para contornar isto.`
+  );
+}
