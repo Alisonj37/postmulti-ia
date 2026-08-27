@@ -6,9 +6,10 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
-import { fetchMetaAccounts, publishToMeta, type MetaAccount, type PostFormat } from "@/services/metaService";
-import { fetchYouTubeAccounts, publishToYouTube, type YouTubeAccount } from "@/services/youtubeService";
-import { fetchLinkedInAccounts, publishToLinkedIn, type LinkedInAccount } from "@/services/linkedinService";
+import { fetchMetaAccounts, type MetaAccount, type PostFormat } from "@/services/metaService";
+import { fetchYouTubeAccounts, type YouTubeAccount } from "@/services/youtubeService";
+import { fetchLinkedInAccounts, type LinkedInAccount } from "@/services/linkedinService";
+import { publishToDirectTargets, type DirectKey, type MetaTarget } from "@/services/directPublish";
 import { uploadMedia, getCloudinaryConfig, toDirectUrl } from "@/services/cloudinaryService";
 import { apiFetch } from "@/lib/apiClient";
 import AiMediaToolbar from "@/components/AiMediaToolbar";
@@ -157,9 +158,6 @@ export default function DirectCompose() {
     // Vários itens podem estar na fila; o YouTube só publica um vídeo por
     // vez, então usa o primeiro que encontrar entre eles.
     const videoItem = mediaItems.find((m) => m.type === "video");
-    const imageItems = mediaItems.filter(
-      (item): item is { url: string; type: "image" } => item.type === "image",
-    );
     if (hasYouTubeSelected && !videoItem) {
       toast.error("O YouTube exige um vídeo — envie ou importe um antes de publicar.");
       return;
@@ -192,68 +190,24 @@ export default function DirectCompose() {
 
     setPublishing(true);
     setResults(null);
-    const rows: ResultRow[] = [];
-    const keys = [...selected];
 
-    for (let i = 0; i < keys.length; i++) {
-      const [platform, id] = keys[i].split(":") as [Platform, string];
-
-      if (platform === "meta") {
-        const acc = metaAccounts.find((a) => a.id === id);
-        if (!acc) continue;
-        setProgress(`Publicando em ${acc.label} (${i + 1}/${keys.length})...`);
-        const targets = [...(metaTargets[id] || new Set(["facebook"]))];
-        try {
-          const r = await publishToMeta({
-            accountId: id,
-            message,
-            mediaUrls: mediaItems.length > 0 ? mediaItems : undefined,
-            targets,
-            postType: postFormat,
-            scheduledAt: scheduleAt || undefined,
-          });
-          const formatLabel = postFormat === "story" ? "Story" : postFormat === "reel" ? "Reel" : "Feed";
-          targets.forEach((t) => {
-            const label = `${acc.label} (${t === "facebook" ? "Facebook" : "Instagram"} · ${formatLabel})`;
-            if (r.results?.[t]) rows.push({ label, ok: true, detail: "Publicado" });
-            else rows.push({ label, ok: false, detail: r.errors?.[t] || "Erro desconhecido" });
-          });
-        } catch (err) {
-          rows.push({ label: acc.label, ok: false, detail: err instanceof Error ? err.message : "Erro desconhecido" });
-        }
-      } else if (platform === "youtube") {
-        const acc = youtubeAccounts.find((a) => a.id === id);
-        if (!acc) continue;
-        setProgress(`Enviando ao YouTube: ${acc.label} (${i + 1}/${keys.length})...`);
-        try {
-          const r = await publishToYouTube({
-            accountId: id,
-            videoUrl: videoItem!.url,
-            title: title.trim(),
-            description: message,
-            tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
-            scheduledAt: scheduleAt || undefined,
-          });
-          rows.push({ label: acc.label, ok: r.ok, detail: r.ok ? "Publicado" : r.error || "Erro desconhecido" });
-        } catch (err) {
-          rows.push({ label: acc.label, ok: false, detail: err instanceof Error ? err.message : "Erro desconhecido" });
-        }
-      } else {
-        const acc = linkedinAccounts.find((a) => a.id === id);
-        if (!acc) continue;
-        setProgress(`Publicando no LinkedIn: ${acc.label} (${i + 1}/${keys.length})...`);
-        try {
-          const r = await publishToLinkedIn({
-            accountId: id,
-            message,
-            mediaUrls: imageItems.length > 0 ? imageItems : undefined,
-          });
-          rows.push({ label: acc.label, ok: r.ok, detail: r.ok ? "Publicado" : r.error || "Erro desconhecido" });
-        } catch (err) {
-          rows.push({ label: acc.label, ok: false, detail: err instanceof Error ? err.message : "Erro desconhecido" });
-        }
-      }
-    }
+    // O laço de publicação mora em services/directPublish: a tela Criar Post
+    // publica nos mesmos destinos, e duas cópias da mesma regra divergiriam na
+    // primeira correção.
+    const rows = await publishToDirectTargets({
+      selected: [...selected] as DirectKey[],
+      accounts: { meta: metaAccounts, youtube: youtubeAccounts, linkedin: linkedinAccounts },
+      metaTargets: Object.fromEntries(
+        Object.entries(metaTargets).map(([id, set]) => [id, [...set] as MetaTarget[]]),
+      ),
+      message,
+      media: mediaItems,
+      title: title.trim(),
+      tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
+      postFormat,
+      scheduledAt: scheduleAt || undefined,
+      onProgress: setProgress,
+    });
 
     setResults(rows);
     setProgress("");

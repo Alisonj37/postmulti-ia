@@ -30,6 +30,15 @@ import ImageGeneratorPanel from "@/components/ImageGeneratorPanel";
 import CarouselBuilder, { type CarouselSlide } from "@/components/CarouselBuilder";
 import KieAiComposeSection from "@/components/KieAiComposeSection";
 import PlatformPicker from "@/components/PlatformPicker";
+import DirectAccountSelector from "@/components/DirectAccountSelector";
+import {
+  fetchDirectAccounts,
+  publishToDirectTargets,
+  type DirectAccounts,
+  type DirectKey,
+  type DirectResultRow,
+  type MetaTarget,
+} from "@/services/directPublish";
 
 const PLATFORM_MAP: Record<string, string> = {
   instagram: "Instagram",
@@ -77,6 +86,15 @@ export default function Compose() {
   const [hashtags, setHashtags] = useState<string[]>([]);
   const [loadingHashtags, setLoadingHashtags] = useState(false);
   const [autoHashtags, setAutoHashtags] = useState(() => localStorage.getItem("pmia_auto_hashtags") !== "false");
+
+  // Contas conectadas DIRETO (Meta, YouTube, LinkedIn), lado a lado com as do
+  // Zernio. Antes elas só existiam na tela Publicar Direto, e quem tinha os
+  // dois tipos precisava escrever o mesmo post duas vezes.
+  const [directAccounts, setDirectAccounts] = useState<DirectAccounts>({ meta: [], youtube: [], linkedin: [] });
+  const [loadingDirect, setLoadingDirect] = useState(true);
+  const [directSelected, setDirectSelected] = useState<DirectKey[]>([]);
+  const [directMetaTargets, setDirectMetaTargets] = useState<Record<string, MetaTarget[]>>({});
+  const [directResults, setDirectResults] = useState<DirectResultRow[] | null>(null);
   const hashtagTimeout = useRef<ReturnType<typeof setTimeout>>();
   const { history, addEntry, removeEntry, clearHistory } = useAiHistory();
 
@@ -357,7 +375,9 @@ export default function Compose() {
 
   const preflightBase = {
     content,
-    accountCount: selectedAccountIds.length,
+    // Contas diretas contam como destino: sem isso, escolher só o Instagram
+    // direto era barrado com "nenhum perfil selecionado".
+    accountCount: selectedAccountIds.length + directSelected.length,
     channelTexts: preflightChannelTexts,
     mediaKind,
     platformNames: selectedPlatformNames,
@@ -373,6 +393,13 @@ export default function Compose() {
   // O painel mostra o caminho que a pessoa está tomando: escolheu data, é
   // agendamento.
   const preflight = scheduleDate ? preflightSchedule : preflightNow;
+
+  useEffect(() => {
+    fetchDirectAccounts()
+      .then(setDirectAccounts)
+      .catch(() => setDirectAccounts({ meta: [], youtube: [], linkedin: [] }))
+      .finally(() => setLoadingDirect(false));
+  }, []);
 
   const handlePublish = async (schedule: boolean) => {
     // O preflight é a única porta: antes eram cinco toasts soltos, um de cada
@@ -393,6 +420,7 @@ export default function Compose() {
 
     setPublishing(true);
     setCarouselProgress(null);
+    setDirectResults(null);
 
     try {
       // Determine post type for Zernio
@@ -412,8 +440,11 @@ export default function Compose() {
       const isMultiImage = !isCarousel && !imageFile && images.length > 1;
 
       setPublishStatus(isCarousel ? "Publicando carrossel..." : isStory ? "Publicando story..." : "Publicando...");
-      const freshAccounts = await fetchAccounts();
-      setAccounts(freshAccounts);
+
+      // Só busca perfis do Zernio se algum foi escolhido: quem publica apenas
+      // nas contas diretas não deveria depender do Zernio estar configurado.
+      const freshAccounts = selectedAccountIds.length > 0 ? await fetchAccounts() : accounts;
+      if (selectedAccountIds.length > 0) setAccounts(freshAccounts);
 
       const finalContent = [content, ctaLine, hashtags.length > 0 ? hashtags.join(" ") : ""]
         .filter(Boolean)
@@ -430,7 +461,10 @@ export default function Compose() {
       // Um vídeo gerado pela IA chega como URL, sem MIME type: sem olhar a
       // extensão ele ia rotulado como imagem para o Zernio.
       let sharedType: "image" | "video" | undefined = looksLikeVideoUrl(sharedUrl) ? "video" : undefined;
-      if (sharedFile && batches.length > 1) {
+      // O arquivo local vira URL quando há mais de um lote — e também quando
+      // há destino direto: a API oficial da Meta e do YouTube busca a mídia por
+      // link, não recebe o arquivo daqui.
+      if (sharedFile && (batches.length > 1 || directSelected.length > 0)) {
         setPublishStatus("Enviando mídia...");
         sharedUrl = await uploadMedia(sharedFile);
         sharedType = sharedFile.type.startsWith("video/") ? "video" : "image";
@@ -453,9 +487,42 @@ export default function Compose() {
           postType: zernioPostType,
         });
 
+      // ── Destinos diretos, antes do Zernio.
+      //
+      // Vão primeiro porque devolvem o resultado de cada rede na hora: se o
+      // token do Instagram expirou, o usuário vê a linha vermelha em vez de um
+      // "publicado" genérico. Uma rede que cai aqui não impede o resto.
+      let falhouDireto = 0;
+      if (directSelected.length > 0) {
+        const midiaDireta = sharedUrl
+          ? [{ url: sharedUrl, type: (sharedType || (looksLikeVideoUrl(sharedUrl) ? "video" : "image")) as "image" | "video" }]
+          : images.map((u) => ({ url: u, type: (looksLikeVideoUrl(u) ? "video" : "image") as "image" | "video" }));
+
+        const linhas = await publishToDirectTargets({
+          selected: directSelected,
+          accounts: directAccounts,
+          metaTargets: directMetaTargets,
+          message: finalContent,
+          media: midiaDireta,
+          tags: hashtags.map((h) => h.replace(/^#/, "")),
+          postFormat: isStory ? "story" : "feed",
+          scheduledAt,
+          onProgress: setPublishStatus,
+        });
+        setDirectResults(linhas);
+        falhouDireto = linhas.filter((l) => !l.ok).length;
+      }
+
       let partial = false;
 
-      if (batches.length === 1) {
+      if (batches.length === 0) {
+        // Nenhum perfil do Zernio escolhido: o post era só para os diretos.
+        if (falhouDireto > 0) {
+          toast.warning("Publicado com falhas — veja o resultado de cada conta abaixo.");
+          return;
+        }
+        toast.success(schedule ? "Agendado! 🗓️" : "Publicado! 🚀");
+      } else if (batches.length === 1) {
         await publishBatch(batches[0]);
       } else {
         const falhas: string[] = [];
@@ -483,6 +550,20 @@ export default function Compose() {
       }
 
       if (partial) return;
+      if (falhouDireto > 0) {
+        // Uma conta direta que caiu não pode sumir atrás do sucesso do Zernio.
+        toast.warning("Algumas contas diretas falharam — veja o resultado de cada uma abaixo.");
+        return;
+      }
+
+      if (batches.length === 0) {
+        setContent("");
+        setImages([]);
+        setImageFile(null);
+        setHashtags([]);
+        setDirectSelected([]);
+        return;
+      }
 
       if (isCarousel) {
         toast.success("Carrossel publicado com sucesso! 🎠🚀");
@@ -525,6 +606,28 @@ export default function Compose() {
               selectedIds={selectedAccountIds}
               onChange={setSelectedAccountIds}
             />
+
+            {/* Contas conectadas direto, sem Zernio. Dá para marcar as duas
+                coisas no mesmo post: cada uma segue pelo seu caminho. */}
+            {(loadingDirect ||
+              directAccounts.meta.length > 0 ||
+              directAccounts.youtube.length > 0 ||
+              directAccounts.linkedin.length > 0) && (
+              <div className="mt-5 pt-5 border-t border-border">
+                <h3 className="text-sm font-semibold text-foreground mb-1">Contas conectadas direto</h3>
+                <p className="text-xs text-muted-foreground mb-3">
+                  Publicam pela API oficial, sem passar pelo Zernio.
+                </p>
+                <DirectAccountSelector
+                  accounts={directAccounts}
+                  loading={loadingDirect}
+                  selected={directSelected}
+                  onSelectedChange={setDirectSelected}
+                  metaTargets={directMetaTargets}
+                  onMetaTargetsChange={setDirectMetaTargets}
+                />
+              </div>
+            )}
           </div>
 
           {/* Plataformas: só aparece quando NÃO há conta conectada.
@@ -951,6 +1054,26 @@ export default function Compose() {
               {carouselProgress.detail && (
                 <p className="text-xs text-muted-foreground">{carouselProgress.detail}</p>
               )}
+            </div>
+          )}
+
+          {/* Resultado conta a conta dos destinos diretos.
+              Um toast some em segundos e não cabe quatro redes; aqui fica na
+              tela, e a falha aparece com o motivo ao lado do nome da conta. */}
+          {directResults && directResults.length > 0 && (
+            <div className="glass rounded-xl p-5 space-y-2">
+              <h3 className="text-sm font-semibold text-foreground">Resultado por conta</h3>
+              {directResults.map((r, i) => (
+                <div key={i} className="flex items-start gap-2 text-xs">
+                  <span className={cn("shrink-0 mt-0.5", r.ok ? "text-green-400" : "text-red-400")}>
+                    {r.ok ? "✓" : "✕"}
+                  </span>
+                  <span className="text-foreground">{r.label}</span>
+                  <span className={cn("ml-auto text-right", r.ok ? "text-muted-foreground" : "text-red-300")}>
+                    {r.detail}
+                  </span>
+                </div>
+              ))}
             </div>
           )}
 
