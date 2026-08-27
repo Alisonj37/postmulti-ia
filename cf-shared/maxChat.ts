@@ -179,7 +179,7 @@ export function closeDanglingToolCalls(messages: MaxMessage[]): MaxMessage[] {
  * porque UMA chamada pode demorar de verdade — escrever um artigo é uma
  * sequência de idas ao modelo — e matar uma tarefa viva é pior do que esperar.
  */
-export const STALE_MS = 8 * 60 * 1000;
+export const STALE_MS = 5 * 60 * 1000;
 
 /**
  * Destrava a conversa que ficou marcada como "trabalhando" sem estar.

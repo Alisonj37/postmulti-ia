@@ -1,4 +1,8 @@
 // Shared Meta (Facebook/Instagram) Graph API publish logic — used by both
+import { fetchWithTimeout } from "./timeout";
+
+/** Vídeo é arquivo grande: baixar e enviar leva mais que uma chamada normal. */
+const VIDEO_TIMEOUT_MS = 90_000;
 import { explainGraphError } from "./graphErrors";
 // functions/api/meta-publish.ts (REST) and the MCP tool in _middleware.ts.
 // Independent from Zernio.
@@ -45,7 +49,7 @@ export interface MetaPublishBody {
 export type MetaPostType = "feed" | "reel" | "story";
 
 async function graphPost(path: string, params: Record<string, string>): Promise<Record<string, unknown>> {
-  const res = await fetch(`${GRAPH}/${path}`, {
+  const res = await fetchWithTimeout(`${GRAPH}/${path}`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(params),
@@ -87,7 +91,7 @@ export async function validateStoryMedia(
 ): Promise<{ ok: boolean; reason?: string }> {
   let res: Response;
   try {
-    res = await fetch(url, { method: "HEAD" });
+    res = await fetchWithTimeout(url, { method: "HEAD" }, 15_000);
   } catch {
     return { ok: true }; // sem resposta clara: deixa a Meta decidir
   }
@@ -141,11 +145,11 @@ async function publishFacebookVideoStory(pageId: string, token: string, videoUrl
     throw new Error("O Facebook não devolveu a sessão de upload do Story (video_id/upload_url ausentes).");
   }
 
-  const mediaRes = await fetch(videoUrl);
+  const mediaRes = await fetchWithTimeout(videoUrl, {}, VIDEO_TIMEOUT_MS);
   if (!mediaRes.ok) throw new Error(`Não consegui baixar o vídeo do Story (${mediaRes.status}) em ${videoUrl}`);
   const bytes = new Uint8Array(await mediaRes.arrayBuffer());
 
-  const transfer = await fetch(uploadUrl, {
+  const transfer = await fetchWithTimeout(uploadUrl, {
     method: "POST",
     headers: {
       Authorization: `OAuth ${token}`,
@@ -154,7 +158,7 @@ async function publishFacebookVideoStory(pageId: string, token: string, videoUrl
       "Content-Type": "application/octet-stream",
     },
     body: bytes,
-  });
+  }, VIDEO_TIMEOUT_MS);
   if (!transfer.ok) {
     throw new Error(`Falha ao enviar o vídeo do Story para o Facebook (${transfer.status}): ${await transfer.text().catch(() => "")}`);
   }
@@ -277,7 +281,11 @@ export async function publishFacebook(body: MetaPublishBody): Promise<Record<str
 
 async function waitForContainer(containerId: string, accessToken: string, maxAttempts = 30): Promise<void> {
   for (let i = 0; i < maxAttempts; i++) {
-    const res = await fetch(`${GRAPH}/${containerId}?fields=status_code&access_token=${encodeURIComponent(accessToken)}`);
+    const res = await fetchWithTimeout(
+      `${GRAPH}/${containerId}?fields=status_code&access_token=${encodeURIComponent(accessToken)}`,
+      {},
+      15_000,
+    );
     const data = (await res.json()) as { status_code?: string; error?: { message?: string } };
     if (data.error) throw new Error(data.error.message || "Erro ao verificar status da mídia");
     if (data.status_code === "FINISHED") return;
