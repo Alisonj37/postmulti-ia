@@ -246,3 +246,18 @@ describe("newConversation / summarize", () => {
     expect(JSON.stringify(summarize(c)).length).toBeLessThan(200);
   });
 });
+
+describe("estado 'parado'", () => {
+  it("conversa parada não conta como trabalhando — é o que libera a digitação", () => {
+    // O usuário ficava preso: sem botão de parar, e com o campo bloqueado
+    // enquanto o estado dissesse "running".
+    const c: MaxConversation = { ...newConversation("x"), status: "stopped" };
+    expect(c.status).not.toBe("running");
+    expect(recoverIfStale({ ...c, updatedAt: "2020-01-01T00:00:00.000Z" }).status).toBe("stopped");
+  });
+
+  it("o resumo leva o estado parado para a lista lateral", () => {
+    const c: MaxConversation = { ...newConversation("x"), status: "stopped" };
+    expect(summarize(c).status).toBe("stopped");
+  });
+});

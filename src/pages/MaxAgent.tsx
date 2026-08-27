@@ -14,10 +14,11 @@
 //      trocar de tela, junto com a tarefa).
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bot, Send, Trash2, Sparkles, Plus, Wrench, ShieldAlert, Loader2, AlertTriangle } from "lucide-react";
+import { Bot, Send, Trash2, Sparkles, Plus, Wrench, ShieldAlert, Loader2, AlertTriangle, Menu, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/hooks/use-toast";
 import { apiFetch } from "@/lib/apiClient";
@@ -43,6 +44,7 @@ Deixe uma conversa trabalhando e abra outra: a tarefa continua no servidor.`;
 function statusDot(status: string): string {
   if (status === "running") return "bg-amber-500 animate-pulse";
   if (status === "error") return "bg-red-500";
+  if (status === "stopped") return "bg-muted-foreground";
   return "bg-muted-foreground/40";
 }
 
@@ -58,12 +60,74 @@ function toolSummary(content: string): { texto: string; recusado: boolean } {
   return { texto: content.length > 400 ? `${content.slice(0, 400)}…` : content, recusado: false };
 }
 
+/**
+ * A lista de conversas.
+ *
+ * Vive num componente só porque aparece em DOIS lugares — fixa no computador e
+ * dentro da gaveta no celular — e duas cópias divergiriam na primeira mudança.
+ */
+function ListaConversas({
+  conversations,
+  activeId,
+  onNova,
+  onAbrir,
+  onApagar,
+}: {
+  conversations: MaxConversationSummary[];
+  activeId?: string;
+  onNova: () => void;
+  onAbrir: (id: string) => void;
+  onApagar: (id: string) => void;
+}) {
+  return (
+    <>
+      <div className="p-3">
+        <Button className="w-full gap-2" onClick={onNova}>
+          <Plus className="w-4 h-4" />
+          Nova conversa
+        </Button>
+      </div>
+      <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-1">
+        {conversations.map((c) => (
+          <div
+            key={c.id}
+            className={`group flex items-center gap-2 rounded-lg px-2 py-2 text-sm cursor-pointer ${
+              activeId === c.id ? "bg-muted" : "hover:bg-muted/50"
+            }`}
+            onClick={() => onAbrir(c.id)}
+          >
+            <span className={`w-2 h-2 rounded-full shrink-0 ${statusDot(c.status)}`} />
+            <span className="flex-1 min-w-0 truncate">{c.title}</span>
+            {/* No celular não existe passar o mouse por cima, então o botão de
+                apagar fica sempre visível ali — escondê-lo atrás do hover é o
+                mesmo que não existir no telefone. */}
+            <button
+              className="text-muted-foreground hover:text-destructive md:opacity-0 md:group-hover:opacity-100"
+              title="Apagar conversa"
+              onClick={(e) => {
+                e.stopPropagation();
+                onApagar(c.id);
+              }}
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        ))}
+        {conversations.length === 0 && (
+          <p className="px-2 py-4 text-xs text-muted-foreground">Nenhuma conversa ainda.</p>
+        )}
+      </div>
+    </>
+  );
+}
+
 export default function MaxAgent() {
   const [conversations, setConversations] = useState<MaxConversationSummary[]>([]);
   const [active, setActive] = useState<MaxConversation | null>(null);
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [autoApprove, setAutoApprove] = useState(() => localStorage.getItem(AUTO_APPROVE_KEY) === "1");
+  const [gavetaAberta, setGavetaAberta] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -152,6 +216,35 @@ export default function MaxAgent() {
     }
   }, [input, sending, rodando, active, autoApprove, loadIndex, openConversation]);
 
+  /**
+   * Para a tarefa em andamento.
+   *
+   * O estado volta na hora como "parado", em vez de esperar o laço perceber:
+   * quem apertou parar precisa poder digitar já. O que estiver no meio de uma
+   * ferramenta ainda termina — o aviso diz isso, porque um post que já saiu
+   * para a rede não volta.
+   */
+  const parar = useCallback(async () => {
+    if (!active) return;
+    try {
+      const r = await apiFetch("/api/max-agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "stop", conversationId: active.id }),
+      });
+      const d = (await r.json()) as { conversation?: MaxConversation; error?: string };
+      if (!r.ok) throw new Error(d.error || `Erro ${r.status}`);
+      if (d.conversation) setActive(d.conversation);
+      void loadIndex();
+    } catch (e) {
+      toast({
+        title: "Não consegui parar",
+        description: e instanceof Error ? e.message : "Erro desconhecido",
+        variant: "destructive",
+      });
+    }
+  }, [active, loadIndex]);
+
   const remove = useCallback(
     async (id: string) => {
       await apiFetch("/api/max-agent", {
@@ -171,47 +264,54 @@ export default function MaxAgent() {
 
   return (
     <div className="flex h-full bg-background">
-      {/* Barra lateral: as conversas. Sem ela não dá para voltar ao chat que
-          ficou trabalhando. */}
+      {/* No computador a lista fica sempre à vista; no celular ela mora na
+          gaveta, aberta pelo botão do cabeçalho. Ela estava só no computador —
+          era por isso que, no telefone, o aplicativo não tinha nem lista de
+          conversas nem botão de "nova conversa": a função existia e não havia
+          como chegar nela. */}
       <aside className="hidden md:flex w-64 shrink-0 flex-col border-r border-border">
-        <div className="p-3">
-          <Button className="w-full gap-2" onClick={() => setActive(null)}>
-            <Plus className="w-4 h-4" />
-            Nova conversa
-          </Button>
-        </div>
-        <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-1">
-          {conversations.map((c) => (
-            <div
-              key={c.id}
-              className={`group flex items-center gap-2 rounded-lg px-2 py-2 text-sm cursor-pointer ${
-                active?.id === c.id ? "bg-muted" : "hover:bg-muted/50"
-              }`}
-              onClick={() => void openConversation(c.id)}
-            >
-              <span className={`w-2 h-2 rounded-full shrink-0 ${statusDot(c.status)}`} />
-              <span className="flex-1 min-w-0 truncate">{c.title}</span>
-              <button
-                className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-destructive"
-                title="Apagar conversa"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void remove(c.id);
-                }}
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ))}
-          {conversations.length === 0 && (
-            <p className="px-2 py-4 text-xs text-muted-foreground">Nenhuma conversa ainda.</p>
-          )}
-        </div>
+        <ListaConversas
+          conversations={conversations}
+          activeId={active?.id}
+          onNova={() => setActive(null)}
+          onAbrir={(id) => void openConversation(id)}
+          onApagar={(id) => void remove(id)}
+        />
       </aside>
+
+      <Sheet open={gavetaAberta} onOpenChange={setGavetaAberta}>
+        <SheetContent side="left" className="w-72 p-0 flex flex-col">
+          <SheetHeader className="px-4 pt-4 pb-0 text-left">
+            <SheetTitle>Conversas</SheetTitle>
+          </SheetHeader>
+          <ListaConversas
+            conversations={conversations}
+            activeId={active?.id}
+            onNova={() => {
+              setActive(null);
+              setGavetaAberta(false);
+            }}
+            onAbrir={(id) => {
+              void openConversation(id);
+              setGavetaAberta(false);
+            }}
+            onApagar={(id) => void remove(id)}
+          />
+        </SheetContent>
+      </Sheet>
 
       <div className="flex flex-col flex-1 min-w-0">
         <div className="flex items-center gap-3 px-4 sm:px-6 py-3 border-b border-border">
-          <div className="w-10 h-10 rounded-full bg-gradient-to-br from-primary to-cyan-400 flex items-center justify-center shrink-0">
+          <Button
+            variant="ghost"
+            size="icon"
+            className="md:hidden shrink-0"
+            title="Conversas"
+            onClick={() => setGavetaAberta(true)}
+          >
+            <Menu className="w-5 h-5" />
+          </Button>
+          <div className="hidden sm:flex w-10 h-10 rounded-full bg-gradient-to-br from-primary to-cyan-400 items-center justify-center shrink-0">
             <Bot className="w-5 h-5 text-primary-foreground" />
           </div>
           <div className="flex-1 min-w-0">
@@ -223,15 +323,25 @@ export default function MaxAgent() {
             </div>
             <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <span className={`w-2 h-2 rounded-full ${rodando ? "bg-amber-500 animate-pulse" : "bg-green-500"}`} />
-              {rodando ? "Trabalhando — pode abrir outra conversa" : "Pronto"}
+              {rodando ? "Trabalhando — pode abrir outra conversa" : active?.status === "stopped" ? "Parado" : "Pronto"}
             </div>
           </div>
+          {rodando && (
+            <Button variant="outline" size="sm" className="gap-1.5 shrink-0" onClick={() => void parar()}>
+              <Square className="w-3.5 h-3.5 fill-current" />
+              Parar
+            </Button>
+          )}
           {/* A trava fica à vista, e não escondida em Configurações: é ela que
               decide se o Max publica de verdade ou só propõe. */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <Switch id="auto" checked={autoApprove} onCheckedChange={setAutoApprove} />
+            {/* Só o RÓTULO encolhe no celular, nunca o botão: é ele que decide
+                se o Max publica de verdade, e some daí seria tirar do usuário a
+                única trava que ele controla. */}
             <Label htmlFor="auto" className="text-xs text-muted-foreground cursor-pointer">
-              Executar ações automaticamente
+              <span className="hidden lg:inline">Executar ações automaticamente</span>
+              <span className="lg:hidden">Auto</span>
             </Label>
           </div>
         </div>
@@ -314,6 +424,16 @@ export default function MaxAgent() {
                 </div>
               );
             })}
+
+            {active?.status === "stopped" && (
+              <div className="flex items-start gap-2 rounded-lg px-3 py-2 text-sm bg-muted text-muted-foreground">
+                <Square className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  Você parou esta tarefa. Se alguma ação já estava no meio do caminho, ela pode ter terminado —
+                  confira antes de repetir. Pode continuar digitando normalmente.
+                </span>
+              </div>
+            )}
 
             {active?.status === "error" && (
               <div className="flex items-start gap-2 rounded-lg px-3 py-2 text-sm bg-destructive/10 text-destructive">

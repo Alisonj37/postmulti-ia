@@ -42,7 +42,7 @@ export interface MaxMessage {
  * "running" é o que permite sair do chat sem parar o trabalho: a tarefa segue
  * no servidor e a tela sabe que precisa voltar para buscar o resultado.
  */
-export type MaxStatus = "idle" | "running" | "error";
+export type MaxStatus = "idle" | "running" | "error" | "stopped";
 
 export interface MaxConversation {
   id: string;
@@ -52,6 +52,14 @@ export interface MaxConversation {
   status: MaxStatus;
   /** Motivo, quando status = "error". */
   error?: string;
+  /**
+   * Quando o usuário mandou parar.
+   *
+   * Fica gravado, e não só na memória do servidor, porque quem manda parar e
+   * quem está executando podem ser processos diferentes — o laço roda em
+   * segundo plano depois que a resposta já saiu.
+   */
+  stopRequestedAt?: string;
   messages: MaxMessage[];
 }
 
