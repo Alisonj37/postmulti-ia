@@ -1,5 +1,6 @@
+import MediaLibraryPicker from "@/components/MediaLibraryPicker";
 import { useState, useRef } from "react";
-import { ImagePlus, Loader2, ChevronLeft, ChevronRight, RefreshCw, X, Upload } from "lucide-react";
+import { ImagePlus, Loader2, ChevronLeft, ChevronRight, RefreshCw, X, Upload, Images } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
@@ -14,6 +15,7 @@ import { uploadMedia } from "@/services/lateService";
 import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
 import SocialCardDialog from "@/components/SocialCardDialog";
 import { rememberMedia } from "@/services/mediaLibraryService";
+import { looksLikeVideoUrl } from "../../cf-shared/postTypeInference";
 
 const QUANTITY_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 10];
 
@@ -88,6 +90,7 @@ export default function ImageGeneratorPanel({
   const [regeneratingIdx, setRegeneratingIdx] = useState<number | null>(null);
   const [carouselIdx, setCarouselIdx] = useState(0);
   const [uploadingMulti, setUploadingMulti] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   // Auto-detect carousel mode
@@ -351,14 +354,27 @@ export default function ImageGeneratorPanel({
               "w-full overflow-hidden rounded-lg border border-border bg-background flex items-center justify-center",
               images.length === 1 ? "max-h-80" : ""
             )}>
-              <img
-                src={images[carouselIdx] || images[0]}
-                alt={`Preview ${carouselIdx + 1}`}
-                className={cn(
-                  "w-full object-contain rounded-lg",
-                  aspectClass[effectiveRatio] || "max-h-80"
-                )}
-              />
+              {/* Vídeo precisa de <video>: o painel aceita vídeo desde sempre
+                  ("enviar imagens/vídeo"), mas a prévia só sabia desenhar
+                  imagem — quem anexava um vídeo via um quadrado quebrado e
+                  achava que o envio tinha falhado. */}
+              {looksLikeVideoUrl(images[carouselIdx] || images[0]) ? (
+                <video
+                  src={images[carouselIdx] || images[0]}
+                  controls
+                  preload="metadata"
+                  className={cn("w-full object-contain rounded-lg", aspectClass[effectiveRatio] || "max-h-80")}
+                />
+              ) : (
+                <img
+                  src={images[carouselIdx] || images[0]}
+                  alt={`Preview ${carouselIdx + 1}`}
+                  className={cn(
+                    "w-full object-contain rounded-lg",
+                    aspectClass[effectiveRatio] || "max-h-80"
+                  )}
+                />
+              )}
             </div>
 
             {/* Close */}
@@ -416,7 +432,11 @@ export default function ImageGeneratorPanel({
                     carouselIdx === i ? "border-primary" : "border-border opacity-60 hover:opacity-100"
                   )}
                 >
-                  <img src={img} alt={`Thumb ${i + 1}`} className="w-full h-full object-cover" />
+                  {looksLikeVideoUrl(img) ? (
+                    <video src={img} preload="metadata" muted className="w-full h-full object-cover" />
+                  ) : (
+                    <img src={img} alt={`Thumb ${i + 1}`} className="w-full h-full object-cover" />
+                  )}
                   {regeneratingIdx === i && (
                     <div className="absolute inset-0 bg-background/60 flex items-center justify-center">
                       <Loader2 className="w-4 h-4 animate-spin text-primary" />
@@ -448,6 +468,11 @@ export default function ImageGeneratorPanel({
             {uploadingMulti ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
             {uploadingMulti ? "Enviando..." : "Adicionar mais imagens"}
           </Button>
+
+          <Button variant="outline" size="sm" className="w-full gap-2" onClick={() => setPickerOpen(true)}>
+            <Images className="w-4 h-4" />
+            Escolher da biblioteca
+          </Button>
         </div>
       ) : (
         <div className="space-y-3">
@@ -459,6 +484,16 @@ export default function ImageGeneratorPanel({
             {uploadingMulti ? <Loader2 className="w-8 h-8 animate-spin" /> : <Upload className="w-8 h-8" />}
             <span className="text-sm">{uploadingMulti ? "Enviando imagens..." : "Clique para enviar uma ou várias imagens/vídeo"}</span>
           </button>
+
+          {/* A mídia que já está na biblioteca não precisa ser enviada de novo:
+              o vídeo que o app gerou, ou que já subiu numa pasta, está lá
+              hospedado. Sem este botão o caminho era sair da tela, baixar o
+              arquivo e subir outra vez — o atrito que a biblioteca existe para
+              tirar. */}
+          <Button variant="outline" size="sm" className="w-full gap-2" onClick={() => setPickerOpen(true)}>
+            <Images className="w-4 h-4" />
+            Escolher da biblioteca
+          </Button>
         </div>
       )}
 
@@ -481,6 +516,19 @@ export default function ImageGeneratorPanel({
           </>
         )}
       </Button>
+
+      <MediaLibraryPicker
+        open={pickerOpen}
+        onOpenChange={setPickerOpen}
+        accept={["image", "video"]}
+        title="Escolher da biblioteca"
+        onPick={(url) => {
+          // Some com o arquivo local: a mídia da biblioteca já está hospedada,
+          // e manter os dois faria a tela publicar um enquanto mostra o outro.
+          onImageFileChange(null);
+          onImagesChange([...images, url]);
+        }}
+      />
     </div>
   );
 }
