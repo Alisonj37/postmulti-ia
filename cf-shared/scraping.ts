@@ -3,6 +3,7 @@
 // functions/api/scrape.ts (keys passed from the client) and the MCP tools in
 // _middleware.ts (keys read from the server-side KV store).
 
+import { fetchWithTimeout, MEDIA_TIMEOUT_MS } from "./timeout";
 export interface ScrapeKeys {
   jina?: string;
   tavily?: string;
@@ -58,7 +59,7 @@ function requireKey(keys: ScrapeKeys, provider: Provider, label: string): string
 // an API key (even the free tier) — there is no keyless path for search.
 
 async function extractJina(url: string, key?: string): Promise<ScrapeResult> {
-  const res = await fetch(`https://r.jina.ai/${url}`, {
+  const res = await fetchWithTimeout(`https://r.jina.ai/${url}`, {
     headers: { Accept: "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) },
   });
   const data = (await res.json()) as { code?: number; data?: { title?: string; url?: string; content?: string }; message?: string };
@@ -78,7 +79,7 @@ async function extractJina(url: string, key?: string): Promise<ScrapeResult> {
 
 async function searchJina(query: string, key: string, topic: SearchTopic): Promise<SearchResultItem[]> {
   query = applyTopicHint(query, topic);
-  const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, {
+  const res = await fetchWithTimeout(`https://s.jina.ai/${encodeURIComponent(query)}`, {
     headers: { Accept: "application/json", Authorization: `Bearer ${key}` },
   });
   const data = (await res.json()) as { data?: { title?: string; url: string; content?: string; description?: string }[]; message?: string };
@@ -89,7 +90,7 @@ async function searchJina(query: string, key: string, topic: SearchTopic): Promi
 // ---- Firecrawl ----
 
 async function extractFirecrawl(url: string, key: string): Promise<ScrapeResult> {
-  const res = await fetch("https://api.firecrawl.dev/v1/scrape", {
+  const res = await fetchWithTimeout("https://api.firecrawl.dev/v1/scrape", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({ url, formats: ["markdown"] }),
@@ -101,7 +102,7 @@ async function extractFirecrawl(url: string, key: string): Promise<ScrapeResult>
 
 async function searchFirecrawl(query: string, key: string, topic: SearchTopic): Promise<SearchResultItem[]> {
   query = applyTopicHint(query, topic);
-  const res = await fetch("https://api.firecrawl.dev/v1/search", {
+  const res = await fetchWithTimeout("https://api.firecrawl.dev/v1/search", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({ query, scrapeOptions: { formats: ["markdown"] } }),
@@ -114,7 +115,7 @@ async function searchFirecrawl(query: string, key: string, topic: SearchTopic): 
 // ---- Tavily ----
 
 async function extractTavily(url: string, key: string): Promise<ScrapeResult> {
-  const res = await fetch("https://api.tavily.com/extract", {
+  const res = await fetchWithTimeout("https://api.tavily.com/extract", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ api_key: key, urls: [url] }),
@@ -127,7 +128,7 @@ async function extractTavily(url: string, key: string): Promise<ScrapeResult> {
 }
 
 async function searchTavily(query: string, key: string, topic: SearchTopic): Promise<SearchResultItem[]> {
-  const res = await fetch("https://api.tavily.com/search", {
+  const res = await fetchWithTimeout("https://api.tavily.com/search", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     // Tavily filters natively; "general" is its name for an unfiltered search.
@@ -141,7 +142,7 @@ async function searchTavily(query: string, key: string, topic: SearchTopic): Pro
 // ---- Exa ----
 
 async function extractExa(url: string, key: string): Promise<ScrapeResult> {
-  const res = await fetch("https://api.exa.ai/contents", {
+  const res = await fetchWithTimeout("https://api.exa.ai/contents", {
     method: "POST",
     headers: { "x-api-key": key, "Content-Type": "application/json" },
     body: JSON.stringify({ urls: [url], text: true }),
@@ -162,7 +163,7 @@ const EXA_CATEGORY: Record<SearchTopic, string | undefined> = {
 
 async function searchExa(query: string, key: string, topic: SearchTopic): Promise<SearchResultItem[]> {
   const category = EXA_CATEGORY[topic];
-  const res = await fetch("https://api.exa.ai/search", {
+  const res = await fetchWithTimeout("https://api.exa.ai/search", {
     method: "POST",
     headers: { "x-api-key": key, "Content-Type": "application/json" },
     body: JSON.stringify({ query, contents: { text: true }, ...(category ? { category } : {}) }),

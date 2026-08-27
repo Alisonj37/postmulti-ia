@@ -7,6 +7,7 @@
 // user_settings table; here we simply list-or-create it on each call, so no
 // database is needed.
 
+import { fetchWithTimeout, MEDIA_TIMEOUT_MS } from "./timeout";
 export const ZERNIO_BASE = "https://zernio.com/api/v1";
 
 export function zernioHeaders(apiKey: string): Record<string, string> {
@@ -15,7 +16,7 @@ export function zernioHeaders(apiKey: string): Record<string, string> {
 
 /** Ensure a Zernio profile exists and return its id (no persistence). */
 export async function getProfileId(apiKey: string): Promise<string> {
-  const listRes = await fetch(`${ZERNIO_BASE}/profiles`, {
+  const listRes = await fetchWithTimeout(`${ZERNIO_BASE}/profiles`, {
     headers: { Authorization: `Bearer ${apiKey}` },
   });
   if (listRes.ok) {
@@ -28,7 +29,7 @@ export async function getProfileId(apiKey: string): Promise<string> {
     }
   }
 
-  const res = await fetch(`${ZERNIO_BASE}/profiles`, {
+  const res = await fetchWithTimeout(`${ZERNIO_BASE}/profiles`, {
     method: "POST",
     headers: zernioHeaders(apiKey),
     body: JSON.stringify({ name: "Meu Workspace" }),
@@ -55,7 +56,7 @@ export async function zernioProxy(
   await getProfileId(apiKey);
   const options: RequestInit = { method, headers: zernioHeaders(apiKey) };
   if (body !== undefined && method !== "GET") options.body = body;
-  const res = await fetch(`${ZERNIO_BASE}/${path}`, options);
+  const res = await fetchWithTimeout(`${ZERNIO_BASE}/${path}`, options);
   return { status: res.status, body: await res.text() };
 }
 
@@ -66,7 +67,7 @@ export async function connectPlatform(
 ): Promise<{ status: number; body: string }> {
   const profileId = await getProfileId(apiKey);
   const url = `${ZERNIO_BASE}/connect/${encodeURIComponent(platform)}?profileId=${encodeURIComponent(profileId)}`;
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${apiKey}` } });
+  const res = await fetchWithTimeout(url, { headers: { Authorization: `Bearer ${apiKey}` } });
   return { status: res.status, body: await res.text() };
 }
 

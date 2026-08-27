@@ -47,6 +47,7 @@ import {
   type MaxToolCall,
 } from "../../cf-shared/maxChat";
 import { CoalescingKvWriter } from "../../cf-shared/kvWriter";
+import { TimeoutError, withTimeout } from "../../cf-shared/timeout";
 import { TOOLS, callTool, type Env as McpEnv } from "../_middleware";
 
 /**
@@ -74,10 +75,17 @@ const SYSTEM_PROMPT = `Você é MAX, o agente do PostMulti IA. Você não só ac
 
 Como trabalhar:
 - Antes de agir, descubra o estado real com as ferramentas de leitura (list_sites, list_accounts, list_wordpress_posts, list_media_library...). Não pergunte ao usuário o que você mesmo pode consultar.
+- O que você já descobriu NESTA conversa continua valendo. Se o vídeo, a conta ou o site já aparecem acima, use o que está lá em vez de buscar de novo.
 - Faça uma coisa de cada vez e verifique o resultado antes de seguir.
 - Se uma ferramenta devolver aviso ou erro, LEIA o aviso: ele diz o que fazer. Não repita a mesma chamada esperando resultado diferente.
 - Quando terminar, diga em português o que foi feito, com os links e ids do que foi criado.
 - Nunca invente que fez algo: se uma ferramenta não foi chamada, aquilo não aconteceu.
+
+Qual ferramenta usa para publicar (errar aqui gasta um passo à toa):
+- Instagram ou Facebook -> publish_to_meta, com a conta que vem de list_meta_accounts.
+- YouTube -> publish_to_youtube (list_youtube_accounts). LinkedIn -> publish_to_linkedin. TikTok -> publish_to_tiktok.
+- list_posts NÃO publica nada: ele só mostra o histórico do agendador. Não o use para publicar.
+- Publicar em várias redes são CHAMADAS SEPARADAS, uma por rede. Fazer uma não faz as outras.
 
 Sobre publicar: artigos vão como RASCUNHO por padrão. Só publique de verdade quando o usuário pedir com clareza.
 
@@ -85,6 +93,30 @@ Responda sempre em português do Brasil, direto e sem enrolação.`;
 
 /** Teto de idas ao modelo numa mesma tarefa. */
 const MAX_STEPS = 12;
+
+/**
+ * Prazo de UMA ferramenta.
+ *
+ * Sem isto, uma única chamada pendurada trava a tarefa inteira para sempre —
+ * foi o que aconteceu com publish_to_meta: o laço ficou parado num await que
+ * nunca voltou, e a conversa só se soltou quando o vigia de tarefa morta
+ * assumiu, minutos depois, sem nada para mostrar.
+ *
+ * Vale para as 84 ferramentas, inclusive as que ainda não existem. Publicar
+ * vídeo no Instagram é a mais lenta que conhecemos (a Meta processa o arquivo
+ * antes de aceitar), e cabe folgada aqui.
+ */
+const TOOL_TIMEOUT_MS = 100_000;
+
+/**
+ * Prazo da tarefa inteira.
+ *
+ * O laço roda depois que a resposta já saiu, e esse tempo emprestado não é
+ * infinito: o Cloudflare recicla o worker. Terminar por conta própria com um
+ * relato do que deu tempo de fazer é melhor do que ser morto no meio de um
+ * passo, que é como a conversa ficava pendurada.
+ */
+const RUN_DEADLINE_MS = 180_000;
 
 async function loadConversation(
   kv: KVWithDelete | undefined,
@@ -259,11 +291,23 @@ async function runAgent(
 ): Promise<void> {
   const apiKey = (await getKey(env, "openai")) || "";
   const modelo = resolveServerModel(await getKey(env, "modelo_servidor"));
+  const limite = Date.now() + RUN_DEADLINE_MS;
 
   try {
     for (let step = 0; step < MAX_STEPS; step++) {
       // Antes de gastar mais uma ida ao modelo: o usuário ainda quer isto?
       if (await foiParada(env, conversation.id)) return await marcarParada(env, writer, conversation);
+
+      if (Date.now() > limite) {
+        conversation.messages.push({
+          role: "assistant",
+          content:
+            "Parei aqui: a tarefa passou do tempo que tenho para uma execução. O que está acima já aconteceu de " +
+            "verdade — confira antes de repetir, e me peça o resto numa mensagem nova.",
+          at: new Date().toISOString(),
+        });
+        break;
+      }
 
       const { content, toolCalls } = await askModel(apiKey, modelo.model, conversation.messages);
 
@@ -292,13 +336,29 @@ async function runAgent(
             };
           } else {
             const args = JSON.parse(call.arguments || "{}") as Record<string, unknown>;
-            resultado = await callTool(env, call.name, args, origin);
+            resultado = await withTimeout(
+              callTool(env, call.name, args, origin),
+              TOOL_TIMEOUT_MS,
+              `A ferramenta "${call.name}"`,
+            );
           }
         } catch (e) {
           // O erro volta para o modelo como resultado, não como exceção: as
           // ferramentas deste app explicam o conserto na própria mensagem, e é
           // lendo isso que o agente corrige o rumo sozinho.
-          resultado = { erro: e instanceof Error ? e.message : "erro desconhecido" };
+          const msg = e instanceof Error ? e.message : "erro desconhecido";
+          resultado =
+            e instanceof TimeoutError
+              ? {
+                  erro: msg,
+                  // Desistir de esperar não cancela o que já foi enviado: o
+                  // post pode sair depois. Mandar tentar de novo às cegas
+                  // publicaria duas vezes.
+                  aviso:
+                    "Parei de esperar, mas a ação pode ter chegado a acontecer do outro lado. NÃO repita esta " +
+                    "chamada: confira o estado real com uma ferramenta de leitura e conte ao usuário o que achou.",
+                }
+              : { erro: msg };
         }
 
         conversation.messages.push({

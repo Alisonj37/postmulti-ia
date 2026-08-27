@@ -15,6 +15,7 @@
 // 2. Application Password exige HTTPS. Em http:// o WordPress simplesmente
 //    não oferece o recurso, e o erro também sai como credencial inválida.
 
+import { fetchWithTimeout, MEDIA_TIMEOUT_MS } from "./timeout";
 export interface WordPressSite {
   id: string;
   label: string;
@@ -154,7 +155,7 @@ async function wpRequest<T>(site: WordPressSite, path: string, init: RequestInit
   const url = wpEndpoint(site.baseUrl, path);
   let res: Response;
   try {
-    res = await fetch(url, {
+    res = await fetchWithTimeout(url, {
       ...init,
       headers: {
         ...(init.headers || {}),
@@ -218,7 +219,7 @@ const MEDIA_MAX_BYTES = 25 * 1024 * 1024;
 export async function uploadFeaturedImage(site: WordPressSite, imageUrl: string, filename: string): Promise<number> {
   let imgRes: Response;
   try {
-    imgRes = await fetch(imageUrl);
+    imgRes = await fetchWithTimeout(imageUrl, {}, MEDIA_TIMEOUT_MS);
   } catch (e) {
     throw new Error(`Não consegui baixar a imagem de capa: ${e instanceof Error ? e.message : "erro"}`);
   }
@@ -515,7 +516,7 @@ async function connectorRequest<T>(site: WordPressSite, path: string, init: Requ
   const url = `${normalizeSiteUrl(site.baseUrl)}/wp-json/postmulti/v1/${path.replace(/^\/+/, "")}`;
   let res: Response;
   try {
-    res = await fetch(url, {
+    res = await fetchWithTimeout(url, {
       ...init,
       headers: { ...(init.headers || {}), Authorization: basicAuthHeader(site.username, site.appPassword) },
     });
@@ -647,7 +648,7 @@ export async function getIndexNowKey(site: WordPressSite): Promise<IndexNowKeyIn
 export async function pingIndexNow(site: WordPressSite, urls: string[]): Promise<{ submitted: boolean; status?: number }> {
   if (urls.length === 0) return { submitted: false };
   const { key, key_location, host } = await getIndexNowKey(site);
-  const res = await fetch("https://api.indexnow.org/indexnow", {
+  const res = await fetchWithTimeout("https://api.indexnow.org/indexnow", {
     method: "POST",
     headers: { "Content-Type": "application/json; charset=utf-8" },
     body: JSON.stringify({ host, key, keyLocation: key_location, urlList: urls }),

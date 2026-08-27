@@ -26,6 +26,7 @@
 //    o servidor busca o vídeo e envia os bytes. Não depende de verificar
 //    domínio nenhum e funciona com qualquer origem.
 
+import { fetchWithTimeout, MEDIA_TIMEOUT_MS } from "./timeout";
 const TIKTOK_AUTH_URL = "https://www.tiktok.com/v2/auth/authorize/";
 const TIKTOK_API = "https://open.tiktokapis.com/v2";
 
@@ -150,7 +151,7 @@ function readTokens(payload: TokenResponse, contexto: string): TikTokTokens {
 }
 
 async function tokenRequest(body: Record<string, string>, contexto: string): Promise<TikTokTokens> {
-  const res = await fetch(`${TIKTOK_API}/oauth/token/`, {
+  const res = await fetchWithTimeout(`${TIKTOK_API}/oauth/token/`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams(body),
@@ -210,7 +211,7 @@ interface TikTokEnvelope<T> {
 
 /** O TikTok usa `error.code === "ok"` para sucesso — checar só o HTTP não basta. */
 async function apiPost<T>(path: string, accessToken: string, body: unknown): Promise<T> {
-  const res = await fetch(`${TIKTOK_API}${path}`, {
+  const res = await fetchWithTimeout(`${TIKTOK_API}${path}`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -353,7 +354,7 @@ export async function publishVideo(
 ): Promise<PublishResult> {
   const { postInfo, warnings } = buildPostInfo(options, allowedPrivacy);
 
-  const src = await fetch(videoUrl);
+  const src = await fetchWithTimeout(videoUrl, {}, MEDIA_TIMEOUT_MS);
   if (!src.ok) throw new Error(`Não consegui baixar o vídeo de origem (${src.status}).`);
   const declarado = Number(src.headers.get("content-length") || 0);
   const { chunkSize, totalChunkCount } = planUpload(declarado);
@@ -374,7 +375,7 @@ export async function publishVideo(
   if (!init.publish_id || !init.upload_url) throw new Error("TikTok não devolveu o endereço de upload.");
   if (!src.body) throw new Error("A origem do vídeo respondeu sem corpo.");
 
-  const up = await fetch(init.upload_url, {
+  const up = await fetchWithTimeout(init.upload_url, {
     method: "PUT",
     headers: {
       "Content-Type": src.headers.get("content-type") || "video/mp4",
@@ -383,7 +384,7 @@ export async function publishVideo(
       "Content-Range": `bytes 0-${declarado - 1}/${declarado}`,
     },
     body: src.body,
-  });
+  }, MEDIA_TIMEOUT_MS);
   if (!up.ok) {
     throw new Error(`O TikTok recusou o envio do vídeo (${up.status}): ${(await up.text()).slice(0, 300)}`);
   }

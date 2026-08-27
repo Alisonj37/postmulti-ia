@@ -10,6 +10,7 @@
 // contra uma conta real neste ambiente, então vale conferir o primeiro post
 // com várias fotos com atenção.
 
+import { fetchWithTimeout, MEDIA_TIMEOUT_MS } from "./timeout";
 const LINKEDIN_VERSION = "202601"; // LinkedIn-Version header (YYYYMM) — bump periodically
 const API = "https://api.linkedin.com";
 
@@ -33,7 +34,7 @@ function baseHeaders(accessToken: string): Record<string, string> {
 }
 
 async function registerImageUpload(accessToken: string, authorUrn: string): Promise<{ uploadUrl: string; image: string }> {
-  const res = await fetch(`${API}/rest/images?action=initializeUpload`, {
+  const res = await fetchWithTimeout(`${API}/rest/images?action=initializeUpload`, {
     method: "POST",
     headers: baseHeaders(accessToken),
     body: JSON.stringify({ initializeUploadRequest: { owner: authorUrn } }),
@@ -48,17 +49,17 @@ async function registerImageUpload(accessToken: string, authorUrn: string): Prom
 async function uploadImageBytes(uploadUrl: string, accessToken: string, imageUrl: string): Promise<void> {
   let imgRes: Response;
   try {
-    imgRes = await fetch(imageUrl);
+    imgRes = await fetchWithTimeout(imageUrl, {}, MEDIA_TIMEOUT_MS);
   } catch (e) {
     throw new Error(`Não foi possível baixar a imagem de origem: ${e instanceof Error ? e.message : "erro"}`);
   }
   if (!imgRes.ok) throw new Error(`Não foi possível baixar a imagem de origem: ${imgRes.status}`);
   const buf = await imgRes.arrayBuffer();
-  const putRes = await fetch(uploadUrl, {
+  const putRes = await fetchWithTimeout(uploadUrl, {
     method: "PUT",
     headers: { Authorization: `Bearer ${accessToken}` },
     body: buf,
-  });
+  }, MEDIA_TIMEOUT_MS);
   if (!putRes.ok) throw new Error(`Erro ao enviar imagem ao LinkedIn: ${putRes.status}`);
 }
 
@@ -95,7 +96,7 @@ export async function publishToLinkedIn(params: LinkedInPublishParams): Promise<
     body.content = { media: { id: image } };
   }
 
-  const res = await fetch(`${API}/rest/posts`, {
+  const res = await fetchWithTimeout(`${API}/rest/posts`, {
     method: "POST",
     headers: baseHeaders(accessToken),
     body: JSON.stringify(body),

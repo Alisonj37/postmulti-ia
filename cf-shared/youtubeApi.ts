@@ -3,6 +3,7 @@
 // Zernio involved). Native scheduling: privacyStatus "private" + publishAt
 // makes YouTube itself auto-publish the video at that time.
 
+import { fetchWithTimeout, MEDIA_TIMEOUT_MS } from "./timeout";
 import { refreshGoogleAccessToken } from "./googleAuth";
 
 export interface YouTubeAccount {
@@ -31,7 +32,7 @@ export async function publishToYouTube(account: YouTubeAccount, params: YouTubeP
 
   let srcRes: Response;
   try {
-    srcRes = await fetch(params.videoUrl);
+    srcRes = await fetchWithTimeout(params.videoUrl, {}, MEDIA_TIMEOUT_MS);
   } catch (e) {
     throw new Error(`Não foi possível baixar o vídeo de origem: ${e instanceof Error ? e.message : "erro"}`);
   }
@@ -71,7 +72,7 @@ export async function publishToYouTube(account: YouTubeAccount, params: YouTubeP
   };
 
   // Step 1: initiate the resumable upload session.
-  const initRes = await fetch("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
+  const initRes = await fetchWithTimeout("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -89,11 +90,11 @@ export async function publishToYouTube(account: YouTubeAccount, params: YouTubeP
   if (!uploadUrl) throw new Error("O YouTube não retornou uma URL de upload.");
 
   // Step 2: upload the video bytes to the session URL.
-  const uploadRes = await fetch(uploadUrl, {
+  const uploadRes = await fetchWithTimeout(uploadUrl, {
     method: "PUT",
     headers: { "Content-Type": contentType, "Content-Length": String(videoBuf.byteLength) },
     body: videoBuf,
-  });
+  }, MEDIA_TIMEOUT_MS);
   const uploadData = (await uploadRes.json().catch(() => ({}))) as { id?: string; error?: { message?: string } };
   if (!uploadRes.ok || !uploadData.id) {
     throw new Error(uploadData.error?.message || `Erro ao enviar vídeo ao YouTube: ${uploadRes.status}`);
@@ -122,7 +123,7 @@ export async function setYouTubeThumbnail(account: YouTubeAccount, videoId: stri
 
   let imgRes: Response;
   try {
-    imgRes = await fetch(imageUrl);
+    imgRes = await fetchWithTimeout(imageUrl, {}, MEDIA_TIMEOUT_MS);
   } catch (e) {
     throw new Error(`Não foi possível baixar a capa: ${e instanceof Error ? e.message : "erro"}`);
   }
@@ -137,7 +138,7 @@ export async function setYouTubeThumbnail(account: YouTubeAccount, videoId: stri
     throw new Error(`A capa tem ${(bytes.byteLength / 1024 / 1024).toFixed(1)} MB — o YouTube aceita no máximo 2 MB.`);
   }
 
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     `https://www.googleapis.com/upload/youtube/v3/thumbnails/set?videoId=${encodeURIComponent(videoId)}&uploadType=media`,
     {
       method: "POST",
@@ -170,7 +171,7 @@ function insufficientScopeMessage(action: string, detail: string): string {
 export async function deleteYouTubeVideo(account: YouTubeAccount, videoId: string): Promise<void> {
   const { accessToken } = await refreshGoogleAccessToken(account.clientId, account.clientSecret, account.refreshToken);
 
-  const res = await fetch(`https://www.googleapis.com/youtube/v3/videos?id=${encodeURIComponent(videoId)}`, {
+  const res = await fetchWithTimeout(`https://www.googleapis.com/youtube/v3/videos?id=${encodeURIComponent(videoId)}`, {
     method: "DELETE",
     headers: { Authorization: `Bearer ${accessToken}` },
   });
@@ -195,7 +196,7 @@ export async function commentOnYouTubeVideo(account: YouTubeAccount, videoId: st
 
   const { accessToken } = await refreshGoogleAccessToken(account.clientId, account.clientSecret, account.refreshToken);
 
-  const res = await fetch("https://www.googleapis.com/youtube/v3/commentThreads?part=snippet", {
+  const res = await fetchWithTimeout("https://www.googleapis.com/youtube/v3/commentThreads?part=snippet", {
     method: "POST",
     headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json; charset=UTF-8" },
     body: JSON.stringify({
