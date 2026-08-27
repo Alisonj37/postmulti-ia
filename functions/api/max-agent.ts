@@ -143,6 +143,29 @@ async function saveConversation(
 /** O que o índice já mostra de cada conversa, para não reescrevê-lo à toa. */
 const ultimoResumo = new Map<string, MaxConversationSummary>();
 
+/**
+ * Conversas que o usuário mandou parar, nesta instância do servidor.
+ *
+ * O pedido de parar e o laço que está executando são duas execuções separadas
+ * — o laço continua depois que a resposta saiu. Quando as duas caem no mesmo
+ * servidor (o caso comum), este conjunto faz a parada valer NA HORA, sem
+ * depender de o KV propagar a leitura. O campo gravado é a reserva para quando
+ * caem em servidores diferentes.
+ */
+const paradasPedidas = new Set<string>();
+
+/**
+ * O usuário mandou parar?
+ *
+ * Só pode ser consultado ENTRE passos. No meio de uma ferramenta não adianta:
+ * o post já saiu para a rede, e não há como cancelar isso daqui.
+ */
+async function foiParada(env: Env, id: string): Promise<boolean> {
+  if (paradasPedidas.has(id)) return true;
+  const atual = await readRecord<MaxConversation>(env.PMIA_KV, conversationKey(id));
+  return Boolean(atual?.stopRequestedAt);
+}
+
 interface ChatChoice {
   message?: { content?: string | null; tool_calls?: { id: string; function?: { name?: string; arguments?: string } }[] };
 }
@@ -207,6 +230,19 @@ async function askModel(
   }
 }
 
+/** Encerra a conversa como parada e limpa o pedido, para a próxima mensagem rodar normal. */
+async function marcarParada(
+  env: Env,
+  writer: CoalescingKvWriter,
+  conversation: MaxConversation,
+): Promise<void> {
+  paradasPedidas.delete(conversation.id);
+  conversation.status = "stopped";
+  conversation.stopRequestedAt = undefined;
+  await saveConversation(env.PMIA_KV, writer, conversation);
+  await writer.flush();
+}
+
 /**
  * Roda a tarefa até o modelo parar de pedir ferramentas.
  *
@@ -226,6 +262,9 @@ async function runAgent(
 
   try {
     for (let step = 0; step < MAX_STEPS; step++) {
+      // Antes de gastar mais uma ida ao modelo: o usuário ainda quer isto?
+      if (await foiParada(env, conversation.id)) return await marcarParada(env, writer, conversation);
+
       const { content, toolCalls } = await askModel(apiKey, modelo.model, conversation.messages);
 
       conversation.messages.push({
@@ -270,6 +309,10 @@ async function runAgent(
           at: new Date().toISOString(),
         });
         await saveConversation(env.PMIA_KV, writer, conversation);
+
+        // Entre uma ferramenta e a próxima dá para parar. No meio de uma, não:
+        // o post já saiu para a rede.
+        if (await foiParada(env, conversation.id)) return await marcarParada(env, writer, conversation);
       }
     }
     conversation.status = "idle";
@@ -333,7 +376,27 @@ export const onRequest = async (context: {
     conversationId?: string;
     message?: string;
     autoApprove?: boolean;
+    action?: string;
   };
+
+  // ── Parar a tarefa em andamento.
+  //
+  // O estado vira "parado" AQUI, na hora, em vez de esperar o laço perceber:
+  // quem pediu para parar precisa poder digitar de novo já, e não ficar preso
+  // olhando o mesmo "trabalhando" que o fez querer parar.
+  if (body.action === "stop") {
+    if (!body.conversationId) return json({ error: "Informe 'conversationId'." }, 400);
+    const c = await loadConversation(env.PMIA_KV, writer, body.conversationId);
+    if (!c) return json({ error: "Conversa não encontrada" }, 404);
+
+    paradasPedidas.add(c.id);
+    c.stopRequestedAt = new Date().toISOString();
+    c.status = "stopped";
+    await saveConversation(env.PMIA_KV, writer, c);
+    await writer.flush();
+    return json({ conversation: c });
+  }
+
   const texto = (body.message || "").trim();
   if (!texto) return json({ error: "Informe 'message'." }, 400);
 
@@ -358,6 +421,9 @@ export const onRequest = async (context: {
   conversation.messages.push({ role: "user", content: texto, at: new Date().toISOString() });
   conversation.status = "running";
   conversation.error = undefined;
+  // Parada de uma tarefa anterior não pode derrubar a que está começando agora.
+  conversation.stopRequestedAt = undefined;
+  paradasPedidas.delete(conversation.id);
   await saveConversation(env.PMIA_KV, writer, conversation);
 
   // waitUntil é o que faz o trabalho continuar depois da resposta sair: a tela
