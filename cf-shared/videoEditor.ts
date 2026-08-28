@@ -138,6 +138,7 @@ export interface WaitResult {
   status: "done" | "error";
   resultKey?: string;
   error?: string;
+  transcription?: TranscriptionInfo;
 }
 
 /**
@@ -154,8 +155,8 @@ export async function waitForVideoEditJob(kv: KVReader, jobId: string, opts: { t
   while (Date.now() < deadline) {
     const raw = await kv.get(`video_job:${jobId}`);
     if (raw) {
-      const record = JSON.parse(raw) as { status: string; resultKey?: string; error?: string };
-      if (record.status === "done") return { status: "done", resultKey: record.resultKey };
+      const record = JSON.parse(raw) as { status: string; resultKey?: string; error?: string; transcription?: TranscriptionInfo };
+      if (record.status === "done") return { status: "done", resultKey: record.resultKey, transcription: record.transcription };
       if (record.status === "error") return { status: "error", error: record.error || "Falhou" };
     }
     await new Promise((r) => setTimeout(r, pollIntervalMs));
@@ -172,8 +173,8 @@ export async function runVideoEditJobAndWait(
   rawOps: unknown[],
   opts: { timeoutMs?: number; pollIntervalMs?: number } = {},
 ): Promise<{ videoUrl: string; transcription?: TranscriptionInfo }> {
-  const { jobId, transcription } = await startVideoEditJob(config, videoUrl, rawOps);
+  const { jobId } = await startVideoEditJob(config, videoUrl, rawOps);
   const result = await waitForVideoEditJob(kv, jobId, opts);
   if (result.status === "error") throw new Error(`A edição de vídeo falhou: ${result.error}`);
-  return { videoUrl: `${origin.replace(/\/$/, "")}/media/${result.resultKey}`, transcription };
+  return { videoUrl: `${origin.replace(/\/$/, "")}/media/${result.resultKey}`, transcription: result.transcription };
 }

@@ -89,6 +89,8 @@ export interface VideoJobRecord {
   /** R2 object key under PMIA_MEDIA once done — not a full URL, since this Worker doesn't know the Pages project's public origin. The caller builds `${origin}/media/${resultKey}`. */
   resultKey?: string;
   error?: string;
+  /** Set by a burn_captions operation that had to transcribe (no pre-supplied words) — arrives via the Container's progress ping, before the job finishes, so it survives the final "done" write. */
+  transcription?: { language: string; transcript: string; segmentCount: number };
   createdAt: number;
   updatedAt: number;
 }

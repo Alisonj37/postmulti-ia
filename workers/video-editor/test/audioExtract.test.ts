@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { audioExtractArgs, WHISPER_MAX_BYTES, NO_AUDIO_MESSAGE, parseWhisperWords } from "../src/audioExtract";
+import { audioExtractArgs, WHISPER_MAX_BYTES, NO_AUDIO_MESSAGE, parseWhisperWords, parseWhisperTranscription } from "../src/audioExtract";
 
 // A extração roda no Container justamente para tirar a transcrição de dentro
 // da Pages Function, onde ela estourava o limite da Cloudflare e deixava o
@@ -73,5 +73,33 @@ describe("parseWhisperWords", () => {
       ],
     };
     expect(parseWhisperWords(data)).toEqual([{ word: "boa", start: 0, end: 0.3 }]);
+  });
+});
+
+describe("parseWhisperTranscription", () => {
+  // Antes esses campos eram descartados: o Container só guardava `words`
+  // para queimar a legenda, e quem chamava add_subtitles_to_video nunca via
+  // o texto completo dito no vídeo — mesmo com Whisper funcionando.
+  it("lê texto, idioma e nº de trechos da mesma resposta verbose_json", () => {
+    const data = {
+      text: "Olá mundo, tudo bem?",
+      language: "portuguese",
+      segments: [{ text: "Olá mundo," }, { text: "tudo bem?" }],
+      words: [{ word: "Olá", start: 0, end: 0.4 }],
+    };
+    expect(parseWhisperTranscription(data)).toEqual({
+      language: "portuguese",
+      transcript: "Olá mundo, tudo bem?",
+      segmentCount: 2,
+    });
+  });
+
+  it("devolve valores neutros quando os campos não vêm (não inventa idioma/segmentos)", () => {
+    expect(parseWhisperTranscription({})).toEqual({ language: "", transcript: "", segmentCount: 0 });
+    expect(parseWhisperTranscription(null)).toEqual({ language: "", transcript: "", segmentCount: 0 });
+  });
+
+  it("apara espaço em volta do texto", () => {
+    expect(parseWhisperTranscription({ text: "  com espaço  " }).transcript).toBe("com espaço");
   });
 });

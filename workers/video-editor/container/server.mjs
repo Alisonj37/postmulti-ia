@@ -23,13 +23,17 @@ import { fetchFileBuffer, looksLikeVideoContainer, looksLikeImage } from "../dis
 import { durationProbeArgs, parseDuration, silenceDetectArgs, parseSilenceIntervals, computeKeepSegments } from "../dist/silenceDetect.js";
 import { dimensionProbeArgs, parseDimensions, imageToVideoClipArgs } from "../dist/imageClip.js";
 import { probeStreamsArgs, parseStreamInfo, needsNormalization, normalizeClipArgs } from "../dist/normalize.js";
-import { audioExtractArgs, WHISPER_MAX_BYTES, NO_AUDIO_MESSAGE, parseWhisperWords } from "../dist/audioExtract.js";
+import { audioExtractArgs, WHISPER_MAX_BYTES, NO_AUDIO_MESSAGE, parseWhisperWords, parseWhisperTranscription } from "../dist/audioExtract.js";
 
 /**
  * Transcreve a fala do vídeo aqui dentro, no job assíncrono. Extrai o áudio
  * com o ffmpeg local (sem subir nada para o Cloudinary) e manda só ele para o
  * Whisper — é o que tira essa etapa pesada de dentro da Pages Function, onde
  * ela estourava o limite da Cloudflare e travava o job antes mesmo de existir.
+ *
+ * Devolve as palavras (para queimar a legenda) E o texto completo/idioma —
+ * antes só as palavras saíam daqui, e quem chamava add_subtitles_to_video
+ * nunca via o que foi dito de verdade no vídeo.
  */
 async function transcribeWords(videoPath, workDir, openaiKey) {
   const info = parseStreamInfo((await runFfprobe(probeStreamsArgs(videoPath), "legenda: checar áudio")).stdout);
@@ -56,9 +60,10 @@ async function transcribeWords(videoPath, workDir, openaiKey) {
   });
   if (!res.ok) throw new Error(`Whisper falhou ao transcrever: ${res.status} – ${await res.text().catch(() => "")}`);
 
-  const words = parseWhisperWords(await res.json());
+  const data = await res.json();
+  const words = parseWhisperWords(data);
   if (words.length === 0) throw new Error("Nenhuma fala foi detectada no vídeo — não há o que legendar.");
-  return words;
+  return { words, transcription: parseWhisperTranscription(data) };
 }
 
 const execFileAsync = promisify(execFile);
@@ -125,7 +130,7 @@ async function downloadSourceVideo(url, destPath) {
 // do; it needs to know what the pipeline's current input is at the point
 // each operation runs. That's why runJob below interleaves resolve → build
 // args → execute per operation instead of resolving the whole list first.
-async function resolveOperation(rawOp, workDir, index, currentInputPath, openaiKey, onStage) {
+async function resolveOperation(rawOp, workDir, index, currentInputPath, openaiKey, onStage, onTranscription) {
   if (rawOp.type === "burn_captions") {
     // Sem `words`, a transcrição acontece AQUI (etapa "transcribing"), em
     // cima do arquivo real do pipeline — não mais dentro do request HTTP que
@@ -136,7 +141,9 @@ async function resolveOperation(rawOp, workDir, index, currentInputPath, openaiK
         throw new Error("Legenda automática precisa da chave da OpenAI (Whisper) configurada em Configurações.");
       }
       onStage?.("transcribing", "transcrevendo a fala do vídeo");
-      words = await transcribeWords(currentInputPath, workDir, openaiKey);
+      const transcribed = await transcribeWords(currentInputPath, workDir, openaiKey);
+      words = transcribed.words;
+      onTranscription?.(transcribed.transcription);
     }
     const assetPath = join(workDir, `captions-${index}.ass`);
     await writeFile(assetPath, buildAssSubtitles(words, rawOp.style));
@@ -306,7 +313,7 @@ async function runConcatClips(rawOp, workDir, index, currentInputPath, onStep, o
   return outputPath;
 }
 
-async function runJob(body, onStep) {
+async function runJob(body, onStep, onTranscription) {
   const workDir = await mkdtemp(join(tmpdir(), "vjob-"));
   const onStage = (stage, step) => onStep?.(step, stage);
   try {
@@ -331,7 +338,7 @@ async function runJob(body, onStep) {
       // operação precisou reescrever o próprio arquivo de entrada (ex.:
       // concat_transition adicionando trilha de áudio silenciosa a um clipe
       // mudo, sem a qual o filtergraph aborta).
-      const { resolved, inputPath } = await resolveOperation(rawOp, workDir, i, lastOutput, body.openaiKey, onStage);
+      const { resolved, inputPath } = await resolveOperation(rawOp, workDir, i, lastOutput, body.openaiKey, onStage, onTranscription);
       const outputPath = join(workDir, `step-${i}.mp4`);
       await runFfmpeg(buildFfmpegArgsForOperation(inputPath ?? lastOutput, outputPath, resolved), rawOp.type);
       lastOutput = outputPath;
@@ -368,19 +375,27 @@ const server = createServer(async (req, res) => {
     }
 
     try {
-      const { resultPath, workDir } = await runJob(body, (step, stage) => {
+      const pingProgress = (payload) => {
         // Best-effort progress ping — a failed callback shouldn't abort the job.
-        if (body.progressCallbackUrl) {
-          fetch(body.progressCallbackUrl, {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              ...(body.progressCallbackSecret ? { authorization: `Bearer ${body.progressCallbackSecret}` } : {}),
-            },
-            body: JSON.stringify({ jobId: body.jobId, step, stage }),
-          }).catch(() => {});
-        }
-      });
+        if (!body.progressCallbackUrl) return;
+        fetch(body.progressCallbackUrl, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            ...(body.progressCallbackSecret ? { authorization: `Bearer ${body.progressCallbackSecret}` } : {}),
+          },
+          body: JSON.stringify({ jobId: body.jobId, ...payload }),
+        }).catch(() => {});
+      };
+      const { resultPath, workDir } = await runJob(
+        body,
+        (step, stage) => pingProgress({ step, stage }),
+        // O /run só devolve o vídeo em bytes — este ping de progresso é o
+        // único jeito do transcript sair do Container antes disso, já que o
+        // job pode continuar rodando outras operações (ex.: watermark) depois
+        // da legenda.
+        (transcription) => pingProgress({ transcription }),
+      );
       // Streaming em vez de carregar o mp4 inteiro na RAM: o pico de memória
       // passa a ser o tamanho do buffer do stream (64 KB), não o do vídeo.
       const { size } = await stat(resultPath);

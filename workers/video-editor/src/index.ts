@@ -66,13 +66,21 @@ export default {
     }
 
     // Per-step progress ping from the Container, relayed through the
-    // Durable Object's containerRequest — see VideoJob.ts's runJob(). Only
-    // patches `step`; final status (done/error) is still set exclusively by
-    // the Durable Object itself once the Container's response resolves.
+    // Durable Object's containerRequest — see VideoJob.ts's runJob(). Mostly
+    // patches `step`, but also carries the transcript once a burn_captions
+    // operation finishes transcribing — the Container's /run response is
+    // pure video bytes, so this ping is the only channel back for that text
+    // before the job's final "done" write (which the Durable Object does
+    // itself, and which must not clobber this field — see setStatus's spread
+    // of the current record).
     const progressMatch = url.pathname.match(/^\/jobs\/([^/]+)\/progress$/);
     if (request.method === "POST" && progressMatch) {
       const jobId = progressMatch[1];
-      const payload = await request.json<{ step?: string; stage?: string }>();
+      const payload = await request.json<{
+        step?: string;
+        stage?: string;
+        transcription?: { language: string; transcript: string; segmentCount: number };
+      }>();
       const key = `video_job:${jobId}`;
       const raw = await env.PMIA_KV.get(key);
       if (raw) {
@@ -80,7 +88,13 @@ export default {
         if (record.status !== "done" && record.status !== "error") {
           await env.PMIA_KV.put(
             key,
-            JSON.stringify({ ...record, step: payload.step, ...(payload.stage ? { stage: payload.stage } : {}), updatedAt: Date.now() }),
+            JSON.stringify({
+              ...record,
+              step: payload.step,
+              ...(payload.stage ? { stage: payload.stage } : {}),
+              ...(payload.transcription ? { transcription: payload.transcription } : {}),
+              updatedAt: Date.now(),
+            }),
             { expirationTtl: 60 * 60 * 24 },
           );
         }

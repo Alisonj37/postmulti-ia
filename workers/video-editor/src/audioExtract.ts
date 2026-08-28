@@ -65,3 +65,26 @@ export function parseWhisperWords(data: unknown): TranscribedWord[] {
 /** Mensagem única para o caso de o vídeo simplesmente não ter fala/áudio. */
 export const NO_AUDIO_MESSAGE =
   "O vídeo não tem faixa de áudio — não há fala para transcrever. Remova a operação de legenda automática ou use um vídeo com áudio.";
+
+export interface TranscriptionInfo {
+  language: string;
+  transcript: string;
+  segmentCount: number;
+}
+
+/**
+ * Lê o texto completo, idioma e nº de trechos da mesma resposta verbose_json
+ * que parseWhisperWords já usa para as palavras — antes esses campos eram
+ * descartados: o Container só guardava `words` para queimar a legenda, e
+ * quem chamava add_subtitles_to_video (o app, ou a rotina de publicação
+ * autônoma) nunca recebia o texto de volta para escrever título/descrição
+ * de verdade a partir do que foi dito no vídeo.
+ */
+export function parseWhisperTranscription(data: unknown): TranscriptionInfo {
+  const d = data as { text?: unknown; language?: unknown; segments?: unknown };
+  return {
+    language: typeof d?.language === "string" ? d.language : "",
+    transcript: typeof d?.text === "string" ? d.text.trim() : "",
+    segmentCount: Array.isArray(d?.segments) ? d.segments.length : 0,
+  };
+}
