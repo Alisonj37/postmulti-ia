@@ -143,7 +143,7 @@ async function resolveOperation(rawOp, workDir, index, currentInputPath, openaiK
       onStage?.("transcribing", "transcrevendo a fala do vídeo");
       const transcribed = await transcribeWords(currentInputPath, workDir, openaiKey);
       words = transcribed.words;
-      onTranscription?.(transcribed.transcription);
+      await onTranscription?.(transcribed.transcription);
     }
     const assetPath = join(workDir, `captions-${index}.ass`);
     await writeFile(assetPath, buildAssSubtitles(words, rawOp.style));
@@ -377,8 +377,11 @@ const server = createServer(async (req, res) => {
     try {
       const pingProgress = (payload) => {
         // Best-effort progress ping — a failed callback shouldn't abort the job.
-        if (!body.progressCallbackUrl) return;
-        fetch(body.progressCallbackUrl, {
+        // Devolve a Promise (em vez de disparar e esquecer) para quem precisa
+        // que o dado chegue no KV antes de seguir — hoje só o ping de
+        // transcrição usa isso; os de step/stage continuam sem aguardar.
+        if (!body.progressCallbackUrl) return Promise.resolve();
+        return fetch(body.progressCallbackUrl, {
           method: "POST",
           headers: {
             "content-type": "application/json",
@@ -391,9 +394,12 @@ const server = createServer(async (req, res) => {
         body,
         (step, stage) => pingProgress({ step, stage }),
         // O /run só devolve o vídeo em bytes — este ping de progresso é o
-        // único jeito do transcript sair do Container antes disso, já que o
-        // job pode continuar rodando outras operações (ex.: watermark) depois
-        // da legenda.
+        // único jeito do transcript sair do Container antes disso. AGUARDA
+        // (diferente do ping de step, cosmético) porque senão o job pode
+        // terminar e escrever o registro final "done" no KV antes do
+        // transcript chegar — e o handler de progresso se recusa a mexer
+        // num job que já terminou, então a transcrição chegaria tarde
+        // demais e seria descartada em silêncio.
         (transcription) => pingProgress({ transcription }),
       );
       // Streaming em vez de carregar o mp4 inteiro na RAM: o pico de memória
