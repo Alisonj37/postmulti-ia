@@ -21,6 +21,27 @@ que funciona hoje. Separados, o rollback de cada um é independente.
 
 ## Deploy
 
+**Sem terminal, pela aba Actions** — é o caminho normal aqui:
+
+1. no repositório, **Actions → Deploy do Worker HyperFrames → Run workflow**;
+2. o resumo do job termina com a **URL do Worker** e a tabela das variáveis
+   para colar no Pages.
+
+Antes de publicar, o workflow constrói a imagem e confere o `/ready`. Uma
+imagem que nem sobe não chega a ser publicada — sem esse portão, a falha só
+apareceria no primeiro vídeo que você tentasse gerar.
+
+Ele precisa de dois secrets do repositório (**Settings → Secrets and variables
+→ Actions**), que só você pode cadastrar:
+
+| secret | para quê |
+|---|---|
+| `CLOUDFLARE_API_TOKEN` | publicar na sua conta |
+| `CLOUDFLARE_ACCOUNT_ID` | idem |
+| `HYPERFRAMES_SECRET` | opcional — se estiver aqui, o workflow o envia ao Worker sozinho |
+
+Com terminal, o equivalente é:
+
 ```bash
 cd workers/hyperframes
 npm install

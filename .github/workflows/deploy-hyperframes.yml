@@ -1,0 +1,141 @@
+name: Deploy do Worker HyperFrames
+
+# Deploy pela aba Actions, sem terminal — o dono do projeto trabalha do
+# celular. O botão "Run workflow" só aparece na interface depois que este
+# arquivo chega na branch padrão; é regra do GitHub, não descuido.
+#
+# Precisa de dois secrets do repositório, que só o dono pode cadastrar:
+#   CLOUDFLARE_API_TOKEN
+#   CLOUDFLARE_ACCOUNT_ID
+# Sem eles o passo de deploy falha com uma mensagem clara, de propósito —
+# melhor do que "erro 401" sem contexto.
+#
+# HYPERFRAMES_SECRET é opcional aqui: se existir como secret do repositório,
+# o workflow o envia para o Worker; senão, avisa e segue, porque o segredo
+# pode já ter sido cadastrado à mão antes.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "workers/hyperframes/**"
+      - ".github/workflows/deploy-hyperframes.yml"
+  workflow_dispatch: {}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: workers/hyperframes
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Instalar dependências
+        run: npm install --no-audit --no-fund
+
+      # ── Portão antes do deploy.
+      #
+      # O plano manda não publicar sem smoke test, e a razão é concreta: uma
+      # imagem que nem sobe seria publicada e só falharia no primeiro vídeo do
+      # usuário. Construir e checar o /ready leva ~90s e evita isso.
+      - name: Portão — a imagem sobe e está pronta?
+        run: |
+          docker build --platform linux/amd64 -t hf-check .
+          docker run -d --rm --name hfcheck -p 8098:8080 hf-check
+          for i in $(seq 1 40); do
+            if curl -sf http://localhost:8098/ready > /tmp/ready.json; then
+              echo "### Portão: container pronto" >> "$GITHUB_STEP_SUMMARY"
+              echo '```json' >> "$GITHUB_STEP_SUMMARY"
+              cat /tmp/ready.json | tee -a "$GITHUB_STEP_SUMMARY"
+              echo '```' >> "$GITHUB_STEP_SUMMARY"
+              docker stop hfcheck > /dev/null
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "PORTÃO REPROVOU: o container não ficou pronto — deploy cancelado." | tee -a "$GITHUB_STEP_SUMMARY"
+          docker logs hfcheck || true
+          docker stop hfcheck || true
+          exit 1
+
+      # Os secrets chegam por env, e não interpolados no script: valor colado
+      # direto no shell pode vazar em rastreamento de comando, e é justamente
+      # a credencial que abre a conta inteira da Cloudflare.
+      - name: Conferir credenciais da Cloudflare
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CONTA: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$TOKEN" ] || [ -z "$CONTA" ]; then
+            {
+              echo "### Faltam credenciais da Cloudflare"
+              echo ""
+              echo "Cadastre em **Settings → Secrets and variables → Actions**:"
+              echo "- \`CLOUDFLARE_API_TOKEN\`"
+              echo "- \`CLOUDFLARE_ACCOUNT_ID\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "credenciais presentes"
+
+      # Envia o segredo compartilhado Worker↔Pages quando ele existe aqui. Sem
+      # ele o Worker recusa TODA chamada — o que é o comportamento correto, e
+      # não uma falha de deploy.
+      - name: Enviar HYPERFRAMES_SECRET ao Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SEGREDO: ${{ secrets.HYPERFRAMES_SECRET }}
+        run: |
+          if [ -z "$SEGREDO" ]; then
+            echo "HYPERFRAMES_SECRET não está nos secrets do repositório — pulando." >> "$GITHUB_STEP_SUMMARY"
+            echo "(Se já cadastrou o segredo à mão no Worker, ignore este aviso.)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          printf '%s' "$SEGREDO" | npx wrangler secret put HYPERFRAMES_SECRET
+
+      - name: Deploy
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        # pipefail NÃO é padrão no shell do GitHub Actions (bash -e {0}): sem
+        # ele, o `| tee` devolveria 0 mesmo com o wrangler falhando, e um
+        # deploy quebrado apareceria como verde.
+        run: |
+          set -o pipefail
+          npx wrangler deploy 2>&1 | tee /tmp/deploy.log
+
+      # A URL é o que falta para ligar o módulo no Pages. Sem isto ela ficaria
+      # perdida no meio do log, que é justamente o que não dá para ler no
+      # telefone.
+      - name: URL do Worker, para colar no Pages
+        if: always()
+        run: |
+          URL=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' /tmp/deploy.log | head -1 || true)
+          {
+            echo "### Próximo passo"
+            echo ""
+            if [ -n "$URL" ]; then
+              echo "Worker publicado em: \`$URL\`"
+            else
+              echo "Não consegui extrair a URL do log — pegue-a no painel da Cloudflare."
+            fi
+            echo ""
+            echo "Agora, no projeto **Pages** → Settings → Environment variables:"
+            echo ""
+            echo "| variável | valor |"
+            echo "|---|---|"
+            echo "| \`HYPERFRAMES_ENABLED\` | \`true\` |"
+            echo "| \`HYPERFRAMES_WORKER_URL\` | \`${URL:-a URL acima}\` |"
+            echo "| \`HYPERFRAMES_SECRET\` | o mesmo segredo do Worker |"
+            echo ""
+            echo "Depois de salvar, refaça o deploy do Pages para as variáveis valerem."
+          } >> "$GITHUB_STEP_SUMMARY"
