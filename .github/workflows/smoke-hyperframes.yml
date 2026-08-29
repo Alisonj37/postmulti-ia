@@ -138,15 +138,6 @@ jobs:
 
       # É o que deixa você ASSISTIR o resultado pelo celular, em vez de
       # acreditar num check verde.
-      # Repetido no fim de propósito: o log de build é enorme, e este número é
-      # o que falta para fixar o ARG e a imagem virar reproduzível. No fim, um
-      # tail curto acha.
-      - name: Versão do Chrome para fixar no Dockerfile
-        if: always()
-        run: |
-          echo "PARA FIXAR NO Dockerfile (ARG CHROME_HEADLESS_SHELL):"
-          docker run --rm hf-renderer cat /app-renderer-version.json || true
-
       - name: Publicar o vídeo como artefato
         if: always()
         uses: actions/upload-artifact@v4
@@ -162,3 +153,14 @@ jobs:
       - name: Derrubar o container
         if: always()
         run: docker stop hf || true
+
+      # ÚLTIMO passo de propósito. Este número é o que falta para fixar o ARG e
+      # tornar a imagem reproduzível, e o log de build tem milhares de linhas —
+      # no fim de tudo, um tail curto acha. Já esteve no meio e ficou
+      # inalcançável.
+      - name: Versão do Chrome para fixar no Dockerfile
+        if: always()
+        run: |
+          echo "=== PARA FIXAR NO Dockerfile (ARG CHROME_HEADLESS_SHELL) ==="
+          docker run --rm hf-renderer cat /app-renderer-version.json || true
+          echo "=== fim ==="

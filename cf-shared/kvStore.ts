@@ -5,7 +5,15 @@
 
 export interface KVNamespace {
   get(key: string): Promise<string | null>;
-  put(key: string, value: string): Promise<void>;
+  /**
+   * O terceiro parâmetro existe porque o KV da Cloudflare sabe expirar chave
+   * sozinho, e há registros que NÃO devem viver para sempre — trava de
+   * idempotência, estado de job. Sem isso, cada um teria de inventar a própria
+   * limpeza, ou o acervo cresceria sem fim.
+   *
+   * Opcional para não quebrar nenhum chamador nem dublê de teste existente.
+   */
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
 }
 
 export async function readList<T>(kv: KVNamespace | undefined, key: string): Promise<T[]> {
