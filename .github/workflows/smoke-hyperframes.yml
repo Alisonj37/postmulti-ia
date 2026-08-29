@@ -1,0 +1,166 @@
+name: Smoke test do renderer HyperFrames
+
+# POR QUE ISTO EXISTE:
+#
+# O smoke test precisa de Docker, e o dono do projeto trabalha do celular. Em
+# vez de exigir uma máquina que ele não tem, a máquina é esta: o runner do
+# GitHub constrói a imagem, sobe o container e renderiza. O vídeo sai como
+# artefato para baixar, e o resumo do job é escrito em Markdown — dá para ler
+# tudo pela tela do telefone, sem abrir log.
+#
+# Roda sozinho a cada push que mexa no renderer. O workflow_dispatch só
+# aparece na interface depois que este arquivo chegar na branch padrão — é
+# regra do GitHub — por isso o gatilho de push existe e não é redundante.
+
+on:
+  push:
+    paths:
+      - "workers/hyperframes/**"
+      - ".github/workflows/smoke-hyperframes.yml"
+  workflow_dispatch: {}
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: workers/hyperframes
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # A Cloudflare só aceita imagem linux/amd64, e o runner já é amd64 —
+      # então o --platform aqui é documentação executável, não conversão.
+      - name: Construir a imagem do renderer
+        run: docker build --platform linux/amd64 -t hf-renderer .
+
+      # Este passo é metade do motivo do workflow existir: a versão do
+      # chrome-headless-shell que a build resolveu é o número que falta para
+      # fixar o ARG no Dockerfile e a imagem virar reproduzível.
+      - name: Versões que entraram na imagem
+        run: |
+          echo "### Versões dentro da imagem" >> "$GITHUB_STEP_SUMMARY"
+          echo '```json' >> "$GITHUB_STEP_SUMMARY"
+          docker run --rm hf-renderer cat /app-renderer-version.json | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          echo "Fixe \`chromeHeadlessShell\` em \`ARG CHROME_HEADLESS_SHELL\` no Dockerfile." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Subir o container
+        run: |
+          docker run -d --rm --name hf -p 8099:8080 hf-renderer
+          echo "container no ar"
+
+      # /ready é o portão: sem hyperframes, ffmpeg e chrome-headless-shell não
+      # adianta tentar renderizar — o erro sairia noutro lugar e apontaria para
+      # o lado errado.
+      - name: Esperar /ready
+        run: |
+          for i in $(seq 1 40); do
+            if curl -sf http://localhost:8099/ready > /tmp/ready.json; then
+              echo "### Container pronto" >> "$GITHUB_STEP_SUMMARY"
+              echo '```json' >> "$GITHUB_STEP_SUMMARY"
+              cat /tmp/ready.json | tee -a "$GITHUB_STEP_SUMMARY"
+              echo '```' >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "FALHOU: /ready não respondeu 200 em 80s" | tee -a "$GITHUB_STEP_SUMMARY"
+          curl -s http://localhost:8099/ready || true
+          docker logs hf || true
+          exit 1
+
+      - name: Renderizar a composição do smoke test
+        run: |
+          python3 - smoke/composition.html > /tmp/payload.json <<'PY'
+          import json, sys
+          html = open(sys.argv[1], encoding="utf-8").read()
+          print(json.dumps({"jobId": "smoke-ci", "html": html, "fps": 30, "quality": "draft"}))
+          PY
+          # -f faz o curl falhar em erro HTTP; sem ele, um JSON de erro seria
+          # salvo como se fosse o mp4 e só quebraria no ffprobe, depois.
+          curl -sf -X POST http://localhost:8099/render \
+            -H "content-type: application/json" \
+            --data-binary @/tmp/payload.json \
+            -o /tmp/smoke.mp4 \
+            || { echo "FALHOU no /render"; docker logs hf; exit 1; }
+          test -s /tmp/smoke.mp4 || { echo "FALHOU: mp4 vazio"; docker logs hf; exit 1; }
+
+      # O primeiro run terminou com "No such container: hf" na limpeza, ou seja:
+      # o servidor morreu DEPOIS de entregar o vídeo. Um renderer que cai a cada
+      # trabalho reinicia sem parar em produção. Esta checagem transforma esse
+      # sintoma silencioso numa falha explícita, com os logs do processo.
+      - name: O container sobreviveu ao render?
+        run: |
+          if docker ps --filter name=hf --filter status=running --format '{{.Names}}' | grep -q hf; then
+            echo "✅ container vivo depois do render" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "### ⚠️ O container morreu depois de servir o render"
+              echo ""
+              echo "O vídeo saiu, mas o processo não sobreviveu. Em produção isso vira"
+              echo "container reiniciando a cada vídeo. Logs abaixo."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            docker logs hf 2>&1 | tail -40 | tee -a "$GITHUB_STEP_SUMMARY" || true
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Conferir o vídeo
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          LARGURA=$(ffprobe -v error -select_streams v:0 -show_entries stream=width -of csv=p=0 /tmp/smoke.mp4)
+          ALTURA=$(ffprobe -v error -select_streams v:0 -show_entries stream=height -of csv=p=0 /tmp/smoke.mp4)
+          DURACAO=$(ffprobe -v error -show_entries format=duration -of csv=p=0 /tmp/smoke.mp4)
+          TAMANHO=$(du -h /tmp/smoke.mp4 | cut -f1)
+
+          {
+            echo "### Resultado"
+            echo ""
+            echo "| item | obtido | esperado |"
+            echo "|---|---|---|"
+            echo "| largura | $LARGURA | 1080 |"
+            echo "| altura | $ALTURA | 1920 |"
+            echo "| duração | ${DURACAO}s | ~4s |"
+            echo "| tamanho | $TAMANHO | > 0 |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # Resolução errada não é detalhe: significa que o motor ignorou o
+          # data-width/data-height da composição, e todo template sairia torto.
+          [ "$LARGURA" = "1080" ] && [ "$ALTURA" = "1920" ] || {
+            echo "FALHOU: resolução inesperada" >> "$GITHUB_STEP_SUMMARY"; exit 1;
+          }
+          # awk em vez de python embutido: linha em coluna zero dentro de um
+          # bloco YAML quebra o arquivo inteiro, e o erro aponta para a linha
+          # errada.
+          echo "$DURACAO" | awk '{ if (($1 - 4) < -1 || ($1 - 4) > 1) { print "FALHOU: duracao fora do esperado:", $1; exit 1 } print "duracao ok:", $1 }' 
+
+      # É o que deixa você ASSISTIR o resultado pelo celular, em vez de
+      # acreditar num check verde.
+      - name: Publicar o vídeo como artefato
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-video
+          path: /tmp/smoke.mp4
+          if-no-files-found: warn
+
+      - name: Logs do container quando algo falha
+        if: failure()
+        run: docker logs hf || true
+
+      - name: Derrubar o container
+        if: always()
+        run: docker stop hf || true
+
+      # ÚLTIMO passo de propósito. Este número é o que falta para fixar o ARG e
+      # tornar a imagem reproduzível, e o log de build tem milhares de linhas —
+      # no fim de tudo, um tail curto acha. Já esteve no meio e ficou
+      # inalcançável.
+      - name: Versão do Chrome para fixar no Dockerfile
+        if: always()
+        run: |
+          echo "=== PARA FIXAR NO Dockerfile (ARG CHROME_HEADLESS_SHELL) ==="
+          docker run --rm hf-renderer cat /app-renderer-version.json || true
+          echo "=== fim ==="

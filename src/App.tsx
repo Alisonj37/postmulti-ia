@@ -28,6 +28,7 @@ const TalkingObjects = lazy(() => import("@/pages/TalkingObjects"));
 const CreateFullVideo = lazy(() => import("@/pages/CreateFullVideo"));
 const RemixVideo = lazy(() => import("@/pages/RemixVideo"));
 const VideoEditorPro = lazy(() => import("@/pages/VideoEditorPro"));
+const HyperframesStudio = lazy(() => import("@/pages/HyperframesStudio"));
 const MetaBusiness = lazy(() => import("@/pages/MetaBusiness"));
 const YouTubeDirect = lazy(() => import("@/pages/YouTubeDirect"));
 const TikTokDirect = lazy(() => import("@/pages/TikTokDirect"));
@@ -103,6 +104,9 @@ export default function App() {
                   <Route path="/create-video" element={<CreateFullVideo />} />
                   <Route path="/remix" element={<RemixVideo />} />
                   <Route path="/editor-video" element={<VideoEditorPro />} />
+                  {/* Ao lado do editor, nunca no lugar dele. A tela se explica
+                      sozinha quando o módulo está desligado. */}
+                  <Route path="/hyperframes" element={<HyperframesStudio />} />
                   <Route path="/publicar-direto" element={<DirectCompose />} />
                   <Route path="/meta-business" element={<MetaBusiness />} />
                   <Route path="/youtube-direto" element={<YouTubeDirect />} />
