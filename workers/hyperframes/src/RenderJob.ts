@@ -25,6 +25,8 @@ interface StartPayload {
   width?: number;
   height?: number;
   templateId?: string;
+  /** draft = mais rápido e barato, para revisar; high = entrega final. */
+  quality?: "draft" | "standard" | "high";
   /** Origem pública deste Worker, para o Container avisar progresso de volta. */
   selfOrigin?: string;
 }
@@ -109,6 +111,7 @@ export class RenderJob extends Container<Env> {
             html: payload.html,
             files: payload.files,
             fps: payload.fps,
+            quality: payload.quality,
             progressCallbackUrl: payload.selfOrigin ? `${payload.selfOrigin}/jobs/${jobId}/progress` : undefined,
             progressCallbackSecret: this.env.HYPERFRAMES_SECRET,
           }),

@@ -40,8 +40,11 @@ new_sqlite_classes = ["RenderJob"]
 
 # Mesmos KV e R2 do projeto Pages e do editor de vídeo: o vídeo pronto precisa
 # cair na MESMA biblioteca de mídia que o resto do aplicativo enxerga, senão o
-# HyperFrames vira uma ilha. Substitua os ids pelos reais do dashboard antes do
-# primeiro deploy (Workers & Pages → projeto Pages → Settings → Bindings).
+# HyperFrames vira uma ilha.
+#
+# Estes valores são os MESMOS do workers/video-editor, e estão confirmados: o
+# editor está no ar e gravando no R2, o que só é possível com o bucket e o
+# namespace certos.
 [[kv_namespaces]]
 binding = "PMIA_KV"
 id = "228a01dec7344e4c8909350d3e9f3512"

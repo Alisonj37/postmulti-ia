@@ -52,6 +52,7 @@ export default {
         fps?: number;
         width?: number;
         height?: number;
+        quality?: "draft" | "standard" | "high";
         jobId?: string;
       };
 

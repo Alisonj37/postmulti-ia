@@ -123,6 +123,11 @@ async function renderJob(body, aoProgredir) {
     const args = ["render", ".", "-o", outPath];
     if (body.fps) args.push("-f", String(body.fps));
 
+    // draft | standard | high — a CLI do HyperFrames já tem os três, então o
+    // "Render Draft" do plano (Fase 25) não precisa de mecanismo próprio:
+    // rascunho durante a edição sai mais barato usando o que já existe.
+    if (body.quality === "draft" || body.quality === "high") args.push("-q", body.quality);
+
     aoProgredir?.("renderizando", "rendering");
     const r = await run("hyperframes", args, {
       cwd: projectDir,

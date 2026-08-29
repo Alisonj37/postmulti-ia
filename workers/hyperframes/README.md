@@ -78,10 +78,47 @@ produção** — só aí a imagem passa a ser reproduzível.
 ## Smoke test
 
 ```bash
-docker build --platform linux/amd64 -t hf-renderer .
-docker run --rm -p 8080:8080 hf-renderer &
-curl -s localhost:8080/ready    # {"ok":true,"hyperframes":true,"ffmpeg":true,"chromium":true}
+./smoke/run.sh
 ```
 
-`ready` respondendo `503` significa que a imagem subiu sem uma das três peças —
-não adianta seguir para o render.
+Constrói a imagem, sobe o container, espera o `/ready` e renderiza
+`smoke/composition.html` (9:16, 4 s, sem IA e sem TTS — Fase 50 do plano).
+Confere tamanho, resolução e duração do MP4 no fim.
+
+`ready` respondendo `503` significa que a imagem subiu sem uma das três peças
+(hyperframes, ffmpeg, chrome-headless-shell) — não adianta seguir para o render.
+
+### O que já foi verificado, e o que não foi
+
+A composição foi validada de verdade com `hyperframes check` na versão 0.8.17:
+**0 erros, 0 avisos, 9 amostras de layout, 12/12 de contraste**. Duas correções
+saíram dessa verificação, e as duas valem para qualquer composição futura:
+
+1. **nada de biblioteca por CDN.** Com o GSAP do template oficial, o check
+   falhou com `ERR_TUNNEL_CONNECTION_FAILED` → `gsap is not defined` →
+   `Timeline did not advance under seek`. A animação virou CSS puro;
+2. **`data-no-timeline` no `#root`** quando não há `window.__timelines`. Sem
+   ele o motor **espera 45 segundos** por uma timeline que nunca chega, em
+   TODO render. Num vídeo de 4 s, é onze vezes a duração dele.
+
+**Não verificado:** a imagem Docker em si — não há daemon de Docker no ambiente
+onde ela foi escrita. O `smoke/run.sh` existe justamente para isso ser provado
+antes do deploy.
+
+### Rede em tempo de render — pendência
+
+O compilador busca fontes no Google Fonts durante o render e guarda em
+`/root/.cache/hyperframes/fonts`:
+
+```
+[Compiler] Fetched 11 font face(s) for "Inter" from Google Fonts
+```
+
+Isso apareceu mesmo numa composição que pede Liberation/Arial, então parece ser
+comportamento padrão, não algo que a composição pediu. Consequência prática: o
+Container provavelmente precisa de saída para `fonts.googleapis.com`, ou o
+cache precisa ser preenchido durante a build.
+
+**Confirme isso no primeiro render real.** Se aparecer lentidão ou fonte
+errada, este é o primeiro suspeito — e a solução é aquecer o cache no
+Dockerfile, não desistir da fonte.

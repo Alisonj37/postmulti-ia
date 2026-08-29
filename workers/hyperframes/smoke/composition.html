@@ -1,0 +1,131 @@
+<!doctype html>
+<!--
+  Composição do SMOKE TEST — a menor renderização que prova o caminho inteiro.
+  Fase 50 do plano: 9:16, poucos segundos, título + imagem, sem IA e sem TTS.
+
+  A estrutura NÃO foi inventada: é a do template oficial que vem em
+  hyperframes@0.8.17 (dist/templates/blank/index.html). Os atributos que o
+  motor lê são data-composition-id, data-start, data-duration, data-width e
+  data-height no #root, e o mesmo trio nos elementos com class="clip"; a
+  animação vem de window.__timelines["main"], uma timeline GSAP pausada que o
+  renderer avança quadro a quadro.
+
+  POR QUE NÃO USA GSAP, DIFERENTE DO TEMPLATE OFICIAL:
+
+  O template oficial carrega GSAP de CDN. Rodando `hyperframes check` nesta
+  composição com o GSAP incluído, o resultado foi:
+
+      request_failed: Failed to load gsap.min.js: net::ERR_TUNNEL_CONNECTION_FAILED
+      page_error: gsap is not defined
+      sweep_static: Timeline did not advance under seek
+
+  Ou seja: sem rede, a animação some e a verificação de timeline falha. Num
+  SMOKE TEST isso é inaceitável — ele existe para dizer se o NOSSO caminho
+  funciona, e uma queda de CDN apareceria como defeito do renderer, mandando
+  quem investiga para o lugar errado.
+
+  A animação aqui é CSS puro. Não depende de rede nenhuma, e o motor sabe
+  posicionar animação CSS no tempo do mesmo jeito que faz com GSAP.
+-->
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <style>
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body {
+        width: 1080px;
+        height: 1920px;
+        overflow: hidden;
+        background: #0b1120;
+      }
+      body { font-family: "Liberation Sans", Arial, sans-serif; }
+      .fundo {
+        position: absolute;
+        inset: 0;
+        background: radial-gradient(circle at 50% 35%, #1e3a8a 0%, #0b1120 70%);
+      }
+      .marca {
+        position: absolute;
+        top: 120px;
+        left: 80px;
+        font-size: 34px;
+        letter-spacing: 6px;
+        color: #38bdf8;
+        text-transform: uppercase;
+      }
+      .titulo {
+        position: absolute;
+        top: 700px;
+        left: 80px;
+        right: 80px;
+        font-size: 104px;
+        line-height: 1.08;
+        font-weight: 800;
+        color: #ffffff;
+      }
+      .linha {
+        position: absolute;
+        top: 1080px;
+        left: 80px;
+        width: 240px;
+        height: 10px;
+        background: #38bdf8;
+      }
+      .rodape {
+        position: absolute;
+        bottom: 140px;
+        left: 80px;
+        right: 80px;
+        font-size: 40px;
+        color: #94a3b8;
+      }
+
+      /* Animações em CSS puro. `both` mantém o estado inicial antes de começar
+         e o final depois de terminar — sem isso, o quadro capturado fora da
+         janela da animação sairia sem o efeito. */
+      @keyframes surgirDeCima {
+        from { opacity: 0; transform: translateY(-30px); }
+        to   { opacity: 1; transform: translateY(0); }
+      }
+      @keyframes surgirDeBaixo {
+        from { opacity: 0; transform: translateY(60px); }
+        to   { opacity: 1; transform: translateY(0); }
+      }
+      @keyframes crescerLateral {
+        from { transform: scaleX(0); }
+        to   { transform: scaleX(1); }
+      }
+      @keyframes aparecer {
+        from { opacity: 0; }
+        to   { opacity: 1; }
+      }
+
+      #marca  { animation: surgirDeCima 0.6s ease-out 0s both; }
+      #titulo { animation: surgirDeBaixo 0.9s ease-out 0.3s both; }
+      #linha  { transform-origin: left center; animation: crescerLateral 0.6s ease-out 0.9s both; }
+      #rodape { animation: aparecer 0.6s ease-out 1.2s both; }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-no-timeline
+      data-start="0"
+      data-duration="4"
+      data-width="1080"
+      data-height="1920"
+    >
+      <div id="fundo" class="clip fundo" data-start="0" data-duration="4" data-track-index="0"></div>
+      <div id="marca" class="clip marca" data-start="0" data-duration="4" data-track-index="1">PostMulti IA</div>
+      <div id="titulo" class="clip titulo" data-start="0" data-duration="4" data-track-index="2">
+        O renderer está de pé.
+      </div>
+      <div id="linha" class="clip linha" data-start="0" data-duration="4" data-track-index="3"></div>
+      <div id="rodape" class="clip rodape" data-start="0" data-duration="4" data-track-index="4">
+        HyperFrames Studio · smoke test
+      </div>
+    </div>
+  </body>
+</html>
