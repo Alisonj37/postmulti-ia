@@ -9,7 +9,8 @@
 // inevitavelmente divergiria do resultado e viraria mentira.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Film, Loader2, Play, AlertTriangle, PowerOff, Download, CheckCircle2 } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { Film, Loader2, Play, AlertTriangle, PowerOff, Download, CheckCircle2, Send, Images } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -237,7 +238,7 @@ export default function HyperframesStudio() {
             </Button>
           </div>
 
-          {job && <EstadoDoRender job={job} />}
+          {job && <EstadoDoRender job={job} titulo={title} />}
         </div>
       </div>
 
@@ -270,7 +271,9 @@ export default function HyperframesStudio() {
   );
 }
 
-function EstadoDoRender({ job }: { job: RenderJob }) {
+function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
+  const navigate = useNavigate();
+
   if (job.status === "completed") {
     return (
       <div className="glass rounded-lg p-4 space-y-3">
@@ -278,9 +281,37 @@ function EstadoDoRender({ job }: { job: RenderJob }) {
           <CheckCircle2 className="w-4 h-4" />
           Vídeo pronto
         </div>
+
+        {/* O vídeo já está no bucket e já entrou na biblioteca quando esta tela
+            perguntou pelo estado. Dizer isso importa: sem a confirmação, o
+            usuário baixaria o arquivo por não saber que ele foi guardado. */}
+        <div className="flex items-start gap-2 text-xs text-muted-foreground">
+          <Images className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+          <span>Salvo na Biblioteca de Mídia, na pasta <strong>HyperFrames</strong>.</span>
+        </div>
+
         {job.outputUrl && (
           <>
             <video src={job.outputUrl} controls className="w-full rounded" />
+
+            {/* Publicar leva o vídeo POR URL, sem baixar e reenviar: ele já
+                está hospedado, e a tela de publicar sabe receber assim. */}
+            <Button
+              className="w-full gap-2"
+              onClick={() =>
+                navigate("/publicar-direto", {
+                  state: {
+                    incomingMedia: [{ url: job.outputUrl, type: "video" }],
+                    suggestedTitle: titulo,
+                    scrapedContent: titulo,
+                  },
+                })
+              }
+            >
+              <Send className="w-4 h-4" />
+              Publicar nas redes
+            </Button>
+
             <Button asChild variant="outline" size="sm" className="w-full gap-2">
               <a href={job.outputUrl} download>
                 <Download className="w-4 h-4" />

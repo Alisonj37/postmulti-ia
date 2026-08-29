@@ -17,6 +17,7 @@
 
 import { requireSession } from "../../../cf-shared/session";
 import { readList, readRecord, writeList, type KVNamespace } from "../../../cf-shared/kvStore";
+import { MEDIA_KEY, addItems, type MediaItem } from "../../../cf-shared/mediaLibrary";
 import { fetchWithTimeout } from "../../../cf-shared/timeout";
 import {
   FORMATOS,
@@ -228,7 +229,52 @@ export const onRequest = async (context: {
   // Worker aqui só somaria uma ida e volta a cada 2 segundos de polling.
   if (request.method === "GET" && recurso === "render" && id) {
     const job = await readRecord<Record<string, unknown>>(kv, jobKey(id));
-    return job ? json({ job }) : json({ error: "Renderização não encontrada" }, 404);
+    if (!job) return json({ error: "Renderização não encontrada" }, 404);
+
+    // ── O vídeo pronto entra na biblioteca AQUI, e não no Worker.
+    //
+    // A biblioteca é do aplicativo: reimplementá-la no Worker criaria duas
+    // verdades sobre o mesmo acervo, e a primeira correção só chegaria numa
+    // delas. Como o registro depende de uma leitura, ele acontece no exato
+    // momento em que a tela pergunta "ficou pronto?" — que é quando o usuário
+    // está olhando.
+    //
+    // A marca no job faz isso valer uma vez. O addItems ainda descarta URL
+    // repetida, então nem duas execuções simultâneas duplicariam o item.
+    if (job.status === "completed" && !job.libraryRegistered && typeof job.outputKey === "string") {
+      const origem = new URL(request.url).origin;
+      const url = `${origem}/media/${job.outputKey}`;
+      try {
+        const acervo = await readList<MediaItem>(kv, MEDIA_KEY);
+        const proximo = addItems(acervo, [
+          {
+            url,
+            kind: "video",
+            title: typeof job.title === "string" ? job.title : "Vídeo do HyperFrames",
+            source: "hyperframes",
+            // Pasta própria para não misturar com o resto do acervo — o
+            // agrupamento por projeto é o que o dono já usa para as séries.
+            folder: "HyperFrames",
+            width: typeof job.width === "number" ? job.width : undefined,
+            height: typeof job.height === "number" ? job.height : undefined,
+            // O arquivo JÁ está no bucket: declarar isso evita que a
+            // biblioteca faça uma segunda cópia do mesmo vídeo.
+            storedKey: job.outputKey,
+            storedUrl: url,
+          },
+        ]);
+        if (proximo !== acervo) await writeList(kv, MEDIA_KEY, proximo);
+        job.libraryRegistered = true;
+        job.outputUrl = url;
+        await kv.put(jobKey(id), JSON.stringify(job), { expirationTtl: 60 * 60 * 24 * 7 });
+      } catch {
+        // Entrar na biblioteca é melhoria; o vídeo existe no R2 de qualquer
+        // jeito e a tela já sabe mostrá-lo. Falhar aqui não pode transformar
+        // um render bem-sucedido em erro.
+      }
+    }
+
+    return json({ job });
   }
 
   return json({ error: "not found" }, 404);

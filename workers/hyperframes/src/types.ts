@@ -48,6 +48,14 @@ export interface RenderJobRecord {
   height?: number;
   fps?: number;
   retryCount: number;
+  /**
+   * Já entrou na biblioteca de mídia.
+   *
+   * Escrito pela Pages Function, não pelo Worker: a biblioteca é do
+   * aplicativo, e duplicar a lógica dela aqui criaria duas verdades sobre o
+   * mesmo acervo. A marca existe para o registro acontecer UMA vez.
+   */
+  libraryRegistered?: boolean;
   createdAt: number;
   updatedAt: number;
 }
