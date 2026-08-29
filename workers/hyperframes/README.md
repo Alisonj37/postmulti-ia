@@ -77,6 +77,22 @@ produção** — só aí a imagem passa a ser reproduzível.
 
 ## Smoke test
 
+**Sem Docker na mão? Rode pelo GitHub.** É o caminho normal aqui — o workflow
+`.github/workflows/smoke-hyperframes.yml` constrói a imagem, sobe o container e
+renderiza no runner. Ele dispara sozinho a cada push que mexa neste diretório.
+
+Na aba **Actions** do repositório, abra a execução mais recente de *Smoke test
+do renderer HyperFrames*. O resumo traz, em tabela:
+
+- as **versões dentro da imagem** — inclusive o número do `chrome-headless-shell`
+  para fixar no Dockerfile;
+- a resposta do `/ready`;
+- largura, altura, duração e tamanho do MP4.
+
+E o vídeo fica em **Artifacts → `smoke-video`**, para baixar e assistir.
+
+Com Docker local, o mesmo teste roda assim:
+
 ```bash
 ./smoke/run.sh
 ```
