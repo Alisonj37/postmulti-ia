@@ -1,0 +1,119 @@
+// Entrada do Worker do HyperFrames Studio.
+//
+// Deploy separado do projeto Pages e separado do editor de vídeo (ver
+// README.md). Quem chama é a Pages Function em functions/api/hyperframes/*,
+// autenticada por segredo compartilhado — este Worker NUNCA é público.
+//
+// O status não volta por aqui: ele é lido direto do PMIA_KV pela Pages
+// Function, mesmo namespace. É o que o editor de vídeo já faz, e evita uma
+// ida e volta extra a cada 2 segundos de polling.
+
+export { RenderJob } from "./RenderJob.js";
+
+import { PROGRESS, jobKey, type RenderJobRecord } from "./types.js";
+
+export interface Env {
+  RENDER_JOB: DurableObjectNamespace;
+  PMIA_KV: KVNamespace;
+  HYPERFRAMES_SECRET?: string;
+}
+
+function json(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), { status, headers: { "content-type": "application/json" } });
+}
+
+function autorizado(request: Request, env: Env): boolean {
+  // Sem segredo configurado, NADA passa. O padrão inseguro seria abrir o
+  // renderer para a internet — o plano proíbe explicitamente (Fase 45).
+  if (!env.HYPERFRAMES_SECRET) return false;
+  return request.headers.get("authorization") === `Bearer ${env.HYPERFRAMES_SECRET}`;
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+
+    // /health é a única rota aberta: serve para o deploy saber que o Worker
+    // subiu, e não expõe nem revela nada.
+    if (request.method === "GET" && url.pathname === "/health") {
+      return json({ ok: true });
+    }
+
+    if (!autorizado(request, env)) return json({ error: "Não autorizado" }, 401);
+
+    // Inicia uma renderização. Responde 202 e devolve o jobId na hora — nunca
+    // segura a conexão esperando o MP4.
+    if (request.method === "POST" && url.pathname === "/render") {
+      const body = (await request.json()) as {
+        html?: string;
+        files?: Record<string, string>;
+        projectId?: string;
+        templateId?: string;
+        fps?: number;
+        width?: number;
+        height?: number;
+        jobId?: string;
+      };
+
+      if (!body.html || body.html.trim() === "") {
+        return json({ error: "O campo 'html' (a composição) é obrigatório." }, 400);
+      }
+
+      // O jobId pode vir de fora: é assim que a idempotência funciona sem este
+      // Worker precisar conhecer a regra — quem calcula o hash do projeto é a
+      // camada de cima, que sabe o que é "a mesma renderização".
+      const jobId = body.jobId || crypto.randomUUID();
+      const agora = Date.now();
+
+      const registro: RenderJobRecord = {
+        jobId,
+        projectId: body.projectId,
+        templateId: body.templateId,
+        status: "queued",
+        progress: PROGRESS.queued,
+        stage: "na fila",
+        width: body.width,
+        height: body.height,
+        fps: body.fps,
+        retryCount: 0,
+        createdAt: agora,
+        updatedAt: agora,
+      };
+      await env.PMIA_KV.put(jobKey(jobId), JSON.stringify(registro), { expirationTtl: 60 * 60 * 24 * 7 });
+
+      const stub = env.RENDER_JOB.get(env.RENDER_JOB.idFromName(jobId));
+      await stub.fetch("https://render-job/start", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...body, jobId, selfOrigin: url.origin }),
+      });
+
+      return json({ ok: true, jobId, status: "queued" }, 202);
+    }
+
+    // Progresso real vindo de dentro do Container. Chega com o mesmo segredo,
+    // então já passou pela autorização acima.
+    const progresso = url.pathname.match(/^\/jobs\/([^/]+)\/progress$/);
+    if (request.method === "POST" && progresso) {
+      const jobId = progresso[1];
+      const { step, stage } = (await request.json()) as { step?: string; stage?: string };
+      const raw = await env.PMIA_KV.get(jobKey(jobId));
+      if (raw) {
+        const atual = JSON.parse(raw) as RenderJobRecord;
+        // Só enriquece o texto da etapa: o STATUS quem manda é o Durable
+        // Object. Um aviso de progresso atrasado não pode ressuscitar um job
+        // que já falhou ou foi cancelado.
+        if (atual.status === "preparing" || atual.status === "rendering") {
+          await env.PMIA_KV.put(
+            jobKey(jobId),
+            JSON.stringify({ ...atual, stage: step || atual.stage, updatedAt: Date.now() }),
+            { expirationTtl: 60 * 60 * 24 * 7 },
+          );
+        }
+      }
+      return new Response(null, { status: 204 });
+    }
+
+    return json({ error: "not found" }, 404);
+  },
+};

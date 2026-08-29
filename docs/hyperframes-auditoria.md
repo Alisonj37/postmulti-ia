@@ -204,20 +204,42 @@ para o roteiro · `text-to-speech` para narração · `directPublish` para publi
 
 ---
 
-## 5. Decisão pendente: um Worker ou dois
+## 5. Decisão: Worker novo — e a correção de um argumento errado
 
-**Opção A — estender `workers/video-editor`.**
-Um Dockerfile, um Worker, um deploy. Aproveita DO, progresso, segredo e testes.
-Risco: o editor de vídeo funciona hoje; mexer no container dele pode quebrá-lo,
-e a imagem cresce muito com o Chromium (piora o tempo de partida a frio dele).
+**Decidido: `workers/hyperframes`, Worker novo com container novo.**
 
-**Opção B — novo Worker `workers/hyperframes` (recomendado).**
-Copia o padrão comprovado sem tocar no que funciona. Atende ao requisito
-crítico de não quebrar o editor atual, e ao "rollback do renderer" da Fase 29 —
-versões independentes. Custo: um `wrangler.toml` e um deploy a mais.
+### Correção
 
-Recomendo **B**, exatamente porque o requisito número um é não quebrar o editor
-existente.
+A primeira versão deste relatório argumentou contra estender o Worker do editor
+dizendo que *"a imagem cresce muito com o Chromium e piora a partida a frio
+dele"*. **Isso estava errado.** Um Worker aceita VÁRIOS containers, cada um com
+`class_name`, `image` e `max_instances` próprios — as duas imagens ficariam
+separadas e a do editor continuaria pequena.
+
+Container novo é inevitável nas duas opções: o que falta é o Chromium, e ele
+mora na imagem.
+
+### O motivo verdadeiro
+
+**Deploy e rollback.** Com um Worker só existe um `wrangler.toml` e um deploy:
+um deploy ruim do renderer derruba o editor junto, e o rollback de versão do
+renderer (Fase 29) arrasta o editor com ele.
+
+E `HYPERFRAMES_ENABLED` não protege disso — a flag desliga a funcionalidade
+para o usuário, mas não impede uma imagem que não constrói ou um deploy que
+falha. Contra isso só existe separação.
+
+O peso extra dessa decisão vem do histórico: as primeiras semanas do renderer
+vão ser uma sequência de containers estourando memória até acertar o tamanho da
+instância. O comentário sobre OOM no `wrangler.toml` do editor é a cicatriz
+dessa mesma descoberta, feita com ffmpeg — Chromium é mais faminto. Essas
+quedas não podem alcançar o editor.
+
+Custo: um `wrangler.toml` e um deploy a mais. Cobrança de Container é por uso,
+então declarar o segundo não cria custo fixo.
+
+Risco assumido: código comum ao editor (download, tipos) pode divergir se for
+copiado. Tratar importando de `cf-shared/`, e avisar antes de duplicar.
 
 ---
 
@@ -242,11 +264,40 @@ Sem migrations: não há banco.
 
 ---
 
-## 7. Ordem sugerida a partir daqui
+## 7. Fase 2 — o que a leitura do pacote revelou
 
-1. Ler o renderer do HyperFrames instalado e confirmar o navegador que ele
-   espera. **Só então** escrever o Dockerfile e fixar versões.
-2. Criar `workers/hyperframes` com Container + DO e `/health` + `/ready`.
+O passo 1 ("ler o renderer antes de escrever o Dockerfile") valeu o esforço: o
+Dockerfile do plano teria quebrado de três formas.
+
+O pacote `hyperframes@0.8.17` **traz o próprio Dockerfile oficial** em
+`dist/docker/Dockerfile.render`. Comparado ao "Dockerfile conceitual" do plano:
+
+| Plano | Realidade |
+|---|---|
+| `ENV CHROME_PATH=/usr/bin/chromium` | a variável é `PUPPETEER_EXECUTABLE_PATH` — o pacote usa `puppeteer-core`, que não embute navegador |
+| instala só `chromium` | faltam `libnss3`, `libgbm1`, `libgtk-3-0` e mais dez: sem elas o Chrome nem sobe |
+| — | falta o `chrome-headless-shell`, que é o que destrava a captura determinística por BeginFrame. Sem ele renderiza, mas perde o "mesma entrada, mesma saída" que é a razão de existir do HyperFrames |
+
+Outras dependências relevantes: `sharp` e `onnxruntime-node` são nativas, então
+a base tem de ser glibc (bookworm), nunca musl/alpine. `engines: node >= 22`
+bate com a imagem que o editor já usa.
+
+**A Cloudflare só aceita imagem `linux/amd64`** (verificado). Isso elimina todo
+o galho arm64 do Dockerfile oficial — que existe porque o chromium arm64 do
+Debian trava com SIGTRAP. Para nós é código morto, e código morto em Dockerfile
+é armadilha para quem for mexer depois.
+
+**Pendência honesta:** não consegui fixar a versão exata do
+`chrome-headless-shell` — `googlechromelabs.github.io` está bloqueado pelo
+proxy de saída deste ambiente. Ficou como `ARG` em `stable`, e a build grava em
+`/app-renderer-version.json` a versão que realmente baixou. O README diz como
+ler e fixar antes de produção. Enquanto isso não for feito, a imagem **não é
+reproduzível**.
+
+## 8. Ordem a partir daqui
+
+1. ~~Ler o renderer e confirmar o navegador~~ — **feito**.
+2. ~~Criar `workers/hyperframes` com Container + DO e `/health` + `/ready`~~ — **feito**.
 3. Smoke test do plano: 3–5 s, 720p, texto + imagem → R2. Sem IA, sem TTS.
 4. Estado do job, API com 202, polling, cancelar, repetir, idempotência.
 5. Flag e tela Studio mínima.

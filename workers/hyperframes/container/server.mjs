@@ -1,0 +1,222 @@
+// Servidor do container do HyperFrames.
+//
+// Mesmo contrato do workers/video-editor/container/server.mjs, que já roda em
+// produção: o Durable Object manda o trabalho por HTTP, o container devolve o
+// arquivo, e quem grava no R2 é o Worker. O container não conhece o R2 nem
+// token de rede social nenhum — é a regra do plano (Fase 12) e é o que faz
+// deste processo a peça mais burra e mais substituível do sistema.
+//
+// O QUE É DIFERENTE DAQUI PARA O EDITOR DE VÍDEO: o editor recebe URLs de
+// mídia e monta comandos de ffmpeg. Aqui recebemos uma COMPOSIÇÃO — HTML que o
+// HyperFrames abre no Chrome headless e captura quadro a quadro. Por isso este
+// container tem navegador e o outro não.
+
+import { createServer } from "node:http";
+import { spawn } from "node:child_process";
+import { mkdir, rm, writeFile, readFile, stat } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
+
+const PORT = Number(process.env.PORT || 8080);
+
+/** Raiz dos diretórios de trabalho. Um por job — ver limpeza no finally de renderJob. */
+const TMP_ROOT = "/tmp/postmulti";
+
+/**
+ * Prazo de uma renderização.
+ *
+ * Sem isto, um Chrome que trava segura o container para sempre e a instância
+ * nunca volta para a fila. O valor é generoso porque render é lento por
+ * natureza; o que não pode é ser infinito.
+ */
+const RENDER_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** PRODUCER_HEADLESS_SHELL_PATH foi gravado pela build (ver Dockerfile). */
+async function shellPathFromImage() {
+  try {
+    const env = await readFile("/etc/hyperframes.env", "utf-8");
+    const m = env.match(/PRODUCER_HEADLESS_SHELL_PATH=(.+)/);
+    return m ? m[1].trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Roda um comando e devolve saída + código, sem nunca deixar processo órfão. */
+function run(cmd, args, { cwd, env, timeoutMs } = {}) {
+  return new Promise((resolve) => {
+    const filho = spawn(cmd, args, { cwd, env: { ...process.env, ...env } });
+    let stdout = "";
+    let stderr = "";
+    let matouPorTempo = false;
+
+    const alarme = timeoutMs
+      ? setTimeout(() => {
+          matouPorTempo = true;
+          // SIGKILL e não SIGTERM: Chrome e ffmpeg travados ignoram o pedido
+          // educado, e é justamente o travado que precisamos matar.
+          filho.kill("SIGKILL");
+        }, timeoutMs)
+      : null;
+
+    filho.stdout?.on("data", (d) => {
+      stdout += d.toString();
+    });
+    filho.stderr?.on("data", (d) => {
+      stderr += d.toString();
+    });
+    filho.on("error", (e) => {
+      if (alarme) clearTimeout(alarme);
+      resolve({ code: -1, stdout, stderr: `${stderr}\n${e.message}`, matouPorTempo });
+    });
+    filho.on("close", (code) => {
+      if (alarme) clearTimeout(alarme);
+      resolve({ code, stdout, stderr, matouPorTempo });
+    });
+  });
+}
+
+/** Existe e responde? Usado pelo /ready. */
+async function checa(cmd, args) {
+  const r = await run(cmd, args, { timeoutMs: 15_000 });
+  return r.code === 0;
+}
+
+/**
+ * Renderiza uma composição.
+ *
+ * O diretório de trabalho é exclusivo do job e some no finally MESMO EM ERRO —
+ * um container que acumula projetos de renders falhados enche o disco e passa
+ * a falhar por um motivo que não tem nada a ver com o vídeo pedido.
+ */
+async function renderJob(body, aoProgredir) {
+  const jobId = body.jobId || randomUUID();
+  const workDir = path.join(TMP_ROOT, jobId);
+  const projectDir = path.join(workDir, "project");
+  const outPath = path.join(workDir, "output.mp4");
+
+  try {
+    await mkdir(projectDir, { recursive: true });
+
+    if (typeof body.html !== "string" || body.html.trim() === "") {
+      throw new Error("A composição veio vazia: 'html' é obrigatório.");
+    }
+    await writeFile(path.join(projectDir, "index.html"), body.html, "utf-8");
+
+    // Arquivos auxiliares da composição (css, dados). Mídia grande NÃO vem por
+    // aqui: vem por URL, que o próprio HyperFrames busca.
+    for (const [nome, conteudo] of Object.entries(body.files || {})) {
+      const destino = path.join(projectDir, nome);
+      // Impede que "../../etc/x" escape do diretório do job.
+      if (!destino.startsWith(projectDir + path.sep)) {
+        throw new Error(`Caminho de arquivo inválido na composição: ${nome}`);
+      }
+      await mkdir(path.dirname(destino), { recursive: true });
+      await writeFile(destino, conteudo, "utf-8");
+    }
+
+    aoProgredir?.("preparando", "preparing");
+
+    const shell = await shellPathFromImage();
+    const args = ["render", ".", "-o", outPath];
+    if (body.fps) args.push("-f", String(body.fps));
+
+    aoProgredir?.("renderizando", "rendering");
+    const r = await run("hyperframes", args, {
+      cwd: projectDir,
+      env: shell ? { PRODUCER_HEADLESS_SHELL_PATH: shell } : {},
+      timeoutMs: body.timeoutMs || RENDER_TIMEOUT_MS,
+    });
+
+    if (r.matouPorTempo) {
+      throw new Error(`A renderização passou de ${Math.round((body.timeoutMs || RENDER_TIMEOUT_MS) / 1000)}s e foi interrompida.`);
+    }
+    if (r.code !== 0) {
+      // A saída do HyperFrames explica o que estava errado na composição; é ela
+      // que o usuário precisa ver, não "exit code 1".
+      throw new Error(`HyperFrames falhou (${r.code}): ${(r.stderr || r.stdout).slice(-1500)}`);
+    }
+
+    await stat(outPath); // confirma que o arquivo existe antes de prometer
+    return { outPath, workDir, jobId };
+  } catch (e) {
+    await rm(workDir, { recursive: true, force: true }).catch(() => {});
+    throw e;
+  }
+}
+
+const server = createServer(async (req, res) => {
+  const json = (status, corpo) => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify(corpo));
+  };
+
+  // health = o processo está vivo. Barato de propósito: é chamado com
+  // frequência e não pode custar um Chrome subindo.
+  if (req.method === "GET" && req.url === "/health") {
+    json(200, { ok: true });
+    return;
+  }
+
+  // ready = dá para trabalhar. Confere as três peças de que a renderização
+  // depende, porque um container que aceita trabalho sem elas só descobre o
+  // problema depois de o usuário esperar.
+  if (req.method === "GET" && req.url === "/ready") {
+    const [hyperframes, ffmpeg, shell] = await Promise.all([
+      checa("hyperframes", ["--version"]),
+      checa("ffmpeg", ["-version"]),
+      shellPathFromImage().then((p) => Boolean(p)),
+    ]);
+    const ok = hyperframes && ffmpeg && shell;
+    json(ok ? 200 : 503, { ok, hyperframes, ffmpeg, chromium: shell });
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/render") {
+    const partes = [];
+    for await (const parte of req) partes.push(parte);
+    let body;
+    try {
+      body = JSON.parse(Buffer.concat(partes).toString("utf-8"));
+    } catch {
+      json(400, { error: "JSON inválido" });
+      return;
+    }
+
+    let workDir;
+    try {
+      const resultado = await renderJob(body, (step, stage) => {
+        if (!body.progressCallbackUrl) return;
+        // Aviso de progresso é melhor-esforço: se falhar, o render continua.
+        fetch(body.progressCallbackUrl, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            ...(body.progressCallbackSecret ? { authorization: `Bearer ${body.progressCallbackSecret}` } : {}),
+          },
+          body: JSON.stringify({ jobId: body.jobId, step, stage }),
+        }).catch(() => {});
+      });
+      workDir = resultado.workDir;
+
+      // Streaming: o pico de memória vira o buffer do stream, não o tamanho do
+      // vídeo. Foi o que evitou o OOM no container do editor.
+      const { size } = await stat(resultado.outPath);
+      res.writeHead(200, { "content-type": "video/mp4", "content-length": String(size) });
+      await pipeline(createReadStream(resultado.outPath), res);
+    } catch (e) {
+      json(500, { error: e instanceof Error ? e.message : "Erro desconhecido", jobId: body.jobId });
+    } finally {
+      if (workDir) await rm(workDir, { recursive: true, force: true }).catch(() => {});
+    }
+    return;
+  }
+
+  json(404, { error: "not found" });
+});
+
+server.listen(PORT, () => {
+  console.log(JSON.stringify({ level: "info", event: "renderer_listening", port: PORT }));
+});

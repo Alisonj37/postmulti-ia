@@ -1,0 +1,51 @@
+name = "postmulti-ia-hyperframes"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+
+# POR QUE UM WORKER SEPARADO DO workers/video-editor:
+#
+# Um Worker pode declarar VÁRIOS containers, cada um com sua imagem — então
+# juntar os dois aqui era possível. O motivo de separar não é técnico, é de
+# risco: com um Worker só existe um wrangler.toml e um deploy, e um deploy
+# ruim do renderer derrubaria junto o editor de vídeo, que funciona hoje e é
+# o requisito número um do plano ("não quebrar o editor atual").
+#
+# Separados, dá para quebrar este à vontade sem o editor perceber, e o
+# rollback de versão do renderer (Fase 29) fica independente.
+
+[[containers]]
+class_name = "RenderJob"
+image = "./Dockerfile"
+max_instances = 3
+
+# POR QUE standard-4, E POR QUE ISTO PODE MUDAR:
+#
+# É o mesmo tamanho que o editor de vídeo usa, e ali o número foi aprendido na
+# dor: "basic" (1/4 de vCPU, 1 GiB) derrubava o container com OOM no meio da
+# codificação. Aqui a carga é MAIOR — além do ffmpeg, sobe um Chrome headless
+# capturando quadro a quadro, e Chrome é guloso de memória.
+#
+# Ou seja: standard-4 é o piso conhecido, não um valor medido para este caso.
+# O primeiro smoke test tem que olhar memória; se aparecer "Container suddenly
+# disconnected", é OOM e o caminho é subir de tamanho, não reduzir o vídeo.
+instance_type = "standard-4"
+
+[[durable_objects.bindings]]
+name = "RENDER_JOB"
+class_name = "RenderJob"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RenderJob"]
+
+# Mesmos KV e R2 do projeto Pages e do editor de vídeo: o vídeo pronto precisa
+# cair na MESMA biblioteca de mídia que o resto do aplicativo enxerga, senão o
+# HyperFrames vira uma ilha. Substitua os ids pelos reais do dashboard antes do
+# primeiro deploy (Workers & Pages → projeto Pages → Settings → Bindings).
+[[kv_namespaces]]
+binding = "PMIA_KV"
+id = "228a01dec7344e4c8909350d3e9f3512"
+
+[[r2_buckets]]
+binding = "PMIA_MEDIA"
+bucket_name = "postmulti-media"

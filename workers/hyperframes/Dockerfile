@@ -1,0 +1,81 @@
+# Renderer do HyperFrames Studio.
+#
+# ORIGEM: adaptado do Dockerfile.render OFICIAL que vem dentro do pacote
+# hyperframes (dist/docker/Dockerfile.render), lido da versão 0.8.17 — não de
+# tutorial. O plano de implantação trazia um Dockerfile "conceitual" que
+# instalava só `chromium` e exportava CHROME_PATH; ele erraria em três pontos
+# que só apareceriam depois, na hora de renderizar:
+#
+#   1. a variável não é CHROME_PATH, é PUPPETEER_EXECUTABLE_PATH — o pacote usa
+#      puppeteer-core, que não traz navegador embutido;
+#   2. faltavam as bibliotecas de sistema do Chrome (libnss3, libgbm1, libgtk-3
+#      e companhia). Sem elas o navegador nem sobe;
+#   3. faltava o chrome-headless-shell, que é o que destrava a captura
+#      determinística por BeginFrame — ou seja, o motivo de existir do
+#      HyperFrames ("mesma entrada, mesma saída"). Só com o chromium do Debian
+#      a renderização até sai, mas perde a determinística.
+#
+# DIFERENÇA PARA O OFICIAL: aqui é amd64 e ponto. A Cloudflare exige que a
+# imagem do Container seja linux/amd64, então todo o galho arm64 do arquivo
+# oficial (que existe porque o chromium arm64 do Debian trava com SIGTRAP) é
+# código morto para nós, e código morto em Dockerfile é armadilha para quem
+# for mexer depois.
+FROM --platform=linux/amd64 node:22-bookworm-slim
+
+# Versões fixas. O plano é explícito: nada de "latest" em produção.
+ARG HYPERFRAMES_VERSION=0.8.17
+
+# O canal do chrome-headless-shell. "stable" é ALVO MÓVEL: fica aqui como
+# padrão porque não deu para resolver a versão exata no ambiente onde esta
+# imagem foi escrita (googlechromelabs.github.io está bloqueado pelo proxy de
+# saída). A build grava em renderer-version.json a versão que REALMENTE baixou
+# — troque este ARG por esse número antes de produção, e aí a imagem passa a
+# ser reproduzível de verdade.
+ARG CHROME_HEADLESS_SHELL=stable
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates curl unzip ffmpeg chromium \
+    libgbm1 libnss3 libatk-bridge2.0-0 libdrm2 libxcomposite1 \
+    libxdamage1 libxrandr2 libcups2 libasound2 libpangocairo-1.0-0 \
+    libxshmfence1 libgtk-3-0 \
+    fonts-liberation fonts-noto-color-emoji fonts-noto-cjk fonts-noto-core \
+    fonts-noto-extra fonts-noto-ui-core fonts-freefont-ttf fonts-dejavu-core \
+    fontconfig \
+ && rm -rf /var/lib/apt/lists/* && apt-get clean && fc-cache -f
+
+ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
+ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
+ENV CONTAINER=true
+
+# O navegador de verdade da renderização, vindo do chrome-for-testing (build do
+# Google, versionado), e não do apt.
+RUN npx --yes @puppeteer/browsers install chrome-headless-shell@${CHROME_HEADLESS_SHELL} \
+      --path /root/.cache/puppeteer
+
+RUN npm install -g hyperframes@${HYPERFRAMES_VERSION}
+
+# Descobre o binário instalado acima e o congela numa variável de ambiente da
+# imagem. Se ele não estiver lá, a BUILD FALHA — de propósito. O alternativo
+# seria a imagem subir bonita e cair para o chromium do apt em silêncio, e o
+# sintoma disso é vídeo não determinístico, que ninguém liga ao Dockerfile.
+RUN SHELL_PATH="$(find /root/.cache/puppeteer -name chrome-headless-shell -type f | head -1)"; \
+    if [ -z "$SHELL_PATH" ]; then \
+      echo "ERRO: chrome-headless-shell não foi instalado — a etapa acima falhou." >&2; exit 1; \
+    fi; \
+    echo "PRODUCER_HEADLESS_SHELL_PATH=$SHELL_PATH" > /etc/hyperframes.env; \
+    HF_VER="$(hyperframes --version 2>/dev/null | tr -d '\n' || echo desconhecida)"; \
+    CHROME_VER="$(printf '%s' "$SHELL_PATH" | sed -n 's#.*/chrome-headless-shell/linux64-\([^/]*\)/.*#\1#p')"; \
+    printf '{\n  "renderer": "1.0.0",\n  "hyperframes": "%s",\n  "chromeHeadlessShell": "%s",\n  "node": "22",\n  "templateSchema": 1\n}\n' \
+      "$HF_VER" "${CHROME_VER:-desconhecida}" > /app-renderer-version.json; \
+    cat /app-renderer-version.json
+
+WORKDIR /app
+COPY container/server.mjs ./container/server.mjs
+
+ENV PORT=8080
+EXPOSE 8080
+
+# O ENTRYPOINT oficial é a CLI (hf-render). Aqui é um servidor HTTP, porque
+# quem manda trabalho é o Durable Object do Worker — mesmo contrato do
+# workers/video-editor, que já está em produção.
+CMD ["node", "container/server.mjs"]
