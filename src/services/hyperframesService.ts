@@ -1,0 +1,67 @@
+// Cliente da API do HyperFrames Studio.
+//
+// Trata um caso que as outras telas não têm: o módulo pode estar DESLIGADO.
+// A flag mora no servidor, então quem descobre é a própria chamada — e a tela
+// precisa distinguir "desligado" de "quebrado", porque a ação do usuário é
+// completamente diferente nos dois casos.
+
+import { apiFetch } from "@/lib/apiClient";
+import type { HyperframesProject, ProjectSummary, RenderQuality } from "../../cf-shared/hyperframes";
+
+export type { HyperframesProject, ProjectSummary, RenderQuality };
+
+/** O módulo está desligado — não é falha, é configuração. */
+export class ModuloDesligado extends Error {
+  constructor(public readonly comoLigar: string) {
+    super("O HyperFrames Studio está desligado.");
+    this.name = "ModuloDesligado";
+  }
+}
+
+async function chamar<T>(caminho: string, init?: RequestInit): Promise<T> {
+  const r = await apiFetch(`/api/hyperframes${caminho}`, init);
+  const dados = (await r.json().catch(() => ({}))) as Record<string, unknown>;
+
+  if (r.status === 503 && typeof dados.comoLigar === "string") {
+    throw new ModuloDesligado(dados.comoLigar);
+  }
+  if (!r.ok) throw new Error((dados.error as string) || `Erro ${r.status}`);
+  return dados as T;
+}
+
+const corpoJson = (corpo: unknown): RequestInit => ({
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(corpo),
+});
+
+export const listProjects = () => chamar<{ projects: ProjectSummary[] }>("/projects");
+
+export const getProject = (id: string) => chamar<{ project: HyperframesProject }>(`/projects/${id}`);
+
+export const createProject = (dados: Record<string, unknown>) =>
+  chamar<{ project: HyperframesProject }>("/projects", corpoJson(dados));
+
+export const updateProject = (id: string, patch: Record<string, unknown>) =>
+  chamar<{ project: HyperframesProject }>(`/projects/${id}`, {
+    ...corpoJson(patch),
+    method: "PATCH",
+  });
+
+export interface RenderJob {
+  jobId: string;
+  status: string;
+  progress: number;
+  stage?: string;
+  failedStage?: string;
+  errorMessage?: string;
+  outputUrl?: string;
+}
+
+export const requestRender = (projectId: string, quality: RenderQuality) =>
+  chamar<{ jobId: string; status: string; reaproveitado?: boolean }>(
+    `/projects/${projectId}/render`,
+    corpoJson({ quality }),
+  );
+
+export const getRenderStatus = (jobId: string) => chamar<{ job: RenderJob }>(`/render/${jobId}`);
