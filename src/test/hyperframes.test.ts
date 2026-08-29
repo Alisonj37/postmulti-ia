@@ -147,3 +147,42 @@ describe("summarizeProject", () => {
     expect(JSON.stringify(summarizeProject(p)).length).toBeLessThan(300);
   });
 });
+
+describe("entrada na biblioteca de mídia", () => {
+  // A Pages Function registra o vídeo pronto usando addItems, o mesmo que a
+  // biblioteca já usa. Estes testes fixam as duas propriedades de que o
+  // registro depende para ser seguro.
+  it("URL repetida não entra duas vezes", async () => {
+    const { addItems } = await import("../../cf-shared/mediaLibrary");
+    const url = "https://app/media/hyperframes/projects/p1/renders/j1/output.mp4";
+    const primeiro = addItems([], [{ url, kind: "video", source: "hyperframes" }]);
+    const segundo = addItems(primeiro, [{ url, kind: "video", source: "hyperframes" }]);
+
+    expect(primeiro).toHaveLength(1);
+    // Nem duas leituras simultâneas do mesmo job duplicariam o vídeo: a marca
+    // no registro evita o trabalho, e isto evita o estrago.
+    expect(segundo).toHaveLength(1);
+    expect(segundo).toBe(primeiro);
+  });
+
+  it("o vídeo entra como vídeo, com pasta própria", async () => {
+    const { addItems } = await import("../../cf-shared/mediaLibrary");
+    const [item] = addItems([], [
+      { url: "https://app/media/x/output.mp4", kind: "video", source: "hyperframes", folder: "HyperFrames" },
+    ]);
+    expect(item.kind).toBe("video");
+    expect(item.folder).toBe("HyperFrames");
+    expect(item.source).toBe("hyperframes");
+  });
+
+  it("declarar storedKey evita uma segunda cópia do mesmo arquivo", async () => {
+    // O MP4 já está no bucket quando o job termina. Sem isto, a biblioteca
+    // tentaria copiar de si mesma e o acervo guardaria o vídeo duas vezes.
+    const { addItems } = await import("../../cf-shared/mediaLibrary");
+    const chave = "hyperframes/projects/p1/renders/j1/output.mp4";
+    const [item] = addItems([], [
+      { url: `https://app/media/${chave}`, kind: "video", storedKey: chave, storedUrl: `https://app/media/${chave}` },
+    ]);
+    expect(item.storedKey).toBe(chave);
+  });
+});

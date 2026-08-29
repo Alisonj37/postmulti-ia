@@ -57,9 +57,19 @@ export default function DirectCompose() {
   // Texto pronto vindo de outra tela (Content Studio, Central de Scraping).
   // Mesmo idioma que o Criar Post já usava; esta página só não tinha a ponta
   // de recepção, então "abrir no Publicar Direto" chegava com o campo vazio.
+  //
+  // incomingMedia é a ponta que faltava para o HyperFrames Studio: o vídeo
+  // pronto já está hospedado no bucket, então chega por URL e não precisa ser
+  // baixado e reenviado — que era o único caminho antes.
   useEffect(() => {
-    const state = location.state as { scrapedContent?: string } | null;
+    const state = location.state as {
+      scrapedContent?: string;
+      incomingMedia?: { url: string; type: "image" | "video" }[];
+      suggestedTitle?: string;
+    } | null;
     if (state?.scrapedContent) setMessage(state.scrapedContent);
+    if (state?.suggestedTitle) setTitle(state.suggestedTitle);
+    if (state?.incomingMedia?.length) setMediaItems(state.incomingMedia);
   }, [location.state]);
 
   useEffect(() => {
