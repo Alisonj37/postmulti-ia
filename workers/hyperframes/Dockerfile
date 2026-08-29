@@ -63,8 +63,14 @@ RUN SHELL_PATH="$(find /root/.cache/puppeteer -name chrome-headless-shell -type 
       echo "ERRO: chrome-headless-shell não foi instalado — a etapa acima falhou." >&2; exit 1; \
     fi; \
     echo "PRODUCER_HEADLESS_SHELL_PATH=$SHELL_PATH" > /etc/hyperframes.env; \
+    echo "caminho do headless shell: $SHELL_PATH"; \
     HF_VER="$(hyperframes --version 2>/dev/null | tr -d '\n' || echo desconhecida)"; \
-    CHROME_VER="$(printf '%s' "$SHELL_PATH" | sed -n 's#.*/chrome-headless-shell/linux64-\([^/]*\)/.*#\1#p')"; \
+    # Pega o número de versão do CAMINHO sem depender de como o
+    # @puppeteer/browsers nomeia a pasta. A primeira tentativa casava
+    # "linux64-<versão>" e devolveu "desconhecida" no primeiro run — a pasta
+    # real usa outro prefixo. Versão do Chrome tem sempre quatro números
+    # separados por ponto, e isso não muda com o layout do cache.
+    CHROME_VER="$(printf '%s' "$SHELL_PATH" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' | head -1)"; \
     printf '{\n  "renderer": "1.0.0",\n  "hyperframes": "%s",\n  "chromeHeadlessShell": "%s",\n  "node": "22",\n  "templateSchema": 1\n}\n' \
       "$HF_VER" "${CHROME_VER:-desconhecida}" > /app-renderer-version.json; \
     cat /app-renderer-version.json
