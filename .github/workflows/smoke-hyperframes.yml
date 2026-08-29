@@ -86,6 +86,27 @@ jobs:
             || { echo "FALHOU no /render"; docker logs hf; exit 1; }
           test -s /tmp/smoke.mp4 || { echo "FALHOU: mp4 vazio"; docker logs hf; exit 1; }
 
+      # O primeiro run terminou com "No such container: hf" na limpeza, ou seja:
+      # o servidor morreu DEPOIS de entregar o vídeo. Um renderer que cai a cada
+      # trabalho reinicia sem parar em produção. Esta checagem transforma esse
+      # sintoma silencioso numa falha explícita, com os logs do processo.
+      - name: O container sobreviveu ao render?
+        run: |
+          if docker ps --filter name=hf --filter status=running --format '{{.Names}}' | grep -q hf; then
+            echo "✅ container vivo depois do render" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "### ⚠️ O container morreu depois de servir o render"
+              echo ""
+              echo "O vídeo saiu, mas o processo não sobreviveu. Em produção isso vira"
+              echo "container reiniciando a cada vídeo. Logs abaixo."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            docker logs hf 2>&1 | tail -40 | tee -a "$GITHUB_STEP_SUMMARY" || true
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
       - name: Conferir o vídeo
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
@@ -117,6 +138,15 @@ jobs:
 
       # É o que deixa você ASSISTIR o resultado pelo celular, em vez de
       # acreditar num check verde.
+      # Repetido no fim de propósito: o log de build é enorme, e este número é
+      # o que falta para fixar o ARG e a imagem virar reproduzível. No fim, um
+      # tail curto acha.
+      - name: Versão do Chrome para fixar no Dockerfile
+        if: always()
+        run: |
+          echo "PARA FIXAR NO Dockerfile (ARG CHROME_HEADLESS_SHELL):"
+          docker run --rm hf-renderer cat /app-renderer-version.json || true
+
       - name: Publicar o vídeo como artefato
         if: always()
         uses: actions/upload-artifact@v4

@@ -154,6 +154,15 @@ async function renderJob(body, aoProgredir) {
 
 const server = createServer(async (req, res) => {
   const json = (status, corpo) => {
+    // Depois que o streaming do vídeo começou, o cabeçalho já foi. Escrever de
+    // novo lança ERR_HTTP_HEADERS_SENT de dentro do catch — e um erro lançado
+    // ali sai do handler assíncrono como rejeição sem dono, que no Node 22
+    // DERRUBA O PROCESSO. Ou seja: uma falha no meio do envio matava o
+    // servidor inteiro, e o sintoma seria "o container morre sozinho".
+    if (res.headersSent) {
+      res.destroy();
+      return;
+    }
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(corpo));
   };
@@ -220,6 +229,27 @@ const server = createServer(async (req, res) => {
   }
 
   json(404, { error: "not found" });
+});
+
+// Nada morre em silêncio.
+//
+// O primeiro smoke test terminou com o container sumido depois de servir um
+// render — o `docker stop` respondeu "No such container". Um processo que cai
+// sem deixar recado é o pior tipo de falha: em produção viraria "o container
+// reinicia a cada vídeo" sem nenhuma pista do motivo.
+//
+// Estes dois ganchos registram o que aconteceu ANTES de qualquer coisa. O
+// processo segue de pé: cada requisição já tem o próprio try/catch, então uma
+// falha isolada não justifica derrubar o servidor e perder a instância — mas
+// ela também não pode passar despercebida.
+process.on("uncaughtException", (e) => {
+  console.error(JSON.stringify({ level: "error", event: "uncaught_exception", message: e?.message, stack: e?.stack }));
+});
+process.on("unhandledRejection", (e) => {
+  console.error(JSON.stringify({ level: "error", event: "unhandled_rejection", message: e?.message ?? String(e), stack: e?.stack }));
+});
+process.on("exit", (code) => {
+  console.log(JSON.stringify({ level: "info", event: "renderer_exit", code }));
 });
 
 server.listen(PORT, () => {
