@@ -92,11 +92,17 @@ jobs:
           PY
           # -f faz o curl falhar em erro HTTP; sem ele, um JSON de erro seria
           # salvo como se fosse o mp4 e só quebraria no ffprobe, depois.
-          curl -sf -D /tmp/render-headers.txt -X POST http://localhost:8099/render \
+          HTTP_CODE=$(curl -sS -D /tmp/render-headers.txt -w '%{http_code}' -X POST http://localhost:8099/render \
             -H "content-type: application/json" \
             --data-binary @/tmp/payload.json \
-            -o /tmp/smoke.mp4 \
-            || { echo "FALHOU no /render"; docker logs hf; exit 1; }
+            -o /tmp/render-response)
+          if [ "$HTTP_CODE" != "200" ]; then
+            echo "FALHOU no /render: HTTP $HTTP_CODE"
+            cat /tmp/render-response
+            docker logs hf
+            exit 1
+          fi
+          mv /tmp/render-response /tmp/smoke.mp4
           test -s /tmp/smoke.mp4 || { echo "FALHOU: mp4 vazio"; docker logs hf; exit 1; }
 
       # O primeiro run terminou com "No such container: hf" na limpeza, ou seja:
@@ -167,6 +173,7 @@ jobs:
             /tmp/smoke.mp4
             /tmp/ffprobe.json
             /tmp/render-headers.txt
+            /tmp/render-response
           if-no-files-found: warn
 
       - name: Logs do container quando algo falha

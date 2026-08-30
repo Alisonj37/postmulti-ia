@@ -323,6 +323,14 @@ const server = createServer(async (req, res) => {
       });
       await pipeline(createReadStream(resultado.outPath), res);
     } catch (e) {
+      console.error(
+        JSON.stringify({
+          level: "error",
+          event: "render_failed",
+          jobId: body.jobId,
+          message: e instanceof Error ? e.message : "Erro desconhecido",
+        }),
+      );
       json(500, { error: e instanceof Error ? e.message : "Erro desconhecido", jobId: body.jobId });
     } finally {
       if (workDir) await rm(workDir, { recursive: true, force: true }).catch(() => {});
