@@ -47,6 +47,12 @@ export interface RenderJobRecord {
   width?: number;
   height?: number;
   fps?: number;
+  quality?: "draft" | "standard" | "high";
+  renderProfile?: "draft" | "final";
+  crf?: number;
+  preset?: string;
+  outputProbe?: RenderProbe;
+  warnings?: string[];
   retryCount: number;
   /**
    * Já entrou na biblioteca de mídia.
@@ -58,6 +64,48 @@ export interface RenderJobRecord {
   libraryRegistered?: boolean;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface RenderProbe {
+  duration: number | null;
+  width: number | null;
+  height: number | null;
+  fps: number | null;
+  videoCodec: string | null;
+  pixelFormat: string | null;
+  videoBitrate: number | null;
+  audioCodec: string | null;
+  audioBitrate: number | null;
+  audioSampleRate: number | null;
+  fileSize: number | null;
+  hasAudio: boolean;
+}
+
+const headerNumber = (headers: Headers, name: string): number | null => {
+  const value = headers.get(name);
+  if (!value) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+};
+
+/** Reads the ffprobe metadata emitted by the container without buffering the MP4. */
+export function renderProbeFromHeaders(headers: Headers): RenderProbe | undefined {
+  const videoCodec = headers.get("x-render-videocodec");
+  if (!videoCodec) return undefined;
+  return {
+    duration: headerNumber(headers, "x-render-duration"),
+    width: headerNumber(headers, "x-render-width"),
+    height: headerNumber(headers, "x-render-height"),
+    fps: headerNumber(headers, "x-render-fps"),
+    videoCodec,
+    pixelFormat: headers.get("x-render-pixelformat"),
+    videoBitrate: headerNumber(headers, "x-render-videobitrate"),
+    audioCodec: headers.get("x-render-audiocodec") || null,
+    audioBitrate: headerNumber(headers, "x-render-audiobitrate"),
+    audioSampleRate: headerNumber(headers, "x-render-audiosamplerate"),
+    fileSize: headerNumber(headers, "x-render-filesize"),
+    hasAudio: headers.get("x-render-hasaudio") === "true",
+  };
 }
 
 export const jobKey = (jobId: string) => `hf_job:${jobId}`;

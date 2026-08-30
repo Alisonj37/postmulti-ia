@@ -18,6 +18,13 @@ import { createReadStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import {
+  finalizeArgs,
+  hyperframesArgs,
+  parseFfprobe,
+  probeWarnings,
+  resolveRenderProfile,
+} from "./renderProfile.mjs";
 
 const PORT = Number(process.env.PORT || 8080);
 
@@ -67,7 +74,7 @@ async function shellPathFromImage() {
 }
 
 /** Roda um comando e devolve saída + código, sem nunca deixar processo órfão. */
-function run(cmd, args, { cwd, env, timeoutMs } = {}) {
+function run(cmd, args, { cwd, env, timeoutMs, onOutput } = {}) {
   return new Promise((resolve) => {
     const filho = spawn(cmd, args, { cwd, env: { ...process.env, ...env } });
     let stdout = "";
@@ -84,10 +91,14 @@ function run(cmd, args, { cwd, env, timeoutMs } = {}) {
       : null;
 
     filho.stdout?.on("data", (d) => {
-      stdout += d.toString();
+      const text = d.toString();
+      stdout += text;
+      onOutput?.(text);
     });
     filho.stderr?.on("data", (d) => {
-      stderr += d.toString();
+      const text = d.toString();
+      stderr += text;
+      onOutput?.(text);
     });
     filho.on("error", (e) => {
       if (alarme) clearTimeout(alarme);
@@ -98,6 +109,35 @@ function run(cmd, args, { cwd, env, timeoutMs } = {}) {
       resolve({ code, stdout, stderr, matouPorTempo });
     });
   });
+}
+
+async function probeOutput(outputPath) {
+  const result = await run(
+    "ffprobe",
+    [
+      "-v",
+      "error",
+      "-show_entries",
+      "format=duration,size,bit_rate:stream=codec_type,codec_name,width,height,pix_fmt,avg_frame_rate,r_frame_rate,bit_rate,sample_rate",
+      "-of",
+      "json",
+      outputPath,
+    ],
+    { timeoutMs: 30_000 },
+  );
+  if (result.code !== 0) throw new Error(`ffprobe falhou (${result.code}): ${result.stderr.slice(-800)}`);
+  return parseFfprobe(JSON.parse(result.stdout));
+}
+
+function progressFromOutput(text) {
+  let latest = null;
+  const framePattern = /(?:Capturing|Streaming|composite) frame\s+(\d+)\/(\d+)/gi;
+  for (const match of text.matchAll(framePattern)) {
+    const current = Number(match[1]);
+    const total = Number(match[2]);
+    if (total > 0) latest = 20 + Math.round((current / total) * 70);
+  }
+  return latest === null ? null : Math.max(20, Math.min(90, latest));
 }
 
 /** Existe e responde? Usado pelo /ready. */
@@ -117,6 +157,7 @@ async function renderJob(body, aoProgredir) {
   const jobId = body.jobId || randomUUID();
   const workDir = path.join(TMP_ROOT, jobId);
   const projectDir = path.join(workDir, "project");
+  const rawPath = path.join(workDir, "hyperframes.mp4");
   const outPath = path.join(workDir, "output.mp4");
 
   try {
@@ -142,19 +183,22 @@ async function renderJob(body, aoProgredir) {
     aoProgredir?.("preparando", "preparing");
 
     const shell = await shellPathFromImage();
-    const args = ["render", ".", "-o", outPath];
-    if (body.fps) args.push("-f", String(body.fps));
-
-    // draft | standard | high — a CLI do HyperFrames já tem os três, então o
-    // "Render Draft" do plano (Fase 25) não precisa de mecanismo próprio:
-    // rascunho durante a edição sai mais barato usando o que já existe.
-    if (body.quality === "draft" || body.quality === "high") args.push("-q", body.quality);
+    const profile = resolveRenderProfile(body.quality, body.width, body.height, body.fps);
+    const args = hyperframesArgs(profile, rawPath);
 
     aoProgredir?.("renderizando", "rendering");
+    let ultimoProgresso = 20;
     const r = await run("hyperframes", args, {
       cwd: projectDir,
       env: shell ? { PRODUCER_HEADLESS_SHELL_PATH: shell } : {},
       timeoutMs: body.timeoutMs || RENDER_TIMEOUT_MS,
+      onOutput: (text) => {
+        const progress = progressFromOutput(text);
+        if (progress !== null && progress >= ultimoProgresso + 2) {
+          ultimoProgresso = progress;
+          aoProgredir?.(`renderizando quadros (${progress}%)`, "rendering", progress);
+        }
+      },
     });
 
     if (r.matouPorTempo) {
@@ -166,8 +210,22 @@ async function renderJob(body, aoProgredir) {
       throw new Error(`HyperFrames falhou (${r.code}): ${(r.stderr || r.stdout).slice(-1500)}`);
     }
 
+    await stat(rawPath);
+
+    aoProgredir?.("finalizando codec e áudio", "rendering", 92);
+    const finalizacao = await run("ffmpeg", finalizeArgs(profile, rawPath, outPath), {
+      timeoutMs: Math.min(body.timeoutMs || RENDER_TIMEOUT_MS, 3 * 60 * 1000),
+    });
+    if (finalizacao.code !== 0) {
+      throw new Error(`FFmpeg final falhou (${finalizacao.code}): ${finalizacao.stderr.slice(-1500)}`);
+    }
+
+    const probe = await probeOutput(outPath);
+    const warnings = probeWarnings(profile, probe);
+    console.log(JSON.stringify({ event: "render_probe", jobId, profile, probe, warnings }));
+
     await stat(outPath); // confirma que o arquivo existe antes de prometer
-    return { outPath, workDir, jobId };
+    return { outPath, workDir, jobId, profile, probe, warnings };
   } catch (e) {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
     throw e;
@@ -234,7 +292,7 @@ const server = createServer(async (req, res) => {
 
     let workDir;
     try {
-      const resultado = await renderJob(body, (step, stage) => {
+      const resultado = await renderJob(body, (step, stage, progress) => {
         if (!body.progressCallbackUrl) return;
         // Aviso de progresso é melhor-esforço: se falhar, o render continua.
         fetch(body.progressCallbackUrl, {
@@ -243,7 +301,7 @@ const server = createServer(async (req, res) => {
             "content-type": "application/json",
             ...(body.progressCallbackSecret ? { authorization: `Bearer ${body.progressCallbackSecret}` } : {}),
           },
-          body: JSON.stringify({ jobId: body.jobId, step, stage }),
+          body: JSON.stringify({ jobId: body.jobId, step, stage, progress }),
         }).catch(() => {});
       });
       workDir = resultado.workDir;
@@ -251,7 +309,18 @@ const server = createServer(async (req, res) => {
       // Streaming: o pico de memória vira o buffer do stream, não o tamanho do
       // vídeo. Foi o que evitou o OOM no container do editor.
       const { size } = await stat(resultado.outPath);
-      res.writeHead(200, { "content-type": "video/mp4", "content-length": String(size) });
+      const probeHeaders = Object.fromEntries(
+        Object.entries(resultado.probe).map(([key, value]) => [`x-render-${key.toLowerCase()}`, value === null ? "" : String(value)]),
+      );
+      res.writeHead(200, {
+        "content-type": "video/mp4",
+        "content-length": String(size),
+        "x-render-profile": resultado.profile.name,
+        "x-render-crf": String(resultado.profile.crf),
+        "x-render-preset": resultado.profile.preset,
+        "x-render-warnings": String(resultado.warnings.length),
+        ...probeHeaders,
+      });
       await pipeline(createReadStream(resultado.outPath), res);
     } catch (e) {
       json(500, { error: e instanceof Error ? e.message : "Erro desconhecido", jobId: body.jobId });

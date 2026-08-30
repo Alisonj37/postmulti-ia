@@ -7,7 +7,14 @@
 // por container, escalando em instâncias e não em paralelismo dentro da mesma.
 
 import { Container } from "@cloudflare/containers";
-import { PROGRESS, declaredLength, jobKey, type RenderJobRecord, type RenderStatus } from "./types.js";
+import {
+  PROGRESS,
+  declaredLength,
+  jobKey,
+  renderProbeFromHeaders,
+  type RenderJobRecord,
+  type RenderStatus,
+} from "./types.js";
 
 export interface Env {
   PMIA_KV: KVNamespace;
@@ -111,6 +118,8 @@ export class RenderJob extends Container<Env> {
             html: payload.html,
             files: payload.files,
             fps: payload.fps,
+            width: payload.width,
+            height: payload.height,
             quality: payload.quality,
             progressCallbackUrl: payload.selfOrigin ? `${payload.selfOrigin}/jobs/${jobId}/progress` : undefined,
             progressCallbackSecret: this.env.HYPERFRAMES_SECRET,
@@ -139,6 +148,7 @@ export class RenderJob extends Container<Env> {
       // VideoJob sem trazer esta lição junto.
       const tamanho = declaredLength(resposta.headers.get("content-length"));
       const corpo = tamanho ? resposta.body.pipeThrough(new FixedLengthStream(tamanho)) : resposta.body;
+      const outputProbe = renderProbeFromHeaders(resposta.headers);
 
       await this.env.PMIA_MEDIA.put(chave, corpo, {
         httpMetadata: { contentType: "video/mp4" },
@@ -150,6 +160,14 @@ export class RenderJob extends Container<Env> {
         stage: "concluído",
         outputKey: chave,
         outputUrl: `/media/${chave}`,
+        quality: payload.quality,
+        renderProfile: resposta.headers.get("x-render-profile") === "draft" ? "draft" : "final",
+        crf: Number(resposta.headers.get("x-render-crf")) || undefined,
+        preset: resposta.headers.get("x-render-preset") || undefined,
+        outputProbe,
+        width: outputProbe?.width ?? payload.width,
+        height: outputProbe?.height ?? payload.height,
+        fps: outputProbe?.fps ?? payload.fps,
       });
     } catch (e) {
       // failedStage guarda ONDE quebrou. Sem isso, "failed" sozinho manda a

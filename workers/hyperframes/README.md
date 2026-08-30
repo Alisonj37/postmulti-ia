@@ -108,7 +108,7 @@ do renderer HyperFrames*. O resumo traz, em tabela:
 - as **versões dentro da imagem** — inclusive o número do `chrome-headless-shell`
   para fixar no Dockerfile;
 - a resposta do `/ready`;
-- largura, altura, duração e tamanho do MP4.
+- duração, resolução, FPS, codecs, pixel format, bitrates, áudio e tamanho do MP4.
 
 E o vídeo fica em **Artifacts → `smoke-video`**, para baixar e assistir.
 
@@ -119,8 +119,9 @@ Com Docker local, o mesmo teste roda assim:
 ```
 
 Constrói a imagem, sobe o container, espera o `/ready` e renderiza
-`smoke/composition.html` (9:16, 4 s, sem IA e sem TTS — Fase 50 do plano).
-Confere tamanho, resolução e duração do MP4 no fim.
+`smoke/composition.html` (9:16, exatamente 10 s, três cenas e áudio de teste a
+48 kHz). O perfil Final usa CRF 18 e o script registra o resultado completo do
+`ffprobe` no fim.
 
 `ready` respondendo `503` significa que a imagem subiu sem uma das três peças
 (hyperframes, ffmpeg, chrome-headless-shell) — não adianta seguir para o render.
@@ -136,7 +137,7 @@ saíram dessa verificação, e as duas valem para qualquer composição futura:
    `Timeline did not advance under seek`. A animação virou CSS puro;
 2. **`data-no-timeline` no `#root`** quando não há `window.__timelines`. Sem
    ele o motor **espera 45 segundos** por uma timeline que nunca chega, em
-   TODO render. Num vídeo de 4 s, é onze vezes a duração dele.
+   TODO render.
 
 **Não verificado:** a imagem Docker em si — não há daemon de Docker no ambiente
 onde ela foi escrita. O `smoke/run.sh` existe justamente para isso ser provado

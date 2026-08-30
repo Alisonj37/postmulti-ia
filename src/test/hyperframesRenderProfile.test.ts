@@ -1,0 +1,104 @@
+import { describe, expect, it } from "vitest";
+import {
+  finalizeArgs,
+  hyperframesArgs,
+  parseFfprobe,
+  probeWarnings,
+  resolveRenderProfile,
+} from "../../workers/hyperframes/container/renderProfile.mjs";
+import { renderProbeFromHeaders } from "../../workers/hyperframes/src/types";
+
+describe("perfil de render HyperFrames", () => {
+  it("isola Draft em 720x1280, 24fps e qualidade reduzida", () => {
+    const profile = resolveRenderProfile("draft", 1080, 1920, 30);
+    expect(profile).toMatchObject({
+      name: "draft",
+      width: 720,
+      height: 1280,
+      fps: 24,
+      crf: 28,
+      audioBitrate: "128k",
+    });
+
+    const args = finalizeArgs(profile, "raw.mp4", "out.mp4");
+    expect(args.join(" ")).toContain("scale=720:1280");
+    expect(args).toContain("yuv420p");
+  });
+
+  it("fixa Final em libx264/medium/CRF 18 sem herdar Draft", () => {
+    const profile = resolveRenderProfile("high", 1080, 1920, 30);
+    expect(profile).toMatchObject({
+      name: "final",
+      hyperframesQuality: "standard",
+      width: 1080,
+      height: 1920,
+      fps: 30,
+      crf: 18,
+      preset: "medium",
+      audioBitrate: "192k",
+      audioSampleRate: 48000,
+    });
+
+    const args = hyperframesArgs(profile, "raw.mp4");
+    expect(args).toEqual(expect.arrayContaining(["-q", "standard", "--crf", "18"]));
+
+    const final = finalizeArgs(profile, "raw.mp4", "out.mp4");
+    expect(final).toEqual(expect.arrayContaining(["-c:v", "copy", "-c:a", "aac", "-ar", "48000", "-b:a", "192k", "+faststart"]));
+    expect(final.join(" ")).not.toContain("scale=720:1280");
+  });
+});
+
+describe("ffprobe automático", () => {
+  const raw = {
+    streams: [
+      {
+        codec_type: "video",
+        codec_name: "h264",
+        width: 1080,
+        height: 1920,
+        pix_fmt: "yuv420p",
+        avg_frame_rate: "30/1",
+        bit_rate: "9000000",
+      },
+      { codec_type: "audio", codec_name: "aac", bit_rate: "192000", sample_rate: "48000" },
+    ],
+    format: { duration: "10.000000", size: "11500000", bit_rate: "9200000" },
+  };
+
+  it("registra todos os campos exigidos", () => {
+    const probe = parseFfprobe(raw);
+    expect(probe).toEqual({
+      duration: 10,
+      width: 1080,
+      height: 1920,
+      fps: 30,
+      videoCodec: "h264",
+      pixelFormat: "yuv420p",
+      videoBitrate: 9_000_000,
+      audioCodec: "aac",
+      audioBitrate: 192_000,
+      audioSampleRate: 48_000,
+      fileSize: 11_500_000,
+      hasAudio: true,
+    });
+    expect(probeWarnings(resolveRenderProfile("high", 1080, 1920, 30), probe)).toEqual([]);
+  });
+
+  it("leva a medição do Container ao status do job sem carregar o vídeo em memória", () => {
+    const headers = new Headers({
+      "x-render-duration": "10",
+      "x-render-width": "1080",
+      "x-render-height": "1920",
+      "x-render-fps": "30",
+      "x-render-videocodec": "h264",
+      "x-render-pixelformat": "yuv420p",
+      "x-render-videobitrate": "9000000",
+      "x-render-audiocodec": "aac",
+      "x-render-audiobitrate": "192000",
+      "x-render-audiosamplerate": "48000",
+      "x-render-filesize": "11500000",
+      "x-render-hasaudio": "true",
+    });
+    expect(renderProbeFromHeaders(headers)).toMatchObject({ duration: 10, videoCodec: "h264", hasAudio: true });
+  });
+});
