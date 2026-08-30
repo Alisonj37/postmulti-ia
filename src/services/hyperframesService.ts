@@ -82,3 +82,32 @@ export const requestRender = (projectId: string, quality: RenderQuality) =>
   );
 
 export const getRenderStatus = (jobId: string) => chamar<{ job: RenderJob }>(`/render/${jobId}`);
+
+export interface FreeSceneAsset {
+  query: string;
+  url: string;
+  sourceUrl: string;
+  sourcePage?: string;
+  title?: string;
+  creator?: string;
+  license: string;
+  licenseUrl?: string;
+  width?: number;
+  height?: number;
+  stored: boolean;
+}
+
+/** Busca apenas fotografias CC0/domínio público; não usa Kie.ai nem créditos pagos. */
+export async function findFreeSceneAssets(
+  queries: string[],
+  format: { width: number; height: number },
+): Promise<{ assets: Array<FreeSceneAsset | null>; provider: "openverse"; paidCreditsRequired: false }> {
+  const response = await apiFetch("/api/hyperframes-assets", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ queries, width: format.width, height: format.height }),
+  });
+  const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) throw new Error((data.error as string) || `Erro ${response.status}`);
+  return data as { assets: Array<FreeSceneAsset | null>; provider: "openverse"; paidCreditsRequired: false };
+}

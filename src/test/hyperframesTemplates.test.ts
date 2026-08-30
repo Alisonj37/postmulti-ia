@@ -135,6 +135,24 @@ describe("buildComposition", () => {
     expect(timeline[1].start).toBeLessThan(timeline[1].logicalStart); // sobreposição curta para crossfade
   });
 
+  it.each([
+    [15, 4],
+    [30, 6],
+    [60, 10],
+  ])("acompanha %ss com %s fotos/cenas distintas", (duration, count) => {
+    const scenes = Array.from({ length: count }, (_, index) => ({
+      headline: `Cena ${index + 1}`,
+      mediaUrl: `https://cdn.example.com/foto-${index + 1}.jpg`,
+      mediaType: "image" as const,
+    }));
+    const html = buildComposition("short-video-v1", { ...base, durationSeconds: duration, scenes });
+    expect(html).toContain(`data-scene-count="${count}"`);
+    expect(html).toContain(`data-duration="${duration}"`);
+    for (let index = 0; index < count; index++) {
+      expect(html).toContain(`foto-${index + 1}.jpg`);
+    }
+  });
+
   it("inclui narração, música, vídeo, logo e captions sem misturar áudio no elemento visual", () => {
     const html = buildComposition("short-video-v1", {
       ...base,

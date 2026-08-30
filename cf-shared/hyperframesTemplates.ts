@@ -200,17 +200,37 @@ export interface SceneTiming {
   transitionSeconds: number;
 }
 
-/** 10s => 0–2.5, 2.5–7, 7–10; other durations keep the same pacing. */
-export function buildAdaptiveTimeline(durationSeconds: number): SceneTiming[] {
+/** 10s/3 cenas preserva 0–2.5, 2.5–7, 7–10; roteiros maiores ganham mais cenas. */
+export function buildAdaptiveTimeline(durationSeconds: number, sceneCount = 3): SceneTiming[] {
   const total = Math.min(60, Math.max(2, Number(durationSeconds) || 10));
-  const firstEnd = Math.round(total * 0.25 * 1000) / 1000;
-  const secondEnd = Math.round(total * 0.7 * 1000) / 1000;
+  const count = Math.min(10, Math.max(3, Math.round(sceneCount) || 3));
   const transitionSeconds = Math.min(0.4, Math.max(0.2, total * 0.03));
-  const logical = [
-    { role: "hook" as const, start: 0, end: firstEnd },
-    { role: "content" as const, start: firstEnd, end: secondEnd },
-    { role: "closing" as const, start: secondEnd, end: total },
-  ];
+  const logical: Array<{ role: SceneTiming["role"]; start: number; end: number }> = [];
+
+  if (count === 3) {
+    const firstEnd = Math.round(total * 0.25 * 1000) / 1000;
+    const secondEnd = Math.round(total * 0.7 * 1000) / 1000;
+    logical.push(
+      { role: "hook", start: 0, end: firstEnd },
+      { role: "content", start: firstEnd, end: secondEnd },
+      { role: "closing", start: secondEnd, end: total },
+    );
+  } else {
+    const hookEnd = Math.round(total * 0.2 * 1000) / 1000;
+    const closingStart = Math.round(total * 0.82 * 1000) / 1000;
+    const contentDuration = (closingStart - hookEnd) / (count - 2);
+    logical.push({ role: "hook", start: 0, end: hookEnd });
+    for (let index = 0; index < count - 2; index++) {
+      const start = Math.round((hookEnd + contentDuration * index) * 1000) / 1000;
+      const end =
+        index === count - 3
+          ? closingStart
+          : Math.round((hookEnd + contentDuration * (index + 1)) * 1000) / 1000;
+      logical.push({ role: "content", start, end });
+    }
+    logical.push({ role: "closing", start: closingStart, end: total });
+  }
+
   return logical.map((scene, index) => {
     const start = index === 0 ? scene.start : Math.max(0, scene.start - transitionSeconds);
     return {
@@ -238,13 +258,16 @@ const CSS_BASE = `
   body { font-family:"Liberation Sans",Arial,sans-serif; }
   .clip { position:absolute; }
   .hf-scene { inset:0; overflow:hidden; color:#fff; }
-  .hf-media { position:absolute; inset:0; overflow:hidden; background:radial-gradient(circle at 50% 32%,#1e3a8a 0%,#0b1120 74%); }
+  .hf-media { position:absolute; inset:0; overflow:hidden; background:linear-gradient(135deg,#7c3aed,#db2777 48%,#f59e0b); }
   .hf-media img,.hf-media video { width:100%; height:100%; object-fit:var(--hf-fit,cover); display:block; }
+  .hf-media-fallback::before,.hf-media-fallback::after { content:""; position:absolute; border-radius:50%; filter:blur(4px); opacity:.72; }
+  .hf-media-fallback::before { width:72%; aspect-ratio:1; left:-18%; top:-12%; background:radial-gradient(circle,#38bdf8,transparent 66%); animation:hfAmbientA 8s ease-in-out infinite alternate; }
+  .hf-media-fallback::after { width:78%; aspect-ratio:1; right:-24%; bottom:-18%; background:radial-gradient(circle,#facc15,transparent 66%); animation:hfAmbientB 9s ease-in-out infinite alternate; }
   .hf-overlay { position:absolute; inset:0; background:linear-gradient(180deg,rgba(5,9,18,.2),rgba(5,9,18,.88)); }
   .hf-copy { position:absolute; z-index:3; display:flex; flex-direction:column; gap:.32em; }
   .hf-brand { color:#38bdf8; text-transform:uppercase; letter-spacing:.16em; font-weight:800; }
-  .hf-headline { font-weight:900; line-height:1.02; text-wrap:balance; }
-  .hf-body { color:#dbeafe; line-height:1.32; text-wrap:balance; }
+  .hf-headline { font-weight:900; line-height:1.02; text-wrap:balance; text-shadow:0 .08em .38em rgba(0,0,0,.65); }
+  .hf-body { color:#f8fafc; line-height:1.32; text-wrap:balance; text-shadow:0 .08em .3em rgba(0,0,0,.72); }
   .hf-cta { display:inline-flex; align-self:flex-start; color:#07111f; background:#38bdf8; border-radius:999px; font-weight:900; padding:.38em .72em; }
   .hf-logo { position:absolute; z-index:4; object-fit:contain; }
   .layout-media-fullscreen .hf-copy,.layout-headline-overlay .hf-copy { left:7.4%; right:7.4%; bottom:11%; }
@@ -273,6 +296,8 @@ const CSS_BASE = `
   @keyframes hfZoomSlow { from{transform:scale(1.01)} to{transform:scale(1.1)} }
   @keyframes hfPanLeft { from{transform:scale(1.08) translateX(2.5%)} to{transform:scale(1.08) translateX(-2.5%)} }
   @keyframes hfPanRight { from{transform:scale(1.08) translateX(-2.5%)} to{transform:scale(1.08) translateX(2.5%)} }
+  @keyframes hfAmbientA { from{transform:translate(-4%,-3%) scale(.95)} to{transform:translate(16%,11%) scale(1.18)} }
+  @keyframes hfAmbientB { from{transform:translate(5%,4%) scale(1.08)} to{transform:translate(-14%,-12%) scale(.92)} }
 `;
 
 const motionKeyframe = (motion: MotionEffect) => {
@@ -338,7 +363,7 @@ function transitionAnimation(kind: TransitionKind, timing: SceneTiming) {
 function renderMedia(scene: TemplateSceneInput, timing: SceneTiming) {
   const url = mediaSegura(scene.mediaUrl);
   const fit = scene.mediaFit === "contain" ? "contain" : "cover";
-  if (!url) return `<div class="hf-media"></div>`;
+  if (!url) return `<div class="hf-media hf-media-fallback"></div>`;
   const safeUrl = escapeHtml(url);
   const mediaMotion = mediaMotionKeyframe(scene.motion || "zoomSlow");
   const duration = Math.max(0.5, timing.duration);
@@ -394,10 +419,10 @@ function renderScene(scene: TemplateSceneInput, timing: SceneTiming, width: numb
 export function buildComposition(templateId: string, entrada: TemplateInput): string {
   const width = Math.max(2, Math.round(entrada.width));
   const height = Math.max(2, Math.round(entrada.height));
-  const timeline = buildAdaptiveTimeline(entrada.durationSeconds);
+  const supplied = entrada.scenes?.filter(Boolean).slice(0, 10) || [];
+  const scenes = supplied.length >= 3 ? supplied : defaultScenes(templateId, entrada);
+  const timeline = buildAdaptiveTimeline(entrada.durationSeconds, scenes.length);
   const total = timeline[timeline.length - 1].logicalEnd;
-  const supplied = entrada.scenes?.filter(Boolean) || [];
-  const scenes = supplied.length >= 3 ? supplied.slice(0, 3) : defaultScenes(templateId, entrada);
   const blocks = timeline.map((timing, index) => renderScene(scenes[index] || {}, timing, width, index * 10));
   const narration = mediaSegura(entrada.narrationUrl);
   const music = mediaSegura(entrada.musicUrl);
@@ -451,7 +476,7 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
       data-height="${height}"
       data-fps="30"
       data-template="${escapeHtml(templateId)}"
-      data-scene-count="3"
+      data-scene-count="${scenes.length}"
     >
       ${blocks.join("\n      ")}
       ${audioTracks.join("\n      ")}
