@@ -1,5 +1,15 @@
 import { describe, it, expect } from "vitest";
-import { TEMPLATES, buildComposition, escapeHtml, imagemSegura } from "../../cf-shared/hyperframesTemplates";
+import {
+  MOTION_EFFECTS,
+  SCENE_LAYOUTS,
+  TEMPLATES,
+  TRANSITIONS,
+  assetResolutionWarning,
+  buildAdaptiveTimeline,
+  buildComposition,
+  escapeHtml,
+  imagemSegura,
+} from "../../cf-shared/hyperframesTemplates";
 
 const base = { title: "Título", width: 1080, height: 1920, durationSeconds: 5 };
 
@@ -42,6 +52,12 @@ describe("imagemSegura", () => {
   it("bloqueia file:// e outros esquemas — leriam o disco do container", () => {
     expect(imagemSegura("file:///etc/passwd")).toBeNull();
     expect(imagemSegura("data:text/html,<script>x</script>")).toBeNull();
+  });
+
+  it("bloqueia loopback e redes locais IPv6", () => {
+    for (const u of ["http://[::1]/x", "http://[fc00::1]/x", "http://[fe80::1]/x"]) {
+      expect(imagemSegura(u), u).toBeNull();
+    }
   });
 
   it("URL inválida ou ausente não quebra a composição", () => {
@@ -98,6 +114,55 @@ describe("buildComposition", () => {
   it("a duração pedida chega no raiz e nos clipes", () => {
     const html = buildComposition("news-vertical-v1", { ...base, durationSeconds: 8 });
     expect(html).toContain('data-duration="8"');
+  });
+
+  it("gera três cenas reais para 10 segundos", () => {
+    const html = buildComposition("news-vertical-v1", { ...base, durationSeconds: 10, subtitle: "Contexto", cta: "Saiba mais" });
+    expect(html).toContain('data-scene-count="3"');
+    expect(html).toContain('data-scene-role="hook"');
+    expect(html).toContain('data-scene-logical-start="2.5"');
+    expect(html).toContain('data-scene-logical-start="7"');
+    expect(html).toContain("hfZoomSlow");
+  });
+
+  it.each([10, 15, 30, 60])("adapta a timeline a %ss sem alterar a duração total", (duration) => {
+    const timeline = buildAdaptiveTimeline(duration);
+    expect(timeline).toHaveLength(3);
+    expect(timeline[0].logicalStart).toBe(0);
+    expect(timeline[2].logicalEnd).toBe(duration);
+    expect(timeline[1].logicalStart).toBeCloseTo(duration * 0.25, 3);
+    expect(timeline[2].logicalStart).toBeCloseTo(duration * 0.7, 3);
+    expect(timeline[1].start).toBeLessThan(timeline[1].logicalStart); // sobreposição curta para crossfade
+  });
+
+  it("inclui narração, música, vídeo, logo e captions sem misturar áudio no elemento visual", () => {
+    const html = buildComposition("short-video-v1", {
+      ...base,
+      durationSeconds: 10,
+      mediaUrl: "https://cdn.example.com/background.mp4",
+      mediaType: "video",
+      logoUrl: "https://cdn.example.com/logo.png",
+      narrationUrl: "https://cdn.example.com/voice.mp3",
+      musicUrl: "https://cdn.example.com/music.wav",
+      captions: "Legenda acessível",
+    });
+    expect(html).toContain('<video src="https://cdn.example.com/background.mp4" muted');
+    expect(html).toContain('id="hf-narration"');
+    expect(html).toContain('id="hf-music"');
+    expect(html).toContain('class="hf-logo"');
+    expect(html).toContain('id="hf-captions"');
+  });
+
+  it("expõe os seis layouts, nove motions e quatro transições reutilizáveis", () => {
+    expect(SCENE_LAYOUTS).toHaveLength(6);
+    expect(MOTION_EFFECTS).toHaveLength(9);
+    expect(TRANSITIONS).toHaveLength(4);
+  });
+
+  it("avisa sobre upscale excessivo e nunca recomenda stretching", () => {
+    expect(assetResolutionWarning(320, 480, 1080, 1920, "cover")).toContain("ampliado");
+    expect(assetResolutionWarning(1920, 1080, 1080, 1920, "cover")).toContain("recorte");
+    expect(assetResolutionWarning(1080, 1920, 1080, 1920, "cover")).toBeNull();
   });
 });
 

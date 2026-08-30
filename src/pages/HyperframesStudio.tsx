@@ -18,7 +18,19 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { FORMATOS, type AspectRatio, type RenderQuality } from "../../cf-shared/hyperframes";
-import { TEMPLATES, buildComposition } from "../../cf-shared/hyperframesTemplates";
+import {
+  MOTION_EFFECTS,
+  SCENE_LAYOUTS,
+  TEMPLATES,
+  TRANSITIONS,
+  assetResolutionWarning,
+  buildComposition,
+  type MediaFit,
+  type MediaType,
+  type MotionEffect,
+  type SceneLayout,
+  type TransitionKind,
+} from "../../cf-shared/hyperframesTemplates";
 import {
   ModuloDesligado,
   createProject,
@@ -37,12 +49,22 @@ const VIVOS = ["queued", "preparing", "rendering", "uploading"];
 export default function HyperframesStudio() {
   const [templateId, setTemplateId] = useState(TEMPLATES[0].id);
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("9:16");
-  const [duracao, setDuracao] = useState(6);
+  const [duracao, setDuracao] = useState(10);
   const [title, setTitle] = useState("O renderer está de pé.");
   const [subtitle, setSubtitle] = useState("");
   const [brand, setBrand] = useState("PostMulti IA");
   const [cta, setCta] = useState("");
   const [imageUrl, setImageUrl] = useState("");
+  const [mediaType, setMediaType] = useState<MediaType>("image");
+  const [mediaFit, setMediaFit] = useState<MediaFit>("cover");
+  const [layout, setLayout] = useState<SceneLayout>("media-fullscreen");
+  const [motion, setMotion] = useState<MotionEffect>("zoomSlow");
+  const [transition, setTransition] = useState<TransitionKind>("crossfade");
+  const [logoUrl, setLogoUrl] = useState("");
+  const [narrationUrl, setNarrationUrl] = useState("");
+  const [musicUrl, setMusicUrl] = useState("");
+  const [captions, setCaptions] = useState("");
+  const [assetWarning, setAssetWarning] = useState<string | null>(null);
 
   const [projectId, setProjectId] = useState<string | null>(null);
   const [job, setJob] = useState<RenderJob | null>(null);
@@ -62,12 +84,69 @@ export default function HyperframesStudio() {
         brand,
         cta,
         imageUrl,
+        mediaUrl: imageUrl,
+        mediaType,
+        mediaFit,
+        layout,
+        motion,
+        transition,
+        logoUrl,
+        narrationUrl,
+        musicUrl,
+        captions,
         width: formato.width,
         height: formato.height,
         durationSeconds: duracao,
       }),
-    [templateId, title, subtitle, brand, cta, imageUrl, formato, duracao],
+    [
+      templateId,
+      title,
+      subtitle,
+      brand,
+      cta,
+      imageUrl,
+      mediaType,
+      mediaFit,
+      layout,
+      motion,
+      transition,
+      logoUrl,
+      narrationUrl,
+      musicUrl,
+      captions,
+      formato,
+      duracao,
+    ],
   );
+
+  useEffect(() => {
+    setAssetWarning(null);
+    const src = imageUrl.trim();
+    if (!src || !/^https?:\/\//i.test(src)) return;
+
+    if (mediaType === "video") {
+      const media = document.createElement("video");
+      media.preload = "metadata";
+      media.onloadedmetadata = () =>
+        setAssetWarning(assetResolutionWarning(media.videoWidth, media.videoHeight, formato.width, formato.height, mediaFit));
+      media.onerror = () => setAssetWarning("Não foi possível validar a resolução do vídeo antes do render.");
+      media.src = src;
+      return () => {
+        media.removeAttribute("src");
+        media.load();
+      };
+    }
+
+    const media = new Image();
+    media.onload = () =>
+      setAssetWarning(assetResolutionWarning(media.naturalWidth, media.naturalHeight, formato.width, formato.height, mediaFit));
+    media.onerror = () => setAssetWarning("Não foi possível validar a resolução da imagem antes do render.");
+    media.src = src;
+    return () => {
+      media.onload = null;
+      media.onerror = null;
+    };
+  }, [imageUrl, mediaType, mediaFit, formato.width, formato.height]);
 
   const rodando = job ? VIVOS.includes(job.status) : false;
 
@@ -179,6 +258,37 @@ export default function HyperframesStudio() {
             <p className="text-xs text-muted-foreground">{formato.rotulo}</p>
           </div>
 
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <Label>Layout principal</Label>
+              <Select value={layout} onValueChange={(v) => setLayout(v as SceneLayout)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {SCENE_LAYOUTS.map((item) => <SelectItem key={item.id} value={item.id}>{item.nome}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Transição</Label>
+              <Select value={transition} onValueChange={(v) => setTransition(v as TransitionKind)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {TRANSITIONS.map((item) => <SelectItem key={item.id} value={item.id}>{item.nome}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <Label>Motion</Label>
+            <Select value={motion} onValueChange={(v) => setMotion(v as MotionEffect)}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {MOTION_EFFECTS.map((item) => <SelectItem key={item.id} value={item.id}>{item.nome}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+
           <div className="space-y-2">
             <Label htmlFor="hf-titulo">Título</Label>
             <Textarea id="hf-titulo" value={title} onChange={(e) => setTitle(e.target.value)} rows={3} />
@@ -202,7 +312,7 @@ export default function HyperframesStudio() {
                 min={2}
                 max={60}
                 value={duracao}
-                onChange={(e) => setDuracao(Math.min(60, Math.max(2, Number(e.target.value) || 6)))}
+                onChange={(e) => setDuracao(Math.min(60, Math.max(2, Number(e.target.value) || 10)))}
               />
             </div>
           </div>
@@ -212,8 +322,31 @@ export default function HyperframesStudio() {
             <Input id="hf-cta" value={cta} onChange={(e) => setCta(e.target.value)} placeholder="Link na bio" />
           </div>
 
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <Label>Tipo de mídia</Label>
+              <Select value={mediaType} onValueChange={(v) => setMediaType(v as MediaType)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="image">Imagem</SelectItem>
+                  <SelectItem value="video">Vídeo</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Ajuste</Label>
+              <Select value={mediaFit} onValueChange={(v) => setMediaFit(v as MediaFit)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="cover">Cover — recorta</SelectItem>
+                  <SelectItem value="contain">Contain — inteiro</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
           <div className="space-y-2">
-            <Label htmlFor="hf-img">Imagem de fundo (URL)</Label>
+            <Label htmlFor="hf-img">Mídia principal (URL)</Label>
             <Input
               id="hf-img"
               value={imageUrl}
@@ -221,7 +354,39 @@ export default function HyperframesStudio() {
               placeholder="https://..."
             />
             <p className="text-xs text-muted-foreground">
-              Só endereços públicos. Endereço interno é recusado por segurança.
+              Só endereços públicos. A mídia usa cover/contain e nunca é esticada.
+            </p>
+            {assetWarning && (
+              <p className="text-xs text-amber-500 flex items-start gap-1">
+                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                {assetWarning}
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="hf-logo">Logo (URL)</Label>
+            <Input id="hf-logo" value={logoUrl} onChange={(e) => setLogoUrl(e.target.value)} placeholder="https://.../logo.png" />
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="hf-captions">Captions</Label>
+            <Textarea id="hf-captions" value={captions} onChange={(e) => setCaptions(e.target.value)} rows={2} placeholder="Legenda exibida na cena principal" />
+          </div>
+
+          <div className="space-y-3 rounded-lg border border-border p-3">
+            <div className="space-y-2">
+              <Label htmlFor="hf-narration">Narração/TTS (URL)</Label>
+              <Input id="hf-narration" value={narrationUrl} onChange={(e) => setNarrationUrl(e.target.value)} placeholder="https://.../narracao.mp3" />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="hf-music">Música (URL)</Label>
+              <Input id="hf-music" value={musicUrl} onChange={(e) => setMusicUrl(e.target.value)} placeholder="https://.../trilha.mp3" />
+            </div>
+            <p className={`text-xs ${narrationUrl || musicUrl ? "text-green-500" : "text-amber-500"}`}>
+              {narrationUrl || musicUrl
+                ? "Áudio será mixado e entregue como AAC 48 kHz."
+                : "Sem narração ou música: o MP4 será silencioso e não terá faixa de áudio."}
             </p>
           </div>
 
@@ -290,6 +455,26 @@ function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
           <span>Salvo na Biblioteca de Mídia, na pasta <strong>HyperFrames</strong>.</span>
         </div>
 
+        {job.outputProbe && (
+          <div className="rounded-md bg-muted/40 p-3 text-xs text-muted-foreground space-y-1">
+            <p className="font-medium text-foreground">Verificação automática (ffprobe)</p>
+            <p>
+              {job.outputProbe.width}×{job.outputProbe.height} · {job.outputProbe.fps} fps · {job.outputProbe.duration?.toFixed(2)}s
+            </p>
+            <p>
+              {job.outputProbe.videoCodec}/{job.outputProbe.pixelFormat}
+              {job.crf ? ` · CRF ${job.crf}` : ""}
+              {job.preset ? ` · preset ${job.preset}` : ""}
+            </p>
+            <p>
+              {job.outputProbe.hasAudio
+                ? `Áudio ${job.outputProbe.audioCodec} · ${job.outputProbe.audioSampleRate} Hz · ${Math.round((job.outputProbe.audioBitrate || 0) / 1000)} kbps`
+                : "Sem faixa de áudio — nenhuma narração ou música foi fornecida."}
+            </p>
+            <p>Tamanho: {formatBytes(job.outputProbe.fileSize)}</p>
+          </div>
+        )}
+
         {job.outputUrl && (
           <>
             <video src={job.outputUrl} controls className="w-full rounded" />
@@ -353,4 +538,10 @@ function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
       </p>
     </div>
   );
+}
+
+function formatBytes(bytes: number | null | undefined): string {
+  if (!bytes || bytes < 0) return "não informado";
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 }

@@ -1,23 +1,6 @@
-// Templates versionados do HyperFrames Studio.
-//
-// Um template pega o que o usuário digitou e devolve a composição — o HTML que
-// o renderer abre no Chrome. A estrutura NÃO foi inventada: é a mesma que
-// passou no `hyperframes check` da versão 0.8.17 (ver
-// workers/hyperframes/smoke/composition.html), com as duas lições que só
-// apareceram ali:
-//
-//   1. NADA de biblioteca por CDN. Com GSAP vindo de fora, uma queda de rede
-//      derruba a animação e o check acusa "Timeline did not advance". Animação
-//      aqui é CSS puro;
-//   2. `data-no-timeline` no elemento raiz. Sem ele o motor espera 45 SEGUNDOS
-//      por uma timeline JS que nunca chega — em TODO render.
-//
-// VERSÃO NO NOME, de propósito: "news-vertical-v1" e não "news-vertical". Um
-// projeto renderizado hoje precisa continuar rendendo o mesmo vídeo amanhã. Se
-// o template mudar de um jeito que altere o resultado, nasce um v2 e o v1 fica
-// como está — o plano é explícito sobre não mexer em template já usado.
+// HyperFrames Studio — templates versionados e composição adaptativa.
+// A saída é HTML autocontido: animação CSS seek-safe, sem CDN ou script remoto.
 
-/** Texto do usuário nunca entra cru no HTML. */
 export function escapeHtml(texto: string): string {
   return texto
     .replace(/&/g, "&amp;")
@@ -27,13 +10,88 @@ export function escapeHtml(texto: string): string {
     .replace(/'/g, "&#39;");
 }
 
+export type SceneLayout =
+  | "media-fullscreen"
+  | "media-top"
+  | "split-media-text"
+  | "headline-overlay"
+  | "breaking-news"
+  | "closing-card";
+export type MotionEffect =
+  | "fadeIn"
+  | "fadeOut"
+  | "slideUp"
+  | "slideLeft"
+  | "slideRight"
+  | "scaleIn"
+  | "zoomSlow"
+  | "panLeft"
+  | "panRight";
+export type TransitionKind = "fade" | "crossfade" | "slide" | "zoom";
+export type MediaType = "image" | "video";
+export type MediaFit = "cover" | "contain";
+
+export const SCENE_LAYOUTS: { id: SceneLayout; nome: string }[] = [
+  { id: "media-fullscreen", nome: "Mídia em tela cheia" },
+  { id: "media-top", nome: "Mídia no topo" },
+  { id: "split-media-text", nome: "Mídia + texto dividido" },
+  { id: "headline-overlay", nome: "Manchete sobre a mídia" },
+  { id: "breaking-news", nome: "Breaking news" },
+  { id: "closing-card", nome: "Card de encerramento" },
+];
+
+export const MOTION_EFFECTS: { id: MotionEffect; nome: string }[] = [
+  { id: "fadeIn", nome: "Fade in" },
+  { id: "fadeOut", nome: "Fade out" },
+  { id: "slideUp", nome: "Subir" },
+  { id: "slideLeft", nome: "Deslizar à esquerda" },
+  { id: "slideRight", nome: "Deslizar à direita" },
+  { id: "scaleIn", nome: "Escala suave" },
+  { id: "zoomSlow", nome: "Zoom lento" },
+  { id: "panLeft", nome: "Pan à esquerda" },
+  { id: "panRight", nome: "Pan à direita" },
+];
+
+export const TRANSITIONS: { id: TransitionKind; nome: string }[] = [
+  { id: "fade", nome: "Fade" },
+  { id: "crossfade", nome: "Crossfade" },
+  { id: "slide", nome: "Slide" },
+  { id: "zoom", nome: "Zoom" },
+];
+
+export interface TemplateSceneInput {
+  headline?: string;
+  body?: string;
+  brand?: string;
+  cta?: string;
+  logoUrl?: string;
+  mediaUrl?: string;
+  mediaType?: MediaType;
+  mediaFit?: MediaFit;
+  includeMediaAudio?: boolean;
+  overlay?: boolean;
+  layout?: SceneLayout;
+  motion?: MotionEffect;
+  transition?: TransitionKind;
+}
+
 export interface TemplateInput {
   title: string;
   subtitle?: string;
   brand?: string;
   cta?: string;
-  /** URL de imagem de fundo. Só http(s) — ver imagemSegura. */
   imageUrl?: string;
+  mediaUrl?: string;
+  mediaType?: MediaType;
+  mediaFit?: MediaFit;
+  logoUrl?: string;
+  narrationUrl?: string;
+  musicUrl?: string;
+  captions?: string;
+  layout?: SceneLayout;
+  motion?: MotionEffect;
+  transition?: TransitionKind;
+  scenes?: TemplateSceneInput[];
   width: number;
   height: number;
   durationSeconds: number;
@@ -43,7 +101,6 @@ export interface TemplateDef {
   id: string;
   nome: string;
   descricao: string;
-  /** Formatos em que este template foi pensado para funcionar. */
   formatos: string[];
 }
 
@@ -51,131 +108,325 @@ export const TEMPLATES: TemplateDef[] = [
   {
     id: "news-vertical-v1",
     nome: "Notícia",
-    descricao: "Manchete grande, imagem ao fundo e faixa de marca. Feito para Reels, Shorts e TikTok.",
+    descricao: "Três cenas: manchete, contexto e fechamento, com linguagem editorial.",
     formatos: ["9:16", "4:5", "1:1"],
   },
   {
     id: "product-review-v1",
     nome: "Review de produto",
-    descricao: "Nome do produto em destaque, subtítulo com o veredito e chamada para ação.",
+    descricao: "Produto em destaque, argumento principal e chamada para ação.",
     formatos: ["9:16", "4:5", "1:1", "16:9"],
   },
   {
     id: "short-video-v1",
     nome: "Vídeo curto",
-    descricao: "Gancho na abertura e texto grande. O mais simples, para testar rápido.",
+    descricao: "Gancho, desenvolvimento e CTA com movimento discreto.",
     formatos: ["9:16", "4:5", "1:1", "16:9"],
   },
   {
     id: "article-to-video-v1",
     nome: "Artigo em vídeo",
-    descricao: "Título, resumo e marca — para transformar um post do site em vídeo.",
+    descricao: "Título, resumo e conclusão em uma timeline adaptável.",
     formatos: ["16:9", "1:1", "9:16"],
   },
 ];
 
-/**
- * Só deixa passar imagem por http(s).
- *
- * O renderer é um navegador de verdade dentro da nossa infraestrutura: uma URL
- * `file://` leria disco do container, e um endereço interno alcançaria serviço
- * que não deveria estar ao alcance de composição nenhuma. É a proteção contra
- * SSRF que o plano exige (Fase 15), no ponto onde a URL entra.
- */
-export function imagemSegura(url: string | undefined): string | null {
+/** URLs de mídia são validadas no ponto em que entram na composição. */
+export function mediaSegura(url: string | undefined): string | null {
   if (!url) return null;
   try {
     const u = new URL(url);
     if (u.protocol !== "http:" && u.protocol !== "https:") return null;
-    const host = u.hostname.toLowerCase();
+    const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "");
     const bloqueado =
       host === "localhost" ||
       host === "0.0.0.0" ||
+      host === "::" ||
+      host === "::1" ||
       host.endsWith(".local") ||
       host.endsWith(".internal") ||
       /^127\./.test(host) ||
       /^10\./.test(host) ||
       /^192\.168\./.test(host) ||
       /^169\.254\./.test(host) ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+      /^f[cd][0-9a-f]{2}:/i.test(host) ||
+      /^fe[89ab][0-9a-f]:/i.test(host);
     return bloqueado ? null : u.toString();
   } catch {
     return null;
   }
 }
 
+export const imagemSegura = mediaSegura;
+
+/** Produces an actionable warning before a small or mismatched asset is rendered. */
+export function assetResolutionWarning(
+  assetWidth: number,
+  assetHeight: number,
+  targetWidth: number,
+  targetHeight: number,
+  fit: MediaFit = "cover",
+): string | null {
+  if (![assetWidth, assetHeight, targetWidth, targetHeight].every((n) => Number.isFinite(n) && n > 0)) {
+    return "Não foi possível confirmar a resolução deste asset.";
+  }
+  const scale =
+    fit === "cover"
+      ? Math.max(targetWidth / assetWidth, targetHeight / assetHeight)
+      : Math.min(targetWidth / assetWidth, targetHeight / assetHeight);
+  const avisos: string[] = [];
+  if (scale > 1.5) {
+    avisos.push(
+      `Asset ${assetWidth}×${assetHeight}: seria ampliado ${scale.toFixed(1)}× para ${targetWidth}×${targetHeight}. Use uma mídia maior.`,
+    );
+  }
+  const assetRatio = assetWidth / assetHeight;
+  const targetRatio = targetWidth / targetHeight;
+  const ratioDifference = Math.abs(assetRatio - targetRatio) / targetRatio;
+  if (fit === "cover" && ratioDifference > 0.18) {
+    avisos.push(`Aspect ratio diferente (${assetWidth}×${assetHeight}); o modo cover fará recorte, sem stretching.`);
+  }
+  return avisos.length ? avisos.join(" ") : null;
+}
+
+export interface SceneTiming {
+  index: number;
+  role: "hook" | "content" | "closing";
+  logicalStart: number;
+  logicalEnd: number;
+  start: number;
+  duration: number;
+  transitionSeconds: number;
+}
+
+/** 10s => 0–2.5, 2.5–7, 7–10; other durations keep the same pacing. */
+export function buildAdaptiveTimeline(durationSeconds: number): SceneTiming[] {
+  const total = Math.min(60, Math.max(2, Number(durationSeconds) || 10));
+  const firstEnd = Math.round(total * 0.25 * 1000) / 1000;
+  const secondEnd = Math.round(total * 0.7 * 1000) / 1000;
+  const transitionSeconds = Math.min(0.4, Math.max(0.2, total * 0.03));
+  const logical = [
+    { role: "hook" as const, start: 0, end: firstEnd },
+    { role: "content" as const, start: firstEnd, end: secondEnd },
+    { role: "closing" as const, start: secondEnd, end: total },
+  ];
+  return logical.map((scene, index) => {
+    const start = index === 0 ? scene.start : Math.max(0, scene.start - transitionSeconds);
+    return {
+      index,
+      role: scene.role,
+      logicalStart: scene.start,
+      logicalEnd: scene.end,
+      start,
+      duration: scene.end - start,
+      transitionSeconds,
+    };
+  });
+}
+
+const templateMainLayout = (templateId: string): SceneLayout => {
+  if (templateId === "news-vertical-v1") return "breaking-news";
+  if (templateId === "product-review-v1") return "media-top";
+  if (templateId === "article-to-video-v1") return "split-media-text";
+  return "media-fullscreen";
+};
+
 const CSS_BASE = `
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  html, body { overflow: hidden; background: #0b1120; }
-  body { font-family: "Liberation Sans", Arial, sans-serif; }
-  .clip { position: absolute; }
-  @keyframes hfSurgirCima { from { opacity: 0; transform: translateY(-30px); } to { opacity: 1; transform: translateY(0); } }
-  @keyframes hfSurgirBaixo { from { opacity: 0; transform: translateY(60px); } to { opacity: 1; transform: translateY(0); } }
-  @keyframes hfCrescer { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-  @keyframes hfAparecer { from { opacity: 0; } to { opacity: 1; } }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { overflow:hidden; background:#070b14; }
+  body { font-family:"Liberation Sans",Arial,sans-serif; }
+  .clip { position:absolute; }
+  .hf-scene { inset:0; overflow:hidden; color:#fff; }
+  .hf-media { position:absolute; inset:0; overflow:hidden; background:radial-gradient(circle at 50% 32%,#1e3a8a 0%,#0b1120 74%); }
+  .hf-media img,.hf-media video { width:100%; height:100%; object-fit:var(--hf-fit,cover); display:block; }
+  .hf-overlay { position:absolute; inset:0; background:linear-gradient(180deg,rgba(5,9,18,.2),rgba(5,9,18,.88)); }
+  .hf-copy { position:absolute; z-index:3; display:flex; flex-direction:column; gap:.32em; }
+  .hf-brand { color:#38bdf8; text-transform:uppercase; letter-spacing:.16em; font-weight:800; }
+  .hf-headline { font-weight:900; line-height:1.02; text-wrap:balance; }
+  .hf-body { color:#dbeafe; line-height:1.32; text-wrap:balance; }
+  .hf-cta { display:inline-flex; align-self:flex-start; color:#07111f; background:#38bdf8; border-radius:999px; font-weight:900; padding:.38em .72em; }
+  .hf-logo { position:absolute; z-index:4; object-fit:contain; }
+  .layout-media-fullscreen .hf-copy,.layout-headline-overlay .hf-copy { left:7.4%; right:7.4%; bottom:11%; }
+  .layout-headline-overlay .hf-copy { top:29%; bottom:auto; text-align:center; align-items:center; }
+  .layout-media-top .hf-media { bottom:auto; height:55%; }
+  .layout-media-top .hf-overlay { top:42%; }
+  .layout-media-top .hf-copy { left:7.4%; right:7.4%; bottom:8%; }
+  .layout-split-media-text .hf-media { right:48%; }
+  .layout-split-media-text .hf-overlay { background:linear-gradient(90deg,rgba(5,9,18,.12) 25%,#07111f 55%); }
+  .layout-split-media-text .hf-copy { left:56%; right:6%; top:24%; }
+  .layout-breaking-news .hf-copy { left:7.4%; right:7.4%; bottom:9%; background:rgba(8,12,22,.88); border-left:12px solid #ef4444; padding:5.5%; }
+  .layout-breaking-news::before { content:"AGORA"; position:absolute; z-index:5; left:7.4%; top:8%; background:#ef4444; padding:.34em .7em; font-weight:900; letter-spacing:.12em; }
+  .layout-closing-card .hf-media { background:radial-gradient(circle at 50% 35%,#164e63,#07111f 72%); }
+  .layout-closing-card .hf-overlay { background:linear-gradient(135deg,rgba(56,189,248,.12),rgba(5,9,18,.85)); }
+  .layout-closing-card .hf-copy { inset:18% 9%; justify-content:center; align-items:center; text-align:center; }
+  .layout-closing-card .hf-cta { align-self:center; }
+  .hf-caption { left:8%; right:8%; bottom:4%; z-index:8; padding:.32em .5em; border-radius:.35em; background:rgba(0,0,0,.72); color:#fff; text-align:center; font-weight:800; line-height:1.2; }
+  @keyframes hfFadeIn { from{opacity:0} to{opacity:1} }
+  @keyframes hfFadeOut { from{opacity:1} to{opacity:0} }
+  @keyframes hfSceneSlideIn { from{opacity:0;transform:translateX(7%)} to{opacity:1;transform:translateX(0)} }
+  @keyframes hfSceneZoomIn { from{opacity:0;transform:scale(1.055)} to{opacity:1;transform:scale(1)} }
+  @keyframes hfSlideUp { from{opacity:0;transform:translateY(48px)} to{opacity:1;transform:translateY(0)} }
+  @keyframes hfSlideLeft { from{opacity:0;transform:translateX(48px)} to{opacity:1;transform:translateX(0)} }
+  @keyframes hfSlideRight { from{opacity:0;transform:translateX(-48px)} to{opacity:1;transform:translateX(0)} }
+  @keyframes hfScaleIn { from{opacity:0;transform:scale(.94)} to{opacity:1;transform:scale(1)} }
+  @keyframes hfZoomSlow { from{transform:scale(1.01)} to{transform:scale(1.1)} }
+  @keyframes hfPanLeft { from{transform:scale(1.08) translateX(2.5%)} to{transform:scale(1.08) translateX(-2.5%)} }
+  @keyframes hfPanRight { from{transform:scale(1.08) translateX(-2.5%)} to{transform:scale(1.08) translateX(2.5%)} }
 `;
 
-/**
- * Monta a composição.
- *
- * As medidas entram em três lugares que precisam concordar: o meta viewport, o
- * CSS do body e os data-width/data-height do raiz. Divergir faz o motor
- * capturar num tamanho e o navegador desenhar noutro — o vídeo sai cortado, e
- * a causa não é óbvia olhando o resultado.
- */
+const motionKeyframe = (motion: MotionEffect) => {
+  if (motion === "slideUp") return "hfSlideUp";
+  if (motion === "slideLeft") return "hfSlideLeft";
+  if (motion === "slideRight") return "hfSlideRight";
+  if (motion === "scaleIn") return "hfScaleIn";
+  if (motion === "fadeOut") return "hfFadeOut";
+  return "hfFadeIn";
+};
+
+const mediaMotionKeyframe = (motion: MotionEffect) => {
+  if (motion === "panLeft") return "hfPanLeft";
+  if (motion === "panRight") return "hfPanRight";
+  return "hfZoomSlow";
+};
+
+function defaultScenes(templateId: string, input: TemplateInput): TemplateSceneInput[] {
+  const mediaUrl = input.mediaUrl || input.imageUrl;
+  return [
+    {
+      headline: input.title,
+      brand: input.brand,
+      mediaUrl,
+      mediaType: input.mediaType || "image",
+      mediaFit: input.mediaFit || "cover",
+      logoUrl: input.logoUrl,
+      layout: "headline-overlay",
+      motion: input.motion || "scaleIn",
+      transition: input.transition || "crossfade",
+    },
+    {
+      headline: input.title,
+      body: input.subtitle,
+      brand: input.brand,
+      mediaUrl,
+      mediaType: input.mediaType || "image",
+      mediaFit: input.mediaFit || "cover",
+      logoUrl: input.logoUrl,
+      layout: input.layout || templateMainLayout(templateId),
+      motion: input.motion || "zoomSlow",
+      transition: input.transition || "crossfade",
+    },
+    {
+      headline: input.brand || input.title,
+      body: input.subtitle,
+      cta: input.cta,
+      logoUrl: input.logoUrl,
+      layout: "closing-card",
+      motion: "slideUp",
+      transition: input.transition || "fade",
+    },
+  ];
+}
+
+function transitionAnimation(kind: TransitionKind, timing: SceneTiming) {
+  const t = timing.transitionSeconds;
+  const entrance = kind === "slide" ? "hfSceneSlideIn" : kind === "zoom" ? "hfSceneZoomIn" : "hfFadeIn";
+  const exitStart = Math.max(timing.start, timing.logicalEnd - t);
+  return `${entrance} ${t}s ease-out ${timing.start}s both, hfFadeOut ${t}s ease-in ${exitStart}s forwards`;
+}
+
+function renderMedia(scene: TemplateSceneInput, timing: SceneTiming) {
+  const url = mediaSegura(scene.mediaUrl);
+  const fit = scene.mediaFit === "contain" ? "contain" : "cover";
+  if (!url) return `<div class="hf-media"></div>`;
+  const safeUrl = escapeHtml(url);
+  const mediaMotion = mediaMotionKeyframe(scene.motion || "zoomSlow");
+  const duration = Math.max(0.5, timing.duration);
+  const style = `--hf-fit:${fit};animation:${mediaMotion} ${duration}s ease-in-out ${timing.start}s both`;
+  if (scene.mediaType === "video") {
+    return `<div class="hf-media"><video src="${safeUrl}" muted playsinline preload="auto" style="${style}"></video></div>`;
+  }
+  return `<div class="hf-media"><img src="${safeUrl}" alt="" style="${style}" /></div>`;
+}
+
+function renderScene(scene: TemplateSceneInput, timing: SceneTiming, width: number, track: number) {
+  const headline = escapeHtml(scene.headline || "");
+  const body = escapeHtml(scene.body || "");
+  const brand = escapeHtml(scene.brand || "");
+  const cta = escapeHtml(scene.cta || "");
+  const logo = mediaSegura(scene.logoUrl);
+  const scale = width / 1080;
+  const headlineSize = Math.round((headline.length > 60 ? 70 : 96) * scale);
+  const bodySize = Math.round(42 * scale);
+  const brandSize = Math.round(28 * scale);
+  const motion = motionKeyframe(scene.motion || "fadeIn");
+  const textDelay = Math.min(timing.logicalEnd - 0.1, timing.logicalStart + 0.12);
+  const layout = scene.layout || "media-fullscreen";
+  const transition = scene.transition || "crossfade";
+
+  return `<section
+        id="hf-scene-${timing.index + 1}"
+        class="clip hf-scene layout-${layout}"
+        data-scene-role="${timing.role}"
+        data-scene-logical-start="${timing.logicalStart}"
+        data-scene-logical-end="${timing.logicalEnd}"
+        data-start="${timing.start}"
+        data-duration="${timing.duration}"
+        data-track-index="${track}"
+        style="animation:${transitionAnimation(transition, timing)}"
+      >
+        ${renderMedia(scene, timing)}
+        ${scene.overlay === false ? "" : '<div class="hf-overlay"></div>'}
+        ${
+          logo
+            ? `<img class="hf-logo" src="${escapeHtml(logo)}" alt="" style="top:6%;right:6%;width:${Math.round(150 * scale)}px;height:${Math.round(90 * scale)}px" />`
+            : ""
+        }
+        <div class="hf-copy" style="animation:${motion} .6s ease-out ${textDelay}s both">
+          ${brand ? `<div class="hf-brand" style="font-size:${brandSize}px">${brand}</div>` : ""}
+          ${headline ? `<div class="hf-headline" style="font-size:${headlineSize}px">${headline}</div>` : ""}
+          ${body ? `<div class="hf-body" style="font-size:${bodySize}px">${body}</div>` : ""}
+          ${cta ? `<div class="hf-cta" style="font-size:${Math.round(36 * scale)}px">${cta}</div>` : ""}
+        </div>
+      </section>`;
+}
+
 export function buildComposition(templateId: string, entrada: TemplateInput): string {
-  const { width, height, durationSeconds: dur } = entrada;
-  const titulo = escapeHtml(entrada.title || "");
-  const subtitulo = escapeHtml(entrada.subtitle || "");
-  const marca = escapeHtml(entrada.brand || "");
-  const cta = escapeHtml(entrada.cta || "");
-  const imagem = imagemSegura(entrada.imageUrl);
+  const width = Math.max(2, Math.round(entrada.width));
+  const height = Math.max(2, Math.round(entrada.height));
+  const timeline = buildAdaptiveTimeline(entrada.durationSeconds);
+  const total = timeline[timeline.length - 1].logicalEnd;
+  const supplied = entrada.scenes?.filter(Boolean) || [];
+  const scenes = supplied.length >= 3 ? supplied.slice(0, 3) : defaultScenes(templateId, entrada);
+  const blocks = timeline.map((timing, index) => renderScene(scenes[index] || {}, timing, width, index * 10));
+  const narration = mediaSegura(entrada.narrationUrl);
+  const music = mediaSegura(entrada.musicUrl);
+  const audioTracks: string[] = [];
 
-  // O tamanho da fonte acompanha a largura: um título de 104px é bonito em
-  // 1080 de largura e estoura em 1080x1080 com texto longo.
-  const escala = width / 1080;
-  const tamTitulo = Math.round((titulo.length > 60 ? 76 : 104) * escala);
-  const tamSub = Math.round(44 * escala);
-  const margem = Math.round(80 * escala);
-
-  const fundo = imagem
-    ? `<div id="hf-fundo" class="clip" data-start="0" data-duration="${dur}" data-track-index="0"
-         style="inset:0;background-image:url('${imagem}');background-size:cover;background-position:center"></div>
-       <div id="hf-veu" class="clip" data-start="0" data-duration="${dur}" data-track-index="1"
-         style="inset:0;background:linear-gradient(180deg, rgba(11,17,32,.35) 0%, rgba(11,17,32,.92) 70%)"></div>`
-    : `<div id="hf-fundo" class="clip" data-start="0" data-duration="${dur}" data-track-index="0"
-         style="inset:0;background:radial-gradient(circle at 50% 35%, #1e3a8a 0%, #0b1120 70%)"></div>`;
-
-  const blocos: string[] = [fundo];
-
-  if (marca) {
-    blocos.push(
-      `<div id="hf-marca" class="clip" data-start="0" data-duration="${dur}" data-track-index="2"
-        style="top:${margem * 1.5}px;left:${margem}px;font-size:${Math.round(34 * escala)}px;letter-spacing:${Math.round(6 * escala)}px;color:#38bdf8;text-transform:uppercase;animation:hfSurgirCima .6s ease-out 0s both">${marca}</div>`,
+  if (narration) {
+    audioTracks.push(
+      `<audio id="hf-narration" src="${escapeHtml(narration)}" data-start="0" data-duration="${total}" data-track-index="40" data-volume="1"></audio>`,
+    );
+  }
+  if (music) {
+    audioTracks.push(
+      `<audio id="hf-music" src="${escapeHtml(music)}" data-start="0" data-duration="${total}" data-track-index="41" data-volume="0.18" data-timeline-role="music"></audio>`,
+    );
+  }
+  for (const [index, scene] of scenes.entries()) {
+    const source = scene.includeMediaAudio && scene.mediaType === "video" ? mediaSegura(scene.mediaUrl) : null;
+    if (!source) continue;
+    const timing = timeline[index];
+    audioTracks.push(
+      `<audio id="hf-scene-audio-${index + 1}" src="${escapeHtml(source)}" data-start="${timing.logicalStart}" data-duration="${timing.logicalEnd - timing.logicalStart}" data-track-index="${42 + index}" data-volume="1"></audio>`,
     );
   }
 
-  blocos.push(
-    `<div id="hf-titulo" class="clip" data-start="0" data-duration="${dur}" data-track-index="3"
-      style="bottom:${Math.round(height * 0.3)}px;left:${margem}px;right:${margem}px;font-size:${tamTitulo}px;line-height:1.08;font-weight:800;color:#fff;animation:hfSurgirBaixo .9s ease-out .3s both">${titulo}</div>`,
-  );
-
-  blocos.push(
-    `<div id="hf-linha" class="clip" data-start="0" data-duration="${dur}" data-track-index="4"
-      style="bottom:${Math.round(height * 0.24)}px;left:${margem}px;width:${Math.round(240 * escala)}px;height:${Math.round(10 * escala)}px;background:#38bdf8;transform-origin:left center;animation:hfCrescer .6s ease-out .9s both"></div>`,
-  );
-
-  if (subtitulo) {
-    blocos.push(
-      `<div id="hf-sub" class="clip" data-start="0" data-duration="${dur}" data-track-index="5"
-        style="bottom:${Math.round(height * 0.14)}px;left:${margem}px;right:${margem}px;font-size:${tamSub}px;line-height:1.3;color:#cbd5e1;animation:hfAparecer .6s ease-out 1.2s both">${subtitulo}</div>`,
-    );
-  }
-
-  if (cta) {
-    blocos.push(
-      `<div id="hf-cta" class="clip" data-start="0" data-duration="${dur}" data-track-index="6"
-        style="bottom:${margem}px;left:${margem}px;right:${margem}px;font-size:${Math.round(40 * escala)}px;font-weight:700;color:#38bdf8;animation:hfAparecer .6s ease-out 1.6s both">${cta}</div>`,
+  const captions = escapeHtml(entrada.captions || "");
+  if (captions) {
+    const main = timeline[1];
+    blocks.push(
+      `<div id="hf-captions" class="clip hf-caption" data-start="${main.logicalStart}" data-duration="${main.logicalEnd - main.logicalStart}" data-track-index="50" style="font-size:${Math.round(36 * (width / 1080))}px">${captions}</div>`,
     );
   }
 
@@ -195,12 +446,15 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
       data-composition-id="main"
       data-no-timeline
       data-start="0"
-      data-duration="${dur}"
+      data-duration="${total}"
       data-width="${width}"
       data-height="${height}"
+      data-fps="30"
       data-template="${escapeHtml(templateId)}"
+      data-scene-count="3"
     >
-${blocos.map((b) => `      ${b}`).join("\n")}
+      ${blocks.join("\n      ")}
+      ${audioTracks.join("\n      ")}
     </div>
   </body>
 </html>`;

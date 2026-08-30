@@ -56,6 +56,23 @@ export interface RenderJob {
   failedStage?: string;
   errorMessage?: string;
   outputUrl?: string;
+  renderProfile?: "draft" | "final";
+  crf?: number;
+  preset?: string;
+  outputProbe?: {
+    duration: number | null;
+    width: number | null;
+    height: number | null;
+    fps: number | null;
+    videoCodec: string | null;
+    pixelFormat: string | null;
+    videoBitrate: number | null;
+    audioCodec: string | null;
+    audioBitrate: number | null;
+    audioSampleRate: number | null;
+    fileSize: number | null;
+    hasAudio: boolean;
+  };
 }
 
 export const requestRender = (projectId: string, quality: RenderQuality) =>
