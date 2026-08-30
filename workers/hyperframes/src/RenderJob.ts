@@ -28,6 +28,8 @@ interface StartPayload {
   /** A composição: HTML que o HyperFrames abre no Chrome. */
   html: string;
   files?: Record<string, string>;
+  /** Arquivos binários em base64; o Container valida nomes e tamanho. */
+  binaryFiles?: Record<string, string>;
   fps?: number;
   width?: number;
   height?: number;
@@ -117,6 +119,7 @@ export class RenderJob extends Container<Env> {
             jobId,
             html: payload.html,
             files: payload.files,
+            binaryFiles: payload.binaryFiles,
             fps: payload.fps,
             width: payload.width,
             height: payload.height,

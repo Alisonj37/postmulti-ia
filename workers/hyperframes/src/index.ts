@@ -47,6 +47,8 @@ export default {
       const body = (await request.json()) as {
         html?: string;
         files?: Record<string, string>;
+        /** Arquivos binários em base64, usados por mídia/TTS empacotada. */
+        binaryFiles?: Record<string, string>;
         projectId?: string;
         templateId?: string;
         fps?: number;

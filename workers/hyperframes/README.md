@@ -49,6 +49,16 @@ npx wrangler secret put HYPERFRAMES_SECRET   # o mesmo valor vai no projeto Page
 npx wrangler deploy
 ```
 
+### Preview isolado
+
+`npx wrangler deploy --env preview` publica
+`postmulti-ia-hyperframes-preview`, sem substituir o Worker de produção. O
+workflow `preview-hyperframes.yml` faz essa publicação somente na branch de
+correção e executa o fluxo Worker → Durable Object → Container → R2 com uma
+narração TTS de teste. O job e o objeto usam o prefixo
+`preview-validation`, embora KV e R2 sejam os mesmos do aplicativo, para que a
+validação exercite os bindings reais sem colidir com renders de usuários.
+
 Antes do primeiro deploy, troque no `wrangler.toml` o `id` do KV e o
 `bucket_name` do R2 pelos reais (dashboard → Workers & Pages → projeto Pages →
 Settings → Bindings).
