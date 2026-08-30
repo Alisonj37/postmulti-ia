@@ -35,7 +35,7 @@ describe("perfil de render HyperFrames", () => {
       fps: 30,
       crf: 18,
       preset: "medium",
-      audioBitrate: "192k",
+      audioBitrate: "160k",
       audioSampleRate: 48000,
     });
 
@@ -43,7 +43,7 @@ describe("perfil de render HyperFrames", () => {
     expect(args).toEqual(expect.arrayContaining(["-q", "standard", "--crf", "18"]));
 
     const final = finalizeArgs(profile, "raw.mp4", "out.mp4");
-    expect(final).toEqual(expect.arrayContaining(["-c:v", "copy", "-c:a", "aac", "-ar", "48000", "-b:a", "192k", "+faststart"]));
+    expect(final).toEqual(expect.arrayContaining(["-c:v", "copy", "-c:a", "aac", "-ar", "48000", "-b:a", "160k", "+faststart"]));
     expect(final.join(" ")).not.toContain("scale=720:1280");
   });
 });
@@ -100,5 +100,15 @@ describe("ffprobe automático", () => {
       "x-render-hasaudio": "true",
     });
     expect(renderProbeFromHeaders(headers)).toMatchObject({ duration: 10, videoCodec: "h264", hasAudio: true });
+  });
+
+  it("avisa quando o AAC Final medido fica fora de 128-192 kbps", () => {
+    const baixo = parseFfprobe({
+      ...raw,
+      streams: [raw.streams[0], { ...raw.streams[1], bit_rate: "110000" }],
+    });
+    expect(probeWarnings(resolveRenderProfile("high", 1080, 1920, 30), baixo)).toContain(
+      "bitrate de áudio obtido 110000; esperado entre 128000 e 192000",
+    );
   });
 });

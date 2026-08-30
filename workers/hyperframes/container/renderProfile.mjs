@@ -39,7 +39,10 @@ export function resolveRenderProfile(quality, width, height, fps) {
     width: sourceWidth,
     height: sourceHeight,
     fps: sourceFps,
-    audioBitrate: "192k",
+    // 160 kbps leaves headroom inside the requested 128-192 kbps band. AAC is
+    // average-bitrate, so ffprobe may report less when most of a track is
+    // silence; probeWarnings surfaces that instead of hiding it.
+    audioBitrate: "160k",
     audioSampleRate: 48000,
   };
 }
@@ -150,6 +153,13 @@ export function probeWarnings(profile, probe) {
   if (probe.hasAudio) {
     if (probe.audioCodec !== "aac") warnings.push(`codec de áudio obtido ${probe.audioCodec}; esperado aac`);
     if (probe.audioSampleRate !== 48000) warnings.push(`sample rate obtido ${probe.audioSampleRate}; esperado 48000`);
+    if (
+      profile.name === "final" &&
+      probe.audioBitrate !== null &&
+      (probe.audioBitrate < 128000 || probe.audioBitrate > 192000)
+    ) {
+      warnings.push(`bitrate de áudio obtido ${probe.audioBitrate}; esperado entre 128000 e 192000`);
+    }
   }
   return warnings;
 }

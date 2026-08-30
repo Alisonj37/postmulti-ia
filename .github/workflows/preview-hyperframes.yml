@@ -78,8 +78,8 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq espeak-ng ffmpeg jq
-          espeak-ng -v pt-br -s 145 -w /tmp/tts-source.wav \
-            "PostMulti IA. Agora o vídeo tem cenas, movimento e áudio com qualidade final."
+          espeak-ng -v pt-br -s 180 -w /tmp/tts-source.wav \
+            "PostMulti IA. Agora o vídeo tem três cenas, movimento profissional, transições suaves e áudio de qualidade. A narração acompanha toda a timeline até o fechamento."
           ffmpeg -hide_banner -loglevel error -y -i /tmp/tts-source.wav \
             -af "apad=pad_dur=10" -t 10 -ar 48000 -ac 1 /tmp/preview-tts.wav
           python3 - smoke/composition.html > /tmp/preview-payload.json <<'PY'
@@ -181,6 +181,8 @@ jobs:
           if video["pix_fmt"] != "yuv420p": errors.append("pixel format")
           if not audio or audio["codec_name"] != "aac": errors.append("codec de áudio")
           if not audio or audio.get("sample_rate") != "48000": errors.append("sample rate")
+          audio_bitrate = int(audio.get("bit_rate", 0)) if audio else 0
+          if not 128000 <= audio_bitrate <= 192000: errors.append(f"bitrate de áudio {audio_bitrate}")
           if job.get("crf") != 18: errors.append("CRF")
           if job.get("preset") != "medium": errors.append("preset")
           if errors: raise SystemExit("FALHOU: " + ", ".join(errors))
