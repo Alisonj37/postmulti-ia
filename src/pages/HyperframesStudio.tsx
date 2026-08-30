@@ -49,6 +49,8 @@ import { planScriptScenes } from "../../cf-shared/hyperframesScenes";
 import {
   ModuloDesligado,
   createProject,
+  CLIMAS_MUSICA,
+  findFreeMusic,
   findFreeSceneAssets,
   getRenderStatus,
   requestRender,
@@ -87,6 +89,9 @@ export default function HyperframesStudio() {
   const [logoUrl, setLogoUrl] = useState("");
   const [narrationUrl, setNarrationUrl] = useState("");
   const [musicUrl, setMusicUrl] = useState("");
+  const [climaMusica, setClimaMusica] = useState("calmo");
+  const [creditoMusica, setCreditoMusica] = useState("");
+  const [buscandoMusica, setBuscandoMusica] = useState(false);
   const [captions, setCaptions] = useState("");
   const [assetWarning, setAssetWarning] = useState<string | null>(null);
   const [scenes, setScenes] = useState<StudioScene[]>([]);
@@ -208,6 +213,26 @@ export default function HyperframesStudio() {
     // errado depois de qualquer edição.
     [formato, updateScene, scenes, script],
   );
+
+  const buscarTrilha = useCallback(async () => {
+    setBuscandoMusica(true);
+    try {
+      const faixa = await findFreeMusic(climaMusica, duracao);
+      setMusicUrl(faixa.url);
+      setCreditoMusica([faixa.title, faixa.creator, faixa.license].filter(Boolean).join(" · "));
+      // A duração aparece porque é o que decide se a trilha serve: faixa mais
+      // curta que o vídeo entrega silêncio no fim, e silêncio soa como defeito.
+      toast.success(
+        faixa.seconds
+          ? `Trilha encontrada: ${faixa.title} (${faixa.seconds}s para um vídeo de ${duracao}s).`
+          : `Trilha encontrada: ${faixa.title}.`,
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível buscar trilha.");
+    } finally {
+      setBuscandoMusica(false);
+    }
+  }, [climaMusica, duracao]);
 
   const montarCenasDoRoteiro = useCallback(async () => {
     if (!script.trim()) {
@@ -607,6 +632,28 @@ export default function HyperframesStudio() {
             <div className="space-y-2">
               <Label htmlFor="hf-music">Música (URL)</Label>
               <Input id="hf-music" value={musicUrl} onChange={(e) => setMusicUrl(e.target.value)} placeholder="https://.../trilha.mp3" />
+              {/* Clima em vez de gênero: ninguém escrevendo uma legenda pensa
+                  "lo-fi instrumental", pensa "algo calmo". */}
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {CLIMAS_MUSICA.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setClimaMusica(c.id)}
+                    className={`px-2.5 py-1 rounded-md text-xs border transition-colors ${
+                      climaMusica === c.id
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "bg-muted/40 text-muted-foreground border-border hover:bg-muted"
+                    }`}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+              <Button type="button" variant="outline" size="sm" className="w-full" onClick={buscarTrilha} disabled={buscandoMusica}>
+                {buscandoMusica ? "Procurando trilha…" : "Buscar trilha gratuita"}
+              </Button>
+              {creditoMusica && <p className="text-xs text-muted-foreground">{creditoMusica}</p>}
             </div>
             <p className={`text-xs ${narrationUrl || musicUrl ? "text-green-500" : "text-amber-500"}`}>
               {narrationUrl || musicUrl
