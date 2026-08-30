@@ -1,0 +1,98 @@
+// Content Studio scheduled automation definitions and deterministic helpers.
+// This module deliberately contains no provider or publishing code: it can be
+// shared by the Pages API, the Cron Worker and future MCP management tools.
+
+export type ContentAutomationKind = "news" | "article" | "review";
+export type ContentAutomationPublishMode = "draft" | "publish";
+export type ContentAutomationScheduleMode = "interval" | "fixed";
+
+export interface ContentAutomationSchedule {
+  mode: ContentAutomationScheduleMode;
+  /** Minutes; must be a whole hour to match Cloudflare Cron safely. */
+  intervalMinutes?: number;
+  /** HH:mm values in the site's chosen timezone. */
+  times?: string[];
+  timezone: string;
+}
+
+export interface ContentAutomationRule {
+  id: string;
+  name: string;
+  enabled: boolean;
+  siteId: string;
+  siteLabel?: string;
+  categories: string[];
+  kind: ContentAutomationKind;
+  niche: string;
+  keywords: string[];
+  audience?: string;
+  publishMode: ContentAutomationPublishMode;
+  schedule: ContentAutomationSchedule;
+  createdAt: string;
+  updatedAt: string;
+  lastRunAt: string | null;
+  lastSuccessAt: string | null;
+  nextRunAt: string | null;
+  lastError: string | null;
+}
+
+export interface ContentAutomationRun {
+  id: string;
+  ruleId: string;
+  startedAt: string;
+  finishedAt: string | null;
+  status: "running" | "skipped_duplicate" | "success" | "failed";
+  candidateTitle?: string;
+  candidateUrl?: string;
+  fingerprint?: string;
+  postUrl?: string;
+  message?: string;
+}
+
+export const CONTENT_AUTOMATION_RULES_KEY = "content_studio:automation_rules:v1";
+const HOUR_MS = 60 * 60 * 1000;
+
+export function validateContentAutomationRule(input: Partial<ContentAutomationRule>): string | null {
+  if (!input.name?.trim()) return "Dê um nome para a automação.";
+  if (!input.siteId) return "Escolha o site de destino.";
+  if (!input.niche?.trim()) return "Informe o nicho ou escopo permitido.";
+  if (!input.categories?.length) return "Escolha pelo menos uma categoria.";
+  if (!input.kind || !["news", "article", "review"].includes(input.kind)) return "Tipo de conteúdo inválido.";
+  if (!input.publishMode || !["draft", "publish"].includes(input.publishMode)) return "Modo de publicação inválido.";
+  const schedule = input.schedule;
+  if (!schedule || !schedule.timezone) return "Informe o fuso horário do agendamento.";
+  if (schedule.mode === "interval") {
+    const minutes = schedule.intervalMinutes;
+    if (!minutes || minutes < 60 || minutes % 60 !== 0) return "O intervalo deve ser de pelo menos uma hora inteira.";
+  } else if (schedule.mode === "fixed") {
+    if (!schedule.times?.length) return "Informe pelo menos um horário.";
+    if (schedule.times.some((time) => !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))) return "Use horários no formato HH:mm.";
+  } else return "Modo de agendamento inválido.";
+  return null;
+}
+
+export function normaliseTopic(value: string): string {
+  return value.toLocaleLowerCase("pt-BR").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+/** Stable, human-auditable fingerprint used to avoid repeat article subjects. */
+export function contentFingerprint(rule: Pick<ContentAutomationRule, "siteId" | "kind" | "categories">, title: string, url = ""): string {
+  return [rule.siteId, rule.kind, [...rule.categories].sort().join(","), normaliseTopic(title), normaliseTopic(url)].join("|");
+}
+
+export function isDue(rule: ContentAutomationRule, now = new Date()): boolean {
+  if (!rule.enabled) return false;
+  if (!rule.lastRunAt) return true;
+  if (rule.schedule.mode === "interval") {
+    return now.getTime() - new Date(rule.lastRunAt).getTime() >= (rule.schedule.intervalMinutes || 60) * 60_000;
+  }
+  // The Cron Worker records lastRunAt after a matching fixed time. It is
+  // intentionally tolerant of a delayed trigger but won't run the same slot twice.
+  const elapsed = now.getTime() - new Date(rule.lastRunAt).getTime();
+  return elapsed >= HOUR_MS;
+}
+
+export function nextIntervalRun(schedule: ContentAutomationSchedule, from = new Date()): string | null {
+  if (schedule.mode !== "interval" || !schedule.intervalMinutes) return null;
+  return new Date(from.getTime() + schedule.intervalMinutes * 60_000).toISOString();
+}
