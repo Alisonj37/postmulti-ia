@@ -2,6 +2,11 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { onRequest } from "../../functions/api/hyperframes-assets";
 import type { R2Bucket } from "../../cf-shared/mediaStore";
 
+const translateSceneQueries = vi.fn<(...a: unknown[]) => Promise<string[] | null>>(async () => null);
+vi.mock("../../cf-shared/hyperframesQueries", () => ({
+  translateSceneQueries: (...a: unknown[]) => translateSceneQueries(...a),
+}));
+
 // A rota que busca fotografia gratuita foi a última coisa escrita e a única
 // que nunca passou por CI: os workflows do HyperFrames só disparam quando muda
 // workers/hyperframes/**, e estes dois commits mexeram só no aplicativo.
@@ -46,7 +51,10 @@ const pedir = (body: unknown, env: Partial<Env> = {}) =>
     env: { HYPERFRAMES_ENABLED: "true", ...env } as Env,
   });
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  translateSceneQueries.mockResolvedValue(null);
+});
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -147,5 +155,51 @@ describe("rota das fotografias gratuitas", () => {
     const r = await pedir({ queries: [] });
     expect(r.status).toBe(400);
     expect(f).not.toHaveBeenCalled();
+  });
+});
+
+describe("a busca que realmente vai ao acervo", () => {
+  it("O TEXTO DA CENA VIRA BUSCA EM INGLÊS ANTES DE PROCURAR", async () => {
+    // A busca saía em português — "novo iphone chegou brasil" — contra um
+    // acervo indexado em inglês. Voltava zero, e o vídeo saía sem imagem.
+    translateSceneQueries.mockResolvedValue(["hand holding smartphone"]);
+    const f = servir([{ results: [foto()] }]);
+    vi.stubGlobal("fetch", f);
+
+    const r = await pedir({
+      queries: ["novo iphone chegou brasil"],
+      sceneTexts: ["O novo iPhone chegou ao Brasil com câmera melhor."],
+      topic: "lançamento de celular",
+    });
+    const { queries, traduzidas } = (await r.json()) as { queries: string[]; traduzidas: boolean };
+
+    expect(traduzidas).toBe(true);
+    expect(queries).toEqual(["hand holding smartphone"]);
+    expect(String(f.mock.calls[0][0])).toContain("hand+holding+smartphone");
+  });
+
+  it("sem tradução disponível, segue com a busca que veio — não cancela", async () => {
+    translateSceneQueries.mockResolvedValue(null);
+    vi.stubGlobal("fetch", servir([{ results: [foto()] }]));
+    const r = await pedir({ queries: ["frutas abacaxi"], sceneTexts: ["Frutas em cena."], topic: "frutas" });
+    const { queries, traduzidas } = (await r.json()) as { queries: string[]; traduzidas: boolean };
+    expect(traduzidas).toBe(false);
+    expect(queries).toEqual(["frutas abacaxi"]);
+  });
+
+  it("A BUSCA AMPLA ENTRA QUANDO NADA DA PRIMEIRA SERVE", async () => {
+    // Vinte fotos que caem todas na licença davam lista cheia e zero imagem, e
+    // a segunda tentativa — que resolveria — nunca acontecia, porque a
+    // condição olhava a lista crua em vez dos candidatos utilizáveis.
+    vi.stubGlobal(
+      "fetch",
+      servir([
+        { results: [foto({ license: "by-nc" }), foto({ id: "z", license: "by-sa" })] },
+        { results: [foto({ id: "ok", url: "https://cdn.stocksnap.io/ok.jpg" })] },
+      ]),
+    );
+    const r = await pedir({ queries: ["escritório"] });
+    const { assets } = (await r.json()) as { assets: Array<{ url: string } | null> };
+    expect(assets[0]?.url).toBe("https://cdn.stocksnap.io/ok.jpg");
   });
 });

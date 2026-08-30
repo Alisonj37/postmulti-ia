@@ -3,11 +3,31 @@ import { mediaSegura } from "../../cf-shared/hyperframesTemplates";
 import { copyToBucket, type R2Bucket } from "../../cf-shared/mediaStore";
 import { requireSession } from "../../cf-shared/session";
 import { fetchWithTimeout, withTimeout } from "../../cf-shared/timeout";
+import { translateSceneQueries } from "../../cf-shared/hyperframesQueries";
+
+interface KvNamespace {
+  get(key: string): Promise<string | null>;
+}
 
 interface Env {
   APP_PASSWORD?: string;
   HYPERFRAMES_ENABLED?: string;
   PMIA_MEDIA?: R2Bucket;
+  PMIA_KV?: KvNamespace;
+}
+
+/** As chaves de IA moram todas sob "api_keys"; sem elas a tradução é pulada. */
+async function chavesDeIa(env: Env): Promise<{ openrouter: string | null; openai: string | null }> {
+  const vazio = { openrouter: null, openai: null };
+  if (!env.PMIA_KV) return vazio;
+  try {
+    const blob = await env.PMIA_KV.get("api_keys");
+    if (!blob) return vazio;
+    const map = JSON.parse(blob) as Record<string, string>;
+    return { openrouter: map.openrouter || null, openai: map.openai || null };
+  } catch {
+    return vazio;
+  }
 }
 
 interface OpenverseImage {
@@ -97,15 +117,9 @@ async function openverseResults(query: string, stockOnly: boolean): Promise<Open
   return payload.results || [];
 }
 
-async function searchOne(query: string, targetRatio: number, used: Set<string>): Promise<OpenverseImage | null> {
-  // StockSnap oferece fotografia editorial consistente. Só quando ele não tem
-  // resultado suficiente abrimos para outras fontes, excluindo Wikimedia para
-  // evitar pinturas, scans e cartazes que combinam por metadados mas não pelo tema.
-  let results = await openverseResults(query, true);
-  if (results.filter((image) => !used.has(image.id || image.url || "")).length === 0) {
-    results = await openverseResults(query, false);
-  }
-  const candidates = results
+/** Descarta o que não serve e ordena o resto por tema e proporção. */
+function usaveis(results: OpenverseImage[], query: string, targetRatio: number, used: Set<string>): OpenverseImage[] {
+  return results
     .filter((image) => image.mature !== true)
     .filter((image) => image.license === "cc0" || image.license === "pdm")
     .filter((image) => !!mediaSegura(image.url || image.thumbnail))
@@ -116,6 +130,20 @@ async function searchOne(query: string, targetRatio: number, used: Set<string>):
         relevanceScore(b, query) + orientationScore(b, targetRatio) -
         (relevanceScore(a, query) + orientationScore(a, targetRatio)),
     );
+}
+
+async function searchOne(query: string, targetRatio: number, used: Set<string>): Promise<OpenverseImage | null> {
+  // StockSnap oferece fotografia editorial consistente. Só quando ele não tem
+  // resultado suficiente abrimos para outras fontes, excluindo Wikimedia para
+  // evitar pinturas, scans e cartazes que combinam por metadados mas não pelo tema.
+  //
+  // A CONDIÇÃO OLHA OS CANDIDATOS QUE SOBRAM, e não a lista crua: vinte fotos
+  // que caem todas na licença ou na proteção de endereço davam lista cheia e
+  // zero imagem — e a busca ampla, que resolveria, nunca chegava a acontecer.
+  let candidates = usaveis(await openverseResults(query, true), query, targetRatio, used);
+  if (candidates.length === 0) {
+    candidates = usaveis(await openverseResults(query, false), query, targetRatio, used);
+  }
   const chosen = candidates[0] || null;
   if (chosen) used.add(chosen.id || chosen.url || "");
   return chosen;
@@ -130,13 +158,37 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   const body = (await request.json().catch(() => ({}))) as {
     queries?: unknown;
+    sceneTexts?: unknown;
+    topic?: unknown;
     width?: unknown;
     height?: unknown;
   };
-  const queries = Array.isArray(body.queries)
+  const recebidas = Array.isArray(body.queries)
     ? body.queries.map((q) => String(q || "").trim().slice(0, 180)).filter(Boolean).slice(0, 10)
     : [];
-  if (queries.length === 0) return json({ error: "Informe ao menos uma busca de cena." }, 400);
+  if (recebidas.length === 0) return json({ error: "Informe ao menos uma busca de cena." }, 400);
+
+  // O TEXTO DAS CENAS MANDA MAIS QUE A BUSCA JÁ PRONTA.
+  //
+  // O que chega em `queries` é o corte determinístico feito no navegador, que
+  // sai em português quando o assunto não está no dicionário fixo — e busca em
+  // português num acervo indexado em inglês volta vazia. Quando o texto das
+  // cenas vem junto, o modelo barato converte tudo numa chamada só. Falhou,
+  // seguimos com o que veio: pior, mas nada quebra.
+  const sceneTexts = Array.isArray(body.sceneTexts)
+    ? body.sceneTexts.map((t) => String(t || "").trim()).slice(0, recebidas.length)
+    : [];
+  const topic = String(body.topic || "").trim();
+
+  let queries = recebidas;
+  let traduzidas = false;
+  if (sceneTexts.filter(Boolean).length === recebidas.length && recebidas.length > 0) {
+    const melhores = await translateSceneQueries(await chavesDeIa(env), topic || sceneTexts[0], sceneTexts);
+    if (melhores) {
+      queries = melhores;
+      traduzidas = true;
+    }
+  }
 
   const width = Math.max(2, Number(body.width) || 1080);
   const height = Math.max(2, Number(body.height) || 1920);
@@ -201,5 +253,5 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     });
   }
 
-  return json({ assets, provider: "openverse", paidCreditsRequired: false });
+  return json({ assets, queries, traduzidas, provider: "openverse", paidCreditsRequired: false });
 };
