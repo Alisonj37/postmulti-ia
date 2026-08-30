@@ -41,6 +41,22 @@ export default {
 
     if (!autorizado(request, env)) return json({ error: "Não autorizado" }, 401);
 
+    // NARRAÇÃO. Passa direto para o container, que é onde o cliente do Edge
+    // consegue viver: ele fala por WebSocket com um token calculado na hora.
+    //
+    // Vai sempre pela MESMA instância ("tts"), e não por uma por pedido: cada
+    // nome novo acorda um container novo, e acordar container para falar uma
+    // frase de dois segundos é o caminho mais caro possível para a tarefa mais
+    // barata.
+    if (request.method === "POST" && url.pathname === "/tts") {
+      const stub = env.RENDER_JOB.get(env.RENDER_JOB.idFromName("tts"));
+      return stub.fetch("https://render-job/tts", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: await request.text(),
+      });
+    }
+
     // Inicia uma renderização. Responde 202 e devolve o jobId na hora — nunca
     // segura a conexão esperando o MP4.
     if (request.method === "POST" && url.pathname === "/render") {

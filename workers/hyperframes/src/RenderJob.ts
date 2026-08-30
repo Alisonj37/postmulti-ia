@@ -52,6 +52,9 @@ const JOB_TTL_SECONDS = 60 * 60 * 24 * 7;
  */
 const CONTAINER_TIMEOUT_MS = 12 * 60 * 1000;
 
+/** Falar uma frase leva segundos; um minuto é folga com sobra. */
+const TTS_TIMEOUT_MS = 60_000;
+
 async function setStatus(env: Env, jobId: string, patch: Partial<RenderJobRecord>): Promise<void> {
   const key = jobKey(jobId);
   const raw = await env.PMIA_KV.get(key);
@@ -86,6 +89,22 @@ export class RenderJob extends Container<Env> {
       // a conexão por minutos — é a regra do 202 do plano.
       this.ctx.waitUntil(this.render(payload));
       return new Response(null, { status: 202 });
+    }
+
+    // NARRAÇÃO: síncrona de propósito. Falar uma frase leva segundos, não
+    // minutos, e quem pediu precisa do áudio junto das legendas para montar a
+    // composição. Um job em segundo plano aqui só somaria estado para guardar.
+    if (url.pathname === "/tts" && request.method === "POST") {
+      const corpo = await request.text();
+      const resposta = await this.fetchComPrazo(
+        new Request("http://container/tts", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: corpo,
+        }),
+        TTS_TIMEOUT_MS,
+      );
+      return new Response(resposta.body, { status: resposta.status, headers: resposta.headers });
     }
 
     return new Response("not found", { status: 404 });
@@ -185,9 +204,9 @@ export class RenderJob extends Container<Env> {
   }
 
   /** super.fetch com prazo: um Container mudo não pode prender o job para sempre. */
-  private async fetchComPrazo(request: Request): Promise<Response> {
+  private async fetchComPrazo(request: Request, prazoMs = CONTAINER_TIMEOUT_MS): Promise<Response> {
     const controle = new AbortController();
-    const alarme = setTimeout(() => controle.abort(), CONTAINER_TIMEOUT_MS);
+    const alarme = setTimeout(() => controle.abort(), prazoMs);
     try {
       return await super.fetch(new Request(request, { signal: controle.signal }));
     } finally {

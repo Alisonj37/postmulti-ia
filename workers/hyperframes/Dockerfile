@@ -77,6 +77,13 @@ RUN npm install -g hyperframes@${HYPERFRAMES_VERSION}
 # composição fica sem timeline e só a primeira cena é pintada. Buscar de um CDN
 # na hora do render faria cada vídeo depender de rede de terceiro no pior
 # momento possível — e uma falha silenciosa ali devolve vídeo preto, não erro.
+# Cliente do Edge TTS: narração em português sem chave e sem API paga, e com
+# o tempo de cada palavra, que é o que permite legenda sincronizada. Fica na
+# imagem porque fala por WebSocket com um token calculado na hora — código de
+# Node, não de Worker.
+ARG MSEDGE_TTS_VERSION=2.0.7
+RUN npm install -g msedge-tts@${MSEDGE_TTS_VERSION}
+
 ARG GSAP_VERSION=3.15.0
 RUN npm install -g gsap@${GSAP_VERSION} \
     && cp "$(npm root -g)/gsap/dist/gsap.min.js" /app-gsap.min.js \
@@ -107,6 +114,7 @@ RUN SHELL_PATH="$(find /root/.cache/puppeteer -name chrome-headless-shell -type 
 WORKDIR /app
 COPY container/*.mjs ./container/
 
+ENV NODE_PATH=/usr/local/lib/node_modules
 ENV PORT=8080
 EXPOSE 8080
 

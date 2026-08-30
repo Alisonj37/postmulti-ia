@@ -18,6 +18,7 @@ import { createReadStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
+import { narrar, VOZES, VOZ_PADRAO, MAX_CARACTERES } from "./edgeTts.mjs";
 import {
   finalizeArgs,
   hyperframesArgs,
@@ -309,6 +310,54 @@ const server = createServer(async (req, res) => {
       // Dockerfile.
       modoPoucaMemoria: process.env.PRODUCER_LOW_MEMORY_MODE ?? "(automático)",
     });
+    return;
+  }
+
+  // NARRAÇÃO. Devolve o MP3 em base64 junto das legendas já cortadas, numa
+  // resposta só: quem chama precisa das duas coisas para montar a composição, e
+  // duas viagens dobrariam a chance de uma delas se perder pelo caminho.
+  if (req.method === "POST" && req.url === "/tts") {
+    const partes = [];
+    for await (const parte of req) partes.push(parte);
+    let body;
+    try {
+      body = JSON.parse(Buffer.concat(partes).toString("utf-8"));
+    } catch {
+      json(400, { error: "JSON inválido" });
+      return;
+    }
+
+    const texto = String(body.text || "").trim();
+    if (!texto) {
+      json(400, { error: "Informe o texto a narrar em 'text'." });
+      return;
+    }
+    if (texto.length > MAX_CARACTERES) {
+      json(400, { error: `O texto passa de ${MAX_CARACTERES} caracteres.` });
+      return;
+    }
+
+    try {
+      const r = await narrar(texto, String(body.voice || VOZ_PADRAO));
+      json(200, {
+        audioBase64: r.mp3.toString("base64"),
+        contentType: "audio/mpeg",
+        bytes: r.mp3.byteLength,
+        voice: r.voz,
+        seconds: r.segundos,
+        words: r.palavras,
+        captions: r.legendas,
+      });
+    } catch (erro) {
+      // O Edge é gratuito e sem contrato: pode recusar sem aviso. Falhar com o
+      // motivo é melhor que devolver um MP3 vazio que vira vídeo mudo.
+      json(502, { error: `Não consegui gerar a narração: ${erro.message}` });
+    }
+    return;
+  }
+
+  if (req.method === "GET" && req.url === "/voices") {
+    json(200, { voices: Object.entries(VOZES).map(([id, nome]) => ({ id, nome })) });
     return;
   }
 
