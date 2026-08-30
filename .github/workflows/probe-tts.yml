@@ -1,0 +1,99 @@
+name: Sonda do Edge TTS
+
+# POR QUE ISTO EXISTE:
+#
+# O Edge TTS precisa falar com o servidor da Microsoft. O ambiente onde este
+# código é escrito bloqueia essa saída, então a única forma honesta de saber se
+# a narração funciona é rodar onde há rede — aqui.
+#
+# É uma SONDA, não um teste de produto: ela responde uma pergunta e imprime o
+# resultado no resumo do job, que dá para ler pelo celular. Se a resposta for
+# não, nada é construído em cima.
+
+on:
+  push:
+    paths:
+      - ".github/workflows/probe-tts.yml"
+  workflow_dispatch: {}
+
+jobs:
+  sonda:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Instalar o cliente do Edge TTS
+        run: npm init -y >/dev/null && npm install msedge-tts@2.0.7 --no-audit --no-fund
+
+      - name: Falar uma frase em português e medir o que voltou
+        run: |
+          cat > sonda.mjs <<'JS'
+          import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
+          import { writeFileSync } from "node:fs";
+
+          const FRASE = "Acordar mais cedo mudou o meu dia inteiro.";
+          const VOZES = ["pt-BR-FranciscaNeural", "pt-BR-AntonioNeural", "pt-BR-ThalitaMultilingualNeural"];
+
+          const tts = new MsEdgeTTS();
+          const disponiveis = await tts.getVoices();
+          const brasileiras = disponiveis.filter((v) => v.Locale === "pt-BR").map((v) => v.ShortName);
+          console.log("VOZES pt-BR OFERECIDAS:", brasileiras.join(", ") || "(nenhuma)");
+
+          await tts.setMetadata(VOZES[0], OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3, {
+            wordBoundaryEnabled: true,
+            sentenceBoundaryEnabled: false,
+          });
+
+          const { audioStream, metadataStream } = tts.toStream(FRASE);
+          let bytes = 0;
+          const palavras = [];
+          audioStream.on("data", (c) => { bytes += c.length; });
+          metadataStream?.on("data", (c) => {
+            for (const linha of c.toString().split("\n").filter(Boolean)) {
+              try {
+                const m = JSON.parse(linha);
+                for (const item of m.Metadata || []) {
+                  if (item.Type === "WordBoundary") {
+                    palavras.push({ t: item.Data.Offset / 1e7, texto: item.Data.text.Text });
+                  }
+                }
+              } catch {}
+            }
+          });
+
+          await new Promise((ok, falhar) => {
+            audioStream.on("end", ok);
+            audioStream.on("error", falhar);
+            setTimeout(() => falhar(new Error("sem resposta em 45s")), 45000);
+          });
+          tts.close();
+
+          const linhas = [
+            "## Sonda do Edge TTS",
+            "",
+            "| pergunta | resposta |",
+            "| --- | --- |",
+            `| Conectou no servidor da Microsoft? | ${bytes > 0 ? "SIM" : "NÃO"} |`,
+            `| Bytes de MP3 recebidos | ${bytes} |`,
+            `| Vozes pt-BR disponíveis | ${brasileiras.length} |`,
+            `| Tempo de palavra recebido? | ${palavras.length > 0 ? "SIM" : "NÃO"} |`,
+            `| Palavras marcadas | ${palavras.length} |`,
+            "",
+            "### As marcações (é isto que vira legenda sincronizada)",
+            "",
+            "```",
+            palavras.map((p) => `${p.t.toFixed(2)}s  ${p.texto}`).join("\n") || "(nenhuma)",
+            "```",
+            "",
+            `### Vozes pt-BR`, "", "```", brasileiras.join("\n") || "(nenhuma)", "```",
+          ];
+          writeFileSync(process.env.GITHUB_STEP_SUMMARY, linhas.join("\n"), { flag: "a" });
+
+          if (bytes === 0) { console.error("Não veio áudio."); process.exit(1); }
+          if (palavras.length === 0) { console.error("Veio áudio, mas sem tempo de palavra — sem legenda sincronizada."); process.exit(1); }
+          console.log(`OK: ${bytes} bytes de MP3 e ${palavras.length} palavras marcadas.`);
+          JS
+          node sonda.mjs
