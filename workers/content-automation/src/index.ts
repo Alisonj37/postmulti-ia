@@ -27,6 +27,20 @@ function textOf(result: McpResult): string {
   return (result.content || []).map((item) => item.text || "").join("\n");
 }
 
+function jsonOf<T>(result: McpResult): T {
+  const text = textOf(result).trim();
+  const parsed = JSON.parse(text) as T;
+  if (!parsed || typeof parsed !== "object") throw new Error("O MCP devolveu uma resposta inválida.");
+  return parsed;
+}
+
+type SearchResponse = { results?: Array<{ title?: string; url?: string; content?: string }> };
+type ArticleResponse = {
+  title: string; html: string; slug?: string; tags?: string[];
+  meta_title?: string; meta_description?: string; focus_keyword?: string;
+  featured_image_url?: string; affiliate_url?: string;
+};
+
 function localTime(now: Date, zone: string): string {
   return new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
 }
@@ -46,30 +60,44 @@ async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promis
       : rule.kind === "review"
         ? `${rule.niche} ${rule.keywords.join(" ")} produtos novos para review`
         : `${rule.niche} ${rule.keywords.join(" ")} guia atualizado`;
-    const search = await callMcp(env, "search_web", { query, topic: rule.kind === "news" ? "news" : "web" });
-    const source = textOf(search);
-    const title = source.match(/(?:title|título)[:\s]+([^\n]+)/i)?.[1]?.trim() || query;
-    const fingerprint = contentFingerprint(rule, title, source.match(/https?:\/\/[^\s)]+/)?.[0] || "");
+    const search = jsonOf<SearchResponse>(await callMcp(env, "search_web", { query, topic: rule.kind === "news" ? "news" : "web" }));
+    const candidate = search.results?.find((item) => item.title && item.content);
+    if (!candidate?.title) throw new Error("A pesquisa não encontrou uma pauta utilizável.");
+    const title = candidate.title.trim();
+    const fingerprint = contentFingerprint(rule, title, candidate.url || "");
     const duplicateKey = `content_studio:automation_fingerprint:${fingerprint}`;
     if (await env.PMIA_KV.get(duplicateKey)) {
       return { ...rule, lastRunAt: started, lastError: "Pauta ignorada: já foi usada neste site.", nextRunAt: null, updatedAt: started };
     }
     // Reserve before spending AI credits. A failed run expires and can retry later.
     await env.PMIA_KV.put(duplicateKey, started, { expirationTtl: 60 * 60 * 24 * 90 });
-    const article = await callMcp(env, "create_article", {
+    const generated = jsonOf<ArticleResponse>(await callMcp(env, "create_article", {
       mode: rule.kind === "review" ? "review" : "article",
       topic: title,
       keyword: rule.keywords[0] || rule.niche,
       audience: rule.audience || "leitores brasileiros interessados no assunto",
       experience: "research",
-      source_material: source,
+      source_material: [candidate.title, candidate.url, candidate.content].filter(Boolean).join("\n\n"),
       site_id: rule.siteId,
       generate_image: true,
+    }));
+    // Both paths persist the post. The rule decides whether it is a reviewable
+    // draft or an immediately published article.
+    await callMcp(env, "publish_article", {
+      site_id: rule.siteId,
+      title: generated.title,
+      html: generated.html,
+      slug: generated.slug,
+      tags: generated.tags || [],
+      categories: rule.categories,
+      status: rule.publishMode,
+      meta_title: generated.meta_title,
+      excerpt: generated.meta_description,
+      focus_keyword: generated.focus_keyword,
+      featured_image_url: generated.featured_image_url,
+      affiliate: Boolean(generated.affiliate_url),
+      experience: "research",
     });
-    const generated = textOf(article);
-    if (rule.publishMode === "publish") {
-      await callMcp(env, "publish_article", { site_id: rule.siteId, categories: rule.categories, article: generated, status: "publish" });
-    }
     return { ...rule, lastRunAt: started, lastSuccessAt: new Date().toISOString(), lastError: null, nextRunAt: null, updatedAt: started };
   } catch (error) {
     return { ...rule, lastRunAt: started, lastError: error instanceof Error ? error.message : "Erro desconhecido", updatedAt: started };
