@@ -10,10 +10,14 @@ import { apiFetch } from "@/lib/apiClient";
 import type { WordPressSite } from "@/services/wordpressService";
 import type { ContentAutomationRule, ContentAutomationKind, ContentAutomationPublishMode } from "../../../cf-shared/contentAutomation";
 
-const DEFAULTS = {
-  name: "", siteId: "", kind: "news" as ContentAutomationKind, niche: "", categories: "",
-  publishMode: "draft" as ContentAutomationPublishMode, mode: "interval" as const,
-  intervalMinutes: "60", times: "08:00,12:00,18:00",
+type AutomationForm = {
+  name: string; siteId: string; kind: ContentAutomationKind; niche: string; categories: string;
+  publishMode: ContentAutomationPublishMode; mode: "interval" | "fixed"; intervalMinutes: string; times: string;
+};
+
+const DEFAULTS: AutomationForm = {
+  name: "", siteId: "", kind: "news", niche: "", categories: "",
+  publishMode: "draft", mode: "interval", intervalMinutes: "60", times: "08:00,12:00,18:00",
 };
 
 export function ContentAutomationPanel({ sites }: { sites: WordPressSite[] }) {
