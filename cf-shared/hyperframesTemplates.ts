@@ -257,7 +257,11 @@ const CSS_BASE = `
   html, body { overflow:hidden; background:#070b14; }
   body { font-family:"Liberation Sans",Arial,sans-serif; }
   .clip { position:absolute; }
-  .hf-scene { inset:0; overflow:hidden; color:#fff; }
+  /* Cena e texto NASCEM INVISÍVEIS: quem revela é a timeline do GSAP. Um
+     elemento de tela cheia visível em t=0 cobre os primeiros quadros — é
+     regra do próprio linter do HyperFrames. */
+  .hf-scene { inset:0; overflow:hidden; color:#fff; opacity:0; }
+  .hf-copy-anim { opacity:0; }
   .hf-media { position:absolute; inset:0; overflow:hidden; background:linear-gradient(135deg,#7c3aed,#db2777 48%,#f59e0b); }
   .hf-media img,.hf-media video { width:100%; height:100%; object-fit:var(--hf-fit,cover); display:block; }
   .hf-media-fallback::before,.hf-media-fallback::after { content:""; position:absolute; border-radius:50%; filter:blur(4px); opacity:.72; }
@@ -300,21 +304,6 @@ const CSS_BASE = `
   @keyframes hfAmbientB { from{transform:translate(5%,4%) scale(1.08)} to{transform:translate(-14%,-12%) scale(.92)} }
 `;
 
-const motionKeyframe = (motion: MotionEffect) => {
-  if (motion === "slideUp") return "hfSlideUp";
-  if (motion === "slideLeft") return "hfSlideLeft";
-  if (motion === "slideRight") return "hfSlideRight";
-  if (motion === "scaleIn") return "hfScaleIn";
-  if (motion === "fadeOut") return "hfFadeOut";
-  return "hfFadeIn";
-};
-
-const mediaMotionKeyframe = (motion: MotionEffect) => {
-  if (motion === "panLeft") return "hfPanLeft";
-  if (motion === "panRight") return "hfPanRight";
-  return "hfZoomSlow";
-};
-
 function defaultScenes(templateId: string, input: TemplateInput): TemplateSceneInput[] {
   const mediaUrl = input.mediaUrl || input.imageUrl;
   return [
@@ -353,11 +342,112 @@ function defaultScenes(templateId: string, input: TemplateInput): TemplateSceneI
   ];
 }
 
-function transitionAnimation(kind: TransitionKind, timing: SceneTiming) {
+// A TIMELINE, E POR QUE ELA EXISTE.
+//
+// Este template animava tudo em CSS, e o vídeo saía com a primeira cena e mais
+// nada — as outras existiam no HTML, com o tempo certo, e simplesmente não
+// eram pintadas. A causa está no contrato do HyperFrames: "Timelines are
+// paused and controlled by the runtime". O renderizador percorre o vídeo
+// movendo uma timeline registrada em window.__timelines; a composição antiga
+// ainda declarava data-no-timeline, que diz "não existe timeline para
+// percorrer".
+//
+// Reproduzido com doze linhas de HTML: dois retângulos, um visível de 0 a 5s e
+// outro de 5 a 10s. Em CSS, o segundo NUNCA aparecia na captura. Com a
+// timeline registrada, os dois aparecem na hora certa. Qualquer elemento que
+// comece invisível e deva surgir depois depende disto.
+//
+// Só as propriedades que o HyperFrames declara suportar entram aqui: opacity,
+// x, y, scale, rotation, width, height, visibility.
+
+/** Número seguro para dentro do script: sem NaN e sem notação científica. */
+const num = (valor: number): string => (Number.isFinite(valor) ? valor.toFixed(3) : "0");
+
+function sceneTweens(scene: TemplateSceneInput, timing: SceneTiming, width: number, ultima: boolean): string[] {
   const t = timing.transitionSeconds;
-  const entrance = kind === "slide" ? "hfSceneSlideIn" : kind === "zoom" ? "hfSceneZoomIn" : "hfFadeIn";
-  const exitStart = Math.max(timing.start, timing.logicalEnd - t);
-  return `${entrance} ${t}s ease-out ${timing.start}s both, hfFadeOut ${t}s ease-in ${exitStart}s forwards`;
+  const alvo = `"#hf-scene-${timing.index + 1}"`;
+  const entrada = Math.max(0, timing.start);
+  const linhas: string[] = [];
+
+  const transicao = scene.transition || "crossfade";
+  if (transicao === "slide") {
+    linhas.push(`tl.fromTo(${alvo},{opacity:0,x:${num(width * 0.07)}},{opacity:1,x:0,duration:${num(t)},ease:"power2.out"},${num(entrada)});`);
+  } else if (transicao === "zoom") {
+    linhas.push(`tl.fromTo(${alvo},{opacity:0,scale:1.055},{opacity:1,scale:1,duration:${num(t)},ease:"power2.out"},${num(entrada)});`);
+  } else {
+    linhas.push(`tl.to(${alvo},{opacity:1,duration:${num(t)},ease:"power1.out"},${num(entrada)});`);
+  }
+
+  // A ÚLTIMA CENA NÃO SAI. Apagá-la no fim entrega os quadros finais em preto,
+  // que é como um vídeo bom termina parecendo defeito.
+  if (!ultima) {
+    const saida = Math.max(entrada + t, timing.logicalEnd - t);
+    linhas.push(`tl.to(${alvo},{opacity:0,duration:${num(t)},ease:"power1.in"},${num(saida)});`);
+  }
+
+  // Movimento lento da foto (Ken Burns): é o que separa um vídeo de uma
+  // sequência de cartazes parados.
+  const temMidia = !!mediaSegura(scene.mediaUrl);
+  if (temMidia) {
+    const midia = `"#hf-media-${timing.index + 1}"`;
+    const dur = Math.max(0.5, timing.logicalEnd - timing.logicalStart + t);
+    const desloc = width * 0.025;
+    const movimento = scene.motion || "zoomSlow";
+    if (movimento === "panLeft") {
+      linhas.push(`tl.fromTo(${midia},{scale:1.08,x:${num(desloc)}},{scale:1.08,x:${num(-desloc)},duration:${num(dur)},ease:"none"},${num(entrada)});`);
+    } else if (movimento === "panRight") {
+      linhas.push(`tl.fromTo(${midia},{scale:1.08,x:${num(-desloc)}},{scale:1.08,x:${num(desloc)},duration:${num(dur)},ease:"none"},${num(entrada)});`);
+    } else {
+      linhas.push(`tl.fromTo(${midia},{scale:1.01},{scale:1.1,duration:${num(dur)},ease:"none"},${num(entrada)});`);
+    }
+  }
+
+  // O texto entra logo depois da cena, para não chegar junto com a transição.
+  const copia = `"#hf-copy-${timing.index + 1}"`;
+  const atraso = Math.min(Math.max(0, timing.logicalEnd - 0.2), timing.logicalStart + 0.12);
+  const mov = scene.motion || "fadeIn";
+  const de =
+    mov === "slideUp" ? "{opacity:0,y:48}"
+    : mov === "slideLeft" ? "{opacity:0,x:48}"
+    : mov === "slideRight" ? "{opacity:0,x:-48}"
+    : mov === "scaleIn" ? "{opacity:0,scale:0.94}"
+    : "{opacity:0}";
+  const para =
+    mov === "slideUp" ? "{opacity:1,y:0"
+    : mov === "slideLeft" || mov === "slideRight" ? "{opacity:1,x:0"
+    : mov === "scaleIn" ? "{opacity:1,scale:1"
+    : "{opacity:1";
+  linhas.push(`tl.fromTo(${copia},${de},${para},duration:0.6,ease:"power2.out"},${num(atraso)});`);
+
+  return linhas;
+}
+
+/**
+ * O script da timeline, com a rede de segurança embutida.
+ *
+ * Sem o GSAP disponível, TODAS as cenas ficariam invisíveis e o vídeo sairia
+ * preto do começo ao fim — falha pior que a que estamos consertando. Por isso
+ * o bloco de reserva revela a primeira cena e grita no console.
+ */
+function timelineScript(blocos: string[][], total: number): string {
+  const tweens = blocos.flat().map((linha) => `    ${linha}`).join("\n");
+  return `<script src="./gsap.min.js"></script>
+    <script>
+    (function () {
+      if (typeof window.gsap === "undefined") {
+        console.error("[PostMulti] GSAP não carregou; a composição vai sair sem timeline.");
+        var primeira = document.querySelector(".hf-scene");
+        if (primeira) primeira.style.opacity = "1";
+        document.querySelectorAll(".hf-copy-anim").forEach(function (c) { c.style.opacity = "1"; });
+        return;
+      }
+      var tl = gsap.timeline({ paused: true });
+${tweens}
+      tl.set({}, {}, ${num(total)});
+      window.__timelines = window.__timelines || {};
+      window.__timelines["main"] = tl;
+    })();
+    </script>`;
 }
 
 function renderMedia(scene: TemplateSceneInput, timing: SceneTiming) {
@@ -365,13 +455,12 @@ function renderMedia(scene: TemplateSceneInput, timing: SceneTiming) {
   const fit = scene.mediaFit === "contain" ? "contain" : "cover";
   if (!url) return `<div class="hf-media hf-media-fallback"></div>`;
   const safeUrl = escapeHtml(url);
-  const mediaMotion = mediaMotionKeyframe(scene.motion || "zoomSlow");
-  const duration = Math.max(0.5, timing.duration);
-  const style = `--hf-fit:${fit};animation:${mediaMotion} ${duration}s ease-in-out ${timing.start}s both`;
+  const style = `--hf-fit:${fit}`;
+  const id = `hf-media-${timing.index + 1}`;
   if (scene.mediaType === "video") {
-    return `<div class="hf-media"><video src="${safeUrl}" muted playsinline preload="auto" style="${style}"></video></div>`;
+    return `<div class="hf-media"><video id="${id}" src="${safeUrl}" muted playsinline preload="auto" style="${style}"></video></div>`;
   }
-  return `<div class="hf-media"><img src="${safeUrl}" alt="" style="${style}" /></div>`;
+  return `<div class="hf-media"><img id="${id}" src="${safeUrl}" alt="" style="${style}" /></div>`;
 }
 
 function renderScene(scene: TemplateSceneInput, timing: SceneTiming, width: number, track: number) {
@@ -384,10 +473,7 @@ function renderScene(scene: TemplateSceneInput, timing: SceneTiming, width: numb
   const headlineSize = Math.round((headline.length > 60 ? 70 : 96) * scale);
   const bodySize = Math.round(42 * scale);
   const brandSize = Math.round(28 * scale);
-  const motion = motionKeyframe(scene.motion || "fadeIn");
-  const textDelay = Math.min(timing.logicalEnd - 0.1, timing.logicalStart + 0.12);
   const layout = scene.layout || "media-fullscreen";
-  const transition = scene.transition || "crossfade";
 
   return `<section
         id="hf-scene-${timing.index + 1}"
@@ -398,7 +484,6 @@ function renderScene(scene: TemplateSceneInput, timing: SceneTiming, width: numb
         data-start="${timing.start}"
         data-duration="${timing.duration}"
         data-track-index="${track}"
-        style="animation:${transitionAnimation(transition, timing)}"
       >
         ${renderMedia(scene, timing)}
         ${scene.overlay === false ? "" : '<div class="hf-overlay"></div>'}
@@ -407,7 +492,7 @@ function renderScene(scene: TemplateSceneInput, timing: SceneTiming, width: numb
             ? `<img class="hf-logo" src="${escapeHtml(logo)}" alt="" style="top:6%;right:6%;width:${Math.round(150 * scale)}px;height:${Math.round(90 * scale)}px" />`
             : ""
         }
-        <div class="hf-copy" style="animation:${motion} .6s ease-out ${textDelay}s both">
+        <div id="hf-copy-${timing.index + 1}" class="hf-copy hf-copy-anim">
           ${brand ? `<div class="hf-brand" style="font-size:${brandSize}px">${brand}</div>` : ""}
           ${headline ? `<div class="hf-headline" style="font-size:${headlineSize}px">${headline}</div>` : ""}
           ${body ? `<div class="hf-body" style="font-size:${bodySize}px">${body}</div>` : ""}
@@ -424,6 +509,9 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
   const timeline = buildAdaptiveTimeline(entrada.durationSeconds, scenes.length);
   const total = timeline[timeline.length - 1].logicalEnd;
   const blocks = timeline.map((timing, index) => renderScene(scenes[index] || {}, timing, width, index * 10));
+  const tweens = timeline.map((timing, index) =>
+    sceneTweens(scenes[index] || {}, timing, width, index === timeline.length - 1),
+  );
   const narration = mediaSegura(entrada.narrationUrl);
   const music = mediaSegura(entrada.musicUrl);
   const audioTracks: string[] = [];
@@ -469,7 +557,6 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
     <div
       id="root"
       data-composition-id="main"
-      data-no-timeline
       data-start="0"
       data-duration="${total}"
       data-width="${width}"
@@ -481,6 +568,7 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
       ${blocks.join("\n      ")}
       ${audioTracks.join("\n      ")}
     </div>
+    ${timelineScript(tweens, total)}
   </body>
 </html>`;
 }

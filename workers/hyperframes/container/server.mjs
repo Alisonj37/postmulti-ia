@@ -13,7 +13,7 @@
 
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { mkdir, rm, writeFile, readFile, stat } from "node:fs/promises";
+import { mkdir, rm, writeFile, readFile, stat, copyFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { randomUUID } from "node:crypto";
@@ -154,6 +154,9 @@ async function checa(cmd, args) {
  * um container que acumula projetos de renders falhados enche o disco e passa
  * a falhar por um motivo que não tem nada a ver com o vídeo pedido.
  */
+/** Onde o Dockerfile deixa o GSAP, pronto para acompanhar cada composição. */
+const GSAP_PATH = "/app-gsap.min.js";
+
 async function renderJob(body, aoProgredir) {
   const jobId = body.jobId || randomUUID();
   const workDir = path.join(TMP_ROOT, jobId);
@@ -168,6 +171,18 @@ async function renderJob(body, aoProgredir) {
       throw new Error("A composição veio vazia: 'html' é obrigatório.");
     }
     await writeFile(path.join(projectDir, "index.html"), body.html, "utf-8");
+
+    // O GSAP acompanha toda composição. Ele vem da imagem, não de um CDN: o
+    // renderizador percorre o vídeo movendo a timeline do GSAP, e sem ela só a
+    // primeira cena é pintada. Falta dele devolveria vídeo preto sem erro
+    // nenhum, então a ausência vira falha explícita aqui.
+    try {
+      await copyFile(GSAP_PATH, path.join(projectDir, "gsap.min.js"));
+    } catch (erro) {
+      throw new Error(
+        `A imagem não tem o GSAP em ${GSAP_PATH} — sem ele o vídeo sairia sem timeline, com uma cena só. (${erro.message})`,
+      );
+    }
 
     // Arquivos auxiliares da composição (css, dados). Mídia grande NÃO vem por
     // aqui: vem por URL, que o próprio HyperFrames busca.
