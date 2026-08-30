@@ -47,6 +47,27 @@ ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
 ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium
 ENV CONTAINER=true
 
+# ── MODO DE POUCA MEMÓRIA, LIGADO À FORÇA.
+#
+# O primeiro render de verdade na Cloudflare morreu com
+# "Container suddenly disconnected" — a assinatura de estouro de memória.
+#
+# O HyperFrames decide sozinho se está num sistema apertado, e decide BEM: ele
+# lê o limite do cgroup, não a memória do host. O problema é o limiar, que é
+# de 8 GiB. O maior container da Cloudflare (standard-4) tem 12 GiB, ficou
+# ACIMA do limiar, e o motor concluiu que havia memória sobrando.
+#
+# A conclusão está certa para um servidor comum e errada aqui, e a diferença é
+# o que acontece ao passar do limite: num servidor, o sistema arruma espaço;
+# aqui a plataforma MATA o container. 12 GiB não é folga, é teto — e não dá
+# para subir, porque standard-4 já é o maior tipo que existe e os tipos
+# customizados têm o mesmo teto (verificado na documentação da Cloudflare).
+#
+# Por isso a decisão sai da detecção automática e vira explícita. Fica como
+# ARG para dar para desligar em teste, sem editar o arquivo.
+ARG LOW_MEMORY_MODE=true
+ENV PRODUCER_LOW_MEMORY_MODE=${LOW_MEMORY_MODE}
+
 # O navegador de verdade da renderização, vindo do chrome-for-testing (build do
 # Google, versionado), e não do apt.
 RUN npx --yes @puppeteer/browsers install chrome-headless-shell@${CHROME_HEADLESS_SHELL} \

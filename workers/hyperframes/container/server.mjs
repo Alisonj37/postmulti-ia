@@ -33,6 +33,28 @@ const TMP_ROOT = "/tmp/postmulti";
  */
 const RENDER_TIMEOUT_MS = 10 * 60 * 1000;
 
+/**
+ * Quanta memória este container REALMENTE tem, segundo o cgroup.
+ *
+ * O primeiro render na Cloudflare morreu por estouro de memória, e descobrir
+ * isso custou uma investigação inteira. Expor o número no /ready transforma a
+ * próxima suspeita numa leitura: dá para comparar o que o container acha que
+ * tem com o que a plataforma prometeu.
+ */
+async function memoriaDoCgroup() {
+  for (const caminho of ["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"]) {
+    try {
+      const bruto = (await readFile(caminho, "utf-8")).trim();
+      if (bruto === "max") return "sem limite";
+      const n = Number(bruto);
+      if (Number.isFinite(n) && n > 0) return `${Math.round(n / 1024 / 1024)} MiB`;
+    } catch {
+      /* tenta o próximo caminho */
+    }
+  }
+  return "desconhecida";
+}
+
 /** PRODUCER_HEADLESS_SHELL_PATH foi gravado pela build (ver Dockerfile). */
 async function shellPathFromImage() {
   try {
@@ -178,13 +200,24 @@ const server = createServer(async (req, res) => {
   // depende, porque um container que aceita trabalho sem elas só descobre o
   // problema depois de o usuário esperar.
   if (req.method === "GET" && req.url === "/ready") {
-    const [hyperframes, ffmpeg, shell] = await Promise.all([
+    const [hyperframes, ffmpeg, shell, memoria] = await Promise.all([
       checa("hyperframes", ["--version"]),
       checa("ffmpeg", ["-version"]),
       shellPathFromImage().then((p) => Boolean(p)),
+      memoriaDoCgroup(),
     ]);
     const ok = hyperframes && ffmpeg && shell;
-    json(ok ? 200 : 503, { ok, hyperframes, ffmpeg, chromium: shell });
+    json(ok ? 200 : 503, {
+      ok,
+      hyperframes,
+      ffmpeg,
+      chromium: shell,
+      memoria,
+      // Acima de 8 GiB o HyperFrames desligaria o modo econômico sozinho, e na
+      // Cloudflare isso mata o container. Aqui a decisão é explícita — ver o
+      // Dockerfile.
+      modoPoucaMemoria: process.env.PRODUCER_LOW_MEMORY_MODE ?? "(automático)",
+    });
     return;
   }
 
