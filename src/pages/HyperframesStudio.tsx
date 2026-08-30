@@ -186,7 +186,11 @@ export default function HyperframesStudio() {
     async (index: number, query: string) => {
       const clean = query.trim();
       if (!clean) return;
-      const result = await findFreeSceneAssets([clean], formato);
+      const cena = scenes[index];
+      const result = await findFreeSceneAssets([clean], formato, {
+        sceneTexts: [[cena?.headline, cena?.body].filter(Boolean).join(". ") || clean],
+        topic: script || clean,
+      });
       const asset = result.assets[0];
       if (!asset) throw new Error(`Não encontrei fotografia CC0/domínio público para “${clean}”.`);
       updateScene(index, {
@@ -199,7 +203,10 @@ export default function HyperframesStudio() {
         stored: asset.stored,
       });
     },
-    [formato, updateScene],
+    // scenes e script entram porque a busca agora manda o texto da cena junto:
+    // sem eles o callback congelaria o roteiro antigo e traduziria o texto
+    // errado depois de qualquer edição.
+    [formato, updateScene, scenes, script],
   );
 
   const montarCenasDoRoteiro = useCallback(async () => {
@@ -213,7 +220,10 @@ export default function HyperframesStudio() {
       const planned = planScriptScenes(script, duracao, { topic: script, brand, cta, logoUrl });
       if (planned.length < 3) throw new Error("O roteiro não gerou cenas suficientes.");
       setScenes(planned);
-      const result = await findFreeSceneAssets(planned.map((scene) => scene.query), formato);
+      const result = await findFreeSceneAssets(planned.map((scene) => scene.query), formato, {
+        sceneTexts: planned.map((scene) => [scene.headline, scene.body].filter(Boolean).join(". ")),
+        topic: script,
+      });
       const ready: StudioScene[] = planned.map((scene, index) => {
         const asset = result.assets[index];
         if (!asset) return scene;
@@ -229,8 +239,20 @@ export default function HyperframesStudio() {
       });
       setScenes(ready);
       if (ready[0]?.headline) setTitle(ready[0].headline);
+      // ZERO FOTO NÃO É SUCESSO. O aviso verde dizendo "0 fotografias
+      // encontradas" fez o vídeo ser renderizado sem imagem nenhuma, com a
+      // tela dando a entender que estava tudo certo.
       const found = ready.filter((scene) => scene.mediaUrl).length;
-      toast.success(`${ready.length} cenas montadas; ${found} fotografias gratuitas encontradas.`);
+      if (found === 0) {
+        toast.error(
+          `${ready.length} cenas montadas, mas NENHUMA fotografia foi encontrada — o vídeo sairia só com fundo colorido. ` +
+            "Tente um tema mais concreto, ou escolha a imagem de cada cena à mão antes de renderizar.",
+        );
+      } else if (found < ready.length) {
+        toast.warning(`${ready.length} cenas montadas, mas só ${found} com fotografia. As demais ficam sem imagem.`);
+      } else {
+        toast.success(`${ready.length} cenas montadas, todas com fotografia gratuita.`);
+      }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Não foi possível montar as cenas.");
     } finally {

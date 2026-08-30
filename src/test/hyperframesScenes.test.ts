@@ -33,3 +33,15 @@ describe("planejamento gratuito de cenas", () => {
     expect(planScriptScenes("   ", 10)).toEqual([]);
   });
 });
+
+describe("a busca de cada cena", () => {
+  it("CADA CENA PEDE UMA COISA DIFERENTE", async () => {
+    // O tema entrava na frente e o corte em quatro termos consumia tudo nele:
+    // as três cenas pediam a mesma busca, e a de-duplicação deixava a segunda
+    // e a terceira sem imagem. Um vídeo com uma foto só parece travado.
+    const roteiro =
+      "O novo celular chegou ao Brasil com câmera melhor. O preço assustou muita gente. Vale a pena trocar agora?";
+    const buscas = planScriptScenes(roteiro, 10, { topic: roteiro }).map((c) => c.query);
+    expect(new Set(buscas).size).toBe(buscas.length);
+  });
+});

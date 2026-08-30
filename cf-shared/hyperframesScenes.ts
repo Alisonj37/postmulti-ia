@@ -83,15 +83,26 @@ function headlineFrom(text: string, fallback: string): string {
   return words.length > 8 ? `${headline}…` : headline;
 }
 
-export function sceneSearchQuery(topic: string, sceneText: string): string {
-  const combined = cleanText(`${topic} ${sceneText}`);
-  const phrases = PHRASE_TRANSLATIONS.filter(([pattern]) => pattern.test(combined)).map(([, translation]) => translation);
-  const raw = combined
+const palavrasDe = (texto: string): string[] =>
+  cleanText(texto)
     .toLocaleLowerCase("pt-BR")
     .replace(/[^\p{L}\p{N}\s-]/gu, " ")
     .split(/\s+/)
     .filter((word) => word.length > 2 && !STOPWORDS.has(word));
-  const unique = [...new Set(raw)].slice(0, 7);
+
+/**
+ * Caminho de reserva, usado quando a conversão pelo modelo não está disponível
+ * (ver cf-shared/hyperframesQueries).
+ *
+ * AS PALAVRAS DA CENA VÊM PRIMEIRO, e as do tema só completam. Antes o tema
+ * entrava na frente e o corte em quatro termos consumia tudo nele: as três
+ * cenas pediam exatamente a mesma busca, e a de-duplicação deixava a segunda e
+ * a terceira sem imagem. No melhor caso, uma foto para o vídeo inteiro.
+ */
+export function sceneSearchQuery(topic: string, sceneText: string): string {
+  const combined = cleanText(`${topic} ${sceneText}`);
+  const phrases = PHRASE_TRANSLATIONS.filter(([pattern]) => pattern.test(combined)).map(([, translation]) => translation);
+  const unique = [...new Set([...palavrasDe(sceneText), ...palavrasDe(topic)])].slice(0, 7);
   const translated = unique.flatMap((word) => (PORTUGUESE_TO_ENGLISH[word] || "").split(" ")).filter(Boolean);
   return [...new Set([...phrases.flatMap((phrase) => phrase.split(" ")), ...translated, ...unique])]
     .slice(0, 4)

@@ -98,16 +98,39 @@ export interface FreeSceneAsset {
 }
 
 /** Busca apenas fotografias CC0/domínio público; não usa Kie.ai nem créditos pagos. */
+export interface FreeSceneAssetsResult {
+  assets: Array<FreeSceneAsset | null>;
+  /** As buscas efetivamente usadas — traduzidas, quando deu. */
+  queries: string[];
+  /** Verdadeiro quando o servidor converteu as buscas para inglês. */
+  traduzidas: boolean;
+  provider: "openverse";
+  paidCreditsRequired: false;
+}
+
+/**
+ * O TEXTO DAS CENAS VAI JUNTO, e não só a busca pronta: o corte feito aqui no
+ * navegador sai em português quando o assunto foge do dicionário fixo, e o
+ * acervo é indexado em inglês. Com o texto, o servidor converte antes de
+ * buscar — foi a falta disso que fez vídeo sair sem imagem nenhuma.
+ */
 export async function findFreeSceneAssets(
   queries: string[],
   format: { width: number; height: number },
-): Promise<{ assets: Array<FreeSceneAsset | null>; provider: "openverse"; paidCreditsRequired: false }> {
+  contexto: { sceneTexts?: string[]; topic?: string } = {},
+): Promise<FreeSceneAssetsResult> {
   const response = await apiFetch("/api/hyperframes-assets", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ queries, width: format.width, height: format.height }),
+    body: JSON.stringify({
+      queries,
+      sceneTexts: contexto.sceneTexts,
+      topic: contexto.topic,
+      width: format.width,
+      height: format.height,
+    }),
   });
   const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok) throw new Error((data.error as string) || `Erro ${response.status}`);
-  return data as { assets: Array<FreeSceneAsset | null>; provider: "openverse"; paidCreditsRequired: false };
+  return data as unknown as FreeSceneAssetsResult;
 }
