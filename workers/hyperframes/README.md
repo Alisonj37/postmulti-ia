@@ -93,8 +93,8 @@ docker build -t hf-renderer .
 docker run --rm hf-renderer cat /app-renderer-version.json
 ```
 
-Pegue o número que aparecer e fixe em `ARG CHROME_HEADLESS_SHELL` **antes de
-produção** — só aí a imagem passa a ser reproduzível.
+O `ARG CHROME_HEADLESS_SHELL` está fixado na versão validada pelo smoke test;
+este comando confirma que a build continua usando a mesma versão.
 
 ## Smoke test
 

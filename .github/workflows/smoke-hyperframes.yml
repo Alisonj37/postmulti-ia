@@ -43,11 +43,13 @@ jobs:
           echo '```json' >> "$GITHUB_STEP_SUMMARY"
           docker run --rm hf-renderer cat /app-renderer-version.json | tee -a "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          echo "Fixe \`chromeHeadlessShell\` em \`ARG CHROME_HEADLESS_SHELL\` no Dockerfile." >> "$GITHUB_STEP_SUMMARY"
+          echo "A versão acima deve coincidir com \`ARG CHROME_HEADLESS_SHELL\` no Dockerfile." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Subir o container
         run: |
-          docker run -d --rm --name hf -p 8099:8080 hf-renderer
+          # Sem --rm: se o processo cair antes do /ready, os logs continuam
+          # disponíveis e mostram a causa em vez de "No such container".
+          docker run -d --name hf -p 8099:8080 hf-renderer
           echo "container no ar"
 
       # /ready é o portão: sem hyperframes, ffmpeg e chrome-headless-shell não
@@ -173,7 +175,7 @@ jobs:
 
       - name: Derrubar o container
         if: always()
-        run: docker stop hf || true
+        run: docker rm -f hf || true
 
       # ÚLTIMO passo de propósito. Este número é o que falta para fixar o ARG e
       # tornar a imagem reproduzível, e o log de build tem milhares de linhas —
