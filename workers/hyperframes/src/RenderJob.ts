@@ -7,7 +7,7 @@
 // por container, escalando em instâncias e não em paralelismo dentro da mesma.
 
 import { Container } from "@cloudflare/containers";
-import { PROGRESS, jobKey, type RenderJobRecord, type RenderStatus } from "./types.js";
+import { PROGRESS, declaredLength, jobKey, type RenderJobRecord, type RenderStatus } from "./types.js";
 
 export interface Env {
   PMIA_KV: KVNamespace;
@@ -129,7 +129,18 @@ export class RenderJob extends Container<Env> {
       // Hierarquia do plano (Fase 7), sem o nível de usuário: este aplicativo
       // tem um dono, não inquilinos. Ver docs/hyperframes-auditoria.md.
       const chave = `hyperframes/projects/${payload.projectId || "avulso"}/renders/${jobId}/output.mp4`;
-      await this.env.PMIA_MEDIA.put(chave, resposta.body, {
+
+      if (!resposta.body) throw new Error("O renderer respondeu sem corpo — o vídeo não chegou.");
+
+      // O R2 recusa stream sem tamanho conhecido, e o proxy do binding de
+      // Container perde essa marca ao repassar a resposta. Ver declaredLength
+      // em types.ts: é o mesmo tropeço que o editor de vídeo já tinha
+      // resolvido, e que voltou inteiro aqui por eu ter copiado o formato do
+      // VideoJob sem trazer esta lição junto.
+      const tamanho = declaredLength(resposta.headers.get("content-length"));
+      const corpo = tamanho ? resposta.body.pipeThrough(new FixedLengthStream(tamanho)) : resposta.body;
+
+      await this.env.PMIA_MEDIA.put(chave, corpo, {
         httpMetadata: { contentType: "video/mp4" },
       });
 

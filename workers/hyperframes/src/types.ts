@@ -61,3 +61,35 @@ export interface RenderJobRecord {
 }
 
 export const jobKey = (jobId: string) => `hf_job:${jobId}`;
+
+/**
+ * O tamanho declarado por uma resposta, ou null quando não dá para confiar.
+ *
+ * POR QUE ISTO EXISTE, e por que está DUPLICADO em relação ao editor de vídeo:
+ *
+ * O R2 recusa stream de tamanho desconhecido:
+ *
+ *   "Provided readable stream must have a known length
+ *    (request/response body or readable half of FixedLengthStream)"
+ *
+ * O container manda `content-length` — ele faz stat() do arquivo antes de
+ * responder. Mas o proxy do binding de Container PERDE a marca de "tamanho
+ * fixo" ao repassar a resposta, e aí o R2 não aceita. A saída é reembrulhar em
+ * FixedLengthStream, que devolve a garantia sem carregar o vídeo inteiro na
+ * memória — e memória já foi causa de OOM neste projeto.
+ *
+ * O workers/video-editor resolve o mesmo problema com o mesmo recurso. A
+ * duplicação é deliberada e segue a convenção já registrada em
+ * workers/video-editor/src/types.ts: estes Workers não compartilham grafo de
+ * build com cf-shared. O que NÃO pode se perder é a explicação — foi por ela
+ * ter ficado só lá que este bug voltou inteiro aqui.
+ *
+ * Sem número utilizável devolve null de propósito: um FixedLengthStream com
+ * tamanho errado TRUNCA o vídeo em silêncio, o que é bem pior do que o R2
+ * reclamar de forma clara.
+ */
+export function declaredLength(contentLength: string | null | undefined): number | null {
+  if (!contentLength) return null;
+  const n = Number(contentLength);
+  return Number.isFinite(n) && Number.isInteger(n) && n > 0 ? n : null;
+}
