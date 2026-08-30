@@ -1,131 +1,59 @@
 <!doctype html>
-<!--
-  Composição do SMOKE TEST — a menor renderização que prova o caminho inteiro.
-  Fase 50 do plano: 9:16, poucos segundos, título + imagem, sem IA e sem TTS.
-
-  A estrutura NÃO foi inventada: é a do template oficial que vem em
-  hyperframes@0.8.17 (dist/templates/blank/index.html). Os atributos que o
-  motor lê são data-composition-id, data-start, data-duration, data-width e
-  data-height no #root, e o mesmo trio nos elementos com class="clip"; a
-  animação vem de window.__timelines["main"], uma timeline GSAP pausada que o
-  renderer avança quadro a quadro.
-
-  POR QUE NÃO USA GSAP, DIFERENTE DO TEMPLATE OFICIAL:
-
-  O template oficial carrega GSAP de CDN. Rodando `hyperframes check` nesta
-  composição com o GSAP incluído, o resultado foi:
-
-      request_failed: Failed to load gsap.min.js: net::ERR_TUNNEL_CONNECTION_FAILED
-      page_error: gsap is not defined
-      sweep_static: Timeline did not advance under seek
-
-  Ou seja: sem rede, a animação some e a verificação de timeline falha. Num
-  SMOKE TEST isso é inaceitável — ele existe para dizer se o NOSSO caminho
-  funciona, e uma queda de CDN apareceria como defeito do renderer, mandando
-  quem investiga para o lugar errado.
-
-  A animação aqui é CSS puro. Não depende de rede nenhuma, e o motor sabe
-  posicionar animação CSS no tempo do mesmo jeito que faz com GSAP.
--->
+<!-- Composição determinística do teste Final: 10 s, três cenas e áudio 48 kHz. -->
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=1080, height=1920" />
     <style>
-      * { margin: 0; padding: 0; box-sizing: border-box; }
-      html, body {
-        width: 1080px;
-        height: 1920px;
-        overflow: hidden;
-        background: #0b1120;
-      }
-      body { font-family: "Liberation Sans", Arial, sans-serif; }
-      .fundo {
-        position: absolute;
-        inset: 0;
-        background: radial-gradient(circle at 50% 35%, #1e3a8a 0%, #0b1120 70%);
-      }
-      .marca {
-        position: absolute;
-        top: 120px;
-        left: 80px;
-        font-size: 34px;
-        letter-spacing: 6px;
-        color: #38bdf8;
-        text-transform: uppercase;
-      }
-      .titulo {
-        position: absolute;
-        top: 700px;
-        left: 80px;
-        right: 80px;
-        font-size: 104px;
-        line-height: 1.08;
-        font-weight: 800;
-        color: #ffffff;
-      }
-      .linha {
-        position: absolute;
-        top: 1080px;
-        left: 80px;
-        width: 240px;
-        height: 10px;
-        background: #38bdf8;
-      }
-      .rodape {
-        position: absolute;
-        bottom: 140px;
-        left: 80px;
-        right: 80px;
-        font-size: 40px;
-        color: #94a3b8;
-      }
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body { width: 1080px; height: 1920px; overflow: hidden; background: #060b17; }
+      body { font-family: "Liberation Sans", Arial, sans-serif; color: white; }
+      .clip { position: absolute; }
+      .scene { inset: 0; overflow: hidden; }
+      .scene::before { content: ""; position: absolute; inset: -8%; }
+      .copy { position: absolute; z-index: 2; left: 76px; right: 76px; }
+      .eyebrow { color: #67e8f9; font-size: 34px; font-weight: 800; letter-spacing: 8px; text-transform: uppercase; }
+      h1 { margin-top: 32px; font-size: 112px; line-height: 1.02; }
+      p { margin-top: 38px; color: #dbeafe; font-size: 48px; line-height: 1.25; }
+      .pill { display: inline-block; margin-top: 58px; padding: 24px 38px; border-radius: 999px; background: #22d3ee; color: #06111c; font-size: 42px; font-weight: 900; }
+      .counter { position: absolute; z-index: 3; right: 72px; top: 72px; font-size: 30px; color: #bae6fd; }
 
-      /* Animações em CSS puro. `both` mantém o estado inicial antes de começar
-         e o final depois de terminar — sem isso, o quadro capturado fora da
-         janela da animação sairia sem o efeito. */
-      @keyframes surgirDeCima {
-        from { opacity: 0; transform: translateY(-30px); }
-        to   { opacity: 1; transform: translateY(0); }
-      }
-      @keyframes surgirDeBaixo {
-        from { opacity: 0; transform: translateY(60px); }
-        to   { opacity: 1; transform: translateY(0); }
-      }
-      @keyframes crescerLateral {
-        from { transform: scaleX(0); }
-        to   { transform: scaleX(1); }
-      }
-      @keyframes aparecer {
-        from { opacity: 0; }
-        to   { opacity: 1; }
-      }
+      @keyframes fadeIn { from { opacity: 0; } to { opacity: 1; } }
+      @keyframes fadeOut { from { opacity: 1; } to { opacity: 0; } }
+      @keyframes slideUp { from { opacity: 0; transform: translateY(70px); } to { opacity: 1; transform: translateY(0); } }
+      @keyframes slideLeft { from { opacity: 0; transform: translateX(90px); } to { opacity: 1; transform: translateX(0); } }
+      @keyframes zoomSlow { from { transform: scale(1); } to { transform: scale(1.12); } }
+      @keyframes panRight { from { transform: scale(1.12) translateX(-3%); } to { transform: scale(1.12) translateX(3%); } }
 
-      #marca  { animation: surgirDeCima 0.6s ease-out 0s both; }
-      #titulo { animation: surgirDeBaixo 0.9s ease-out 0.3s both; }
-      #linha  { transform-origin: left center; animation: crescerLateral 0.6s ease-out 0.9s both; }
-      #rodape { animation: aparecer 0.6s ease-out 1.2s both; }
+      #scene-1 { animation: fadeIn .3s ease-out 0s both, fadeOut .3s ease-in 2.2s forwards; }
+      #scene-1::before { background: radial-gradient(circle at 28% 30%, #155e75, #071225 68%); animation: zoomSlow 2.5s linear 0s both; }
+      #scene-1 .copy { top: 570px; animation: slideUp .7s ease-out .18s both; }
+
+      #scene-2 { animation: fadeIn .3s ease-out 2.2s both, fadeOut .3s ease-in 6.7s forwards; }
+      #scene-2::before { background: linear-gradient(120deg, #172554, #0f766e 52%, #071225); animation: panRight 4.8s ease-in-out 2.2s both; }
+      #scene-2 .copy { top: 400px; animation: slideLeft .7s ease-out 2.55s both; }
+      #scene-2 .panel { margin-top: 74px; padding: 54px; border: 2px solid rgba(165,243,252,.45); border-radius: 38px; background: rgba(5,17,34,.72); }
+
+      #scene-3 { animation: fadeIn .3s ease-out 6.7s both, fadeOut .3s ease-in 9.7s forwards; }
+      #scene-3::before { background: radial-gradient(circle at 50% 42%, #164e63, #050914 72%); animation: zoomSlow 3.3s linear 6.7s both; }
+      #scene-3 .copy { top: 520px; text-align: center; animation: slideUp .7s ease-out 7.05s both; }
     </style>
   </head>
   <body>
-    <div
-      id="root"
-      data-composition-id="main"
-      data-no-timeline
-      data-start="0"
-      data-duration="4"
-      data-width="1080"
-      data-height="1920"
-    >
-      <div id="fundo" class="clip fundo" data-start="0" data-duration="4" data-track-index="0"></div>
-      <div id="marca" class="clip marca" data-start="0" data-duration="4" data-track-index="1">PostMulti IA</div>
-      <div id="titulo" class="clip titulo" data-start="0" data-duration="4" data-track-index="2">
-        O renderer está de pé.
-      </div>
-      <div id="linha" class="clip linha" data-start="0" data-duration="4" data-track-index="3"></div>
-      <div id="rodape" class="clip rodape" data-start="0" data-duration="4" data-track-index="4">
-        HyperFrames Studio · smoke test
-      </div>
+    <div id="root" data-composition-id="main" data-no-timeline data-start="0" data-duration="10" data-width="1080" data-height="1920" data-fps="30" data-scene-count="3">
+      <section id="scene-1" class="clip scene" data-start="0" data-duration="2.5" data-track-index="0">
+        <div class="counter">01 / 03</div>
+        <div class="copy"><div class="eyebrow">PostMulti IA</div><h1>Vídeos que realmente se movem.</h1></div>
+      </section>
+      <section id="scene-2" class="clip scene" data-start="2.2" data-duration="4.8" data-track-index="10">
+        <div class="counter">02 / 03</div>
+        <div class="copy"><div class="eyebrow">HyperFrames</div><div class="panel"><h1>Qualidade Final</h1><p>Timeline dinâmica, mídia segura e render H.264 com CRF 18.</p></div></div>
+      </section>
+      <section id="scene-3" class="clip scene" data-start="6.7" data-duration="3.3" data-track-index="20">
+        <div class="counter">03 / 03</div>
+        <div class="copy"><div class="eyebrow">Pronto para publicar</div><h1>Crie. Revise. Publique.</h1><div class="pill">PostMulti IA</div></div>
+      </section>
+      <audio id="smoke-audio" src="__AUDIO_SRC__" data-start="0" data-duration="10" data-volume="0.22"></audio>
     </div>
   </body>
 </html>

@@ -47,6 +47,8 @@ export default {
       const body = (await request.json()) as {
         html?: string;
         files?: Record<string, string>;
+        /** Arquivos binários em base64, usados por mídia/TTS empacotada. */
+        binaryFiles?: Record<string, string>;
         projectId?: string;
         templateId?: string;
         fps?: number;
@@ -76,6 +78,7 @@ export default {
         width: body.width,
         height: body.height,
         fps: body.fps,
+        quality: body.quality,
         retryCount: 0,
         createdAt: agora,
         updatedAt: agora,
@@ -97,7 +100,7 @@ export default {
     const progresso = url.pathname.match(/^\/jobs\/([^/]+)\/progress$/);
     if (request.method === "POST" && progresso) {
       const jobId = progresso[1];
-      const { step, stage } = (await request.json()) as { step?: string; stage?: string };
+      const { step, stage, progress } = (await request.json()) as { step?: string; stage?: string; progress?: number };
       const raw = await env.PMIA_KV.get(jobKey(jobId));
       if (raw) {
         const atual = JSON.parse(raw) as RenderJobRecord;
@@ -107,7 +110,15 @@ export default {
         if (atual.status === "preparing" || atual.status === "rendering") {
           await env.PMIA_KV.put(
             jobKey(jobId),
-            JSON.stringify({ ...atual, stage: step || atual.stage, updatedAt: Date.now() }),
+            JSON.stringify({
+              ...atual,
+              stage: step || atual.stage,
+              progress:
+                typeof progress === "number" && Number.isFinite(progress)
+                  ? Math.max(atual.progress, Math.min(94, Math.round(progress)))
+                  : atual.progress,
+              updatedAt: Date.now(),
+            }),
             { expirationTtl: 60 * 60 * 24 * 7 },
           );
         }

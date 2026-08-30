@@ -10,7 +10,20 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Film, Loader2, Play, AlertTriangle, PowerOff, Download, CheckCircle2, Send, Images } from "lucide-react";
+import {
+  Film,
+  Loader2,
+  Play,
+  AlertTriangle,
+  PowerOff,
+  Download,
+  CheckCircle2,
+  Send,
+  Images,
+  WandSparkles,
+  RefreshCw,
+  Trash2,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -18,10 +31,25 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
 import { FORMATOS, type AspectRatio, type RenderQuality } from "../../cf-shared/hyperframes";
-import { TEMPLATES, buildComposition } from "../../cf-shared/hyperframesTemplates";
+import {
+  MOTION_EFFECTS,
+  SCENE_LAYOUTS,
+  TEMPLATES,
+  TRANSITIONS,
+  assetResolutionWarning,
+  buildComposition,
+  type MediaFit,
+  type MediaType,
+  type MotionEffect,
+  type SceneLayout,
+  type TemplateSceneInput,
+  type TransitionKind,
+} from "../../cf-shared/hyperframesTemplates";
+import { planScriptScenes } from "../../cf-shared/hyperframesScenes";
 import {
   ModuloDesligado,
   createProject,
+  findFreeSceneAssets,
   getRenderStatus,
   requestRender,
   updateProject,
@@ -34,15 +62,35 @@ const POLL_MS = 3000;
 /** Estados em que ainda faz sentido continuar perguntando. */
 const VIVOS = ["queued", "preparing", "rendering", "uploading"];
 
+type StudioScene = TemplateSceneInput & {
+  query: string;
+  credit?: string;
+  sourcePage?: string;
+  stored?: boolean;
+};
+
 export default function HyperframesStudio() {
   const [templateId, setTemplateId] = useState(TEMPLATES[0].id);
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("9:16");
-  const [duracao, setDuracao] = useState(6);
+  const [duracao, setDuracao] = useState(10);
+  const [script, setScript] = useState("");
   const [title, setTitle] = useState("O renderer está de pé.");
   const [subtitle, setSubtitle] = useState("");
   const [brand, setBrand] = useState("PostMulti IA");
   const [cta, setCta] = useState("");
   const [imageUrl, setImageUrl] = useState("");
+  const [mediaType, setMediaType] = useState<MediaType>("image");
+  const [mediaFit, setMediaFit] = useState<MediaFit>("cover");
+  const [layout, setLayout] = useState<SceneLayout>("media-fullscreen");
+  const [motion, setMotion] = useState<MotionEffect>("zoomSlow");
+  const [transition, setTransition] = useState<TransitionKind>("crossfade");
+  const [logoUrl, setLogoUrl] = useState("");
+  const [narrationUrl, setNarrationUrl] = useState("");
+  const [musicUrl, setMusicUrl] = useState("");
+  const [captions, setCaptions] = useState("");
+  const [assetWarning, setAssetWarning] = useState<string | null>(null);
+  const [scenes, setScenes] = useState<StudioScene[]>([]);
+  const [montandoCenas, setMontandoCenas] = useState(false);
 
   const [projectId, setProjectId] = useState<string | null>(null);
   const [job, setJob] = useState<RenderJob | null>(null);
@@ -62,14 +110,133 @@ export default function HyperframesStudio() {
         brand,
         cta,
         imageUrl,
+        mediaUrl: imageUrl,
+        mediaType,
+        mediaFit,
+        layout,
+        motion,
+        transition,
+        logoUrl,
+        narrationUrl,
+        musicUrl,
+        captions,
+        scenes: scenes.length >= 3 ? scenes : undefined,
         width: formato.width,
         height: formato.height,
         durationSeconds: duracao,
       }),
-    [templateId, title, subtitle, brand, cta, imageUrl, formato, duracao],
+    [
+      templateId,
+      title,
+      subtitle,
+      brand,
+      cta,
+      imageUrl,
+      mediaType,
+      mediaFit,
+      layout,
+      motion,
+      transition,
+      logoUrl,
+      narrationUrl,
+      musicUrl,
+      captions,
+      scenes,
+      formato,
+      duracao,
+    ],
   );
 
+  useEffect(() => {
+    setAssetWarning(null);
+    const src = imageUrl.trim();
+    if (!src || !/^https?:\/\//i.test(src)) return;
+
+    if (mediaType === "video") {
+      const media = document.createElement("video");
+      media.preload = "metadata";
+      media.onloadedmetadata = () =>
+        setAssetWarning(assetResolutionWarning(media.videoWidth, media.videoHeight, formato.width, formato.height, mediaFit));
+      media.onerror = () => setAssetWarning("Não foi possível validar a resolução do vídeo antes do render.");
+      media.src = src;
+      return () => {
+        media.removeAttribute("src");
+        media.load();
+      };
+    }
+
+    const media = new Image();
+    media.onload = () =>
+      setAssetWarning(assetResolutionWarning(media.naturalWidth, media.naturalHeight, formato.width, formato.height, mediaFit));
+    media.onerror = () => setAssetWarning("Não foi possível validar a resolução da imagem antes do render.");
+    media.src = src;
+    return () => {
+      media.onload = null;
+      media.onerror = null;
+    };
+  }, [imageUrl, mediaType, mediaFit, formato.width, formato.height]);
+
   const rodando = job ? VIVOS.includes(job.status) : false;
+
+  const updateScene = useCallback((index: number, patch: Partial<StudioScene>) => {
+    setScenes((current) => current.map((scene, sceneIndex) => (sceneIndex === index ? { ...scene, ...patch } : scene)));
+  }, []);
+
+  const buscarFotoCena = useCallback(
+    async (index: number, query: string) => {
+      const clean = query.trim();
+      if (!clean) return;
+      const result = await findFreeSceneAssets([clean], formato);
+      const asset = result.assets[0];
+      if (!asset) throw new Error(`Não encontrei fotografia CC0/domínio público para “${clean}”.`);
+      updateScene(index, {
+        mediaUrl: asset.url,
+        mediaType: "image",
+        mediaFit: "cover",
+        query: clean,
+        credit: [asset.title, asset.creator, asset.license].filter(Boolean).join(" · "),
+        sourcePage: asset.sourcePage,
+        stored: asset.stored,
+      });
+    },
+    [formato, updateScene],
+  );
+
+  const montarCenasDoRoteiro = useCallback(async () => {
+    if (!script.trim()) {
+      toast.error("Escreva o roteiro ou tema do vídeo primeiro.");
+      return;
+    }
+    setMontandoCenas(true);
+    setJob(null);
+    try {
+      const planned = planScriptScenes(script, duracao, { topic: script, brand, cta, logoUrl });
+      if (planned.length < 3) throw new Error("O roteiro não gerou cenas suficientes.");
+      setScenes(planned);
+      const result = await findFreeSceneAssets(planned.map((scene) => scene.query), formato);
+      const ready: StudioScene[] = planned.map((scene, index) => {
+        const asset = result.assets[index];
+        if (!asset) return scene;
+        return {
+          ...scene,
+          mediaUrl: asset.url,
+          mediaType: "image",
+          mediaFit: "cover",
+          credit: [asset.title, asset.creator, asset.license].filter(Boolean).join(" · "),
+          sourcePage: asset.sourcePage,
+          stored: asset.stored,
+        };
+      });
+      setScenes(ready);
+      if (ready[0]?.headline) setTitle(ready[0].headline);
+      const found = ready.filter((scene) => scene.mediaUrl).length;
+      toast.success(`${ready.length} cenas montadas; ${found} fotografias gratuitas encontradas.`);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível montar as cenas.");
+    } finally {
+      setMontandoCenas(false);
+    }
+  }, [script, duracao, brand, cta, logoUrl, formato]);
 
   // Enquanto o render acontece no servidor, a tela volta para perguntar. Sair
   // da página e voltar não perde nada: o estado mora no KV, não aqui.
@@ -179,6 +346,152 @@ export default function HyperframesStudio() {
             <p className="text-xs text-muted-foreground">{formato.rotulo}</p>
           </div>
 
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <Label>Layout principal</Label>
+              <Select value={layout} onValueChange={(v) => setLayout(v as SceneLayout)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {SCENE_LAYOUTS.map((item) => <SelectItem key={item.id} value={item.id}>{item.nome}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Transição</Label>
+              <Select value={transition} onValueChange={(v) => setTransition(v as TransitionKind)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {TRANSITIONS.map((item) => <SelectItem key={item.id} value={item.id}>{item.nome}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4">
+            <div className="space-y-1">
+              <Label htmlFor="hf-script">Roteiro ou tema do vídeo</Label>
+              <p className="text-xs text-muted-foreground">
+                O roteiro é dividido conforme a duração e recebe uma fotografia temática diferente por cena.
+              </p>
+            </div>
+            <Textarea
+              id="hf-script"
+              value={script}
+              onChange={(event) => setScript(event.target.value)}
+              rows={7}
+              placeholder="Ex.: A inteligência artificial está mudando como pequenas empresas criam conteúdo..."
+            />
+            <Button className="w-full gap-2" onClick={() => void montarCenasDoRoteiro()} disabled={montandoCenas}>
+              {montandoCenas ? <Loader2 className="w-4 h-4 animate-spin" /> : <WandSparkles className="w-4 h-4" />}
+              {montandoCenas ? "Buscando fotos e montando cenas..." : "Montar cenas com fotos gratuitas"}
+            </Button>
+            <p className="text-xs text-green-500">
+              Sem Kie.ai: usa somente imagens CC0/domínio público e não exige créditos pagos.
+            </p>
+          </div>
+
+          {scenes.length >= 3 && (
+            <div className="space-y-3 rounded-xl border border-border p-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <Label>Cenas do roteiro ({scenes.length})</Label>
+                  <p className="text-xs text-muted-foreground">Edite texto, foto, layout e movimento antes do render.</p>
+                </div>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setScenes([])} className="gap-1">
+                  <Trash2 className="w-3.5 h-3.5" /> Limpar
+                </Button>
+              </div>
+
+              {scenes.map((scene, index) => (
+                <div key={index} className="space-y-3 rounded-lg bg-muted/35 p-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-semibold text-foreground">Cena {index + 1}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {index === 0 ? "Gancho" : index === scenes.length - 1 ? "Fechamento" : "Conteúdo"}
+                    </span>
+                  </div>
+                  <Input
+                    value={scene.headline || ""}
+                    onChange={(event) => updateScene(index, { headline: event.target.value })}
+                    placeholder="Manchete da cena"
+                  />
+                  <Textarea
+                    value={scene.body || ""}
+                    onChange={(event) => updateScene(index, { body: event.target.value })}
+                    rows={3}
+                    placeholder="Texto complementar"
+                  />
+                  {scene.mediaUrl && (
+                    <div className="overflow-hidden rounded-md bg-black/20 aspect-video">
+                      <img src={scene.mediaUrl} alt="" className="h-full w-full object-cover" />
+                    </div>
+                  )}
+                  <div className="flex gap-2">
+                    <Input
+                      value={scene.query}
+                      onChange={(event) => updateScene(index, { query: event.target.value })}
+                      placeholder="Busca temática da foto"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon"
+                      title="Buscar outra foto gratuita"
+                      onClick={() =>
+                        void buscarFotoCena(index, scene.query).catch((error) =>
+                          toast.error(error instanceof Error ? error.message : "Busca de foto falhou"),
+                        )
+                      }
+                    >
+                      <RefreshCw className="w-4 h-4" />
+                    </Button>
+                  </div>
+                  <Input
+                    value={scene.mediaUrl || ""}
+                    onChange={(event) => updateScene(index, { mediaUrl: event.target.value })}
+                    placeholder="URL da imagem desta cena"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <Select
+                      value={scene.layout || "media-fullscreen"}
+                      onValueChange={(value) => updateScene(index, { layout: value as SceneLayout })}
+                    >
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {SCENE_LAYOUTS.map((item) => <SelectItem key={item.id} value={item.id}>{item.nome}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                    <Select
+                      value={scene.motion || "zoomSlow"}
+                      onValueChange={(value) => updateScene(index, { motion: value as MotionEffect })}
+                    >
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {MOTION_EFFECTS.map((item) => <SelectItem key={item.id} value={item.id}>{item.nome}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {scene.credit && (
+                    <p className="text-[11px] text-muted-foreground">
+                      {scene.sourcePage ? <a href={scene.sourcePage} target="_blank" rel="noreferrer" className="underline">{scene.credit}</a> : scene.credit}
+                      {scene.stored ? " · cópia no R2" : ""}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="space-y-2">
+            <Label>Motion</Label>
+            <Select value={motion} onValueChange={(v) => setMotion(v as MotionEffect)}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {MOTION_EFFECTS.map((item) => <SelectItem key={item.id} value={item.id}>{item.nome}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+
           <div className="space-y-2">
             <Label htmlFor="hf-titulo">Título</Label>
             <Textarea id="hf-titulo" value={title} onChange={(e) => setTitle(e.target.value)} rows={3} />
@@ -202,7 +515,7 @@ export default function HyperframesStudio() {
                 min={2}
                 max={60}
                 value={duracao}
-                onChange={(e) => setDuracao(Math.min(60, Math.max(2, Number(e.target.value) || 6)))}
+                onChange={(e) => setDuracao(Math.min(60, Math.max(2, Number(e.target.value) || 10)))}
               />
             </div>
           </div>
@@ -212,8 +525,31 @@ export default function HyperframesStudio() {
             <Input id="hf-cta" value={cta} onChange={(e) => setCta(e.target.value)} placeholder="Link na bio" />
           </div>
 
+          <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-2">
+              <Label>Tipo de mídia</Label>
+              <Select value={mediaType} onValueChange={(v) => setMediaType(v as MediaType)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="image">Imagem</SelectItem>
+                  <SelectItem value="video">Vídeo</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Ajuste</Label>
+              <Select value={mediaFit} onValueChange={(v) => setMediaFit(v as MediaFit)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="cover">Cover — recorta</SelectItem>
+                  <SelectItem value="contain">Contain — inteiro</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
           <div className="space-y-2">
-            <Label htmlFor="hf-img">Imagem de fundo (URL)</Label>
+            <Label htmlFor="hf-img">Mídia principal (URL)</Label>
             <Input
               id="hf-img"
               value={imageUrl}
@@ -221,7 +557,39 @@ export default function HyperframesStudio() {
               placeholder="https://..."
             />
             <p className="text-xs text-muted-foreground">
-              Só endereços públicos. Endereço interno é recusado por segurança.
+              Só endereços públicos. A mídia usa cover/contain e nunca é esticada.
+            </p>
+            {assetWarning && (
+              <p className="text-xs text-amber-500 flex items-start gap-1">
+                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                {assetWarning}
+              </p>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="hf-logo">Logo (URL)</Label>
+            <Input id="hf-logo" value={logoUrl} onChange={(e) => setLogoUrl(e.target.value)} placeholder="https://.../logo.png" />
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="hf-captions">Captions</Label>
+            <Textarea id="hf-captions" value={captions} onChange={(e) => setCaptions(e.target.value)} rows={2} placeholder="Legenda exibida na cena principal" />
+          </div>
+
+          <div className="space-y-3 rounded-lg border border-border p-3">
+            <div className="space-y-2">
+              <Label htmlFor="hf-narration">Narração/TTS (URL)</Label>
+              <Input id="hf-narration" value={narrationUrl} onChange={(e) => setNarrationUrl(e.target.value)} placeholder="https://.../narracao.mp3" />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="hf-music">Música (URL)</Label>
+              <Input id="hf-music" value={musicUrl} onChange={(e) => setMusicUrl(e.target.value)} placeholder="https://.../trilha.mp3" />
+            </div>
+            <p className={`text-xs ${narrationUrl || musicUrl ? "text-green-500" : "text-amber-500"}`}>
+              {narrationUrl || musicUrl
+                ? "Áudio será mixado e entregue como AAC 48 kHz."
+                : "Sem narração ou música: o MP4 será silencioso e não terá faixa de áudio."}
             </p>
           </div>
 
@@ -290,6 +658,26 @@ function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
           <span>Salvo na Biblioteca de Mídia, na pasta <strong>HyperFrames</strong>.</span>
         </div>
 
+        {job.outputProbe && (
+          <div className="rounded-md bg-muted/40 p-3 text-xs text-muted-foreground space-y-1">
+            <p className="font-medium text-foreground">Verificação automática (ffprobe)</p>
+            <p>
+              {job.outputProbe.width}×{job.outputProbe.height} · {job.outputProbe.fps} fps · {job.outputProbe.duration?.toFixed(2)}s
+            </p>
+            <p>
+              {job.outputProbe.videoCodec}/{job.outputProbe.pixelFormat}
+              {job.crf ? ` · CRF ${job.crf}` : ""}
+              {job.preset ? ` · preset ${job.preset}` : ""}
+            </p>
+            <p>
+              {job.outputProbe.hasAudio
+                ? `Áudio ${job.outputProbe.audioCodec} · ${job.outputProbe.audioSampleRate} Hz · ${Math.round((job.outputProbe.audioBitrate || 0) / 1000)} kbps`
+                : "Sem faixa de áudio — nenhuma narração ou música foi fornecida."}
+            </p>
+            <p>Tamanho: {formatBytes(job.outputProbe.fileSize)}</p>
+          </div>
+        )}
+
         {job.outputUrl && (
           <>
             <video src={job.outputUrl} controls className="w-full rounded" />
@@ -353,4 +741,10 @@ function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
       </p>
     </div>
   );
+}
+
+function formatBytes(bytes: number | null | undefined): string {
+  if (!bytes || bytes < 0) return "não informado";
+  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 }

@@ -25,13 +25,9 @@ FROM --platform=linux/amd64 node:22-bookworm-slim
 # Versões fixas. O plano é explícito: nada de "latest" em produção.
 ARG HYPERFRAMES_VERSION=0.8.17
 
-# O canal do chrome-headless-shell. "stable" é ALVO MÓVEL: fica aqui como
-# padrão porque não deu para resolver a versão exata no ambiente onde esta
-# imagem foi escrita (googlechromelabs.github.io está bloqueado pelo proxy de
-# saída). A build grava em renderer-version.json a versão que REALMENTE baixou
-# — troque este ARG por esse número antes de produção, e aí a imagem passa a
-# ser reproduzível de verdade.
-ARG CHROME_HEADLESS_SHELL=stable
+# Resolvido pelo smoke test #15. Versão fixa para que um novo release do canal
+# stable não altere Chromium e renderer no mesmo deploy sem revisão.
+ARG CHROME_HEADLESS_SHELL=152.0.7977.64
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates curl unzip ffmpeg chromium \
@@ -97,7 +93,7 @@ RUN SHELL_PATH="$(find /root/.cache/puppeteer -name chrome-headless-shell -type 
     cat /app-renderer-version.json
 
 WORKDIR /app
-COPY container/server.mjs ./container/server.mjs
+COPY container/*.mjs ./container/
 
 ENV PORT=8080
 EXPOSE 8080

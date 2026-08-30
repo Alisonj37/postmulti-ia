@@ -1,0 +1,212 @@
+name: Preview completo do HyperFrames
+
+# Um Container Worker não recebe URL temporária de versão: Cloudflare exige um
+# Wrangler environment separado para testar imagem + Durable Object juntos.
+# Este workflow nunca usa `wrangler deploy` sem `--env preview`.
+# Só manual. O preview sobe um Worker e um Container de verdade na Cloudflare,
+# então rodar sozinho a cada push gastaria deploy sem ninguém pedindo. O botão
+# "Run workflow" aparece na aba Actions assim que este arquivo estiver na
+# branch padrão, e dá para escolher a branch a testar na própria interface —
+# por isso o gatilho não precisa mais trazer o nome de uma branch escrito
+# dentro dele, que sumiria junto com ela.
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: hyperframes-preview
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: workers/hyperframes
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      HYPERFRAMES_SECRET: ${{ secrets.HYPERFRAMES_SECRET }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Instalar dependências
+        run: npm install --no-audit --no-fund
+
+      - name: Conferir credenciais sem exibir valores
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ] || [ -z "$HYPERFRAMES_SECRET" ]; then
+            echo "Faltam CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID ou HYPERFRAMES_SECRET nos secrets do repositório." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "Credenciais necessárias presentes." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publicar Worker e Container de preview
+        run: |
+          set -o pipefail
+          npx wrangler deploy --env preview --containers-rollout=immediate 2>&1 | tee /tmp/preview-deploy.log
+          PREVIEW_URL=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' /tmp/preview-deploy.log | tail -1)
+          if [ -z "$PREVIEW_URL" ]; then
+            echo "Não foi possível extrair a URL do Worker de preview." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "PREVIEW_URL=$PREVIEW_URL" >> "$GITHUB_ENV"
+          echo "Worker isolado: \`$PREVIEW_URL\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Configurar o segredo somente no Worker de preview
+        run: printf '%s' "$HYPERFRAMES_SECRET" | npx wrangler secret put HYPERFRAMES_SECRET --env preview
+
+      - name: Esperar o Worker responder
+        run: |
+          for i in $(seq 1 60); do
+            if curl -sf "$PREVIEW_URL/health" > /tmp/preview-health.json; then
+              echo "Health check do Worker aprovado." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Worker de preview não respondeu /health em 5 minutos." | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - name: Gerar narração TTS e payload vertical de 10 segundos
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq espeak-ng ffmpeg jq
+          espeak-ng -v pt-br -s 180 -w /tmp/tts-source.wav \
+            "PostMulti IA. Agora o vídeo tem três cenas, movimento profissional, transições suaves e áudio de qualidade. A narração acompanha toda a timeline até o fechamento."
+          ffmpeg -hide_banner -loglevel error -y -i /tmp/tts-source.wav \
+            -af "apad=pad_dur=10" -t 10 -ar 48000 -ac 1 /tmp/preview-tts.wav
+          python3 - smoke/composition.html > /tmp/preview-payload.json <<'PY'
+          import base64, json, os, sys
+          html = open(sys.argv[1], encoding="utf-8").read().replace("__AUDIO_SRC__", "./preview-tts.wav")
+          audio = base64.b64encode(open("/tmp/preview-tts.wav", "rb").read()).decode("ascii")
+          job_id = f"preview-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+          print(json.dumps({
+              "jobId": job_id,
+              "projectId": "preview-validation",
+              "templateId": "short-video-v1",
+              "html": html,
+              "binaryFiles": {"preview-tts.wav": audio},
+              "width": 1080,
+              "height": 1920,
+              "fps": 30,
+              "quality": "high"
+          }))
+          PY
+          echo "JOB_ID=$(jq -r .jobId /tmp/preview-payload.json)" >> "$GITHUB_ENV"
+
+      - name: Solicitar render ao Worker de preview
+        run: |
+          HTTP_CODE=$(curl -sS -o /tmp/render-accepted.json -w '%{http_code}' \
+            -X POST "$PREVIEW_URL/render" \
+            -H "content-type: application/json" \
+            -H "authorization: Bearer $HYPERFRAMES_SECRET" \
+            --data-binary @/tmp/preview-payload.json)
+          if [ "$HTTP_CODE" != "202" ]; then
+            echo "Worker recusou o render: HTTP $HTTP_CODE" | tee -a "$GITHUB_STEP_SUMMARY"
+            cat /tmp/render-accepted.json
+            exit 1
+          fi
+          test "$(jq -r .jobId /tmp/render-accepted.json)" = "$JOB_ID"
+          echo "Render aceito com jobId \`$JOB_ID\`." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Acompanhar status real no KV
+        run: |
+          for i in $(seq 1 90); do
+            npx wrangler kv key get --namespace-id=228a01dec7344e4c8909350d3e9f3512 \
+              "hf_job:$JOB_ID" --text --remote > /tmp/job.json 2>/tmp/kv-error.log || true
+            if jq -e .status /tmp/job.json >/dev/null 2>&1; then
+              STATUS=$(jq -r .status /tmp/job.json)
+              PROGRESS=$(jq -r '.progress // 0' /tmp/job.json)
+              echo "status=$STATUS progress=$PROGRESS"
+              if [ "$STATUS" = "completed" ]; then
+                cp /tmp/job.json /tmp/final-job.json
+                exit 0
+              fi
+              if [ "$STATUS" = "failed" ]; then
+                jq '{status, failedStage, errorMessage}' /tmp/job.json
+                exit 1
+              fi
+            fi
+            sleep 10
+          done
+          echo "Render não terminou em 15 minutos." | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - name: Baixar do R2 e executar ffprobe
+        run: |
+          OUTPUT_KEY=$(jq -r .outputKey /tmp/final-job.json)
+          test -n "$OUTPUT_KEY" && test "$OUTPUT_KEY" != "null"
+          npx wrangler r2 object get "postmulti-media/$OUTPUT_KEY" \
+            --file /tmp/hyperframes-preview-final.mp4 --remote
+          test -s /tmp/hyperframes-preview-final.mp4
+          ffprobe -v error -show_streams -show_format -of json \
+            /tmp/hyperframes-preview-final.mp4 > /tmp/preview-ffprobe.json
+          python3 - /tmp/preview-ffprobe.json /tmp/final-job.json "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, sys
+          probe = json.load(open(sys.argv[1], encoding="utf-8"))
+          job = json.load(open(sys.argv[2], encoding="utf-8"))
+          video = next(s for s in probe["streams"] if s["codec_type"] == "video")
+          audio = next((s for s in probe["streams"] if s["codec_type"] == "audio"), None)
+          num, den = map(int, video["avg_frame_rate"].split("/"))
+          fps = num / den
+          duration = float(probe["format"]["duration"])
+          values = {
+              "jobId": job["jobId"], "status": job["status"],
+              "R2 key": job["outputKey"], "duration": f"{duration:.3f} s",
+              "width": video["width"], "height": video["height"], "fps": f"{fps:g}",
+              "video codec": video["codec_name"], "pixel format": video["pix_fmt"],
+              "video bitrate": video.get("bit_rate", "n/a"),
+              "audio codec": audio["codec_name"] if audio else "nenhum",
+              "audio sample rate": audio.get("sample_rate", "n/a") if audio else "n/a",
+              "audio bitrate": audio.get("bit_rate", "n/a") if audio else "n/a",
+              "file size": probe["format"]["size"], "scenes": 3,
+              "CRF": job.get("crf"), "preset": job.get("preset"),
+          }
+          with open(sys.argv[3], "a", encoding="utf-8") as out:
+              out.write("\n### Preview completo — TTS + Container + R2\n\n| item | obtido |\n|---|---|\n")
+              for key, value in values.items(): out.write(f"| {key} | {value} |\n")
+          errors = []
+          if job.get("status") != "completed": errors.append("status")
+          if not 9.95 <= duration <= 10.05: errors.append(f"duração {duration}")
+          if (video["width"], video["height"]) != (1080, 1920): errors.append("resolução")
+          if abs(fps - 30) > .01: errors.append(f"fps {fps}")
+          if video["codec_name"] != "h264": errors.append("codec de vídeo")
+          if video["pix_fmt"] != "yuv420p": errors.append("pixel format")
+          if not audio or audio["codec_name"] != "aac": errors.append("codec de áudio")
+          if not audio or audio.get("sample_rate") != "48000": errors.append("sample rate")
+          audio_bitrate = int(audio.get("bit_rate", 0)) if audio else 0
+          if not 128000 <= audio_bitrate <= 192000: errors.append(f"bitrate de áudio {audio_bitrate}")
+          if job.get("crf") != 18: errors.append("CRF")
+          if job.get("preset") != "medium": errors.append("preset")
+          if errors: raise SystemExit("FALHOU: " + ", ".join(errors))
+          PY
+
+      - name: Confirmar acesso público pelo Pages
+        run: |
+          OUTPUT_KEY=$(jq -r .outputKey /tmp/final-job.json)
+          PUBLIC_URL="https://multipost-ai-suite.pages.dev/media/$OUTPUT_KEY"
+          HTTP_CODE=$(curl -sS -o /dev/null -w '%{http_code}' -I "$PUBLIC_URL")
+          test "$HTTP_CODE" = "200"
+          echo "Vídeo confirmado na rota pública do aplicativo: \`$PUBLIC_URL\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "PUBLIC_URL=$PUBLIC_URL" >> "$GITHUB_ENV"
+
+      - name: Guardar evidências do preview
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hyperframes-preview-evidence
+          path: |
+            /tmp/hyperframes-preview-final.mp4
+            /tmp/preview-ffprobe.json
+            /tmp/final-job.json
+            /tmp/render-accepted.json
+            /tmp/preview-health.json
+          if-no-files-found: warn

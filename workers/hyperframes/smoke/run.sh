@@ -43,12 +43,19 @@ curl -s "http://localhost:${PORTA}/ready"; echo
 echo
 echo "==> 4/4 renderizando a composição"
 python3 - "$AQUI/composition.html" > /tmp/hf-smoke-payload.json <<'PY'
-import json, sys
+import base64, json, math, struct, sys, wave
 html = open(sys.argv[1], encoding="utf-8").read()
-print(json.dumps({"jobId": "smoke", "html": html, "fps": 30, "quality": "draft"}))
+with wave.open("/tmp/hf-smoke.wav", "wb") as wav:
+  wav.setnchannels(1); wav.setsampwidth(2); wav.setframerate(48000)
+  for sample in range(48000 * 10):
+    value = int(32767 * .16 * math.sin(2 * math.pi * 220 * sample / 48000))
+    wav.writeframesraw(struct.pack("<h", value))
+html = html.replace("__AUDIO_SRC__", "./smoke.wav")
+binary_files = {"smoke.wav": base64.b64encode(open("/tmp/hf-smoke.wav", "rb").read()).decode("ascii")}
+print(json.dumps({"jobId": "smoke", "html": html, "binaryFiles": binary_files, "width": 1080, "height": 1920, "fps": 30, "quality": "high"}))
 PY
 
-curl -sf -X POST "http://localhost:${PORTA}/render" \
+curl -sf -D /tmp/hf-smoke-headers.txt -X POST "http://localhost:${PORTA}/render" \
   -H "content-type: application/json" \
   --data-binary @/tmp/hf-smoke-payload.json \
   -o "$SAIDA" || { echo "FALHOU: o /render não devolveu o vídeo." >&2; exit 1; }
@@ -59,12 +66,12 @@ if [ ! -s "$SAIDA" ]; then echo "FALHOU: arquivo vazio." >&2; exit 1; fi
 ls -lh "$SAIDA"
 
 if command -v ffprobe >/dev/null 2>&1; then
-  ffprobe -v error -show_entries format=duration:stream=width,height \
-    -of default=noprint_wrappers=1 "$SAIDA"
-  echo "Esperado: width=1080, height=1920, duration≈4"
+  ffprobe -v error -show_streams -show_format -of json "$SAIDA" | tee /tmp/hf-smoke-ffprobe.json
+  echo "Esperado: H.264/yuv420p, 1080x1920, 30 fps, duration≈10, AAC/48 kHz"
 else
-  echo "(ffprobe não instalado aqui — confira duração e resolução abrindo o arquivo)"
+  echo "(ffprobe não instalado aqui — o container ainda registra o probe nos headers abaixo)"
 fi
+cat /tmp/hf-smoke-headers.txt
 
 echo
 echo "SMOKE TEST OK -> $SAIDA"
