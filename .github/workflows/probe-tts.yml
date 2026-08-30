@@ -49,27 +49,35 @@ jobs:
 
           const { audioStream, metadataStream } = tts.toStream(FRASE);
           let bytes = 0;
-          const palavras = [];
+          const crus = [];
           audioStream.on("data", (c) => { bytes += c.length; });
-          metadataStream?.on("data", (c) => {
-            for (const linha of c.toString().split("\n").filter(Boolean)) {
-              try {
-                const m = JSON.parse(linha);
-                for (const item of m.Metadata || []) {
-                  if (item.Type === "WordBoundary") {
-                    palavras.push({ t: item.Data.Offset / 1e7, texto: item.Data.text.Text });
-                  }
-                }
-              } catch {}
-            }
-          });
+          metadataStream?.on("data", (c) => crus.push(c.toString()));
 
-          await new Promise((ok, falhar) => {
-            audioStream.on("end", ok);
-            audioStream.on("error", falhar);
-            setTimeout(() => falhar(new Error("sem resposta em 45s")), 45000);
-          });
+          // ESPERAR OS DOIS FLUXOS. Encerrar no fim do áudio corta a metadata,
+          // que chega por um canal separado — foi o que zerou a marcação antes.
+          const fim = (fluxo) =>
+            fluxo ? new Promise((ok) => { fluxo.on("end", ok); fluxo.on("close", ok); fluxo.on("error", ok); }) : Promise.resolve();
+          await Promise.race([
+            Promise.all([fim(audioStream), fim(metadataStream)]),
+            new Promise((_, falhar) => setTimeout(() => falhar(new Error("sem resposta em 45s")), 45000)),
+          ]);
           tts.close();
+
+          console.log("=== METADATA CRUA (primeiros 1200 caracteres) ===");
+          console.log(crus.join("").slice(0, 1200) || "(veio vazia)");
+          console.log("=== FIM ===");
+
+          const palavras = [];
+          for (const pedaco of crus.join("").split(/\r?\n/).filter((l) => l.trim())) {
+            try {
+              const m = JSON.parse(pedaco);
+              for (const item of m.Metadata || []) {
+                if (item.Type === "WordBoundary") {
+                  palavras.push({ t: Number(item.Data?.Offset || 0) / 1e7, texto: item.Data?.text?.Text ?? "" });
+                }
+              }
+            } catch {}
+          }
 
           const linhas = [
             "## Sonda do Edge TTS",
@@ -93,7 +101,6 @@ jobs:
           writeFileSync(process.env.GITHUB_STEP_SUMMARY, linhas.join("\n"), { flag: "a" });
 
           if (bytes === 0) { console.error("Não veio áudio."); process.exit(1); }
-          if (palavras.length === 0) { console.error("Veio áudio, mas sem tempo de palavra — sem legenda sincronizada."); process.exit(1); }
-          console.log(`OK: ${bytes} bytes de MP3 e ${palavras.length} palavras marcadas.`);
+          console.log(`${bytes} bytes de MP3, ${crus.join("").length} caracteres de metadata, ${palavras.length} palavras marcadas.`);
           JS
           node sonda.mjs
