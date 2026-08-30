@@ -7,8 +7,10 @@ crons = ["* * * * *"]
 
 [[kv_namespaces]]
 binding = "PMIA_KV"
-id = "REPLACE_WITH_THE_SAME_KV_NAMESPACE_ID_USED_BY_PAGES"
+id = "228a01dec7344e4c8909350d3e9f3512"
 
-# Set as Worker secrets, never in this file:
-# wrangler secret put MCP_URL
+[vars]
+MCP_URL = "https://multipost-ai-suite.pages.dev/mcp-server"
+
+# Set the existing Pages MCP_ACCESS_TOKEN as a Worker secret after deploy:
 # wrangler secret put MCP_ACCESS_TOKEN
