@@ -67,17 +67,42 @@ jobs:
           console.log(crus.join("").slice(0, 1200) || "(veio vazia)");
           console.log("=== FIM ===");
 
+          // O FORMATO REAL: objetos JSON GRUDADOS um no outro ("}{"), cada um
+          // impresso em várias linhas. Quebrar por linha não funciona; é
+          // preciso contar chaves, respeitando texto entre aspas.
+          const objetos = [];
+          const cru = crus.join("");
+          let nivel = 0, inicio = -1, dentroDeTexto = false, escapado = false;
+          for (let i = 0; i < cru.length; i++) {
+            const ch = cru[i];
+            if (dentroDeTexto) {
+              if (escapado) escapado = false;
+              else if (ch === "\\") escapado = true;
+              else if (ch === '"') dentroDeTexto = false;
+              continue;
+            }
+            if (ch === '"') { dentroDeTexto = true; continue; }
+            if (ch === "{") { if (nivel === 0) inicio = i; nivel++; }
+            else if (ch === "}") { nivel--; if (nivel === 0 && inicio >= 0) { objetos.push(cru.slice(inicio, i + 1)); inicio = -1; } }
+          }
+
           const palavras = [];
-          for (const pedaco of crus.join("").split(/\r?\n/).filter((l) => l.trim())) {
+          for (const texto of objetos) {
             try {
-              const m = JSON.parse(pedaco);
+              const m = JSON.parse(texto);
               for (const item of m.Metadata || []) {
                 if (item.Type === "WordBoundary") {
-                  palavras.push({ t: Number(item.Data?.Offset || 0) / 1e7, texto: item.Data?.text?.Text ?? "" });
+                  // Offset e Duration vêm em unidades de 100 nanossegundos.
+                  palavras.push({
+                    t: Number(item.Data?.Offset || 0) / 1e7,
+                    dur: Number(item.Data?.Duration || 0) / 1e7,
+                    texto: item.Data?.text?.Text ?? "",
+                  });
                 }
               }
             } catch {}
           }
+          console.log("OBJETOS JSON LIDOS:", objetos.length);
 
           const linhas = [
             "## Sonda do Edge TTS",
@@ -93,7 +118,7 @@ jobs:
             "### As marcações (é isto que vira legenda sincronizada)",
             "",
             "```",
-            palavras.map((p) => `${p.t.toFixed(2)}s  ${p.texto}`).join("\n") || "(nenhuma)",
+            palavras.map((p) => `${p.t.toFixed(2)}s (+${p.dur.toFixed(2)}s)  ${p.texto}`).join("\n") || "(nenhuma)",
             "```",
             "",
             `### Vozes pt-BR`, "", "```", brasileiras.join("\n") || "(nenhuma)", "```",
@@ -101,6 +126,7 @@ jobs:
           writeFileSync(process.env.GITHUB_STEP_SUMMARY, linhas.join("\n"), { flag: "a" });
 
           if (bytes === 0) { console.error("Não veio áudio."); process.exit(1); }
-          console.log(`${bytes} bytes de MP3, ${crus.join("").length} caracteres de metadata, ${palavras.length} palavras marcadas.`);
+          console.log(`${bytes} bytes de MP3, ${palavras.length} palavras marcadas.`);
+          if (palavras.length === 0) { console.error("Sem marcação de palavra — não haveria legenda sincronizada."); process.exit(1); }
           JS
           node sonda.mjs
