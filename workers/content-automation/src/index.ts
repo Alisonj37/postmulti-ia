@@ -7,7 +7,7 @@ interface Env {
   MCP_ACCESS_TOKEN: string;
 }
 
-type McpResult = { content?: Array<{ type: string; text?: string }> };
+type McpResult = { content?: Array<{ type: string; text?: string }>; isError?: boolean };
 
 async function callMcp(env: Env, name: string, args: Record<string, unknown>): Promise<McpResult> {
   const response = await fetch(env.MCP_URL, {
@@ -20,6 +20,7 @@ async function callMcp(env: Env, name: string, args: Record<string, unknown>): P
   const jsonLine = raw.split("\n").find((line) => line.startsWith("data: "))?.slice(6) || raw;
   const payload = JSON.parse(jsonLine) as { result?: McpResult; error?: { message?: string } };
   if (payload.error) throw new Error(payload.error.message || `MCP ${name} retornou erro`);
+  if (payload.result?.isError) throw new Error(textOf(payload.result));
   return payload.result || {};
 }
 
@@ -61,14 +62,24 @@ async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promis
         ? `${rule.niche} ${rule.keywords.join(" ")} produtos novos para review`
         : `${rule.niche} ${rule.keywords.join(" ")} guia atualizado`;
     const search = jsonOf<SearchResponse>(await callMcp(env, "search_web", { query, topic: rule.kind === "news" ? "news" : "web" }));
-    const candidate = search.results?.find((item) => item.title && item.content);
-    if (!candidate?.title) throw new Error("A pesquisa não encontrou uma pauta utilizável.");
-    const title = candidate.title.trim();
-    const fingerprint = contentFingerprint(rule, title, candidate.url || "");
-    const duplicateKey = `content_studio:automation_fingerprint:${fingerprint}`;
-    if (await env.PMIA_KV.get(duplicateKey)) {
-      return { ...rule, lastRunAt: started, lastError: "Pauta ignorada: já foi usada neste site.", nextRunAt: null, updatedAt: started };
+    let candidate: { title?: string; url?: string; content?: string } | undefined;
+    let fingerprint = "";
+    let duplicateKey = "";
+    for (const result of search.results || []) {
+      if (!result.title || !result.content) continue;
+      const candidateFingerprint = contentFingerprint(rule, result.title, result.url || "");
+      const candidateKey = `content_studio:automation_fingerprint:${candidateFingerprint}`;
+      if (!(await env.PMIA_KV.get(candidateKey))) {
+        candidate = result;
+        fingerprint = candidateFingerprint;
+        duplicateKey = candidateKey;
+        break;
+      }
     }
+    if (!candidate?.title) {
+      return { ...rule, lastRunAt: started, lastError: "Nenhuma pauta nova encontrada: resultados recentes já foram usados.", nextRunAt: null, updatedAt: started };
+    }
+    const title = candidate.title.trim();
     // Reserve before spending AI credits. A failed run expires and can retry later.
     await env.PMIA_KV.put(duplicateKey, started, { expirationTtl: 60 * 60 * 24 * 90 });
     const generated = jsonOf<ArticleResponse>(await callMcp(env, "create_article", {
