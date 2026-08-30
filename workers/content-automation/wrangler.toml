@@ -1,0 +1,14 @@
+name = "postmulti-content-automation"
+main = "src/index.ts"
+compatibility_date = "2026-08-30"
+
+[triggers]
+crons = ["* * * * *"]
+
+[[kv_namespaces]]
+binding = "PMIA_KV"
+id = "REPLACE_WITH_THE_SAME_KV_NAMESPACE_ID_USED_BY_PAGES"
+
+# Set as Worker secrets, never in this file:
+# wrangler secret put MCP_URL
+# wrangler secret put MCP_ACCESS_TOKEN
