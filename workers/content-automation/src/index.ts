@@ -1,5 +1,5 @@
-import { CONTENT_AUTOMATION_RULES_KEY, contentFingerprint, isDue, type ContentAutomationRule } from "../../cf-shared/contentAutomation";
-import { readList, writeList, type KVNamespace } from "../../cf-shared/kvStore";
+import { CONTENT_AUTOMATION_RULES_KEY, contentFingerprint, isDue, type ContentAutomationRule } from "../../../cf-shared/contentAutomation";
+import { readList, writeList, type KVNamespace } from "../../../cf-shared/kvStore";
 
 interface Env {
   PMIA_KV: KVNamespace;
