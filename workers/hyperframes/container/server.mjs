@@ -39,6 +39,7 @@ const TMP_ROOT = "/tmp/postmulti";
  * natureza; o que não pode é ser infinito.
  */
 const RENDER_TIMEOUT_MS = 10 * 60 * 1000;
+const MAX_BUNDLED_FILE_BYTES = 16 * 1024 * 1024;
 
 /**
  * Quanta memória este container REALMENTE tem, segundo o cgroup.
@@ -178,6 +179,23 @@ async function renderJob(body, aoProgredir) {
       }
       await mkdir(path.dirname(destino), { recursive: true });
       await writeFile(destino, conteudo, "utf-8");
+    }
+
+    // Áudio e outros assets pequenos podem viajar junto da composição sem
+    // depender de URL pública. O conteúdo é base64 e continua preso ao
+    // diretório do job; mídia grande permanece por URL/R2.
+    for (const [nome, base64] of Object.entries(body.binaryFiles || {})) {
+      const destino = path.join(projectDir, nome);
+      if (!destino.startsWith(projectDir + path.sep)) {
+        throw new Error(`Caminho de asset binário inválido: ${nome}`);
+      }
+      if (typeof base64 !== "string") throw new Error(`Asset binário inválido: ${nome}`);
+      const conteudo = Buffer.from(base64, "base64");
+      if (conteudo.byteLength === 0 || conteudo.byteLength > MAX_BUNDLED_FILE_BYTES) {
+        throw new Error(`Asset binário ${nome} precisa ter entre 1 byte e 16 MiB.`);
+      }
+      await mkdir(path.dirname(destino), { recursive: true });
+      await writeFile(destino, conteudo);
     }
 
     aoProgredir?.("preparando", "preparing");

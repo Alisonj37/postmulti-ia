@@ -49,7 +49,7 @@ jobs:
         run: |
           # Sem --rm: se o processo cair antes do /ready, os logs continuam
           # disponíveis e mostram a causa em vez de "No such container".
-          docker run -d --name hf --add-host=host.docker.internal:host-gateway -p 8099:8080 hf-renderer
+          docker run -d --name hf -p 8099:8080 hf-renderer
           echo "container no ar"
 
       # /ready é o portão: sem hyperframes, ffmpeg e chrome-headless-shell não
@@ -75,7 +75,7 @@ jobs:
       - name: Renderizar a composição do smoke test
         run: |
           python3 - smoke/composition.html > /tmp/payload.json <<'PY'
-          import json, math, struct, sys, wave
+          import base64, json, math, struct, sys, wave
           html = open(sys.argv[1], encoding="utf-8").read()
           with wave.open("/tmp/smoke.wav", "wb") as wav:
               wav.setnchannels(1)
@@ -85,13 +85,10 @@ jobs:
                   envelope = 0.16 if sample < 48000 * 9.8 else 0.16 * (48000 * 10 - sample) / (48000 * .2)
                   value = int(32767 * envelope * math.sin(2 * math.pi * 220 * sample / 48000))
                   wav.writeframesraw(struct.pack("<h", value))
-          html = html.replace("__AUDIO_SRC__", "http://host.docker.internal:8100/smoke.wav")
-          print(json.dumps({"jobId": "smoke-ci", "html": html, "width": 1080, "height": 1920, "fps": 30, "quality": "high"}))
+          html = html.replace("__AUDIO_SRC__", "./smoke.wav")
+          binary_files = {"smoke.wav": base64.b64encode(open("/tmp/smoke.wav", "rb").read()).decode("ascii")}
+          print(json.dumps({"jobId": "smoke-ci", "html": html, "binaryFiles": binary_files, "width": 1080, "height": 1920, "fps": 30, "quality": "high"}))
           PY
-          python3 -m http.server 8100 --directory /tmp >/tmp/audio-server.log 2>&1 &
-          AUDIO_SERVER_PID=$!
-          trap 'kill "$AUDIO_SERVER_PID" 2>/dev/null || true' EXIT
-          for i in $(seq 1 20); do curl -sf http://localhost:8100/smoke.wav -o /dev/null && break; sleep .25; done
           # -f faz o curl falhar em erro HTTP; sem ele, um JSON de erro seria
           # salvo como se fosse o mp4 e só quebraria no ffprobe, depois.
           HTTP_CODE=$(curl -sS -D /tmp/render-headers.txt -w '%{http_code}' -X POST http://localhost:8099/render \
