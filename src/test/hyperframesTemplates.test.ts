@@ -271,3 +271,65 @@ describe("a timeline que o renderizador percorre", () => {
     expect(html).toMatch(/querySelector\(".hf-scene"\)/);
   });
 });
+
+describe("legendas que acompanham a fala", () => {
+  const comLegendas = (timedCaptions: Array<{ texto: string; inicio: number; fim: number }>) =>
+    buildComposition("news-vertical-v1", {
+      title: "T",
+      width: 1080,
+      height: 1920,
+      durationSeconds: 10,
+      captions: "legenda antiga",
+      timedCaptions,
+    });
+
+  const TRES = [
+    { texto: "Acordar mais cedo", inicio: 0.1, fim: 1.4 },
+    { texto: "mudou o meu dia", inicio: 1.5, fim: 3.0 },
+    { texto: "inteiro.", inicio: 3.1, fim: 3.8 },
+  ];
+
+  it("UM ELEMENTO POR BLOCO, cada um com o seu tween", () => {
+    // Um único elemento trocando de texto não funcionaria: o renderizador
+    // percorre o vídeo saltando no tempo, não executando a página do começo ao
+    // fim — texto trocado por script ficaria no estado do último salto.
+    const html = comLegendas(TRES);
+    for (let i = 1; i <= 3; i++) expect(html, `bloco ${i}`).toContain(`id="hf-legenda-${i}"`);
+    expect(html).toContain('tl.to("#hf-legenda-2",{opacity:1');
+  });
+
+  it("cada bloco entra e sai no segundo em que a voz chega nele", () => {
+    const html = comLegendas(TRES);
+    expect(html).toContain('tl.to("#hf-legenda-2",{opacity:1,duration:0.12},1.500);');
+    expect(html).toContain('tl.to("#hf-legenda-2",{opacity:0,duration:0.12},3.000);');
+  });
+
+  it("legendas nascem invisíveis, como as cenas", () => {
+    expect(comLegendas(TRES)).toMatch(/\.hf-copy-anim, \.hf-legenda-anim \{ opacity:0/);
+  });
+
+  it("a legenda cronometrada SUBSTITUI o bloco parado, não soma", () => {
+    // Os dois na tela ao mesmo tempo seriam duas legendas sobrepostas.
+    const html = comLegendas(TRES);
+    expect(html).not.toContain('id="hf-captions"');
+    expect(html).not.toContain("legenda antiga");
+  });
+
+  it("sem narração, o bloco de legenda de sempre continua funcionando", () => {
+    const html = comLegendas([]);
+    expect(html).toContain('id="hf-captions"');
+    expect(html).toContain("legenda antiga");
+  });
+
+  it("bloco com tempo impossível é descartado em vez de virar legenda eterna", () => {
+    const html = comLegendas([{ texto: "quebrado", inicio: 5, fim: 2 }, ...TRES]);
+    expect(html).not.toContain("quebrado");
+    expect(html).toContain("Acordar mais cedo");
+  });
+
+  it("texto de legenda é escapado", () => {
+    const html = comLegendas([{ texto: '<img onerror="x">', inicio: 0, fim: 1 }]);
+    expect(html).not.toContain('<img onerror');
+    expect(html).toContain("&lt;img");
+  });
+});

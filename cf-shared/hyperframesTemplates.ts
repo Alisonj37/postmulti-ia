@@ -88,6 +88,15 @@ export interface TemplateInput {
   narrationUrl?: string;
   musicUrl?: string;
   captions?: string;
+  /**
+   * Legendas cronometradas, vindas da narração.
+   *
+   * Cada bloco sabe em que segundo entra e sai, porque o Edge devolve o tempo
+   * de cada palavra falada. É isto que separa legenda que acompanha a voz de
+   * um texto parado na tela — e texto parado é o que faz um vídeo bom parecer
+   * amador.
+   */
+  timedCaptions?: Array<{ texto: string; inicio: number; fim: number }>;
   layout?: SceneLayout;
   motion?: MotionEffect;
   transition?: TransitionKind;
@@ -261,7 +270,7 @@ const CSS_BASE = `
      elemento de tela cheia visível em t=0 cobre os primeiros quadros — é
      regra do próprio linter do HyperFrames. */
   .hf-scene { inset:0; overflow:hidden; color:#fff; opacity:0; }
-  .hf-copy-anim { opacity:0; }
+  .hf-copy-anim, .hf-legenda-anim { opacity:0; }
   .hf-media { position:absolute; inset:0; overflow:hidden; background:linear-gradient(135deg,#7c3aed,#db2777 48%,#f59e0b); }
   .hf-media img,.hf-media video { width:100%; height:100%; object-fit:var(--hf-fit,cover); display:block; }
   .hf-media-fallback::before,.hf-media-fallback::after { content:""; position:absolute; border-radius:50%; filter:blur(4px); opacity:.72; }
@@ -512,6 +521,7 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
   const tweens = timeline.map((timing, index) =>
     sceneTweens(scenes[index] || {}, timing, width, index === timeline.length - 1),
   );
+  const legendaTweens: string[] = [];
   const narration = mediaSegura(entrada.narrationUrl);
   const music = mediaSegura(entrada.musicUrl);
   const audioTracks: string[] = [];
@@ -535,12 +545,31 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
     );
   }
 
-  const captions = escapeHtml(entrada.captions || "");
-  if (captions) {
-    const main = timeline[1];
-    blocks.push(
-      `<div id="hf-captions" class="clip hf-caption" data-start="${main.logicalStart}" data-duration="${main.logicalEnd - main.logicalStart}" data-track-index="50" style="font-size:${Math.round(36 * (width / 1080))}px">${captions}</div>`,
-    );
+  const tamanhoLegenda = Math.round(36 * (width / 1080));
+  const cronometradas = (entrada.timedCaptions || []).filter((c) => c && c.texto && c.fim > c.inicio).slice(0, 200);
+
+  if (cronometradas.length > 0) {
+    // UM ELEMENTO POR BLOCO, cada um revelado pela timeline no segundo em que
+    // a voz chega nele. Um único elemento trocando de texto não funcionaria: o
+    // renderizador percorre o vídeo saltando no tempo, e não executando a
+    // página do começo ao fim — texto trocado por script ficaria no estado do
+    // último salto.
+    cronometradas.forEach((bloco, i) => {
+      blocks.push(
+        `<div id="hf-legenda-${i + 1}" class="clip hf-caption hf-legenda-anim" data-start="${bloco.inicio}" data-duration="${Math.max(0.2, bloco.fim - bloco.inicio)}" data-track-index="${50 + i}" style="font-size:${tamanhoLegenda}px">${escapeHtml(bloco.texto)}</div>`,
+      );
+      const fim = Math.max(bloco.inicio + 0.2, bloco.fim);
+      legendaTweens.push(`tl.to("#hf-legenda-${i + 1}",{opacity:1,duration:0.12},${num(bloco.inicio)});`);
+      legendaTweens.push(`tl.to("#hf-legenda-${i + 1}",{opacity:0,duration:0.12},${num(fim)});`);
+    });
+  } else {
+    const captions = escapeHtml(entrada.captions || "");
+    if (captions) {
+      const main = timeline[1];
+      blocks.push(
+        `<div id="hf-captions" class="clip hf-caption" data-start="${main.logicalStart}" data-duration="${main.logicalEnd - main.logicalStart}" data-track-index="50" style="font-size:${tamanhoLegenda}px">${captions}</div>`,
+      );
+    }
   }
 
   return `<!doctype html>
@@ -568,7 +597,7 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
       ${blocks.join("\n      ")}
       ${audioTracks.join("\n      ")}
     </div>
-    ${timelineScript(tweens, total)}
+    ${timelineScript([...tweens, legendaTweens], total)}
   </body>
 </html>`;
 }
