@@ -78,24 +78,41 @@ describe("buildComposition", () => {
     expect(html).toContain('data-height="1350"');
   });
 
-  it("sempre traz data-no-timeline — sem ele todo render espera 45s à toa", () => {
-    expect(buildComposition("short-video-v1", base)).toContain("data-no-timeline");
+  it("registra a timeline — sem ela todo render espera 45s à toa E só pinta a primeira cena", () => {
+    // data-no-timeline nasceu aqui para evitar os 45s de espera pela
+    // registração. Evitava — e cobrava o preço de o renderizador não ter nada
+    // para percorrer, o que deixava o vídeo com uma cena só. Registrar a
+    // timeline de verdade resolve os dois.
+    const html = buildComposition("short-video-v1", base);
+    expect(html).toContain('window.__timelines["main"]');
+    expect(html).not.toContain("data-no-timeline");
   });
 
-  it("não carrega NADA de fora além da imagem escolhida", () => {
+  it("não busca NADA de fora na hora do render além da imagem escolhida", () => {
     // Biblioteca por CDN foi o que quebrou o primeiro smoke test: sem rede, a
-    // animação some e o check acusa timeline parada.
+    // animação some. O GSAP existe agora, mas viaja dentro da imagem do
+    // container — o que não pode voltar é script com endereço remoto.
     const html = buildComposition("news-vertical-v1", base);
-    expect(html).not.toContain("<script");
+    const externos = [...html.matchAll(/<script[^>]*src="([^"]+)"/g)].map((m) => m[1]);
+    expect(externos).toEqual(["./gsap.min.js"]);
     expect(html).not.toContain("cdn.");
   });
 
-  it("injeção no título não escapa para a marcação", () => {
-    const html = buildComposition("news-vertical-v1", {
-      ...base,
-      title: '</div><script>fetch("http://mau.com")</script>',
-    });
-    expect(html).not.toContain("<script>");
+  it("INJEÇÃO NO TÍTULO NÃO ESCAPA — nem para a marcação, nem para dentro da timeline", () => {
+    // Antes bastava conferir que não havia nenhum <script>. Agora a composição
+    // tem um de propósito, então a checagem precisa ser mais estrita: o texto
+    // do usuário sai escapado, e o bloco da timeline não carrega dado nenhum
+    // dele — só ids gerados e números.
+    const veneno = '</div><script>fetch("http://mau.com")</script>';
+    const html = buildComposition("news-vertical-v1", { ...base, title: veneno });
+
+    expect(html).not.toContain(veneno);
+    expect(html).not.toContain('fetch("http://mau.com")');
+    expect(html).toContain("&lt;script&gt;");
+
+    const timeline = html.slice(html.indexOf("gsap.timeline"));
+    expect(timeline).not.toContain("mau.com");
+    expect(timeline).not.toContain("</div>");
   });
 
   it("imagem interna é descartada, e a composição continua válida", () => {
@@ -164,7 +181,7 @@ describe("buildComposition", () => {
       musicUrl: "https://cdn.example.com/music.wav",
       captions: "Legenda acessível",
     });
-    expect(html).toContain('<video src="https://cdn.example.com/background.mp4" muted');
+    expect(html).toMatch(/<video id="hf-media-\d" src="https:\/\/cdn\.example\.com\/background\.mp4" muted/);
     expect(html).toContain('id="hf-narration"');
     expect(html).toContain('id="hf-music"');
     expect(html).toContain('class="hf-logo"');
@@ -193,5 +210,126 @@ describe("TEMPLATES", () => {
 
   it("começa com os quatro do plano, não com vinte", () => {
     expect(TEMPLATES).toHaveLength(4);
+  });
+});
+
+describe("a timeline que o renderizador percorre", () => {
+  const composicao = (cenas: number, dur = 10) =>
+    buildComposition("news-vertical-v1", {
+      title: "T",
+      width: 1080,
+      height: 1920,
+      durationSeconds: dur,
+      scenes: Array.from({ length: cenas }, (_, i) => ({
+        headline: `Cena ${i + 1}`,
+        mediaUrl: `https://exemplo.com/${i + 1}.jpg`,
+        mediaType: "image" as const,
+      })),
+    });
+
+  it("REGISTRA A TIMELINE — sem isso só a primeira cena é pintada", () => {
+    // O HyperFrames percorre o vídeo movendo window.__timelines. A composição
+    // antiga animava só em CSS e declarava data-no-timeline: as cenas 2 e 3
+    // existiam no HTML, no tempo certo, e nunca apareciam no vídeo.
+    const html = composicao(3);
+    expect(html).toContain('window.__timelines["main"] = tl');
+    expect(html).toContain("gsap.timeline({ paused: true })");
+    expect(html).not.toContain("data-no-timeline");
+  });
+
+  it("cada cena tem o seu próprio tween de entrada", () => {
+    const html = composicao(4);
+    for (let i = 1; i <= 4; i++) expect(html, `cena ${i}`).toContain(`"#hf-scene-${i}"`);
+  });
+
+  it("as cenas nascem invisíveis, e quem revela é a timeline", () => {
+    // Elemento de tela cheia visível em t=0 cobre os primeiros quadros — é
+    // regra do próprio linter do HyperFrames.
+    expect(composicao(3)).toMatch(/\.hf-scene \{[^}]*opacity:0/);
+  });
+
+  it("A ÚLTIMA CENA NÃO APAGA NO FIM", () => {
+    // Apagá-la entrega os quadros finais em preto, que é como um vídeo bom
+    // termina parecendo defeito.
+    const html = composicao(3);
+    const saidas = [...html.matchAll(/tl\.to\("#hf-scene-(\d)",\{opacity:0/g)].map((m) => m[1]);
+    expect(saidas).not.toContain("3");
+    expect(saidas).toContain("1");
+  });
+
+  it("o GSAP vem do arquivo local, não de um CDN", () => {
+    // Buscar de terceiro na hora do render faz cada vídeo depender de rede no
+    // pior momento — e a falha ali devolve vídeo preto, não erro.
+    const html = composicao(3);
+    expect(html).toContain('<script src="./gsap.min.js">');
+    expect(html).not.toMatch(/src="https?:\/\/[^"]*gsap/);
+  });
+
+  it("sem o GSAP, mostra a primeira cena em vez de entregar vídeo preto", () => {
+    const html = composicao(3);
+    expect(html).toContain('typeof window.gsap === "undefined"');
+    expect(html).toMatch(/querySelector\(".hf-scene"\)/);
+  });
+});
+
+describe("legendas que acompanham a fala", () => {
+  const comLegendas = (timedCaptions: Array<{ texto: string; inicio: number; fim: number }>) =>
+    buildComposition("news-vertical-v1", {
+      title: "T",
+      width: 1080,
+      height: 1920,
+      durationSeconds: 10,
+      captions: "legenda antiga",
+      timedCaptions,
+    });
+
+  const TRES = [
+    { texto: "Acordar mais cedo", inicio: 0.1, fim: 1.4 },
+    { texto: "mudou o meu dia", inicio: 1.5, fim: 3.0 },
+    { texto: "inteiro.", inicio: 3.1, fim: 3.8 },
+  ];
+
+  it("UM ELEMENTO POR BLOCO, cada um com o seu tween", () => {
+    // Um único elemento trocando de texto não funcionaria: o renderizador
+    // percorre o vídeo saltando no tempo, não executando a página do começo ao
+    // fim — texto trocado por script ficaria no estado do último salto.
+    const html = comLegendas(TRES);
+    for (let i = 1; i <= 3; i++) expect(html, `bloco ${i}`).toContain(`id="hf-legenda-${i}"`);
+    expect(html).toContain('tl.to("#hf-legenda-2",{opacity:1');
+  });
+
+  it("cada bloco entra e sai no segundo em que a voz chega nele", () => {
+    const html = comLegendas(TRES);
+    expect(html).toContain('tl.to("#hf-legenda-2",{opacity:1,duration:0.12},1.500);');
+    expect(html).toContain('tl.to("#hf-legenda-2",{opacity:0,duration:0.12},3.000);');
+  });
+
+  it("legendas nascem invisíveis, como as cenas", () => {
+    expect(comLegendas(TRES)).toMatch(/\.hf-copy-anim, \.hf-legenda-anim \{ opacity:0/);
+  });
+
+  it("a legenda cronometrada SUBSTITUI o bloco parado, não soma", () => {
+    // Os dois na tela ao mesmo tempo seriam duas legendas sobrepostas.
+    const html = comLegendas(TRES);
+    expect(html).not.toContain('id="hf-captions"');
+    expect(html).not.toContain("legenda antiga");
+  });
+
+  it("sem narração, o bloco de legenda de sempre continua funcionando", () => {
+    const html = comLegendas([]);
+    expect(html).toContain('id="hf-captions"');
+    expect(html).toContain("legenda antiga");
+  });
+
+  it("bloco com tempo impossível é descartado em vez de virar legenda eterna", () => {
+    const html = comLegendas([{ texto: "quebrado", inicio: 5, fim: 2 }, ...TRES]);
+    expect(html).not.toContain("quebrado");
+    expect(html).toContain("Acordar mais cedo");
+  });
+
+  it("texto de legenda é escapado", () => {
+    const html = comLegendas([{ texto: '<img onerror="x">', inicio: 0, fim: 1 }]);
+    expect(html).not.toContain('<img onerror');
+    expect(html).toContain("&lt;img");
   });
 });

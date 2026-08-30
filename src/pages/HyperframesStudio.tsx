@@ -49,6 +49,11 @@ import { planScriptScenes } from "../../cf-shared/hyperframesScenes";
 import {
   ModuloDesligado,
   createProject,
+  CLIMAS_MUSICA,
+  VOZES_NARRACAO,
+  findFreeMusic,
+  generateNarration,
+  type TimedCaption,
   findFreeSceneAssets,
   getRenderStatus,
   requestRender,
@@ -87,6 +92,12 @@ export default function HyperframesStudio() {
   const [logoUrl, setLogoUrl] = useState("");
   const [narrationUrl, setNarrationUrl] = useState("");
   const [musicUrl, setMusicUrl] = useState("");
+  const [climaMusica, setClimaMusica] = useState("calmo");
+  const [voz, setVoz] = useState("francisca");
+  const [narrando, setNarrando] = useState(false);
+  const [legendasCronometradas, setLegendasCronometradas] = useState<TimedCaption[]>([]);
+  const [creditoMusica, setCreditoMusica] = useState("");
+  const [buscandoMusica, setBuscandoMusica] = useState(false);
   const [captions, setCaptions] = useState("");
   const [assetWarning, setAssetWarning] = useState<string | null>(null);
   const [scenes, setScenes] = useState<StudioScene[]>([]);
@@ -120,6 +131,7 @@ export default function HyperframesStudio() {
         narrationUrl,
         musicUrl,
         captions,
+        timedCaptions: legendasCronometradas,
         scenes: scenes.length >= 3 ? scenes : undefined,
         width: formato.width,
         height: formato.height,
@@ -141,6 +153,7 @@ export default function HyperframesStudio() {
       narrationUrl,
       musicUrl,
       captions,
+      legendasCronometradas,
       scenes,
       formato,
       duracao,
@@ -208,6 +221,56 @@ export default function HyperframesStudio() {
     // errado depois de qualquer edição.
     [formato, updateScene, scenes, script],
   );
+
+  const gerarNarracao = useCallback(async () => {
+    // O TEXTO DA NARRAÇÃO É O ROTEIRO, e não o título: é o roteiro que tem
+    // frase inteira para ser lida. Sem ele não há o que falar.
+    const texto = (script || [title, subtitle].filter(Boolean).join(". ")).trim();
+    if (!texto) {
+      toast.error("Escreva o roteiro antes de gerar a narração.");
+      return;
+    }
+    setNarrando(true);
+    try {
+      const r = await generateNarration(texto, voz);
+      setNarrationUrl(r.url);
+      setLegendasCronometradas(r.captions || []);
+      // A DURAÇÃO DA FALA MANDA NA DURAÇÃO DO VÍDEO. Vídeo mais curto que a
+      // narração corta a voz no meio de uma frase, que é pior que qualquer
+      // defeito de imagem.
+      const precisa = Math.ceil(r.seconds);
+      if (precisa > duracao) {
+        setDuracao(Math.min(60, precisa));
+        toast.success(`Narração pronta (${precisa}s). Aumentei a duração do vídeo para caber a fala inteira.`);
+      } else {
+        toast.success(`Narração pronta: ${precisa}s e ${r.captions?.length || 0} legendas sincronizadas.`);
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível gerar a narração.");
+    } finally {
+      setNarrando(false);
+    }
+  }, [script, title, subtitle, voz, duracao]);
+
+  const buscarTrilha = useCallback(async () => {
+    setBuscandoMusica(true);
+    try {
+      const faixa = await findFreeMusic(climaMusica, duracao);
+      setMusicUrl(faixa.url);
+      setCreditoMusica([faixa.title, faixa.creator, faixa.license].filter(Boolean).join(" · "));
+      // A duração aparece porque é o que decide se a trilha serve: faixa mais
+      // curta que o vídeo entrega silêncio no fim, e silêncio soa como defeito.
+      toast.success(
+        faixa.seconds
+          ? `Trilha encontrada: ${faixa.title} (${faixa.seconds}s para um vídeo de ${duracao}s).`
+          : `Trilha encontrada: ${faixa.title}.`,
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível buscar trilha.");
+    } finally {
+      setBuscandoMusica(false);
+    }
+  }, [climaMusica, duracao]);
 
   const montarCenasDoRoteiro = useCallback(async () => {
     if (!script.trim()) {
@@ -601,12 +664,58 @@ export default function HyperframesStudio() {
 
           <div className="space-y-3 rounded-lg border border-border p-3">
             <div className="space-y-2">
-              <Label htmlFor="hf-narration">Narração/TTS (URL)</Label>
+              <Label htmlFor="hf-narration">Narração (URL)</Label>
               <Input id="hf-narration" value={narrationUrl} onChange={(e) => setNarrationUrl(e.target.value)} placeholder="https://.../narracao.mp3" />
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {VOZES_NARRACAO.map((v) => (
+                  <button
+                    key={v.id}
+                    type="button"
+                    onClick={() => setVoz(v.id)}
+                    className={`px-2.5 py-1 rounded-md text-xs border transition-colors ${
+                      voz === v.id
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "bg-muted/40 text-muted-foreground border-border hover:bg-muted"
+                    }`}
+                  >
+                    {v.label}
+                  </button>
+                ))}
+              </div>
+              <Button type="button" variant="outline" size="sm" className="w-full" onClick={gerarNarracao} disabled={narrando}>
+                {narrando ? "Gerando narração…" : "Gerar narração do roteiro (grátis)"}
+              </Button>
+              {legendasCronometradas.length > 0 && (
+                <p className="text-xs text-green-500">
+                  {legendasCronometradas.length} legendas sincronizadas com a fala.
+                </p>
+              )}
             </div>
             <div className="space-y-2">
               <Label htmlFor="hf-music">Música (URL)</Label>
               <Input id="hf-music" value={musicUrl} onChange={(e) => setMusicUrl(e.target.value)} placeholder="https://.../trilha.mp3" />
+              {/* Clima em vez de gênero: ninguém escrevendo uma legenda pensa
+                  "lo-fi instrumental", pensa "algo calmo". */}
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {CLIMAS_MUSICA.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => setClimaMusica(c.id)}
+                    className={`px-2.5 py-1 rounded-md text-xs border transition-colors ${
+                      climaMusica === c.id
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "bg-muted/40 text-muted-foreground border-border hover:bg-muted"
+                    }`}
+                  >
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+              <Button type="button" variant="outline" size="sm" className="w-full" onClick={buscarTrilha} disabled={buscandoMusica}>
+                {buscandoMusica ? "Procurando trilha…" : "Buscar trilha gratuita"}
+              </Button>
+              {creditoMusica && <p className="text-xs text-muted-foreground">{creditoMusica}</p>}
             </div>
             <p className={`text-xs ${narrationUrl || musicUrl ? "text-green-500" : "text-amber-500"}`}>
               {narrationUrl || musicUrl

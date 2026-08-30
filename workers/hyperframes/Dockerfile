@@ -71,6 +71,25 @@ RUN npx --yes @puppeteer/browsers install chrome-headless-shell@${CHROME_HEADLES
 
 RUN npm install -g hyperframes@${HYPERFRAMES_VERSION}
 
+# GSAP VIAJA DENTRO DA IMAGEM, e não por CDN.
+#
+# O HyperFrames percorre o vídeo movendo uma timeline do GSAP; sem ele a
+# composição fica sem timeline e só a primeira cena é pintada. Buscar de um CDN
+# na hora do render faria cada vídeo depender de rede de terceiro no pior
+# momento possível — e uma falha silenciosa ali devolve vídeo preto, não erro.
+# Cliente do Edge TTS: narração em português sem chave e sem API paga, e com
+# o tempo de cada palavra, que é o que permite legenda sincronizada. Fica na
+# imagem porque fala por WebSocket com um token calculado na hora — código de
+# Node, não de Worker.
+ARG MSEDGE_TTS_VERSION=2.0.7
+RUN npm install -g msedge-tts@${MSEDGE_TTS_VERSION}
+
+ARG GSAP_VERSION=3.15.0
+RUN npm install -g gsap@${GSAP_VERSION} \
+    && cp "$(npm root -g)/gsap/dist/gsap.min.js" /app-gsap.min.js \
+    && test -s /app-gsap.min.js \
+    && echo "gsap ${GSAP_VERSION}: $(stat -c%s /app-gsap.min.js) bytes"
+
 # Descobre o binário instalado acima e o congela numa variável de ambiente da
 # imagem. Se ele não estiver lá, a BUILD FALHA — de propósito. O alternativo
 # seria a imagem subir bonita e cair para o chromium do apt em silêncio, e o
@@ -95,6 +114,7 @@ RUN SHELL_PATH="$(find /root/.cache/puppeteer -name chrome-headless-shell -type 
 WORKDIR /app
 COPY container/*.mjs ./container/
 
+ENV NODE_PATH=/usr/local/lib/node_modules
 ENV PORT=8080
 EXPOSE 8080
 

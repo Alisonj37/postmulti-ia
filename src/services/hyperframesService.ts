@@ -134,3 +134,82 @@ export async function findFreeSceneAssets(
   if (!response.ok) throw new Error((data.error as string) || `Erro ${response.status}`);
   return data as unknown as FreeSceneAssetsResult;
 }
+
+export interface MusicTrack {
+  url: string;
+  sourceUrl: string;
+  sourcePage?: string;
+  title: string;
+  creator?: string;
+  license: string;
+  licenseUrl?: string;
+  seconds: number;
+  stored: boolean;
+}
+
+/** Climas oferecidos na tela — nomes de sentimento, não de gênero musical. */
+export const CLIMAS_MUSICA = [
+  { id: "calmo", label: "Calmo" },
+  { id: "alegre", label: "Alegre" },
+  { id: "energetico", label: "Energético" },
+  { id: "epico", label: "Épico" },
+  { id: "suave", label: "Suave" },
+  { id: "eletronico", label: "Eletrônico" },
+] as const;
+
+/**
+ * Busca uma trilha gratuita para o vídeo.
+ *
+ * A duração vai junto porque manda mais que qualquer outra coisa: faixa mais
+ * curta que o vídeo entrega silêncio no fim, e silêncio no fim soa como
+ * defeito.
+ */
+export async function findFreeMusic(mood: string, seconds: number): Promise<MusicTrack> {
+  const response = await apiFetch("/api/hyperframes-music", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mood, seconds }),
+  });
+  const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) throw new Error((data.error as string) || `Erro ${response.status}`);
+  return data.track as MusicTrack;
+}
+
+export interface TimedCaption {
+  texto: string;
+  inicio: number;
+  fim: number;
+}
+
+export interface Narration {
+  url: string;
+  seconds: number;
+  voice?: string;
+  captions: TimedCaption[];
+  bytes: number;
+}
+
+/** As vozes de pt-BR do Edge, confirmadas contra o serviço. */
+export const VOZES_NARRACAO = [
+  { id: "francisca", label: "Francisca" },
+  { id: "antonio", label: "Antônio" },
+  { id: "thalita", label: "Thalita" },
+] as const;
+
+/**
+ * Gera a narração e devolve a URL do MP3 com as legendas já cronometradas.
+ *
+ * As legendas vêm junto porque o Edge sabe em que segundo cada palavra é
+ * falada — e é isso que permite a legenda acompanhar a voz em vez de ficar
+ * parada na tela.
+ */
+export async function generateNarration(text: string, voice: string): Promise<Narration> {
+  const response = await apiFetch("/api/hyperframes-tts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, voice }),
+  });
+  const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) throw new Error((data.error as string) || `Erro ${response.status}`);
+  return data as unknown as Narration;
+}
