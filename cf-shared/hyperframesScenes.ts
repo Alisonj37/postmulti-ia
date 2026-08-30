@@ -31,6 +31,16 @@ const PORTUGUESE_TO_ENGLISH: Record<string, string> = {
   música: "music performance",
 };
 
+const PHRASE_TRANSLATIONS: Array<[RegExp, string]> = [
+  [/intelig[eê]ncia artificial/i, "artificial intelligence"],
+  [/redes? sociais?/i, "social media"],
+  [/marketing digital/i, "digital marketing"],
+  [/pequenas? empresas?/i, "small business"],
+  [/cria(?:r|ç[aã]o) de conte[uú]do/i, "content creator"],
+  [/mudan[çc]as? clim[aá]ticas?/i, "climate change"],
+  [/energia renov[aá]vel/i, "renewable energy"],
+];
+
 const LAYOUTS: SceneLayout[] = ["headline-overlay", "media-fullscreen", "media-top", "split-media-text"];
 const MOTIONS: MotionEffect[] = ["zoomSlow", "panRight", "panLeft", "zoomSlow"];
 const TRANSITIONS_BY_INDEX: TransitionKind[] = ["crossfade", "slide", "crossfade", "fade"];
@@ -74,14 +84,18 @@ function headlineFrom(text: string, fallback: string): string {
 }
 
 export function sceneSearchQuery(topic: string, sceneText: string): string {
-  const raw = cleanText(`${topic} ${sceneText}`)
+  const combined = cleanText(`${topic} ${sceneText}`);
+  const phrases = PHRASE_TRANSLATIONS.filter(([pattern]) => pattern.test(combined)).map(([, translation]) => translation);
+  const raw = combined
     .toLocaleLowerCase("pt-BR")
     .replace(/[^\p{L}\p{N}\s-]/gu, " ")
     .split(/\s+/)
     .filter((word) => word.length > 2 && !STOPWORDS.has(word));
   const unique = [...new Set(raw)].slice(0, 7);
   const translated = unique.flatMap((word) => (PORTUGUESE_TO_ENGLISH[word] || "").split(" ")).filter(Boolean);
-  return [...new Set([...translated, ...unique])].slice(0, 10).join(" ") || "professional lifestyle";
+  return [...new Set([...phrases.flatMap((phrase) => phrase.split(" ")), ...translated, ...unique])]
+    .slice(0, 4)
+    .join(" ") || "professional lifestyle";
 }
 
 /**

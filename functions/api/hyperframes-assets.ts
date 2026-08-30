@@ -22,6 +22,7 @@ interface OpenverseImage {
   height?: number;
   filesize?: number;
   mature?: boolean;
+  tags?: Array<{ name?: string }>;
 }
 
 interface SceneAsset {
@@ -58,26 +59,48 @@ function orientationScore(image: OpenverseImage, targetRatio: number): number {
   return ratioScore + resolutionScore;
 }
 
-async function searchOne(query: string, targetRatio: number, used: Set<string>): Promise<OpenverseImage | null> {
+function relevanceScore(image: OpenverseImage, query: string): number {
+  const haystack = `${image.title || ""} ${(image.tags || []).map((tag) => tag.name || "").join(" ")}`.toLowerCase();
+  const tokens = query.toLowerCase().split(/\s+/).filter((token) => token.length > 2);
+  return tokens.reduce((score, token) => score + (haystack.includes(token) ? 2.5 : 0), 0);
+}
+
+async function openverseResults(query: string, stockOnly: boolean): Promise<OpenverseImage[]> {
   const params = new URLSearchParams({
     q: query,
-    license: "cc0,pdm",
+    license: stockOnly ? "cc0" : "cc0,pdm",
     categories: "photograph",
     mature: "false",
     page_size: "20",
+    ...(stockOnly ? { source: "stocksnap" } : { excluded_source: "wikimedia" }),
   });
   const response = await fetch(`https://api.openverse.org/v1/images/?${params}`, {
     headers: { Accept: "application/json" },
   });
   if (!response.ok) throw new Error(`Openverse respondeu ${response.status}`);
   const payload = (await response.json()) as { results?: OpenverseImage[] };
-  const candidates = (payload.results || [])
+  return payload.results || [];
+}
+
+async function searchOne(query: string, targetRatio: number, used: Set<string>): Promise<OpenverseImage | null> {
+  // StockSnap oferece fotografia editorial consistente. Só quando ele não tem
+  // resultado suficiente abrimos para outras fontes, excluindo Wikimedia para
+  // evitar pinturas, scans e cartazes que combinam por metadados mas não pelo tema.
+  let results = await openverseResults(query, true);
+  if (results.filter((image) => !used.has(image.id || image.url || "")).length === 0) {
+    results = await openverseResults(query, false);
+  }
+  const candidates = results
     .filter((image) => image.mature !== true)
     .filter((image) => image.license === "cc0" || image.license === "pdm")
     .filter((image) => !!mediaSegura(image.url || image.thumbnail))
     .filter((image) => !used.has(image.id || image.url || ""))
     .filter((image) => !image.filesize || image.filesize <= 20 * 1024 * 1024)
-    .sort((a, b) => orientationScore(b, targetRatio) - orientationScore(a, targetRatio));
+    .sort(
+      (a, b) =>
+        relevanceScore(b, query) + orientationScore(b, targetRatio) -
+        (relevanceScore(a, query) + orientationScore(a, targetRatio)),
+    );
   const chosen = candidates[0] || null;
   if (chosen) used.add(chosen.id || chosen.url || "");
   return chosen;

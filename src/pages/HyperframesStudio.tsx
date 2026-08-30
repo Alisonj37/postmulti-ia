@@ -210,7 +210,7 @@ export default function HyperframesStudio() {
     setMontandoCenas(true);
     setJob(null);
     try {
-      const planned = planScriptScenes(script, duracao, { topic: title, brand, cta, logoUrl });
+      const planned = planScriptScenes(script, duracao, { topic: script, brand, cta, logoUrl });
       if (planned.length < 3) throw new Error("O roteiro não gerou cenas suficientes.");
       setScenes(planned);
       const result = await findFreeSceneAssets(planned.map((scene) => scene.query), formato);
