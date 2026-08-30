@@ -64,6 +64,7 @@ import { extractAsin, extractMlbId } from "../../cf-shared/affiliate";
 import { AffiliateLinksPanel } from "@/components/AffiliateLinksPanel";
 import { findInCatalog, ambiguousMatches, type AffiliateLink } from "../../cf-shared/affiliateCatalog";
 import { apiFetch } from "@/lib/apiClient";
+import { ContentAutomationPanel } from "@/components/content-studio/ContentAutomationPanel";
 
 const AMAZON_TAG_KEY = "amazon_associate_tag";
 const DISCLOSURE_KEY = "affiliate_disclosure";
@@ -669,6 +670,8 @@ export default function ContentStudio() {
           resposta direta (AEO) e citação por IA (GEO).
         </p>
       </div>
+
+      <ContentAutomationPanel sites={sites} />
 
       {/* ── Sites WordPress */}
       <Collapsible open={sitesOpen} onOpenChange={setSitesOpen}>
