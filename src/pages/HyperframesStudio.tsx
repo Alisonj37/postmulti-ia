@@ -236,7 +236,7 @@ export default function HyperframesStudio() {
     } finally {
       setMontandoCenas(false);
     }
-  }, [script, duracao, title, brand, cta, logoUrl, formato]);
+  }, [script, duracao, brand, cta, logoUrl, formato]);
 
   // Enquanto o render acontece no servidor, a tela volta para perguntar. Sair
   // da página e voltar não perde nada: o estado mora no KV, não aqui.

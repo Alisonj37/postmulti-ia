@@ -3,12 +3,13 @@ name: Preview completo do HyperFrames
 # Um Container Worker não recebe URL temporária de versão: Cloudflare exige um
 # Wrangler environment separado para testar imagem + Durable Object juntos.
 # Este workflow nunca usa `wrangler deploy` sem `--env preview`.
+# Só manual. O preview sobe um Worker e um Container de verdade na Cloudflare,
+# então rodar sozinho a cada push gastaria deploy sem ninguém pedindo. O botão
+# "Run workflow" aparece na aba Actions assim que este arquivo estiver na
+# branch padrão, e dá para escolher a branch a testar na própria interface —
+# por isso o gatilho não precisa mais trazer o nome de uma branch escrito
+# dentro dele, que sumiria junto com ela.
 on:
-  push:
-    branches: [fix/hyperframes-render-quality]
-    paths:
-      - "workers/hyperframes/**"
-      - ".github/workflows/preview-hyperframes.yml"
   workflow_dispatch: {}
 
 concurrency:

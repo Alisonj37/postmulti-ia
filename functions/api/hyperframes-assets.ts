@@ -2,6 +2,7 @@ import { hyperframesEnabled } from "../../cf-shared/hyperframes";
 import { mediaSegura } from "../../cf-shared/hyperframesTemplates";
 import { copyToBucket, type R2Bucket } from "../../cf-shared/mediaStore";
 import { requireSession } from "../../cf-shared/session";
+import { fetchWithTimeout, withTimeout } from "../../cf-shared/timeout";
 
 interface Env {
   APP_PASSWORD?: string;
@@ -45,6 +46,18 @@ const cors: Record<string, string> = {
   "Access-Control-Allow-Headers": "authorization, content-type",
 };
 
+// PRAZOS. Esta rota faz até vinte chamadas a terceiros em sequência (duas
+// buscas por cena, mais a cópia da foto). Sem prazo, uma única delas pendurada
+// segura a tela do Studio para sempre — foi assim que o agente Max travava
+// antes de existir cf-shared/timeout.
+const BUSCA_TIMEOUT_MS = 15_000;
+const COPIA_TIMEOUT_MS = 30_000;
+
+// Orçamento do pedido inteiro. Estourado, as cenas restantes voltam vazias em
+// vez de a tela ficar esperando: meia lista com aviso é melhor que uma
+// requisição que nunca responde.
+const ORCAMENTO_MS = 50_000;
+
 function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
 }
@@ -74,9 +87,11 @@ async function openverseResults(query: string, stockOnly: boolean): Promise<Open
     page_size: "20",
     ...(stockOnly ? { source: "stocksnap" } : { excluded_source: "wikimedia" }),
   });
-  const response = await fetch(`https://api.openverse.org/v1/images/?${params}`, {
-    headers: { Accept: "application/json" },
-  });
+  const response = await fetchWithTimeout(
+    `https://api.openverse.org/v1/images/?${params}`,
+    { headers: { Accept: "application/json" } },
+    BUSCA_TIMEOUT_MS,
+  );
   if (!response.ok) throw new Error(`Openverse respondeu ${response.status}`);
   const payload = (await response.json()) as { results?: OpenverseImage[] };
   return payload.results || [];
@@ -128,10 +143,16 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const targetRatio = width / height;
   const used = new Set<string>();
   const found: Array<{ query: string; image: OpenverseImage | null }> = [];
+  const comeco = Date.now();
+  const dentroDoOrcamento = () => Date.now() - comeco < ORCAMENTO_MS;
 
   // Sequencial para a deduplicação ser determinística e para não atingir o
   // limite anônimo do Openverse com uma rajada de dez consultas.
   for (const query of queries) {
+    if (!dentroDoOrcamento()) {
+      found.push({ query, image: null });
+      continue;
+    }
     try {
       found.push({ query, image: await searchOne(query, targetRatio, used) });
     } catch {
@@ -150,9 +171,13 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
     let finalUrl = sourceUrl;
     let stored = false;
-    if (env.PMIA_MEDIA) {
+    if (env.PMIA_MEDIA && dentroDoOrcamento()) {
       try {
-        const copy = await copyToBucket(env.PMIA_MEDIA, sourceUrl, origin);
+        const copy = await withTimeout(
+          copyToBucket(env.PMIA_MEDIA, sourceUrl, origin),
+          COPIA_TIMEOUT_MS,
+          `A cópia da foto de "${query}"`,
+        );
         finalUrl = copy.url;
         stored = true;
       } catch {
