@@ -90,7 +90,11 @@ async function byteplus(env: Env, path: string, init: RequestInit): Promise<Reco
     API_TIMEOUT_MS,
   );
   const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!response.ok) throw new Error((payload.message as string) || (payload.error as string) || `BytePlus respondeu ${response.status}`);
+  if (!response.ok) {
+    const raw = payload.message || payload.error || payload.detail || payload;
+    const message = typeof raw === "string" ? raw : JSON.stringify(raw);
+    throw new Error(`BytePlus ${response.status}: ${message}`);
+  }
   return payload;
 }
 
