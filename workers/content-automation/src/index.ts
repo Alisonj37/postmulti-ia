@@ -36,6 +36,7 @@ function jsonOf<T>(result: McpResult): T {
 }
 
 type SearchResponse = { results?: Array<{ title?: string; url?: string; content?: string }> };
+type ProductSearchResponse = { products?: Array<{ title?: string; url?: string; asin?: string }> };
 type ArticleResponse = {
   title: string; html: string; slug?: string; tags?: string[];
   meta_title?: string; meta_description?: string; focus_keyword?: string;
@@ -79,7 +80,17 @@ async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promis
     if (!candidate?.title) {
       return { ...rule, lastRunAt: started, lastError: "Nenhuma pauta nova encontrada: resultados recentes já foram usados.", nextRunAt: null, updatedAt: started };
     }
-    const title = candidate.title.trim();
+    let product: { title?: string; url?: string; asin?: string } | undefined;
+    if (rule.kind === "review") {
+      const productSearch = jsonOf<ProductSearchResponse>(await callMcp(env, "search_products", {
+        query: `${rule.niche} ${rule.keywords.join(" ")}`.trim(),
+      }));
+      product = productSearch.products?.find((item) => item.title && item.url);
+      if (!product?.url || !product.title) {
+        return { ...rule, lastRunAt: started, lastError: "Nenhum produto afiliável compatível foi encontrado para este review.", nextRunAt: null, updatedAt: started };
+      }
+    }
+    const title = rule.kind === "review" ? product!.title!.trim() : candidate.title.trim();
     // Reserve before spending AI credits. A failed run expires and can retry later.
     await env.PMIA_KV.put(duplicateKey, started, { expirationTtl: 60 * 60 * 24 * 90 });
     const generated = jsonOf<ArticleResponse>(await callMcp(env, "create_article", {
@@ -88,7 +99,9 @@ async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promis
       keyword: rule.keywords[0] || rule.niche,
       audience: rule.audience || "leitores brasileiros interessados no assunto",
       experience: "research",
-      source_material: [candidate.title, candidate.url, candidate.content].filter(Boolean).join("\n\n"),
+      source_material: [candidate.title, candidate.url, candidate.content, product?.title, product?.url].filter(Boolean).join("\n\n"),
+      product_url: product?.url,
+      affiliate_url: product?.url,
       site_id: rule.siteId,
       generate_image: true,
     }));
@@ -106,7 +119,8 @@ async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promis
       excerpt: generated.meta_description,
       focus_keyword: generated.focus_keyword,
       featured_image_url: generated.featured_image_url,
-      affiliate: Boolean(generated.affiliate_url),
+      affiliate: Boolean(product?.url || generated.affiliate_url),
+      affiliate_url: product?.url || generated.affiliate_url,
       experience: "research",
     });
     return { ...rule, lastRunAt: started, lastSuccessAt: new Date().toISOString(), lastError: null, nextRunAt: null, updatedAt: started };
