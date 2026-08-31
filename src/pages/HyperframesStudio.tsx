@@ -339,7 +339,6 @@ export default function HyperframesStudio() {
       try {
         const planned = planScriptScenes(script, duracao, { brand, cta, logoUrl });
         if (planned.length < 3) throw new Error("O roteiro não gerou cenas suficientes.");
-        setScenes(planned);
         const ready = await Promise.all(
           planned.map(async (scene) => {
             const prompt = [scene.headline, scene.body, scene.query, "cinematic realistic social media visual, no text, no watermark"]
