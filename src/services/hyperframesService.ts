@@ -6,7 +6,7 @@
 // completamente diferente nos dois casos.
 
 import { apiFetch } from "@/lib/apiClient";
-import type { HyperframesProject, ProjectSummary, RenderQuality } from "../../cf-shared/hyperframes";
+import type { AspectRatio, HyperframesProject, ProjectSummary, RenderQuality } from "../../cf-shared/hyperframes";
 
 export type { HyperframesProject, ProjectSummary, RenderQuality };
 
