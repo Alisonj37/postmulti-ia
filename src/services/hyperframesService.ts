@@ -226,6 +226,17 @@ export interface BytePlusMediaJob {
   error?: string;
 }
 
+function bytePlusError(value: unknown): string | null {
+  if (typeof value === "string" && value.trim()) return value.trim();
+  if (!value || typeof value !== "object") return null;
+  const item = value as Record<string, unknown>;
+  for (const key of ["message", "error", "detail", "code"]) {
+    const message = bytePlusError(item[key]);
+    if (message) return message;
+  }
+  try { return JSON.stringify(value); } catch { return null; }
+}
+
 async function bytePlusRequest<T>(body: Record<string, unknown>): Promise<T> {
   const response = await apiFetch("/api/hyperframes-byteplus", {
     method: "POST",
@@ -233,7 +244,7 @@ async function bytePlusRequest<T>(body: Record<string, unknown>): Promise<T> {
     body: JSON.stringify(body),
   });
   const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!response.ok) throw new Error((data.error as string) || `Erro ${response.status}`);
+  if (!response.ok) throw new Error(bytePlusError(data.error) || bytePlusError(data) || `Erro ${response.status}`);
   return data as T;
 }
 
