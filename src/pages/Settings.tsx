@@ -242,8 +242,8 @@ const API_KEYS_CONFIG = [
     apiKeyName: "byteplus_image_model",
     envKey: undefined,
     icon: "🖼️",
-    description: "Em branco usa o modelo Seedream padrão da integração. Preencha somente se sua conta mostrar outro ID.",
-    placeholder: "seedream-4-0",
+    description: "Em branco usa o modelo Dola-Seedream 5.0 Pro padrão da integração. Preencha somente se sua conta mostrar outro ID.",
+    placeholder: "dola-seedream-5-0-pro-260628",
     docsUrl: "https://console.byteplus.com/ark/",
   },
   {
@@ -252,8 +252,8 @@ const API_KEYS_CONFIG = [
     apiKeyName: "byteplus_video_model",
     envKey: undefined,
     icon: "🎬",
-    description: "Em branco usa o modelo Seedance padrão da integração. Preencha somente se sua conta mostrar outro ID.",
-    placeholder: "seedance-1-5-pro",
+    description: "Em branco usa o modelo Dreamina-Seedance 2.5 padrão da integração. Preencha somente se sua conta mostrar outro ID.",
+    placeholder: "dreamina-seedance-2-5-260628",
     docsUrl: "https://console.byteplus.com/ark/",
   },
   {
