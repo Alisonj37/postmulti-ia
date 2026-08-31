@@ -55,6 +55,8 @@ import {
   generateNarration,
   type TimedCaption,
   findFreeSceneAssets,
+  generateBytePlusMedia,
+  getBytePlusMediaStatus,
   getRenderStatus,
   requestRender,
   updateProject,
@@ -102,6 +104,7 @@ export default function HyperframesStudio() {
   const [assetWarning, setAssetWarning] = useState<string | null>(null);
   const [scenes, setScenes] = useState<StudioScene[]>([]);
   const [montandoCenas, setMontandoCenas] = useState(false);
+  const [gerandoBytePlus, setGerandoBytePlus] = useState<"image" | "video" | null>(null);
 
   const [projectId, setProjectId] = useState<string | null>(null);
   const [job, setJob] = useState<RenderJob | null>(null);
@@ -323,6 +326,59 @@ export default function HyperframesStudio() {
     }
   }, [script, duracao, brand, cta, logoUrl, formato]);
 
+  const montarCenasBytePlus = useCallback(
+    async (kind: "image" | "video") => {
+      if (!script.trim()) {
+        toast.error("Escreva o roteiro ou tema antes de gerar as cenas.");
+        return;
+      }
+      setGerandoBytePlus(kind);
+      try {
+        const planned = planScriptScenes({
+          script,
+          durationSeconds: duracao,
+          brand,
+          cta,
+          logoUrl,
+          defaultLayout: layout,
+          defaultMotion: motion,
+          defaultTransition: transition,
+        });
+        if (planned.length < 3) throw new Error("O roteiro não gerou cenas suficientes.");
+        setScenes(planned);
+        const ready = await Promise.all(
+          planned.map(async (scene) => {
+            const prompt = [scene.headline, scene.body, scene.query, "cinematic realistic social media visual, no text, no watermark"]
+              .filter(Boolean)
+              .join(". ");
+            let { job: generated } = await generateBytePlusMedia(kind, prompt, {
+              ratio: aspectRatio,
+              duration: Math.max(2, Math.round(duracao / planned.length)),
+            });
+            if (kind === "video") {
+              for (let i = 0; i < 20 && (generated.status === "queued" || generated.status === "processing"); i += 1) {
+                await new Promise((resolve) => setTimeout(resolve, 3000));
+                ({ job: generated } = await getBytePlusMediaStatus(generated.id));
+              }
+            }
+            if (generated.status !== "completed" || !generated.url) {
+              throw new Error(generated.error || "O BytePlus não concluiu esta cena.");
+            }
+            return { ...scene, mediaUrl: generated.url, mediaType: kind, mediaFit: "cover" as const, credit: kind === "image" ? "Seedream · BytePlus" : "Seedance · BytePlus", stored: true };
+          }),
+        );
+        setScenes(ready);
+        if (ready[0]?.headline) setTitle(ready[0].headline);
+        toast.success(`${ready.length} cenas realistas geradas com BytePlus.`);
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "Não foi possível gerar as cenas no BytePlus.");
+      } finally {
+        setGerandoBytePlus(null);
+      }
+    },
+    [script, duracao, brand, cta, logoUrl, layout, motion, transition, aspectRatio],
+  );
+
   // Enquanto o render acontece no servidor, a tela volta para perguntar. Sair
   // da página e voltar não perde nada: o estado mora no KV, não aqui.
   useEffect(() => {
@@ -466,13 +522,21 @@ export default function HyperframesStudio() {
               rows={7}
               placeholder="Ex.: A inteligência artificial está mudando como pequenas empresas criam conteúdo..."
             />
-            <Button className="w-full gap-2" onClick={() => void montarCenasDoRoteiro()} disabled={montandoCenas}>
-              {montandoCenas ? <Loader2 className="w-4 h-4 animate-spin" /> : <WandSparkles className="w-4 h-4" />}
-              {montandoCenas ? "Buscando fotos e montando cenas..." : "Montar cenas com fotos gratuitas"}
-            </Button>
-            <p className="text-xs text-green-500">
-              Sem Kie.ai: usa somente imagens CC0/domínio público e não exige créditos pagos.
-            </p>
+            <div className="grid gap-2">
+              <Button className="w-full gap-2" onClick={() => void montarCenasBytePlus("image")} disabled={!!gerandoBytePlus || montandoCenas}>
+                {gerandoBytePlus === "image" ? <Loader2 className="w-4 h-4 animate-spin" /> : <WandSparkles className="w-4 h-4" />}
+                {gerandoBytePlus === "image" ? "Gerando imagens realistas..." : "Gerar cenas realistas com Seedream"}
+              </Button>
+              <Button variant="outline" className="w-full gap-2" onClick={() => void montarCenasBytePlus("video")} disabled={!!gerandoBytePlus || montandoCenas}>
+                {gerandoBytePlus === "video" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+                {gerandoBytePlus === "video" ? "Gerando vídeos realistas..." : "Gerar cenas em vídeo com Seedance"}
+              </Button>
+              <Button variant="ghost" className="w-full gap-2" onClick={() => void montarCenasDoRoteiro()} disabled={montandoCenas || !!gerandoBytePlus}>
+                {montandoCenas ? <Loader2 className="w-4 h-4 animate-spin" /> : <Images className="w-4 h-4" />}
+                Fotos gratuitas (opcional)
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">Seedream e Seedance salvam o resultado no R2 antes de inserir cada cena.</p>
           </div>
 
           {scenes.length >= 3 && (
