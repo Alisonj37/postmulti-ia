@@ -175,7 +175,7 @@ async function refreshVideo(env: Env, job: BytePlusJob, origin: string): Promise
     job.error = error instanceof Error ? error.message : "Falha ao consultar o BytePlus.";
   }
   job.updatedAt = Date.now();
-  await save(configuredEnv, job);
+  await save(env, job);
   return job;
 }
 
