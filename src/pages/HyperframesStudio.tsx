@@ -334,16 +334,7 @@ export default function HyperframesStudio() {
       }
       setGerandoBytePlus(kind);
       try {
-        const planned = planScriptScenes({
-          script,
-          durationSeconds: duracao,
-          brand,
-          cta,
-          logoUrl,
-          defaultLayout: layout,
-          defaultMotion: motion,
-          defaultTransition: transition,
-        });
+        const planned = planScriptScenes(script, duracao, { brand, cta, logoUrl });
         if (planned.length < 3) throw new Error("O roteiro não gerou cenas suficientes.");
         setScenes(planned);
         const ready = await Promise.all(
