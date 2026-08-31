@@ -208,7 +208,7 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
       : await createVideo(configuredEnv, prompt, ratio, Number(body.duration) || 5);
     if (job.url) job.url = await downloadToR2(configuredEnv, job.url, kind, new URL(request.url).origin, job.id);
     job.updatedAt = Date.now();
-    await save(env, job);
+    await save(configuredEnv, job);
     return json({ job }, kind === "video" ? 202 : 201);
   } catch (error) {
     return json({ error: error instanceof Error ? error.message : "Não foi possível gerar a mídia no BytePlus." }, 502);
