@@ -137,7 +137,7 @@ async function createImage(env: Env, prompt: string, ratio: string): Promise<Byt
   const size = ratio === "16:9" ? "1536x864" : ratio === "1:1" ? "1024x1024" : "864x1536";
   const payload = await byteplus(env, "/images/generations", {
     method: "POST",
-    body: JSON.stringify({ model: env.BYTEPLUS_IMAGE_MODEL || "seedream-4-0", prompt, size, response_format: "url" }),
+    body: JSON.stringify({ model: env.BYTEPLUS_IMAGE_MODEL || "dola-seedream-5-0-pro-260628", prompt, size, response_format: "url" }),
   });
   const url = resultUrl(payload);
   if (!url) throw new Error("BytePlus não devolveu a imagem gerada.");
@@ -148,7 +148,7 @@ async function createVideo(env: Env, prompt: string, ratio: string, duration: nu
   const payload = await byteplus(env, "/contents/generations/tasks", {
     method: "POST",
     body: JSON.stringify({
-      model: env.BYTEPLUS_VIDEO_MODEL || "seedance-1-5-pro",
+      model: env.BYTEPLUS_VIDEO_MODEL || "dreamina-seedance-2-5-260628",
       content: [{ type: "text", text: prompt }],
       ratio,
       duration: Math.max(2, Math.min(12, duration)),
