@@ -95,6 +95,7 @@ export default function HyperframesStudio() {
   const [climaMusica, setClimaMusica] = useState("calmo");
   const [voz, setVoz] = useState("francisca");
   const [narrando, setNarrando] = useState(false);
+  const [segundosNarracao, setSegundosNarracao] = useState(0);
   const [legendasCronometradas, setLegendasCronometradas] = useState<TimedCaption[]>([]);
   const [creditoMusica, setCreditoMusica] = useState("");
   const [buscandoMusica, setBuscandoMusica] = useState(false);
@@ -235,13 +236,20 @@ export default function HyperframesStudio() {
       const r = await generateNarration(texto, voz);
       setNarrationUrl(r.url);
       setLegendasCronometradas(r.captions || []);
+      setSegundosNarracao(r.seconds || 0);
       // A DURAÇÃO DA FALA MANDA NA DURAÇÃO DO VÍDEO. Vídeo mais curto que a
       // narração corta a voz no meio de uma frase, que é pior que qualquer
       // defeito de imagem.
       const precisa = Math.ceil(r.seconds);
       if (precisa > duracao) {
-        setDuracao(Math.min(60, precisa));
-        toast.success(`Narração pronta (${precisa}s). Aumentei a duração do vídeo para caber a fala inteira.`);
+        // NÃO MEXE NA DURAÇÃO SOZINHO. Subir de 10 para 55 segundos multiplica
+        // o trabalho do render por cinco, e essa é uma escolha do dono do
+        // vídeo, não uma consequência escondida de um roteiro comprido. A tela
+        // avisa e deixa o botão à mão.
+        toast.warning(
+          `A narração tem ${precisa}s e o vídeo está em ${duracao}s — a voz vai ser cortada. ` +
+            "Use o botão abaixo do aviso para ajustar, ou encurte o roteiro.",
+        );
       } else {
         toast.success(`Narração pronta: ${precisa}s e ${r.captions?.length || 0} legendas sincronizadas.`);
       }
@@ -685,10 +693,28 @@ export default function HyperframesStudio() {
               <Button type="button" variant="outline" size="sm" className="w-full" onClick={gerarNarracao} disabled={narrando}>
                 {narrando ? "Gerando narração…" : "Gerar narração do roteiro (grátis)"}
               </Button>
-              {legendasCronometradas.length > 0 && (
+              {legendasCronometradas.length > 0 && Math.ceil(segundosNarracao) <= duracao && (
                 <p className="text-xs text-green-500">
                   {legendasCronometradas.length} legendas sincronizadas com a fala.
                 </p>
+              )}
+              {Math.ceil(segundosNarracao) > duracao && (
+                <div className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2">
+                  <p className="text-xs text-amber-500">
+                    A fala tem {Math.ceil(segundosNarracao)}s e o vídeo está em {duracao}s. A voz e a legenda serão
+                    cortadas no fim. Um vídeo de {Math.ceil(segundosNarracao)}s também demora cerca de{" "}
+                    {Math.round(Math.ceil(segundosNarracao) / duracao)}× mais para renderizar.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-full"
+                    onClick={() => setDuracao(Math.min(60, Math.ceil(segundosNarracao)))}
+                  >
+                    Ajustar o vídeo para {Math.min(60, Math.ceil(segundosNarracao))}s e caber a fala
+                  </Button>
+                </div>
               )}
             </div>
             <div className="space-y-2">

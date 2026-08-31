@@ -333,3 +333,63 @@ describe("legendas que acompanham a fala", () => {
     expect(html).toContain("&lt;img");
   });
 });
+
+describe("a legenda nunca estica o vídeo", () => {
+  // PARA O HYPERFRAMES, A DURAÇÃO DA COMPOSIÇÃO É O FIM DO ÚLTIMO ELEMENTO NO
+  // TEMPO — não o data-duration da raiz. Uma narração de 55s num vídeo de 10s
+  // deixava blocos de legenda começando no segundo 53, e o renderizador
+  // produzia 54,9 segundos: cinco vezes e meia os quadros pedidos, contra um
+  // prazo dimensionado para o vídeo curto. Morria no teto sem erro que
+  // explicasse nada.
+  const longa = Array.from({ length: 38 }, (_, i) => ({
+    texto: `Bloco ${i + 1}`,
+    inicio: i * 1.45,
+    fim: i * 1.45 + 1.3,
+  }));
+
+  const html = buildComposition("news-vertical-v1", {
+    title: "T",
+    width: 1080,
+    height: 1920,
+    durationSeconds: 10,
+    timedCaptions: longa,
+  });
+
+  it("NENHUM data-start passa do fim do vídeo", () => {
+    const starts = [...html.matchAll(/hf-legenda-\d+"[^>]*data-start="([0-9.]+)"/g)].map((m) => Number(m[1]));
+    expect(starts.length).toBeGreaterThan(0);
+    expect(Math.max(...starts)).toBeLessThan(10);
+  });
+
+  it("nenhum tween da timeline marca tempo depois do fim", () => {
+    const tempos = [...html.matchAll(/tl\.to\("#hf-legenda-\d+",\{opacity:[01][^}]*\},([0-9.]+)\)/g)].map((m) =>
+      Number(m[1]),
+    );
+    expect(Math.max(...tempos)).toBeLessThanOrEqual(10);
+  });
+
+  it("o bloco que atravessa o fim é aparado, não descartado", () => {
+    // Cortar a legenda que começa em 9,5s inteira deixaria o último segundo
+    // mudo na tela enquanto a voz ainda fala.
+    const h = buildComposition("news-vertical-v1", {
+      title: "T",
+      width: 1080,
+      height: 1920,
+      durationSeconds: 10,
+      timedCaptions: [{ texto: "atravessa o fim", inicio: 9.5, fim: 12 }],
+    });
+    expect(h).toContain("atravessa o fim");
+    expect(h).toContain('tl.to("#hf-legenda-1",{opacity:0,duration:0.12},10.000);');
+  });
+
+  it("sobra curta demais no fim não vira piscada", () => {
+    const h = buildComposition("news-vertical-v1", {
+      title: "T",
+      width: 1080,
+      height: 1920,
+      durationSeconds: 10,
+      timedCaptions: [{ texto: "quase nada", inicio: 9.95, fim: 12 }],
+    });
+    expect(h).not.toContain("quase nada");
+  });
+});

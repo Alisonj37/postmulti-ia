@@ -546,7 +546,23 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
   }
 
   const tamanhoLegenda = Math.round(36 * (width / 1080));
-  const cronometradas = (entrada.timedCaptions || []).filter((c) => c && c.texto && c.fim > c.inicio).slice(0, 200);
+  // AS LEGENDAS SÃO CORTADAS NA DURAÇÃO DO VÍDEO, e isto não é detalhe.
+  //
+  // A duração de uma composição para o HyperFrames é o fim do ÚLTIMO elemento
+  // no tempo — não o data-duration da raiz. Uma narração de 55s num vídeo de
+  // 10s deixava blocos de legenda começando no segundo 53, e o renderizador
+  // produzia 54,9 segundos de vídeo. Cinco vezes e meia os quadros pedidos,
+  // contra um prazo dimensionado para o vídeo curto: o render era morto no
+  // teto, sem erro que explicasse nada.
+  //
+  // O áudio já era cortado assim; a legenda era a única coisa que vazava para
+  // além do fim do vídeo.
+  const cronometradas = (entrada.timedCaptions || [])
+    .filter((c) => c && c.texto && c.fim > c.inicio)
+    .filter((c) => c.inicio < total)
+    .map((c) => ({ ...c, fim: Math.min(c.fim, total) }))
+    .filter((c) => c.fim - c.inicio >= 0.15)
+    .slice(0, 200);
 
   if (cronometradas.length > 0) {
     // UM ELEMENTO POR BLOCO, cada um revelado pela timeline no segundo em que
@@ -558,7 +574,7 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
       blocks.push(
         `<div id="hf-legenda-${i + 1}" class="clip hf-caption hf-legenda-anim" data-start="${bloco.inicio}" data-duration="${Math.max(0.2, bloco.fim - bloco.inicio)}" data-track-index="${50 + i}" style="font-size:${tamanhoLegenda}px">${escapeHtml(bloco.texto)}</div>`,
       );
-      const fim = Math.max(bloco.inicio + 0.2, bloco.fim);
+      const fim = Math.min(total, Math.max(bloco.inicio + 0.2, bloco.fim));
       legendaTweens.push(`tl.to("#hf-legenda-${i + 1}",{opacity:1,duration:0.12},${num(bloco.inicio)});`);
       legendaTweens.push(`tl.to("#hf-legenda-${i + 1}",{opacity:0,duration:0.12},${num(fim)});`);
     });
