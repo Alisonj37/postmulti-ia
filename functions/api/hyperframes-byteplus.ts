@@ -52,8 +52,27 @@ function baseUrl(env: Env): string {
   return (env.BYTEPLUS_API_BASE_URL || "https://ark.ap-southeast.bytepluses.com/api/v3").replace(/\/$/, "");
 }
 
+async function appBytePlusConfig(env: Env): Promise<Env> {
+  if (!env.PMIA_KV) return env;
+  try {
+    const raw = await env.PMIA_KV.get("api_keys");
+    const keys = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    // A Central de APIs é a fonte principal. Variáveis continuam como fallback
+    // temporário para não quebrar instalações que já as usavam.
+    return {
+      ...env,
+      BYTEPLUS_API_KEY: keys.byteplus || env.BYTEPLUS_API_KEY,
+      BYTEPLUS_API_BASE_URL: keys.byteplus_base_url || env.BYTEPLUS_API_BASE_URL,
+      BYTEPLUS_IMAGE_MODEL: keys.byteplus_image_model || env.BYTEPLUS_IMAGE_MODEL,
+      BYTEPLUS_VIDEO_MODEL: keys.byteplus_video_model || env.BYTEPLUS_VIDEO_MODEL,
+    };
+  } catch {
+    return env;
+  }
+}
+
 function configured(env: Env): string | null {
-  if (!env.BYTEPLUS_API_KEY) return "BytePlus não está configurado. Adicione BYTEPLUS_API_KEY nos Secrets do Cloudflare.";
+  if (!env.BYTEPLUS_API_KEY) return "Adicione sua chave do BytePlus em Configurações → APIs de IA.";
   return null;
 }
 
@@ -156,7 +175,7 @@ async function refreshVideo(env: Env, job: BytePlusJob, origin: string): Promise
     job.error = error instanceof Error ? error.message : "Falha ao consultar o BytePlus.";
   }
   job.updatedAt = Date.now();
-  await save(env, job);
+  await save(configuredEnv, job);
   return job;
 }
 
@@ -165,16 +184,17 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   if (request.method !== "POST") return json({ error: "Método não suportado" }, 405);
   if (!hyperframesEnabled(env.HYPERFRAMES_ENABLED)) return json({ error: "HyperFrames está desligado" }, 503);
   if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
-  const missing = configured(env);
+  const configuredEnv = await appBytePlusConfig(env);
+  const missing = configured(configuredEnv);
   if (missing) return json({ error: missing }, 503);
 
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const action = String(body.action || "create");
   if (action === "status") {
     const id = String(body.jobId || "");
-    const raw = await env.PMIA_KV?.get(jobKey(id));
+    const raw = await configuredEnv.PMIA_KV?.get(jobKey(id));
     if (!raw) return json({ error: "Geração não encontrada." }, 404);
-    const job = await refreshVideo(env, JSON.parse(raw) as BytePlusJob, new URL(request.url).origin);
+    const job = await refreshVideo(configuredEnv, JSON.parse(raw) as BytePlusJob, new URL(request.url).origin);
     return json({ job });
   }
 
@@ -184,9 +204,9 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   const ratio = ["9:16", "16:9", "1:1", "4:5"].includes(String(body.ratio)) ? String(body.ratio) : "9:16";
   try {
     const job = kind === "image"
-      ? await createImage(env, prompt, ratio)
-      : await createVideo(env, prompt, ratio, Number(body.duration) || 5);
-    if (job.url) job.url = await downloadToR2(env, job.url, kind, new URL(request.url).origin, job.id);
+      ? await createImage(configuredEnv, prompt, ratio)
+      : await createVideo(configuredEnv, prompt, ratio, Number(body.duration) || 5);
+    if (job.url) job.url = await downloadToR2(configuredEnv, job.url, kind, new URL(request.url).origin, job.id);
     job.updatedAt = Date.now();
     await save(env, job);
     return json({ job }, kind === "video" ? 202 : 201);
