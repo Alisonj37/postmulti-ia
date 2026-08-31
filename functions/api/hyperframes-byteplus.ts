@@ -1,0 +1,196 @@
+import { hyperframesEnabled } from "../../cf-shared/hyperframes";
+import { mediaSegura } from "../../cf-shared/hyperframesTemplates";
+import { copyToBucket, type R2Bucket } from "../../cf-shared/mediaStore";
+import { requireSession } from "../../cf-shared/session";
+import { fetchWithTimeout, withTimeout } from "../../cf-shared/timeout";
+
+interface KvNamespace {
+  get(key: string): Promise<string | null>;
+  put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+}
+
+interface Env {
+  APP_PASSWORD?: string;
+  HYPERFRAMES_ENABLED?: string;
+  BYTEPLUS_API_KEY?: string;
+  BYTEPLUS_API_BASE_URL?: string;
+  BYTEPLUS_IMAGE_MODEL?: string;
+  BYTEPLUS_VIDEO_MODEL?: string;
+  PMIA_MEDIA?: R2Bucket;
+  PMIA_KV?: KvNamespace;
+}
+
+type MediaKind = "image" | "video";
+type BytePlusJob = {
+  id: string;
+  kind: MediaKind;
+  providerTaskId?: string;
+  status: "queued" | "processing" | "completed" | "failed";
+  prompt: string;
+  url?: string;
+  error?: string;
+  createdAt: number;
+  updatedAt: number;
+};
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Headers": "authorization, content-type",
+};
+
+const API_TIMEOUT_MS = 45_000;
+const COPY_TIMEOUT_MS = 60_000;
+const JOB_TTL = 60 * 60 * 24;
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
+
+const jobKey = (id: string) => `hf_byteplus:${id}`;
+
+function baseUrl(env: Env): string {
+  return (env.BYTEPLUS_API_BASE_URL || "https://ark.ap-southeast.bytepluses.com/api/v3").replace(/\/$/, "");
+}
+
+function configured(env: Env): string | null {
+  if (!env.BYTEPLUS_API_KEY) return "BytePlus não está configurado. Adicione BYTEPLUS_API_KEY nos Secrets do Cloudflare.";
+  return null;
+}
+
+async function byteplus(env: Env, path: string, init: RequestInit): Promise<Record<string, unknown>> {
+  const response = await fetchWithTimeout(
+    `${baseUrl(env)}${path}`,
+    {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${env.BYTEPLUS_API_KEY}`,
+        "Content-Type": "application/json",
+        ...(init.headers || {}),
+      },
+    },
+    API_TIMEOUT_MS,
+  );
+  const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) throw new Error((payload.message as string) || (payload.error as string) || `BytePlus respondeu ${response.status}`);
+  return payload;
+}
+
+function taskId(payload: Record<string, unknown>): string | undefined {
+  const data = payload.data as Record<string, unknown> | undefined;
+  return String(data?.id || payload.id || "").trim() || undefined;
+}
+
+function resultUrl(payload: Record<string, unknown>): string | undefined {
+  const data = payload.data;
+  if (Array.isArray(data)) {
+    const item = data[0] as Record<string, unknown> | undefined;
+    return typeof item?.url === "string" ? item.url : undefined;
+  }
+  const obj = data as Record<string, unknown> | undefined;
+  const content = obj?.content as Record<string, unknown> | undefined;
+  const output = obj?.output as Record<string, unknown> | undefined;
+  return [obj?.url, obj?.video_url, content?.video_url, content?.url, output?.video_url, output?.url]
+    .find((value): value is string => typeof value === "string" && value.length > 0);
+}
+
+function providerStatus(payload: Record<string, unknown>): string {
+  const data = payload.data as Record<string, unknown> | undefined;
+  return String(data?.status || payload.status || "").toLowerCase();
+}
+
+async function save(env: Env, job: BytePlusJob): Promise<void> {
+  await env.PMIA_KV?.put(jobKey(job.id), JSON.stringify(job), { expirationTtl: JOB_TTL });
+}
+
+async function downloadToR2(env: Env, source: string, kind: MediaKind, origin: string, id: string): Promise<string> {
+  const safe = mediaSegura(source);
+  if (!safe) throw new Error("BytePlus devolveu uma URL de mídia inválida.");
+  if (!env.PMIA_MEDIA) return safe;
+  const copied = await withTimeout(copyToBucket(env.PMIA_MEDIA, safe, origin), COPY_TIMEOUT_MS, "Download do resultado BytePlus");
+  return copied.url;
+}
+
+async function createImage(env: Env, prompt: string, ratio: string): Promise<BytePlusJob> {
+  const size = ratio === "16:9" ? "1536x864" : ratio === "1:1" ? "1024x1024" : "864x1536";
+  const payload = await byteplus(env, "/images/generations", {
+    method: "POST",
+    body: JSON.stringify({ model: env.BYTEPLUS_IMAGE_MODEL || "seedream-4-0", prompt, size, response_format: "url" }),
+  });
+  const url = resultUrl(payload);
+  if (!url) throw new Error("BytePlus não devolveu a imagem gerada.");
+  return { id: crypto.randomUUID(), kind: "image", status: "completed", prompt, url, createdAt: Date.now(), updatedAt: Date.now() };
+}
+
+async function createVideo(env: Env, prompt: string, ratio: string, duration: number): Promise<BytePlusJob> {
+  const payload = await byteplus(env, "/contents/generations/tasks", {
+    method: "POST",
+    body: JSON.stringify({
+      model: env.BYTEPLUS_VIDEO_MODEL || "seedance-1-5-pro",
+      content: [{ type: "text", text: prompt }],
+      ratio,
+      duration: Math.max(2, Math.min(12, duration)),
+    }),
+  });
+  const providerTaskId = taskId(payload);
+  if (!providerTaskId) throw new Error("BytePlus não devolveu o identificador do vídeo.");
+  return { id: crypto.randomUUID(), kind: "video", providerTaskId, status: "queued", prompt, createdAt: Date.now(), updatedAt: Date.now() };
+}
+
+async function refreshVideo(env: Env, job: BytePlusJob, origin: string): Promise<BytePlusJob> {
+  if (!job.providerTaskId || job.status === "completed" || job.status === "failed") return job;
+  try {
+    const payload = await byteplus(env, `/contents/generations/tasks/${encodeURIComponent(job.providerTaskId)}`, { method: "GET" });
+    const status = providerStatus(payload);
+    const source = resultUrl(payload);
+    if (source && /succeed|success|complete|done/.test(status)) {
+      job.url = await downloadToR2(env, source, "video", origin, job.id);
+      job.status = "completed";
+    } else if (/fail|error|cancel/.test(status)) {
+      job.status = "failed";
+      job.error = String((payload.data as Record<string, unknown> | undefined)?.error || "BytePlus não concluiu o vídeo.");
+    } else {
+      job.status = "processing";
+    }
+  } catch (error) {
+    job.status = "failed";
+    job.error = error instanceof Error ? error.message : "Falha ao consultar o BytePlus.";
+  }
+  job.updatedAt = Date.now();
+  await save(env, job);
+  return job;
+}
+
+export const onRequest = async ({ request, env }: { request: Request; env: Env }): Promise<Response> => {
+  if (request.method === "OPTIONS") return new Response(null, { headers: cors });
+  if (request.method !== "POST") return json({ error: "Método não suportado" }, 405);
+  if (!hyperframesEnabled(env.HYPERFRAMES_ENABLED)) return json({ error: "HyperFrames está desligado" }, 503);
+  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const missing = configured(env);
+  if (missing) return json({ error: missing }, 503);
+
+  const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+  const action = String(body.action || "create");
+  if (action === "status") {
+    const id = String(body.jobId || "");
+    const raw = await env.PMIA_KV?.get(jobKey(id));
+    if (!raw) return json({ error: "Geração não encontrada." }, 404);
+    const job = await refreshVideo(env, JSON.parse(raw) as BytePlusJob, new URL(request.url).origin);
+    return json({ job });
+  }
+
+  const kind = body.kind === "video" ? "video" : "image";
+  const prompt = String(body.prompt || "").trim().slice(0, 1800);
+  if (!prompt) return json({ error: "Informe o prompt da mídia." }, 400);
+  const ratio = ["9:16", "16:9", "1:1", "4:5"].includes(String(body.ratio)) ? String(body.ratio) : "9:16";
+  try {
+    const job = kind === "image"
+      ? await createImage(env, prompt, ratio)
+      : await createVideo(env, prompt, ratio, Number(body.duration) || 5);
+    if (job.url) job.url = await downloadToR2(env, job.url, kind, new URL(request.url).origin, job.id);
+    job.updatedAt = Date.now();
+    await save(env, job);
+    return json({ job }, kind === "video" ? 202 : 201);
+  } catch (error) {
+    return json({ error: error instanceof Error ? error.message : "Não foi possível gerar a mídia no BytePlus." }, 502);
+  }
+};
