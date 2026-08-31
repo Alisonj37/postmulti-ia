@@ -213,3 +213,37 @@ export async function generateNarration(text: string, voice: string): Promise<Na
   if (!response.ok) throw new Error((data.error as string) || `Erro ${response.status}`);
   return data as unknown as Narration;
 }
+
+
+export type BytePlusMediaKind = "image" | "video";
+
+export interface BytePlusMediaJob {
+  id: string;
+  kind: BytePlusMediaKind;
+  status: "queued" | "processing" | "completed" | "failed";
+  prompt: string;
+  url?: string;
+  error?: string;
+}
+
+async function bytePlusRequest<T>(body: Record<string, unknown>): Promise<T> {
+  const response = await apiFetch("/api/hyperframes-byteplus", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) throw new Error((data.error as string) || `Erro ${response.status}`);
+  return data as T;
+}
+
+/** Gera uma imagem Seedream ou inicia um vídeo Seedance, sempre pelo backend seguro. */
+export const generateBytePlusMedia = (
+  kind: BytePlusMediaKind,
+  prompt: string,
+  options: { ratio: AspectRatio; duration?: number },
+) => bytePlusRequest<{ job: BytePlusMediaJob }>({ action: "create", kind, prompt, ...options });
+
+/** Consulta o vídeo Seedance e devolve a URL R2 assim que ele estiver pronto. */
+export const getBytePlusMediaStatus = (jobId: string) =>
+  bytePlusRequest<{ job: BytePlusMediaJob }>({ action: "status", jobId });
