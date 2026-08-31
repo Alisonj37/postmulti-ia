@@ -23,6 +23,7 @@ import {
   WandSparkles,
   RefreshCw,
   Trash2,
+  ChevronDown,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -81,7 +82,7 @@ export default function HyperframesStudio() {
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("9:16");
   const [duracao, setDuracao] = useState(10);
   const [script, setScript] = useState("");
-  const [title, setTitle] = useState("O renderer está de pé.");
+  const [title, setTitle] = useState("");
   const [subtitle, setSubtitle] = useState("");
   const [brand, setBrand] = useState("PostMulti IA");
   const [cta, setCta] = useState("");
@@ -105,6 +106,8 @@ export default function HyperframesStudio() {
   const [scenes, setScenes] = useState<StudioScene[]>([]);
   const [montandoCenas, setMontandoCenas] = useState(false);
   const [gerandoBytePlus, setGerandoBytePlus] = useState<"image" | "video" | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [audioOpen, setAudioOpen] = useState(false);
 
   const [projectId, setProjectId] = useState<string | null>(null);
   const [job, setJob] = useState<RenderJob | null>(null);
@@ -448,88 +451,48 @@ export default function HyperframesStudio() {
             <h1 className="font-bold text-foreground">HyperFrames Studio</h1>
           </div>
 
-          <div className="space-y-2">
-            <Label>Template</Label>
-            <Select value={templateId} onValueChange={setTemplateId}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {TEMPLATES.map((t) => (
-                  <SelectItem key={t.id} value={t.id}>{t.nome}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className="text-xs text-muted-foreground">
-              {TEMPLATES.find((t) => t.id === templateId)?.descricao}
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <Label>Formato</Label>
-            <Select value={aspectRatio} onValueChange={(v) => setAspectRatio(v as AspectRatio)}>
-              <SelectTrigger><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {(Object.keys(FORMATOS) as AspectRatio[]).map((k) => (
-                  <SelectItem key={k} value={k}>
-                    {k} — {FORMATOS[k].width}×{FORMATOS[k].height}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <p className="text-xs text-muted-foreground">{formato.rotulo}</p>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-[1fr_108px] gap-3">
             <div className="space-y-2">
-              <Label>Layout principal</Label>
-              <Select value={layout} onValueChange={(v) => setLayout(v as SceneLayout)}>
+              <Label>Formato</Label>
+              <Select value={aspectRatio} onValueChange={(v) => setAspectRatio(v as AspectRatio)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {SCENE_LAYOUTS.map((item) => <SelectItem key={item.id} value={item.id}>{item.nome}</SelectItem>)}
+                  {(Object.keys(FORMATOS) as AspectRatio[]).map((k) => (
+                    <SelectItem key={k} value={k}>{k} — {FORMATOS[k].width}×{FORMATOS[k].height}</SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
+              <p className="text-xs text-muted-foreground">{formato.rotulo}</p>
             </div>
             <div className="space-y-2">
-              <Label>Transição</Label>
-              <Select value={transition} onValueChange={(v) => setTransition(v as TransitionKind)}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {TRANSITIONS.map((item) => <SelectItem key={item.id} value={item.id}>{item.nome}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <Label htmlFor="hf-dur">Duração</Label>
+              <Input id="hf-dur" type="number" min={2} max={60} value={duracao} onChange={(e) => setDuracao(Math.min(60, Math.max(2, Number(e.target.value) || 10)))} />
+              <p className="text-xs text-muted-foreground">segundos</p>
             </div>
           </div>
 
           <div className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4">
             <div className="space-y-1">
-              <Label htmlFor="hf-script">Roteiro ou tema do vídeo</Label>
-              <p className="text-xs text-muted-foreground">
-                O roteiro é dividido conforme a duração e recebe uma fotografia temática diferente por cena.
-              </p>
+              <Label htmlFor="hf-script">1. Descreva seu vídeo</Label>
+              <p className="text-xs text-muted-foreground">Escreva o roteiro ou tema. Nós organizamos as cenas para você revisar.</p>
             </div>
-            <Textarea
-              id="hf-script"
-              value={script}
-              onChange={(event) => setScript(event.target.value)}
-              rows={7}
-              placeholder="Ex.: A inteligência artificial está mudando como pequenas empresas criam conteúdo..."
-            />
+            <Textarea id="hf-script" value={script} onChange={(event) => setScript(event.target.value)} rows={7} placeholder="Ex.: A inteligência artificial está mudando como pequenas empresas criam conteúdo..." />
             <div className="grid gap-2">
               <Button className="w-full gap-2" onClick={() => void montarCenasBytePlus("image")} disabled={!!gerandoBytePlus || montandoCenas}>
                 {gerandoBytePlus === "image" ? <Loader2 className="w-4 h-4 animate-spin" /> : <WandSparkles className="w-4 h-4" />}
-                {gerandoBytePlus === "image" ? "Gerando imagens realistas..." : "Gerar cenas realistas com Seedream"}
+                {gerandoBytePlus === "image" ? "Gerando imagens realistas..." : "Criar imagens realistas com Seedream"}
               </Button>
               <Button variant="outline" className="w-full gap-2" onClick={() => void montarCenasBytePlus("video")} disabled={!!gerandoBytePlus || montandoCenas}>
                 {gerandoBytePlus === "video" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-                {gerandoBytePlus === "video" ? "Gerando vídeos realistas..." : "Gerar cenas em vídeo com Seedance"}
+                {gerandoBytePlus === "video" ? "Gerando vídeos realistas..." : "Criar vídeos com Seedance"}
               </Button>
-              <Button variant="ghost" className="w-full gap-2" onClick={() => void montarCenasDoRoteiro()} disabled={montandoCenas || !!gerandoBytePlus}>
+              <Button variant="ghost" className="w-full gap-2 text-muted-foreground" onClick={() => void montarCenasDoRoteiro()} disabled={montandoCenas || !!gerandoBytePlus}>
                 {montandoCenas ? <Loader2 className="w-4 h-4 animate-spin" /> : <Images className="w-4 h-4" />}
-                Fotos gratuitas (opcional)
+                Usar fotos gratuitas
               </Button>
             </div>
-            <p className="text-xs text-muted-foreground">Seedream e Seedance salvam o resultado no R2 antes de inserir cada cena.</p>
+            <p className="text-xs text-muted-foreground">Depois, você pode revisar cada cena antes de renderizar.</p>
           </div>
-
           {scenes.length >= 3 && (
             <div className="space-y-3 rounded-xl border border-border p-3">
               <div className="flex items-center justify-between gap-3">
@@ -563,7 +526,11 @@ export default function HyperframesStudio() {
                   />
                   {scene.mediaUrl && (
                     <div className="overflow-hidden rounded-md bg-black/20 aspect-video">
-                      <img src={scene.mediaUrl} alt="" className="h-full w-full object-cover" />
+                      {scene.mediaType === "video" ? (
+                        <video src={scene.mediaUrl} className="h-full w-full object-cover" muted autoPlay loop playsInline />
+                      ) : (
+                        <img src={scene.mediaUrl} alt="" className="h-full w-full object-cover" />
+                      )}
                     </div>
                   )}
                   <div className="flex gap-2">
@@ -589,7 +556,7 @@ export default function HyperframesStudio() {
                   <Input
                     value={scene.mediaUrl || ""}
                     onChange={(event) => updateScene(index, { mediaUrl: event.target.value })}
-                    placeholder="URL da imagem desta cena"
+                    placeholder="URL da mídia desta cena"
                   />
                   <div className="grid grid-cols-2 gap-2">
                     <Select
@@ -622,6 +589,42 @@ export default function HyperframesStudio() {
             </div>
           )}
 
+          <div className="rounded-xl border border-border bg-background">
+            <button type="button" onClick={() => setAdvancedOpen((open) => !open)} className="flex w-full items-center justify-between gap-3 p-4 text-left" aria-expanded={advancedOpen}>
+              <div>
+                <p className="text-sm font-semibold text-foreground">Ajustes avançados</p>
+                <p className="text-xs text-muted-foreground">Template, marca, mídia, transições e legendas.</p>
+              </div>
+              <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${advancedOpen ? "rotate-180" : ""}`} />
+            </button>
+            {advancedOpen && (
+              <div className="space-y-4 border-t border-border p-4">
+                <div className="space-y-2">
+                  <Label>Template</Label>
+                  <Select value={templateId} onValueChange={setTemplateId}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {TEMPLATES.map((t) => <SelectItem key={t.id} value={t.id}>{t.nome}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">{TEMPLATES.find((t) => t.id === templateId)?.descricao}</p>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-2">
+                    <Label>Layout principal</Label>
+                    <Select value={layout} onValueChange={(v) => setLayout(v as SceneLayout)}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>{SCENE_LAYOUTS.map((item) => <SelectItem key={item.id} value={item.id}>{item.nome}</SelectItem>)}</SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Transição</Label>
+                    <Select value={transition} onValueChange={(v) => setTransition(v as TransitionKind)}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>{TRANSITIONS.map((item) => <SelectItem key={item.id} value={item.id}>{item.nome}</SelectItem>)}</SelectContent>
+                    </Select>
+                  </div>
+                </div>
           <div className="space-y-2">
             <Label>Motion</Label>
             <Select value={motion} onValueChange={(v) => setMotion(v as MotionEffect)}>
@@ -642,22 +645,9 @@ export default function HyperframesStudio() {
             <Textarea id="hf-sub" value={subtitle} onChange={(e) => setSubtitle(e.target.value)} rows={2} />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-2">
-              <Label htmlFor="hf-marca">Marca</Label>
-              <Input id="hf-marca" value={brand} onChange={(e) => setBrand(e.target.value)} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="hf-dur">Duração (s)</Label>
-              <Input
-                id="hf-dur"
-                type="number"
-                min={2}
-                max={60}
-                value={duracao}
-                onChange={(e) => setDuracao(Math.min(60, Math.max(2, Number(e.target.value) || 10)))}
-              />
-            </div>
+          <div className="space-y-2">
+            <Label htmlFor="hf-marca">Marca</Label>
+            <Input id="hf-marca" value={brand} onChange={(e) => setBrand(e.target.value)} />
           </div>
 
           <div className="space-y-2">
@@ -717,7 +707,20 @@ export default function HyperframesStudio() {
             <Textarea id="hf-captions" value={captions} onChange={(e) => setCaptions(e.target.value)} rows={2} placeholder="Legenda exibida na cena principal" />
           </div>
 
-          <div className="space-y-3 rounded-lg border border-border p-3">
+              </div>
+            )}
+          </div>
+          <div className="rounded-xl border border-border bg-background">
+            <button type="button" onClick={() => setAudioOpen((open) => !open)} className="flex w-full items-center justify-between gap-3 p-4 text-left" aria-expanded={audioOpen}>
+              <div>
+                <p className="text-sm font-semibold text-foreground">3. Áudio <span className="font-normal text-muted-foreground">(opcional)</span></p>
+                <p className="text-xs text-muted-foreground">Narração, música e legendas sincronizadas.</p>
+              </div>
+              <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${audioOpen ? "rotate-180" : ""}`} />
+            </button>
+            {audioOpen && (
+              <div className="border-t border-border px-4 pb-4">
+          <div className="space-y-3 pt-3">
             <div className="space-y-2">
               <Label htmlFor="hf-narration">Narração (URL)</Label>
               <Input id="hf-narration" value={narrationUrl} onChange={(e) => setNarrationUrl(e.target.value)} placeholder="https://.../narracao.mp3" />
@@ -777,19 +780,27 @@ export default function HyperframesStudio() {
                 ? "Áudio será mixado e entregue como AAC 48 kHz."
                 : "Sem narração ou música: o MP4 será silencioso e não terá faixa de áudio."}
             </p>
+          </div>              </div>
+            )}
           </div>
 
           {/* Rascunho e final são trabalhos diferentes de propósito: durante a
               edição, pagar por qualidade de entrega é desperdício. */}
-          <div className="grid grid-cols-2 gap-3 pt-1">
-            <Button variant="outline" disabled={enviando || rodando} onClick={() => void renderizar("draft")}>
-              {enviando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4 mr-1" />}
-              Rascunho
-            </Button>
-            <Button disabled={enviando || rodando} onClick={() => void renderizar("high")}>
-              {enviando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Film className="w-4 h-4 mr-1" />}
-              Render final
-            </Button>
+          <div className="sticky bottom-0 -mx-1 space-y-2 border-t border-border bg-background/95 px-1 pt-4 pb-1 backdrop-blur">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-semibold text-foreground">4. Renderize seu vídeo</p>
+              {!scenes.length && !imageUrl.trim() && <span className="text-xs text-muted-foreground">Crie cenas primeiro</span>}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <Button variant="outline" disabled={enviando || rodando || (!scenes.length && !imageUrl.trim())} onClick={() => void renderizar("draft")}>
+                {enviando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4 mr-1" />}
+                Rascunho
+              </Button>
+              <Button disabled={enviando || rodando || (!scenes.length && !imageUrl.trim())} onClick={() => void renderizar("high")}>
+                {enviando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Film className="w-4 h-4 mr-1" />}
+                Render final
+              </Button>
+            </div>
           </div>
 
           {job && <EstadoDoRender job={job} titulo={title} />}
@@ -798,28 +809,24 @@ export default function HyperframesStudio() {
 
       {/* Coluna do preview */}
       <div className="flex-1 min-w-0 bg-muted/20 p-4 sm:p-6 overflow-auto">
-        <p className="text-xs text-muted-foreground mb-3">
-          Prévia da composição real — é este HTML que o renderer abre.
-        </p>
-        <div
-          className="mx-auto bg-black rounded-lg overflow-hidden shadow-lg"
-          style={{ width: "min(100%, 360px)", aspectRatio: `${formato.width} / ${formato.height}` }}
-        >
-          {/* srcDoc + sandbox: a composição roda isolada, sem acesso a esta
-              página nem à sessão do usuário. */}
-          <iframe
-            ref={iframeRef}
-            title="Prévia"
-            srcDoc={composicao}
-            sandbox=""
-            className="border-0 origin-top-left"
-            style={{
-              width: formato.width,
-              height: formato.height,
-              transform: `scale(${360 / formato.width})`,
-            }}
-          />
+        <div className="mx-auto flex max-w-xl items-center justify-between gap-3 pb-4">
+          <div>
+            <p className="text-sm font-semibold text-foreground">Prévia ao vivo</p>
+            <p className="text-xs text-muted-foreground">A composição que será renderizada.</p>
+          </div>
+          <span className="rounded-full bg-background px-3 py-1 text-xs text-muted-foreground shadow-sm">{aspectRatio} · {duracao}s</span>
         </div>
+        {script.trim() || imageUrl.trim() || scenes.length ? (
+          <div className="mx-auto bg-black rounded-xl overflow-hidden shadow-2xl ring-1 ring-black/10" style={{ width: "min(100%, 360px)", aspectRatio: `${formato.width} / ${formato.height}` }}>
+            <iframe ref={iframeRef} title="Prévia" srcDoc={composicao} sandbox="" className="border-0 origin-top-left" style={{ width: formato.width, height: formato.height, transform: `scale(${360 / formato.width})` }} />
+          </div>
+        ) : (
+          <div className="mx-auto flex min-h-[440px] max-w-md flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-background/70 p-8 text-center shadow-sm">
+            <div className="mb-4 rounded-2xl bg-primary/10 p-4 text-primary"><Film className="h-7 w-7" /></div>
+            <h2 className="text-lg font-semibold text-foreground">Seu vídeo começa aqui</h2>
+            <p className="mt-2 max-w-xs text-sm text-muted-foreground">Descreva o roteiro e escolha Seedream para imagens ou Seedance para vídeos realistas.</p>
+          </div>
+        )}
       </div>
     </div>
   );
