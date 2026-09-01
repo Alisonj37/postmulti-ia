@@ -146,7 +146,7 @@ async function downloadToR2(env: Env, source: string, kind: MediaKind, origin: s
 }
 
 async function createImage(env: Env, prompt: string, ratio: string, model?: string): Promise<BytePlusJob> {
-  const size = ratio === "16:9" ? "1536x864" : ratio === "1:1" ? "1024x1024" : "864x1536";
+  const size = ratio === "16:9" ? "2560x1440" : ratio === "1:1" ? "1920x1920" : ratio === "4:5" ? "1728x2160" : "1440x2560";
   const payload = await byteplus(env, "/images/generations", {
     method: "POST",
     body: JSON.stringify({ model: technicalModelId(model || env.BYTEPLUS_IMAGE_MODEL, "seedream-4-5-251128"), prompt, size, response_format: "url" }),
