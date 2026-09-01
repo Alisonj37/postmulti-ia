@@ -69,7 +69,7 @@ async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promis
     for (const result of search.results || []) {
       if (!result.title || !result.content) continue;
       const candidateFingerprint = contentFingerprint(rule, result.title, result.url || "");
-      const candidateKey = `content_studio:automation_fingerprint:${candidateFingerprint}`;
+      const candidateKey = `content_studio:automation_fingerprint:v2:${candidateFingerprint}`;
       if (!(await env.PMIA_KV.get(candidateKey))) {
         candidate = result;
         fingerprint = candidateFingerprint;
@@ -91,8 +91,6 @@ async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promis
       }
     }
     const title = rule.kind === "review" ? product!.title!.trim() : candidate.title.trim();
-    // Reserve before spending AI credits. A failed run expires and can retry later.
-    await env.PMIA_KV.put(duplicateKey, started, { expirationTtl: 60 * 60 * 24 * 90 });
     const generated = jsonOf<ArticleResponse>(await callMcp(env, "create_article", {
       mode: rule.kind === "review" ? "review" : "article",
       topic: title,
@@ -123,6 +121,8 @@ async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promis
       affiliate_url: product?.url || generated.affiliate_url,
       experience: "research",
     });
+    // A source is considered used only after the post was successfully created.
+    await env.PMIA_KV.put(duplicateKey, started, { expirationTtl: 60 * 60 * 24 * 90 });
     return { ...rule, lastRunAt: started, lastSuccessAt: new Date().toISOString(), lastError: null, nextRunAt: null, updatedAt: started };
   } catch (error) {
     return { ...rule, lastRunAt: started, lastError: error instanceof Error ? error.message : "Erro desconhecido", updatedAt: started };
