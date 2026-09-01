@@ -145,22 +145,22 @@ async function downloadToR2(env: Env, source: string, kind: MediaKind, origin: s
   return copied.url;
 }
 
-async function createImage(env: Env, prompt: string, ratio: string): Promise<BytePlusJob> {
+async function createImage(env: Env, prompt: string, ratio: string, model?: string): Promise<BytePlusJob> {
   const size = ratio === "16:9" ? "1536x864" : ratio === "1:1" ? "1024x1024" : "864x1536";
   const payload = await byteplus(env, "/images/generations", {
     method: "POST",
-    body: JSON.stringify({ model: technicalModelId(env.BYTEPLUS_IMAGE_MODEL, "seedream-4-5-251128"), prompt, size, response_format: "url" }),
+    body: JSON.stringify({ model: technicalModelId(model || env.BYTEPLUS_IMAGE_MODEL, "seedream-4-5-251128"), prompt, size, response_format: "url" }),
   });
   const url = resultUrl(payload);
   if (!url) throw new Error("BytePlus não devolveu a imagem gerada.");
   return { id: crypto.randomUUID(), kind: "image", status: "completed", prompt, url, createdAt: Date.now(), updatedAt: Date.now() };
 }
 
-async function createVideo(env: Env, prompt: string, ratio: string, duration: number): Promise<BytePlusJob> {
+async function createVideo(env: Env, prompt: string, ratio: string, duration: number, model?: string): Promise<BytePlusJob> {
   const payload = await byteplus(env, "/contents/generations/tasks", {
     method: "POST",
     body: JSON.stringify({
-      model: technicalModelId(env.BYTEPLUS_VIDEO_MODEL, "seedance-1-5-pro-251215"),
+      model: technicalModelId(model || env.BYTEPLUS_VIDEO_MODEL, "seedance-1-5-pro-251215"),
       content: [{ type: "text", text: prompt }],
       ratio,
       duration: Math.max(2, Math.min(12, duration)),
@@ -218,10 +218,13 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   const prompt = String(body.prompt || "").trim().slice(0, 1800);
   if (!prompt) return json({ error: "Informe o prompt da mídia." }, 400);
   const ratio = ["9:16", "16:9", "1:1", "4:5"].includes(String(body.ratio)) ? String(body.ratio) : "9:16";
+  const requestedModel = String(body.model || "").trim();
+  const allowedModels = kind === "image" ? ["seedream-4-5-251128", "seedream-4-0-250828"] : ["seedance-1-5-pro-251215", "seedance-1-0-pro-250528", "seedance-1-0-pro-fast-251015"];
+  if (requestedModel && !allowedModels.includes(requestedModel)) return json({ error: "Modelo BytePlus não permitido." }, 400);
   try {
     const job = kind === "image"
-      ? await createImage(configuredEnv, prompt, ratio)
-      : await createVideo(configuredEnv, prompt, ratio, Number(body.duration) || 5);
+      ? await createImage(configuredEnv, prompt, ratio, requestedModel || undefined)
+      : await createVideo(configuredEnv, prompt, ratio, Number(body.duration) || 5, requestedModel || undefined);
     if (job.url) job.url = await downloadToR2(configuredEnv, job.url, kind, new URL(request.url).origin, job.id);
     job.updatedAt = Date.now();
     await save(configuredEnv, job);
