@@ -12,6 +12,7 @@ interface KvNamespace {
 interface Env {
   APP_PASSWORD?: string;
   HYPERFRAMES_ENABLED?: string;
+  MCP_ACCESS_TOKEN?: string;
   BYTEPLUS_API_KEY?: string;
   BYTEPLUS_API_BASE_URL?: string;
   BYTEPLUS_IMAGE_MODEL?: string;
@@ -205,7 +206,9 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
   if (request.method !== "POST") return json({ error: "Método não suportado" }, 405);
   if (!hyperframesEnabled(env.HYPERFRAMES_ENABLED)) return json({ error: "HyperFrames está desligado" }, 503);
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const bearer = request.headers.get("authorization");
+  const peloMcp = !!env.MCP_ACCESS_TOKEN && bearer === `Bearer ${env.MCP_ACCESS_TOKEN}`;
+  if (!peloMcp && !(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
   const configuredEnv = await appBytePlusConfig(env);
   const missing = configured(configuredEnv);
   if (missing) return json({ error: missing }, 503);
