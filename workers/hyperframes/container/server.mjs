@@ -142,6 +142,109 @@ function progressFromOutput(text) {
   return latest === null ? null : Math.max(20, Math.min(90, latest));
 }
 
+/**
+ * O HyperFrames 0.8.17 tem um defeito no mux interno quando a composição
+ * contém <audio>: os quadros são capturados, mas a etapa final pode truncar ou
+ * nunca terminar. A composição manda um manifesto JSON; capturamos vídeo puro
+ * e criamos a única faixa AAC aqui, com FFmpeg.
+ */
+const MAX_AUDIO_TRACKS = 12;
+const MAX_AUDIO_BYTES = 32 * 1024 * 1024;
+
+function audioManifest(html, totalSeconds) {
+  const found = String(html).match(/<script id="hf-audio-tracks" type="application\/json">([\s\S]*?)<\/script>/);
+  if (!found) return [];
+  let raw;
+  try {
+    raw = JSON.parse(found[1]);
+  } catch {
+    throw new Error("Manifesto de áudio inválido na composição.");
+  }
+  if (!Array.isArray(raw)) throw new Error("Manifesto de áudio inválido: esperada uma lista.");
+  if (raw.length > MAX_AUDIO_TRACKS) throw new Error(`A composição tem ${raw.length} faixas; o limite é ${MAX_AUDIO_TRACKS}.`);
+
+  return raw.map((item, index) => {
+    const src = typeof item?.src === "string" ? item.src.trim() : "";
+    const start = Number(item?.start);
+    const duration = Number(item?.duration);
+    const volume = Number(item?.volume);
+    let parsed;
+    try { parsed = new URL(src); } catch { throw new Error(`URL inválida na faixa ${index + 1}.`); }
+    if (!["http:", "https:"].includes(parsed.protocol)) throw new Error(`URL não permitida na faixa ${index + 1}.`);
+    if (!Number.isFinite(start) || start < 0 || !Number.isFinite(duration) || duration <= 0) {
+      throw new Error(`Tempo inválido na faixa ${index + 1}.`);
+    }
+    return {
+      src,
+      start: Math.min(start, totalSeconds),
+      duration: Math.min(duration, totalSeconds),
+      volume: Number.isFinite(volume) ? Math.max(0, Math.min(volume, 2)) : 1,
+      loop: item?.loop === true,
+    };
+  }).filter((track) => track.duration > 0 && track.start < totalSeconds);
+}
+
+async function downloadAudio(track, destination) {
+  const control = new AbortController();
+  const alarm = setTimeout(() => control.abort(), 60_000);
+  try {
+    const response = await fetch(track.src, { signal: control.signal });
+    if (!response.ok) throw new Error(`não respondeu (${response.status})`);
+    const advertised = Number(response.headers.get("content-length") || 0);
+    if (advertised > MAX_AUDIO_BYTES) throw new Error("passa de 32 MiB");
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.byteLength === 0 || bytes.byteLength > MAX_AUDIO_BYTES) throw new Error("tem tamanho inválido");
+    await writeFile(destination, bytes);
+  } catch (error) {
+    throw new Error(`Não consegui baixar uma faixa de áudio: ${error instanceof Error ? error.message : "erro"}`);
+  } finally {
+    clearTimeout(alarm);
+  }
+}
+
+async function muxAudio(videoPath, tracks, totalSeconds, profile, workDir, outputPath) {
+  const localTracks = [];
+  for (const [index, track] of tracks.entries()) {
+    const file = path.join(workDir, `audio-${index}.bin`);
+    await downloadAudio(track, file);
+    localTracks.push({ ...track, file });
+  }
+
+  const args = ["-hide_banner", "-loglevel", "error", "-y", "-i", videoPath];
+  for (const track of localTracks) {
+    if (track.loop) args.push("-stream_loop", "-1");
+    args.push("-i", track.file);
+  }
+  // Uma faixa de silêncio com duração exata mantém a stream AAC até o último
+  // quadro sem depender de apad — a combinação apad+adelay quebra no FFmpeg 7.
+  args.push("-f", "lavfi", "-t", totalSeconds.toFixed(3), "-i", "anullsrc=r=48000:cl=mono");
+
+  const filters = localTracks.map((track, index) => {
+    const input = index + 1;
+    const delay = Math.round(track.start * 1000);
+    return `[${input}:a]atrim=0:${track.duration.toFixed(3)},asetpts=PTS-STARTPTS,volume=${track.volume.toFixed(3)},adelay=${delay}:all=1[a${index}]`;
+  });
+  const silentInput = localTracks.length + 1;
+  filters.push(`[${silentInput}:a]atrim=0:${totalSeconds.toFixed(3)}[silence]`);
+  const labels = [...localTracks.map((_, index) => `[a${index}]`), "[silence]"].join("");
+  filters.push(`${labels}amix=inputs=${localTracks.length + 1}:duration=longest:dropout_transition=0,atrim=0:${totalSeconds.toFixed(3)}[mixed]`);
+
+  args.push(
+    "-filter_complex", filters.join(";"),
+    "-map", "0:v:0",
+    "-map", "[mixed]",
+    "-c:v", "copy",
+    "-c:a", "aac",
+    "-ar", String(profile.audioSampleRate),
+    "-b:a", profile.audioBitrate,
+    "-t", totalSeconds.toFixed(3),
+    "-movflags", "+faststart",
+    outputPath,
+  );
+  const result = await run("ffmpeg", args, { timeoutMs: 3 * 60 * 1000 });
+  if (result.code !== 0) throw new Error(`FFmpeg não conseguiu mixar o áudio (${result.code}): ${result.stderr.slice(-1500)}`);
+}
+
 /** Existe e responde? Usado pelo /ready. */
 async function checa(cmd, args) {
   const r = await run(cmd, args, { timeoutMs: 15_000 });
@@ -245,13 +348,20 @@ async function renderJob(body, aoProgredir) {
     }
 
     await stat(rawPath);
+    const rawProbe = await probeOutput(rawPath);
+    const totalSeconds = rawProbe.duration && rawProbe.duration > 0 ? rawProbe.duration : Number(body.durationSeconds) || 10;
+    const tracks = audioManifest(body.html, totalSeconds);
 
-    aoProgredir?.("finalizando codec e áudio", "rendering", 92);
-    const finalizacao = await run("ffmpeg", finalizeArgs(profile, rawPath, outPath), {
-      timeoutMs: Math.min(body.timeoutMs || RENDER_TIMEOUT_MS, 3 * 60 * 1000),
-    });
-    if (finalizacao.code !== 0) {
-      throw new Error(`FFmpeg final falhou (${finalizacao.code}): ${finalizacao.stderr.slice(-1500)}`);
+    aoProgredir?.(tracks.length ? "mixando narração e música" : "finalizando codec", "rendering", 92);
+    if (tracks.length) {
+      await muxAudio(rawPath, tracks, totalSeconds, profile, workDir, outPath);
+    } else {
+      const finalizacao = await run("ffmpeg", finalizeArgs(profile, rawPath, outPath), {
+        timeoutMs: Math.min(body.timeoutMs || RENDER_TIMEOUT_MS, 3 * 60 * 1000),
+      });
+      if (finalizacao.code !== 0) {
+        throw new Error(`FFmpeg final falhou (${finalizacao.code}): ${finalizacao.stderr.slice(-1500)}`);
+      }
     }
 
     const probe = await probeOutput(outPath);
