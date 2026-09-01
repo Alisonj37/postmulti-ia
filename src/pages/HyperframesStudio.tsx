@@ -69,6 +69,8 @@ const POLL_MS = 3000;
 
 /** Estados em que ainda faz sentido continuar perguntando. */
 const VIVOS = ["queued", "preparing", "rendering", "uploading"];
+const BYTEPLUS_IMAGE_MODELS = [{ id: "seedream-4-5-251128", label: "Seedream 4.5 — melhor qualidade" }, { id: "seedream-4-0-250828", label: "Seedream 4.0 — reserva" }];
+const BYTEPLUS_VIDEO_MODELS = [{ id: "seedance-1-5-pro-251215", label: "Seedance 1.5 Pro — melhor qualidade" }, { id: "seedance-1-0-pro-250528", label: "Seedance 1.0 Pro — reserva" }, { id: "seedance-1-0-pro-fast-251015", label: "Seedance 1.0 Pro Fast — mais rápido" }];
 
 type StudioScene = TemplateSceneInput & {
   query: string;
@@ -106,6 +108,8 @@ export default function HyperframesStudio() {
   const [scenes, setScenes] = useState<StudioScene[]>([]);
   const [montandoCenas, setMontandoCenas] = useState(false);
   const [gerandoBytePlus, setGerandoBytePlus] = useState<"image" | "video" | null>(null);
+  const [modeloImagem, setModeloImagem] = useState(BYTEPLUS_IMAGE_MODELS[0].id);
+  const [modeloVideo, setModeloVideo] = useState(BYTEPLUS_VIDEO_MODELS[0].id);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [audioOpen, setAudioOpen] = useState(false);
 
@@ -347,6 +351,7 @@ export default function HyperframesStudio() {
             let { job: generated } = await generateBytePlusMedia(kind, prompt, {
               ratio: aspectRatio,
               duration: Math.max(2, Math.round(duracao / planned.length)),
+              model: kind === "image" ? modeloImagem : modeloVideo,
             });
             if (kind === "video") {
               for (let i = 0; i < 20 && (generated.status === "queued" || generated.status === "processing"); i += 1) {
@@ -476,6 +481,10 @@ export default function HyperframesStudio() {
               <p className="text-xs text-muted-foreground">Escreva o roteiro ou tema. Nós organizamos as cenas para você revisar.</p>
             </div>
             <Textarea id="hf-script" value={script} onChange={(event) => setScript(event.target.value)} rows={7} placeholder="Ex.: A inteligência artificial está mudando como pequenas empresas criam conteúdo..." />
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1"><Label className="text-xs">Modelo de imagem</Label><Select value={modeloImagem} onValueChange={setModeloImagem}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{BYTEPLUS_IMAGE_MODELS.map((m) => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}</SelectContent></Select></div>
+              <div className="space-y-1"><Label className="text-xs">Modelo de vídeo</Label><Select value={modeloVideo} onValueChange={setModeloVideo}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{BYTEPLUS_VIDEO_MODELS.map((m) => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}</SelectContent></Select></div>
+            </div>
             <div className="grid gap-2">
               <Button className="w-full gap-2" onClick={() => void montarCenasBytePlus("image")} disabled={!!gerandoBytePlus || montandoCenas}>
                 {gerandoBytePlus === "image" ? <Loader2 className="w-4 h-4 animate-spin" /> : <WandSparkles className="w-4 h-4" />}
