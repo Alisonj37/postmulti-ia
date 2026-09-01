@@ -48,6 +48,8 @@ function localTime(now: Date, zone: string): string {
 }
 
 function fixedSlotDue(rule: ContentAutomationRule, now: Date): boolean {
+  // Retry a recorded failure promptly instead of waiting for the full editorial interval.
+  if (rule.lastError && (!rule.lastRunAt || now.getTime() - new Date(rule.lastRunAt).getTime() >= 5 * 60_000)) return true;
   if (rule.schedule.mode !== "fixed") return isDue(rule, now);
   if (!rule.schedule.times?.includes(localTime(now, rule.schedule.timezone))) return false;
   const last = rule.lastRunAt ? new Date(rule.lastRunAt) : null;
