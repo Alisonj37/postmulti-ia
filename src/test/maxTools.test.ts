@@ -176,6 +176,15 @@ describe("handoffFor", () => {
     expect(handoffFor("create_article")).not.toBeNull();
   });
 
+  it("deixa o MCP gerar mídia do HyperFrames sem redirecionar o usuário", () => {
+    // Seedance cria um job imediatamente e Seedream retorna a mídia; os dois
+    // usam polling/R2 do HyperFrames e são ações reais do MCP, não atalhos de tela.
+    for (const nome of ["generate_hyperframes_image", "generate_hyperframes_video"]) {
+      expect(isHeavyTool(nome), nome).toBe(false);
+      expect(handoffFor(nome), nome).toBeNull();
+    }
+  });
+
   it("toda ferramenta do MCP ou roda ou tem para onde mandar", () => {
     // Varre a lista real: nenhuma pode cair num limbo de recusa sem destino.
     for (const t of TOOLS) {
