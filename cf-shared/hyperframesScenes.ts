@@ -117,19 +117,23 @@ export function sceneSearchQuery(topic: string, sceneText: string): string {
 export function planScriptScenes(
   script: string,
   durationSeconds: number,
-  options: { topic?: string; brand?: string; cta?: string; logoUrl?: string } = {},
+  options: { topic?: string; brand?: string; cta?: string; logoUrl?: string; sceneCount?: number } = {},
 ): PlannedScene[] {
   const clean = cleanText(script);
-  if (!clean) return [];
-  const count = recommendedSceneCount(durationSeconds);
-  const chunks = splitIntoChunks(clean, count);
-  const topic = cleanText(options.topic || chunks[0] || clean);
+  // A montagem com mídias próprias também precisa criar uma linha do tempo
+  // antes de existir roteiro: assim o criador pode preencher as cenas com os
+  // clipes que já produziu fora do PostMulti. Mantemos de 3 a 10 cenas porque
+  // esse é o limite validado pelo template e pelo renderizador.
+  const count = Math.min(10, Math.max(3, Math.round(options.sceneCount || recommendedSceneCount(durationSeconds))));
+  const chunks = clean ? splitIntoChunks(clean, count) : Array.from({ length: count }, () => "");
+  const topic = cleanText(options.topic || chunks[0] || clean || "vídeo");
 
   return chunks.map((chunk, index) => {
     const first = index === 0;
     const last = index === count - 1;
-    const headline = last && options.cta ? options.cta : headlineFrom(chunk, first ? topic : `Cena ${index + 1}`);
-    const body = cleanText(chunk) === cleanText(headline.replace(/…$/, "")) ? "" : chunk;
+    const fallback = `Cena ${index + 1}`;
+    const headline = last && options.cta ? options.cta : (chunk ? headlineFrom(chunk, first ? topic : fallback) : fallback);
+    const body = chunk && cleanText(chunk) === cleanText(headline.replace(/…$/, "")) ? "" : chunk;
     return {
       headline,
       body,
@@ -142,7 +146,7 @@ export function planScriptScenes(
       layout: last ? "closing-card" : LAYOUTS[index % LAYOUTS.length],
       motion: last ? "scaleIn" : MOTIONS[index % MOTIONS.length],
       transition: TRANSITIONS_BY_INDEX[index % TRANSITIONS_BY_INDEX.length],
-      query: sceneSearchQuery(topic, chunk),
+      query: chunk ? sceneSearchQuery(topic, chunk) : "",
     };
   });
 }
