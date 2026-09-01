@@ -30,6 +30,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import MediaLibraryPicker from "@/components/MediaLibraryPicker";
 import { toast } from "sonner";
 import { FORMATOS, type AspectRatio, type RenderQuality } from "../../cf-shared/hyperframes";
 import {
@@ -112,6 +113,8 @@ export default function HyperframesStudio() {
   const [modeloVideo, setModeloVideo] = useState(BYTEPLUS_VIDEO_MODELS[0].id);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [audioOpen, setAudioOpen] = useState(false);
+  const [duracaoPorCena, setDuracaoPorCena] = useState(10);
+  const [bibliotecaCenaIndex, setBibliotecaCenaIndex] = useState<number | null>(null);
 
   const [projectId, setProjectId] = useState<string | null>(null);
   const [job, setJob] = useState<RenderJob | null>(null);
@@ -120,6 +123,10 @@ export default function HyperframesStudio() {
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   const formato = FORMATOS[aspectRatio];
+  // A linha do tempo aceita no máximo dez cenas. Para 60 segundos, o padrão
+  // de 10 segundos por cena cria exatamente seis espaços para os clipes.
+  const quantidadeCenasProprias = Math.min(10, Math.max(3, Math.ceil(duracao / duracaoPorCena)));
+  const segundosPorCenaPropria = Math.round((duracao / quantidadeCenasProprias) * 10) / 10;
 
   // A composição é recalculada a cada tecla — é barato, é só string, e é a
   // MESMA função que o servidor usará para renderizar.
@@ -282,6 +289,26 @@ export default function HyperframesStudio() {
     }
   }, [climaMusica, duracao]);
 
+  const montarMinhasCenas = useCallback(() => {
+    setJob(null);
+    const planned = planScriptScenes(script, duracao, {
+      topic: script,
+      brand,
+      cta,
+      logoUrl,
+      sceneCount: quantidadeCenasProprias,
+    });
+    if (planned.length < 3) {
+      toast.error("Não foi possível preparar as cenas.");
+      return;
+    }
+    setScenes(planned);
+    if (script.trim() && planned[0]?.headline) setTitle(planned[0].headline);
+    toast.success(
+      `${planned.length} cenas preparadas para ${duracao}s (cerca de ${segundosPorCenaPropria}s por cena). Escolha os clipes ou imagens na Biblioteca.`,
+    );
+  }, [script, duracao, brand, cta, logoUrl, quantidadeCenasProprias, segundosPorCenaPropria]);
+
   const montarCenasDoRoteiro = useCallback(async () => {
     if (!script.trim()) {
       toast.error("Escreva o roteiro ou tema do vídeo primeiro.");
@@ -376,7 +403,7 @@ export default function HyperframesStudio() {
         setGerandoBytePlus(null);
       }
     },
-    [script, duracao, brand, cta, logoUrl, layout, motion, transition, aspectRatio],
+    [script, duracao, brand, cta, logoUrl, layout, motion, transition, aspectRatio, modeloImagem, modeloVideo],
   );
 
   // Enquanto o render acontece no servidor, a tela volta para perguntar. Sair
@@ -479,29 +506,50 @@ export default function HyperframesStudio() {
 
           <div className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4">
             <div className="space-y-1">
-              <Label htmlFor="hf-script">1. Descreva seu vídeo</Label>
-              <p className="text-xs text-muted-foreground">Escreva o roteiro ou tema. Nós organizamos as cenas para você revisar.</p>
+              <Label htmlFor="hf-script">1. Monte seu vídeo</Label>
+              <p className="text-xs text-muted-foreground">Escreva o roteiro se quiser a estrutura pronta. Depois escolha seus clipes ou imagens — sem usar Seedance.</p>
             </div>
-            <Textarea id="hf-script" value={script} onChange={(event) => setScript(event.target.value)} rows={7} placeholder="Ex.: A inteligência artificial está mudando como pequenas empresas criam conteúdo..." />
+            <Textarea id="hf-script" value={script} onChange={(event) => setScript(event.target.value)} rows={7} placeholder="Ex.: roteiro do vídeo, ou deixe em branco para criar espaços vazios de cena..." />
             <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1"><Label className="text-xs">Modelo de imagem</Label><Select value={modeloImagem} onValueChange={setModeloImagem}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{BYTEPLUS_IMAGE_MODELS.map((m) => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}</SelectContent></Select></div>
-              <div className="space-y-1"><Label className="text-xs">Modelo de vídeo</Label><Select value={modeloVideo} onValueChange={setModeloVideo}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{BYTEPLUS_VIDEO_MODELS.map((m) => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}</SelectContent></Select></div>
+              <div className="space-y-1">
+                <Label className="text-xs">Tempo por cena</Label>
+                <Select value={String(duracaoPorCena)} onValueChange={(value) => setDuracaoPorCena(Number(value))}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>{[4, 5, 6, 10, 12, 15, 20].map((seconds) => <SelectItem key={seconds} value={String(seconds)}>{seconds} segundos</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+              <div className="rounded-md border border-border bg-background/60 px-3 py-2">
+                <p className="text-xs font-medium text-foreground">{quantidadeCenasProprias} cenas para montar</p>
+                <p className="text-[11px] text-muted-foreground">~{segundosPorCenaPropria}s por cena · {duracao}s final</p>
+              </div>
             </div>
-            <div className="grid gap-2">
-              <Button className="w-full gap-2" onClick={() => void montarCenasBytePlus("image")} disabled={!!gerandoBytePlus || montandoCenas}>
-                {gerandoBytePlus === "image" ? <Loader2 className="w-4 h-4 animate-spin" /> : <WandSparkles className="w-4 h-4" />}
-                {gerandoBytePlus === "image" ? "Gerando imagens realistas..." : "Criar imagens realistas com Seedream"}
-              </Button>
-              <Button variant="outline" className="w-full gap-2" onClick={() => void montarCenasBytePlus("video")} disabled={!!gerandoBytePlus || montandoCenas}>
-                {gerandoBytePlus === "video" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-                {gerandoBytePlus === "video" ? "Gerando vídeos realistas..." : "Criar vídeos com Seedance"}
-              </Button>
-              <Button variant="ghost" className="w-full gap-2 text-muted-foreground" onClick={() => void montarCenasDoRoteiro()} disabled={montandoCenas || !!gerandoBytePlus}>
-                {montandoCenas ? <Loader2 className="w-4 h-4 animate-spin" /> : <Images className="w-4 h-4" />}
-                Usar fotos gratuitas
-              </Button>
+            <Button className="w-full gap-2" onClick={montarMinhasCenas} disabled={!!gerandoBytePlus || montandoCenas}>
+              <Images className="w-4 h-4" />
+              Criar {quantidadeCenasProprias} cenas para montar
+            </Button>
+            <p className="text-xs text-muted-foreground">Para um vídeo de 60 segundos, escolha 10 segundos por cena: serão 6 cenas. Em cada uma, selecione um arquivo da Biblioteca ou cole uma URL pública.</p>
+
+            <div className="border-t border-primary/15 pt-3 space-y-2">
+              <p className="text-xs font-medium text-muted-foreground">Gerar dentro do aplicativo (opcional)</p>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1"><Label className="text-xs">Modelo de imagem</Label><Select value={modeloImagem} onValueChange={setModeloImagem}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{BYTEPLUS_IMAGE_MODELS.map((m) => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}</SelectContent></Select></div>
+                <div className="space-y-1"><Label className="text-xs">Modelo de vídeo</Label><Select value={modeloVideo} onValueChange={setModeloVideo}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{BYTEPLUS_VIDEO_MODELS.map((m) => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}</SelectContent></Select></div>
+              </div>
+              <div className="grid gap-2">
+                <Button variant="outline" className="w-full gap-2" onClick={() => void montarCenasBytePlus("image")} disabled={!!gerandoBytePlus || montandoCenas}>
+                  {gerandoBytePlus === "image" ? <Loader2 className="w-4 h-4 animate-spin" /> : <WandSparkles className="w-4 h-4" />}
+                  {gerandoBytePlus === "image" ? "Gerando imagens realistas..." : "Criar imagens realistas com Seedream"}
+                </Button>
+                <Button variant="outline" className="w-full gap-2" onClick={() => void montarCenasBytePlus("video")} disabled={!!gerandoBytePlus || montandoCenas}>
+                  {gerandoBytePlus === "video" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
+                  {gerandoBytePlus === "video" ? "Gerando vídeos realistas..." : "Criar vídeos com Seedance"}
+                </Button>
+                <Button variant="ghost" className="w-full gap-2 text-muted-foreground" onClick={() => void montarCenasDoRoteiro()} disabled={montandoCenas || !!gerandoBytePlus}>
+                  {montandoCenas ? <Loader2 className="w-4 h-4 animate-spin" /> : <Images className="w-4 h-4" />}
+                  Usar fotos gratuitas
+                </Button>
+              </div>
             </div>
-            <p className="text-xs text-muted-foreground">Depois, você pode revisar cada cena antes de renderizar.</p>
           </div>
           {scenes.length >= 3 && (
             <div className="space-y-3 rounded-xl border border-border p-3">
@@ -518,7 +566,7 @@ export default function HyperframesStudio() {
               {scenes.map((scene, index) => (
                 <div key={index} className="space-y-3 rounded-lg bg-muted/35 p-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold text-foreground">Cena {index + 1}</span>
+                    <span className="text-sm font-semibold text-foreground">Cena {index + 1} · ~{segundosPorCenaPropria}s</span>
                     <span className="text-xs text-muted-foreground">
                       {index === 0 ? "Gancho" : index === scenes.length - 1 ? "Fechamento" : "Conteúdo"}
                     </span>
@@ -563,11 +611,16 @@ export default function HyperframesStudio() {
                       <RefreshCw className="w-4 h-4" />
                     </Button>
                   </div>
-                  <Input
-                    value={scene.mediaUrl || ""}
-                    onChange={(event) => updateScene(index, { mediaUrl: event.target.value })}
-                    placeholder="URL da mídia desta cena"
-                  />
+                  <div className="flex gap-2">
+                    <Input
+                      value={scene.mediaUrl || ""}
+                      onChange={(event) => updateScene(index, { mediaUrl: event.target.value })}
+                      placeholder="URL da mídia desta cena"
+                    />
+                    <Button type="button" variant="outline" onClick={() => setBibliotecaCenaIndex(index)} className="shrink-0 gap-1.5">
+                      <Images className="w-4 h-4" /> Biblioteca
+                    </Button>
+                  </div>
                   <div className="grid grid-cols-2 gap-2">
                     <Select
                       value={scene.layout || "media-fullscreen"}
@@ -598,6 +651,17 @@ export default function HyperframesStudio() {
               ))}
             </div>
           )}
+
+          <MediaLibraryPicker
+            open={bibliotecaCenaIndex !== null}
+            onOpenChange={(open) => { if (!open) setBibliotecaCenaIndex(null); }}
+            accept={["image", "video"]}
+            title={bibliotecaCenaIndex === null ? "Escolher da Biblioteca" : `Mídia para a cena ${bibliotecaCenaIndex + 1}`}
+            onPick={(url, kind) => {
+              if (bibliotecaCenaIndex === null) return;
+              updateScene(bibliotecaCenaIndex, { mediaUrl: url, mediaType: kind, mediaFit: "cover", stored: true });
+            }}
+          />
 
           <div className="rounded-xl border border-border bg-background">
             <button type="button" onClick={() => setAdvancedOpen((open) => !open)} className="flex w-full items-center justify-between gap-3 p-4 text-left" aria-expanded={advancedOpen}>
