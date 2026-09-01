@@ -40,6 +40,8 @@ import { renderIdentity } from "../../../cf-shared/hyperframes";
 interface Env {
   PMIA_KV?: KVNamespace;
   APP_PASSWORD?: string;
+  /** Token do MCP: permite que o endpoint MCP use esta API sem cookie de navegador. */
+  MCP_ACCESS_TOKEN?: string;
   /** Desligado por padrão. Só "true" liga o módulo inteiro. */
   HYPERFRAMES_ENABLED?: string;
   /** URL do Worker do renderer (workers/hyperframes). */
@@ -89,7 +91,9 @@ export const onRequest = async (context: {
     );
   }
 
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const bearer = request.headers.get("authorization");
+  const peloMcp = !!env.MCP_ACCESS_TOKEN && bearer === `Bearer ${env.MCP_ACCESS_TOKEN}`;
+  if (!peloMcp && !(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
   if (!env.PMIA_KV) return json({ error: "Armazenamento (KV) não configurado no Cloudflare" }, 503);
   const kv = env.PMIA_KV;
 
