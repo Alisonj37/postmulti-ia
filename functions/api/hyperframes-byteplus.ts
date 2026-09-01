@@ -116,16 +116,22 @@ function taskId(payload: Record<string, unknown>): string | undefined {
 }
 
 function resultUrl(payload: Record<string, unknown>): string | undefined {
-  const data = payload.data;
-  if (Array.isArray(data)) {
-    const item = data[0] as Record<string, unknown> | undefined;
-    return typeof item?.url === "string" ? item.url : undefined;
-  }
-  const obj = data as Record<string, unknown> | undefined;
-  const content = obj?.content as Record<string, unknown> | undefined;
-  const output = obj?.output as Record<string, unknown> | undefined;
-  return [obj?.url, obj?.video_url, content?.video_url, content?.url, output?.video_url, output?.url]
-    .find((value): value is string => typeof value === "string" && value.length > 0);
+  const seen = new Set<unknown>();
+  const visit = (value: unknown): string | undefined => {
+    if (!value || typeof value !== "object" || seen.has(value)) return undefined;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      for (const item of value) { const found = visit(item); if (found) return found; }
+      return undefined;
+    }
+    const item = value as Record<string, unknown>;
+    for (const key of ["url", "video_url", "image_url", "download_url"]) {
+      if (typeof item[key] === "string" && item[key].length > 0) return item[key] as string;
+    }
+    for (const child of Object.values(item)) { const found = visit(child); if (found) return found; }
+    return undefined;
+  };
+  return visit(payload.data) || visit(payload);
 }
 
 function providerStatus(payload: Record<string, unknown>): string {
