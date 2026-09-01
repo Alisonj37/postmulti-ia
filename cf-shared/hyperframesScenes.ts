@@ -120,13 +120,13 @@ export function planScriptScenes(
   options: { topic?: string; brand?: string; cta?: string; logoUrl?: string; sceneCount?: number } = {},
 ): PlannedScene[] {
   const clean = cleanText(script);
-  // A montagem com mídias próprias também precisa criar uma linha do tempo
-  // antes de existir roteiro: assim o criador pode preencher as cenas com os
-  // clipes que já produziu fora do PostMulti. Mantemos de 3 a 10 cenas porque
-  // esse é o limite validado pelo template e pelo renderizador.
+  if (!clean) return [];
+  // A montagem com mídias próprias pode pedir uma quantidade exata de cenas.
+  // Mantemos de 3 a 10 porque esse é o limite validado pelo template e pelo
+  // renderizador.
   const count = Math.min(10, Math.max(3, Math.round(options.sceneCount || recommendedSceneCount(durationSeconds))));
-  const chunks = clean ? splitIntoChunks(clean, count) : Array.from({ length: count }, () => "");
-  const topic = cleanText(options.topic || chunks[0] || clean || "vídeo");
+  const chunks = splitIntoChunks(clean, count);
+  const topic = cleanText(options.topic || chunks[0] || clean);
 
   return chunks.map((chunk, index) => {
     const first = index === 0;
