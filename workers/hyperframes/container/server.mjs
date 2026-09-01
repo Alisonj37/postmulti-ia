@@ -168,9 +168,13 @@ function audioManifest(html, totalSeconds) {
     const start = Number(item?.start);
     const duration = Number(item?.duration);
     const volume = Number(item?.volume);
-    let parsed;
-    try { parsed = new URL(src); } catch { throw new Error(`URL inválida na faixa ${index + 1}.`); }
-    if (!["http:", "https:"].includes(parsed.protocol)) throw new Error(`URL não permitida na faixa ${index + 1}.`);
+    const bundled = src.startsWith("./");
+    if (!bundled) {
+      let parsed;
+      try { parsed = new URL(src); } catch { throw new Error(`URL inválida na faixa ${index + 1}.`); }
+      if (!["http:", "https:"].includes(parsed.protocol)) throw new Error(`URL não permitida na faixa ${index + 1}.`);
+    }
+    if (bundled && (src.includes("..") || src.includes("\\\\"))) throw new Error(`Arquivo local inválido na faixa ${index + 1}.`);
     if (!Number.isFinite(start) || start < 0 || !Number.isFinite(duration) || duration <= 0) {
       throw new Error(`Tempo inválido na faixa ${index + 1}.`);
     }
@@ -184,7 +188,19 @@ function audioManifest(html, totalSeconds) {
   }).filter((track) => track.duration > 0 && track.start < totalSeconds);
 }
 
-async function downloadAudio(track, destination) {
+async function downloadAudio(track, destination, projectDir) {
+  if (track.src.startsWith("./")) {
+    const source = path.resolve(projectDir, track.src);
+    if (!source.startsWith(projectDir + path.sep)) throw new Error("Arquivo local de áudio inválido.");
+    try {
+      const info = await stat(source);
+      if (info.size === 0 || info.size > MAX_AUDIO_BYTES) throw new Error("tem tamanho inválido");
+      await copyFile(source, destination);
+      return;
+    } catch (error) {
+      throw new Error(`Não consegui abrir uma faixa de áudio local: ${error instanceof Error ? error.message : "erro"}`);
+    }
+  }
   const control = new AbortController();
   const alarm = setTimeout(() => control.abort(), 60_000);
   try {
@@ -206,7 +222,7 @@ async function muxAudio(videoPath, tracks, totalSeconds, profile, workDir, outpu
   const localTracks = [];
   for (const [index, track] of tracks.entries()) {
     const file = path.join(workDir, `audio-${index}.bin`);
-    await downloadAudio(track, file);
+    await downloadAudio(track, file, path.join(workDir, "project"));
     localTracks.push({ ...track, file });
   }
 
