@@ -252,7 +252,7 @@ async function bytePlusRequest<T>(body: Record<string, unknown>): Promise<T> {
 export const generateBytePlusMedia = (
   kind: BytePlusMediaKind,
   prompt: string,
-  options: { ratio: AspectRatio; duration?: number },
+  options: { ratio: AspectRatio; duration?: number; model?: string },
 ) => bytePlusRequest<{ job: BytePlusMediaJob }>({ action: "create", kind, prompt, ...options });
 
 /** Consulta o vídeo Seedance e devolve a URL R2 assim que ele estiver pronto. */
