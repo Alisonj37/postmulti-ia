@@ -350,7 +350,7 @@ export default function HyperframesStudio() {
               .join(". ");
             let { job: generated } = await generateBytePlusMedia(kind, prompt, {
               ratio: aspectRatio,
-              duration: Math.max(2, Math.round(duracao / planned.length)),
+              duration: kind === "video" ? Math.max(4, Math.min(12, Math.round(duracao / planned.length))) : Math.max(2, Math.round(duracao / planned.length)),
               model: kind === "image" ? modeloImagem : modeloVideo,
             });
             if (kind === "video") {
