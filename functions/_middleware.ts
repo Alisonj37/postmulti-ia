@@ -4197,6 +4197,45 @@ export const TOOLS = [
     description: "Consulta o andamento ou o vídeo final de um render HyperFrames.",
     inputSchema: { type: "object", properties: { job_id: { type: "string" } }, required: ["job_id"], additionalProperties: false },
   },
+  {
+    name: "generate_hyperframes_image",
+    description: "Gera uma imagem realista no Seedream e devolve sua URL segura no R2, pronta para usar numa cena do HyperFrames Studio.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        prompt: { type: "string", description: "Descrição detalhada da imagem." },
+        ratio: { type: "string", enum: ["9:16", "16:9", "1:1", "4:5"], description: "Proporção; padrão 9:16." },
+        model: { type: "string", enum: ["seedream-4-5-251128", "seedream-4-0-250828"], description: "Modelo Seedream; padrão seedream-4-5-251128." },
+      },
+      required: ["prompt"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "generate_hyperframes_video",
+    description: "Inicia uma cena de vídeo no Seedance e devolve job_id imediatamente. Use get_hyperframes_media_status até obter a URL segura no R2.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        prompt: { type: "string", description: "Descrição da cena, movimento e estilo." },
+        ratio: { type: "string", enum: ["9:16", "16:9", "1:1", "4:5"], description: "Proporção; padrão 9:16." },
+        duration: { type: "number", minimum: 4, maximum: 12, description: "Duração da cena em segundos, de 4 a 12; padrão 5." },
+        model: { type: "string", enum: ["seedance-1-5-pro-251215", "seedance-1-0-pro-250528", "seedance-1-0-pro-fast-251015"], description: "Modelo Seedance; padrão seedance-1-5-pro-251215." },
+      },
+      required: ["prompt"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_hyperframes_media_status",
+    description: "Consulta uma geração BytePlus do HyperFrames. Quando o status for completed, a resposta contém a URL segura da mídia no R2.",
+    inputSchema: {
+      type: "object",
+      properties: { job_id: { type: "string", description: "ID retornado por generate_hyperframes_video ou generate_hyperframes_image." } },
+      required: ["job_id"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 async function toolHyperframes(env: Env, origin: string, path: string, method = "GET", body?: Record<string, unknown>) {
@@ -4208,6 +4247,18 @@ async function toolHyperframes(env: Env, origin: string, path: string, method = 
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data?.error || `HyperFrames respondeu ${response.status}`);
+  return data;
+}
+
+async function toolHyperframesBytePlus(env: Env, origin: string, body: Record<string, unknown>) {
+  if (!env.MCP_ACCESS_TOKEN) throw new Error("MCP_ACCESS_TOKEN não está configurado.");
+  const response = await fetch(`${origin}/api/hyperframes-byteplus`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${env.MCP_ACCESS_TOKEN}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data?.error || `BytePlus respondeu ${response.status}`);
   return data;
 }
 
@@ -4226,6 +4277,12 @@ export async function callTool(env: Env, name: string, args: Record<string, unkn
       return toolHyperframes(env, origin, `projects/${String(args.project_id)}/render`, "POST", { quality: args.quality });
     case "get_render_status":
       return toolHyperframes(env, origin, `render/${String(args.job_id)}`);
+    case "generate_hyperframes_image":
+      return toolHyperframesBytePlus(env, origin, { kind: "image", prompt: args.prompt, ratio: args.ratio, model: args.model });
+    case "generate_hyperframes_video":
+      return toolHyperframesBytePlus(env, origin, { kind: "video", prompt: args.prompt, ratio: args.ratio, duration: args.duration, model: args.model });
+    case "get_hyperframes_media_status":
+      return toolHyperframesBytePlus(env, origin, { action: "status", jobId: args.job_id });
     case "list_accounts":
       return toolListAccounts(env, args);
     case "create_post":
