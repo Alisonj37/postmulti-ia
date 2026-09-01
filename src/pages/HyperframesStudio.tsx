@@ -343,6 +343,7 @@ export default function HyperframesStudio() {
       try {
         const planned = planScriptScenes(script, duracao, { brand, cta, logoUrl });
         if (planned.length < 3) throw new Error("O roteiro não gerou cenas suficientes.");
+        const secondsPerVideoScene = kind === "video" ? Math.max(4, Math.min(12, Math.round(duracao / planned.length))) : 0;
         const ready = await Promise.all(
           planned.map(async (scene) => {
             const prompt = [scene.headline, scene.body, scene.query, "cinematic realistic social media visual, no text, no watermark"]
@@ -350,7 +351,7 @@ export default function HyperframesStudio() {
               .join(". ");
             let { job: generated } = await generateBytePlusMedia(kind, prompt, {
               ratio: aspectRatio,
-              duration: kind === "video" ? Math.max(4, Math.min(12, Math.round(duracao / planned.length))) : Math.max(2, Math.round(duracao / planned.length)),
+              duration: kind === "video" ? secondsPerVideoScene : Math.max(2, Math.round(duracao / planned.length)),
               model: kind === "image" ? modeloImagem : modeloVideo,
             });
             if (kind === "video") {
@@ -366,8 +367,9 @@ export default function HyperframesStudio() {
           }),
         );
         setScenes(ready);
+        if (kind === "video") setDuracao(secondsPerVideoScene * ready.length);
         if (ready[0]?.headline) setTitle(ready[0].headline);
-        toast.success(`${ready.length} cenas realistas geradas com BytePlus.`);
+        toast.success(kind === "video" ? `${ready.length} cenas de ${secondsPerVideoScene}s geradas. Vídeo final: ${secondsPerVideoScene * ready.length}s.` : `${ready.length} cenas realistas geradas com BytePlus.`);
       } catch (error) {
         toast.error(error instanceof Error ? error.message : "Não foi possível gerar as cenas no BytePlus.");
       } finally {
