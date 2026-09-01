@@ -659,7 +659,7 @@ export default function HyperframesStudio() {
             title={bibliotecaCenaIndex === null ? "Escolher da Biblioteca" : `Mídia para a cena ${bibliotecaCenaIndex + 1}`}
             onPick={(url, kind) => {
               if (bibliotecaCenaIndex === null) return;
-              updateScene(bibliotecaCenaIndex, { mediaUrl: url, mediaType: kind, mediaFit: "cover", stored: true });
+              updateScene(bibliotecaCenaIndex, { mediaUrl: url, mediaType: kind as MediaType, mediaFit: "cover", stored: true });
             }}
           />
 
