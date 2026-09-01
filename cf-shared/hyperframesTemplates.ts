@@ -524,26 +524,27 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
   const legendaTweens: string[] = [];
   const narration = mediaSegura(entrada.narrationUrl);
   const music = mediaSegura(entrada.musicUrl);
-  const audioTracks: string[] = [];
+  // O HyperFrames cuida apenas dos quadros. A versão fixada do motor falha
+  // ao codificar vídeo+<audio>; por isso as faixas vão num manifesto e o
+  // Container faz o mux AAC com FFmpeg depois da captura visual.
+  const audioTracks: Array<{ src: string; start: number; duration: number; volume: number; loop?: boolean }> = [];
 
-  if (narration) {
-    audioTracks.push(
-      `<audio id="hf-narration" src="${escapeHtml(narration)}" data-start="0" data-duration="${total}" data-track-index="40" data-volume="1"></audio>`,
-    );
-  }
-  if (music) {
-    audioTracks.push(
-      `<audio id="hf-music" src="${escapeHtml(music)}" data-start="0" data-duration="${total}" data-track-index="41" data-volume="0.18" data-timeline-role="music"></audio>`,
-    );
-  }
+  if (narration) audioTracks.push({ src: narration, start: 0, duration: total, volume: 1 });
+  if (music) audioTracks.push({ src: music, start: 0, duration: total, volume: 0.18, loop: true });
   for (const [index, scene] of scenes.entries()) {
     const source = scene.includeMediaAudio && scene.mediaType === "video" ? mediaSegura(scene.mediaUrl) : null;
     if (!source) continue;
     const timing = timeline[index];
-    audioTracks.push(
-      `<audio id="hf-scene-audio-${index + 1}" src="${escapeHtml(source)}" data-start="${timing.logicalStart}" data-duration="${timing.logicalEnd - timing.logicalStart}" data-track-index="${42 + index}" data-volume="1"></audio>`,
-    );
+    audioTracks.push({
+      src: source,
+      start: timing.logicalStart,
+      duration: timing.logicalEnd - timing.logicalStart,
+      volume: 1,
+    });
   }
+  // Em script JSON, '<' precisa ser escapado para uma URL/texto nunca encerrar
+  // a tag antes de o Container ler o manifesto.
+  const audioManifest = JSON.stringify(audioTracks).replace(/</g, "\\u003c");
 
   const tamanhoLegenda = Math.round(36 * (width / 1080));
   const cronometradas = (entrada.timedCaptions || []).filter((c) => c && c.texto && c.fim > c.inicio).slice(0, 200);
@@ -595,7 +596,7 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
       data-scene-count="${scenes.length}"
     >
       ${blocks.join("\n      ")}
-      ${audioTracks.join("\n      ")}
+      <script id="hf-audio-tracks" type="application/json">${audioManifest}</script>
     </div>
     ${timelineScript([...tweens, legendaTweens], total)}
   </body>
