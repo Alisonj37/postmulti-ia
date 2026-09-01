@@ -71,6 +71,18 @@ async function appBytePlusConfig(env: Env): Promise<Env> {
   }
 }
 
+const DISPLAY_MODEL_IDS: Record<string, string> = {
+  "bytedance-seedream-4.5": "seedream-4-5-251128",
+  "bytedance-seedream-4.0": "seedream-4-0-250828",
+  "bytedance-seedance-1.5-pro": "seedance-1-5-pro-251215",
+  "bytedance-seedance-1.0-pro": "seedance-1-0-pro-250528",
+  "bytedance-seedance-1.0-pro-fast": "seedance-1-0-pro-fast-251015",
+};
+
+function technicalModelId(value: string | undefined, fallback: string): string {
+  return DISPLAY_MODEL_IDS[(value || "").trim().toLowerCase()] || value?.trim() || fallback;
+}
+
 function configured(env: Env): string | null {
   if (!env.BYTEPLUS_API_KEY) return "Adicione sua chave do BytePlus em Configurações → APIs de IA.";
   return null;
@@ -137,7 +149,7 @@ async function createImage(env: Env, prompt: string, ratio: string): Promise<Byt
   const size = ratio === "16:9" ? "1536x864" : ratio === "1:1" ? "1024x1024" : "864x1536";
   const payload = await byteplus(env, "/images/generations", {
     method: "POST",
-    body: JSON.stringify({ model: env.BYTEPLUS_IMAGE_MODEL || "dola-seedream-5-0-pro-260628", prompt, size, response_format: "url" }),
+    body: JSON.stringify({ model: technicalModelId(env.BYTEPLUS_IMAGE_MODEL, "seedream-4-5-251128"), prompt, size, response_format: "url" }),
   });
   const url = resultUrl(payload);
   if (!url) throw new Error("BytePlus não devolveu a imagem gerada.");
@@ -148,7 +160,7 @@ async function createVideo(env: Env, prompt: string, ratio: string, duration: nu
   const payload = await byteplus(env, "/contents/generations/tasks", {
     method: "POST",
     body: JSON.stringify({
-      model: env.BYTEPLUS_VIDEO_MODEL || "dreamina-seedance-2-5-260628",
+      model: technicalModelId(env.BYTEPLUS_VIDEO_MODEL, "seedance-1-5-pro-251215"),
       content: [{ type: "text", text: prompt }],
       ratio,
       duration: Math.max(2, Math.min(12, duration)),
