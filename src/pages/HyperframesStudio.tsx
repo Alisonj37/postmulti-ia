@@ -354,7 +354,7 @@ export default function HyperframesStudio() {
               model: kind === "image" ? modeloImagem : modeloVideo,
             });
             if (kind === "video") {
-              for (let i = 0; i < 20 && (generated.status === "queued" || generated.status === "processing"); i += 1) {
+              for (let i = 0; i < 100 && (generated.status === "queued" || generated.status === "processing"); i += 1) {
                 await new Promise((resolve) => setTimeout(resolve, 3000));
                 ({ job: generated } = await getBytePlusMediaStatus(generated.id));
               }
