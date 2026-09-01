@@ -4172,11 +4172,60 @@ export const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "list_video_projects",
+    description: "Lista os projetos do HyperFrames Studio.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "create_video_project",
+    description: "Cria um projeto no HyperFrames Studio. Envie html apenas quando a composição já estiver pronta.",
+    inputSchema: { type: "object", properties: { title: { type: "string" }, template_id: { type: "string" }, aspect_ratio: { type: "string" }, fps: { type: "number" }, html: { type: "string" } }, additionalProperties: false },
+  },
+  {
+    name: "update_video_project",
+    description: "Atualiza a composição ou dados de um projeto do HyperFrames Studio.",
+    inputSchema: { type: "object", properties: { project_id: { type: "string" }, title: { type: "string" }, template_id: { type: "string" }, aspect_ratio: { type: "string" }, fps: { type: "number" }, html: { type: "string" } }, required: ["project_id"], additionalProperties: false },
+  },
+  {
+    name: "render_video",
+    description: "Inicia a renderização de um projeto HyperFrames e retorna o job imediatamente.",
+    inputSchema: { type: "object", properties: { project_id: { type: "string" }, quality: { type: "string", description: "draft, standard ou high" } }, required: ["project_id"], additionalProperties: false },
+  },
+  {
+    name: "get_render_status",
+    description: "Consulta o andamento ou o vídeo final de um render HyperFrames.",
+    inputSchema: { type: "object", properties: { job_id: { type: "string" } }, required: ["job_id"], additionalProperties: false },
+  },
 ];
+
+async function toolHyperframes(env: Env, origin: string, path: string, method = "GET", body?: Record<string, unknown>) {
+  if (!env.MCP_ACCESS_TOKEN) throw new Error("MCP_ACCESS_TOKEN não está configurado.");
+  const response = await fetch(`${origin}/api/hyperframes/${path}`, {
+    method,
+    headers: { authorization: `Bearer ${env.MCP_ACCESS_TOKEN}`, ...(body ? { "content-type": "application/json" } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data?.error || `HyperFrames respondeu ${response.status}`);
+  return data;
+}
 
 /** Executa uma ferramenta pelo nome. Compartilhada com o agente Max — ver TOOLS. */
 export async function callTool(env: Env, name: string, args: Record<string, unknown>, origin: string): Promise<unknown> {
   switch (name) {
+    case "list_video_projects":
+      return toolHyperframes(env, origin, "projects");
+    case "create_video_project":
+      return toolHyperframes(env, origin, "projects", "POST", { title: args.title, templateId: args.template_id, aspectRatio: args.aspect_ratio, fps: args.fps, html: args.html });
+    case "update_video_project": {
+      const { project_id, ...patch } = args;
+      return toolHyperframes(env, origin, `projects/${String(project_id)}`, "PATCH", { title: patch.title, templateId: patch.template_id, aspectRatio: patch.aspect_ratio, fps: patch.fps, html: patch.html });
+    }
+    case "render_video":
+      return toolHyperframes(env, origin, `projects/${String(args.project_id)}/render`, "POST", { quality: args.quality });
+    case "get_render_status":
+      return toolHyperframes(env, origin, `render/${String(args.job_id)}`);
     case "list_accounts":
       return toolListAccounts(env, args);
     case "create_post":
