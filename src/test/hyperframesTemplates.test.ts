@@ -182,8 +182,14 @@ describe("buildComposition", () => {
       captions: "Legenda acessível",
     });
     expect(html).toMatch(/<video id="hf-media-\d" src="https:\/\/cdn\.example\.com\/background\.mp4" muted/);
-    expect(html).toContain('id="hf-narration"');
-    expect(html).toContain('id="hf-music"');
+    // O áudio não entra mais como <audio> no DOM porque a versão usada do
+    // HyperFrames pode travar ao fazer esse mux. O Container recebe o manifesto
+    // e cria a faixa AAC após capturar os quadros.
+    expect(html).not.toContain("<audio");
+    expect(html).toContain('id="hf-audio-tracks"');
+    expect(html).toContain('"src":"https://cdn.example.com/voice.mp3"');
+    expect(html).toContain('"src":"https://cdn.example.com/music.wav"');
+    expect(html).toContain('"loop":true');
     expect(html).toContain('class="hf-logo"');
     expect(html).toContain('id="hf-captions"');
   });
