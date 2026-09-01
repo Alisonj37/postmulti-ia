@@ -291,8 +291,12 @@ export default function HyperframesStudio() {
 
   const montarMinhasCenas = useCallback(() => {
     setJob(null);
-    const planned = planScriptScenes(script, duracao, {
-      topic: script,
+    // Sem roteiro, usamos rótulos neutros só para abrir os espaços de mídia.
+    // O planejador compartilhado continua retornando vazio para entrada vazia,
+    // como suas outras telas e testes já esperam.
+    const roteiroBase = script.trim() || Array.from({ length: quantidadeCenasProprias }, (_, index) => `Cena ${index + 1}.`).join(" ");
+    const planned = planScriptScenes(roteiroBase, duracao, {
+      topic: script || "vídeo",
       brand,
       cta,
       logoUrl,
