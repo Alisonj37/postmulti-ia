@@ -56,6 +56,11 @@ export interface RenderJob {
   failedStage?: string;
   errorMessage?: string;
   outputUrl?: string;
+  /** Nome e URL de download criados no Worker a partir do título do tema. */
+  downloadName?: string;
+  downloadUrl?: string;
+  /** Capa estável do tema para a prévia e a biblioteca. */
+  coverUrl?: string;
   renderProfile?: "draft" | "final";
   crf?: number;
   preset?: string;
