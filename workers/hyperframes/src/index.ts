@@ -67,6 +67,7 @@ export default {
         binaryFiles?: Record<string, string>;
         projectId?: string;
         templateId?: string;
+        title?: string;
         fps?: number;
         width?: number;
         height?: number;
@@ -88,6 +89,7 @@ export default {
         jobId,
         projectId: body.projectId,
         templateId: body.templateId,
+        title: body.title,
         status: "queued",
         progress: PROGRESS.queued,
         stage: "na fila",
