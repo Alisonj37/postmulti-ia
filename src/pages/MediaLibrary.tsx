@@ -613,6 +613,7 @@ export default function MediaLibrary() {
                   ) : item.kind === "video" ? (
                     <video
                       src={bestUrl(item)}
+                      poster={item.thumbnailUrl}
                       className="w-full h-full object-cover"
                       muted
                       playsInline
