@@ -951,7 +951,7 @@ function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
 
         {job.outputUrl && (
           <>
-            <video src={job.outputUrl} controls className="w-full rounded" />
+            <video src={job.outputUrl} poster={job.coverUrl} controls className="w-full rounded" />
 
             {/* Publicar leva o vídeo POR URL, sem baixar e reenviar: ele já
                 está hospedado, e a tela de publicar sabe receber assim. */}
@@ -972,7 +972,7 @@ function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
             </Button>
 
             <Button asChild variant="outline" size="sm" className="w-full gap-2">
-              <a href={job.outputUrl} download>
+              <a href={job.downloadUrl || job.outputUrl} download={job.downloadName || `${titulo || "video-hyperframes"}.mp4`}>
                 <Download className="w-4 h-4" />
                 Baixar
               </a>
