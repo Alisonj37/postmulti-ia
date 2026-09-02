@@ -39,10 +39,19 @@ export interface RenderJobRecord {
   /** Em que etapa estava quando falhou — o dado que o plano exige guardar. */
   failedStage?: RenderStatus;
   errorMessage?: string;
+  /** Título/tema que identifica o vídeo em downloads, capas e biblioteca. */
+  title?: string;
   /** Chave no R2 do MP4 pronto. */
   outputKey?: string;
   /** URL pública servida pelo aplicativo, quando concluído. */
   outputUrl?: string;
+  /** Nome sugerido para baixar o MP4 com o tema, em vez de output.mp4. */
+  downloadName?: string;
+  /** URL de download com Content-Disposition correto. */
+  downloadUrl?: string;
+  /** Capa SVG do tema, criada junto do MP4 no mesmo render. */
+  coverKey?: string;
+  coverUrl?: string;
   templateId?: string;
   width?: number;
   height?: number;
