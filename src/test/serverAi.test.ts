@@ -32,6 +32,20 @@ describe("generateServerText", () => {
     expect(calls[0]).toContain("openrouter.ai");
   });
 
+  it("respeita o provedor escolhido e não usa fallback escondido", async () => {
+    const calls = stubProviders(() => ({ content: "texto da OpenAI" }));
+    const out = await generateServerText(
+      { openrouter: "or-key", openai: "oa-key", model: "gpt-5.6-luna" },
+      "prompt",
+      800,
+      "low",
+      "openai",
+    );
+    expect(out).toBe("texto da OpenAI");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain("api.openai.com");
+  });
+
   it("cai para a OpenAI quando o OpenRouter falha", async () => {
     const calls = stubProviders((url) =>
       url.includes("openrouter") ? { status: 402, text: "sem crédito" } : { content: "veio da OpenAI" },
