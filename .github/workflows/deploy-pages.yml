@@ -31,8 +31,37 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - name: Resolve Pages project
+        id: pages
+        run: |
+          npx wrangler pages project list --json > /tmp/pages-projects.json
+          PROJECT_NAME=$(node -e '
+            const fs = require("fs");
+            const raw = JSON.parse(fs.readFileSync("/tmp/pages-projects.json", "utf8"));
+            const projects = Array.isArray(raw) ? raw : (raw.result || []);
+            const match = projects.find((project) =>
+              project.name === "multipost-ai-suite" ||
+              project.subdomain === "multipost-ai-suite.pages.dev"
+            );
+            if (match) process.stdout.write(match.name);
+          ')
+          if [ -z "$PROJECT_NAME" ]; then
+            echo "Nenhum projeto desta conta atende multipost-ai-suite.pages.dev."
+            echo "Projetos encontrados:"
+            node -e '
+              const fs = require("fs");
+              const raw = JSON.parse(fs.readFileSync("/tmp/pages-projects.json", "utf8"));
+              const projects = Array.isArray(raw) ? raw : (raw.result || []);
+              console.log(projects.map((project) => project.name).join(", ") || "nenhum");
+            '
+            exit 1
+          fi
+          echo "project_name=$PROJECT_NAME" >> "$GITHUB_OUTPUT"
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Deploy Pages
-        run: npx wrangler pages deploy dist --project-name=multipost-ai-suite --branch=main
+        run: npx wrangler pages deploy dist --project-name="${{ steps.pages.outputs.project_name }}" --branch=main
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
