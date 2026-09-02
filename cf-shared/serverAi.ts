@@ -22,6 +22,8 @@ export interface ServerAiKeys {
   model?: string | null;
 }
 
+export type ServerAiVendor = "auto" | ChatVendor;
+
 interface Attempt {
   vendor: ChatVendor;
   url: string;
@@ -33,7 +35,7 @@ interface Attempt {
  * Ordem de tentativa: OpenRouter primeiro por ser roteador (não quebra quando
  * um modelo específico é descontinuado), OpenAI como reserva.
  */
-function attemptsFor(keys: ServerAiKeys): Attempt[] {
+function attemptsFor(keys: ServerAiKeys, preferredVendor: ServerAiVendor = "auto"): Attempt[] {
   const list: Attempt[] = [];
   // O MESMO modelo nos dois fornecedores. Antes o OpenRouter ia com
   // "openrouter/auto", que escolhe o modelo sozinho e pode escolher um caro —
@@ -41,7 +43,7 @@ function attemptsFor(keys: ServerAiKeys): Attempt[] {
   // pagava por uma escolha que não fez.
   const model = (keys.model || "").trim() || DEFAULT_SERVER_MODEL;
 
-  if (keys.openrouter) {
+  if (keys.openrouter && (preferredVendor === "auto" || preferredVendor === "openrouter")) {
     list.push({
       vendor: "openrouter",
       url: "https://openrouter.ai/api/v1/chat/completions",
@@ -49,7 +51,7 @@ function attemptsFor(keys: ServerAiKeys): Attempt[] {
       model: openRouterIdFor(model),
     });
   }
-  if (keys.openai) {
+  if (keys.openai && (preferredVendor === "auto" || preferredVendor === "openai")) {
     list.push({
       vendor: "openai",
       url: "https://api.openai.com/v1/chat/completions",
@@ -90,10 +92,12 @@ export async function generateServerText(
    * custar mais do que deveria.
    */
   reasoningEffort: "minimal" | "low" | "medium" | "high" | undefined = "low",
+  preferredVendor: ServerAiVendor = "auto",
 ): Promise<string> {
-  const attempts = attemptsFor(keys);
+  const attempts = attemptsFor(keys, preferredVendor);
   if (attempts.length === 0) {
-    throw new Error("Nenhuma chave de IA configurada. Adicione a chave do OpenRouter ou da OpenAI em Configurações.");
+    const label = preferredVendor === "openrouter" ? "OpenRouter" : preferredVendor === "openai" ? "OpenAI" : "OpenRouter ou OpenAI";
+    throw new Error(`Nenhuma chave do ${label} configurada. Adicione a chave em Configurações.`);
   }
 
   // Cada falha é guardada: "todos os modelos falharam" sem os motivos obriga a
