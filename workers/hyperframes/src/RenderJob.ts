@@ -25,6 +25,8 @@ export interface Env {
 interface StartPayload {
   jobId: string;
   projectId?: string;
+  /** Título/tema do projeto; acompanha o MP4, a capa e o download. */
+  title?: string;
   /** A composição: HTML que o HyperFrames abre no Chrome. */
   html: string;
   files?: Record<string, string>;
@@ -54,6 +56,45 @@ const CONTAINER_TIMEOUT_MS = 12 * 60 * 1000;
 
 /** Falar uma frase leva segundos; um minuto é folga com sobra. */
 const TTS_TIMEOUT_MS = 60_000;
+
+function cleanTitle(value: string | undefined): string {
+  const title = (value || "").replace(/\s+/g, " ").trim().slice(0, 120);
+  return title || "Vídeo do HyperFrames";
+}
+
+function downloadNameFor(title: string): string {
+  const stem = title
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .toLowerCase()
+    .slice(0, 70);
+  return `${stem || "video-hyperframes"}.mp4`;
+}
+
+function escapeSvg(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/** Capa leve e durável: não depende de outro gerador nem de uma URL externa. */
+function coverSvg(title: string, width = 1080, height = 1920): string {
+  const words = title.split(" ");
+  const lines: string[] = [];
+  let current = "";
+  for (const word of words) {
+    const next = `${current}${current ? " " : ""}${word}`;
+    if (next.length > 28 && current) { lines.push(current); current = word; } else current = next;
+    if (lines.length === 2) break;
+  }
+  if (current && lines.length < 2) lines.push(current);
+  const shown = lines.length ? lines : ["Vídeo do HyperFrames"];
+  const font = Math.max(42, Math.round(Math.min(width, height) * 0.07));
+  const lineGap = Math.round(font * 1.2);
+  const firstY = Math.round(height / 2 - ((shown.length - 1) * lineGap) / 2);
+  const text = shown.map((line, index) => `<text x="8%" y="${firstY + index * lineGap}" fill="#ffffff" font-family="Arial, sans-serif" font-size="${font}" font-weight="700">${escapeSvg(line)}</text>`).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0f172a"/><stop offset=".52" stop-color="#1d4ed8"/><stop offset="1" stop-color="#7c3aed"/></linearGradient><filter id="b"><feGaussianBlur stdDeviation="60"/></filter></defs><rect width="100%" height="100%" fill="url(#g)"/><circle cx="${Math.round(width * .82)}" cy="${Math.round(height * .2)}" r="${Math.round(width * .28)}" fill="#22d3ee" opacity=".32" filter="url(#b)"/><circle cx="${Math.round(width * .18)}" cy="${Math.round(height * .82)}" r="${Math.round(width * .25)}" fill="#f472b6" opacity=".25" filter="url(#b)"/><rect x="8%" y="16%" width="58" height="8" rx="4" fill="#67e8f9"/><text x="8%" y="13%" fill="#bae6fd" font-family="Arial, sans-serif" font-size="${Math.max(22, Math.round(font * .32))}" font-weight="700" letter-spacing="3">POSTMULTI IA</text>${text}</svg>`;
+}
 
 async function setStatus(env: Env, jobId: string, patch: Partial<RenderJobRecord>): Promise<void> {
   const key = jobKey(jobId);
@@ -122,6 +163,7 @@ export class RenderJob extends Container<Env> {
         stage: "montando a composição",
         projectId: payload.projectId,
         templateId: payload.templateId,
+        title: cleanTitle(payload.title),
         width: payload.width,
         height: payload.height,
         fps: payload.fps,
@@ -159,7 +201,11 @@ export class RenderJob extends Container<Env> {
 
       // Hierarquia do plano (Fase 7), sem o nível de usuário: este aplicativo
       // tem um dono, não inquilinos. Ver docs/hyperframes-auditoria.md.
-      const chave = `hyperframes/projects/${payload.projectId || "avulso"}/renders/${jobId}/output.mp4`;
+      const title = cleanTitle(payload.title);
+      const downloadName = downloadNameFor(title);
+      const baseKey = `hyperframes/projects/${payload.projectId || "avulso"}/renders/${jobId}`;
+      const chave = `${baseKey}/output.mp4`;
+      const coverKey = `${baseKey}/cover.svg`;
 
       if (!resposta.body) throw new Error("O renderer respondeu sem corpo — o vídeo não chegou.");
 
@@ -175,13 +221,21 @@ export class RenderJob extends Container<Env> {
       await this.env.PMIA_MEDIA.put(chave, corpo, {
         httpMetadata: { contentType: "video/mp4" },
       });
+      await this.env.PMIA_MEDIA.put(coverKey, coverSvg(title, payload.width, payload.height), {
+        httpMetadata: { contentType: "image/svg+xml; charset=utf-8" },
+      });
 
       await setStatus(this.env, jobId, {
         status: "completed",
         progress: PROGRESS.completed,
         stage: "concluído",
+        title,
         outputKey: chave,
         outputUrl: `/media/${chave}`,
+        downloadName,
+        downloadUrl: `/media/${chave}?download=1&filename=${encodeURIComponent(downloadName)}`,
+        coverKey,
+        coverUrl: `/media/${coverKey}`,
         quality: payload.quality,
         renderProfile: resposta.headers.get("x-render-profile") === "draft" ? "draft" : "final",
         crf: Number(resposta.headers.get("x-render-crf")) || undefined,
