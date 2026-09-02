@@ -78,6 +78,12 @@ describe("buildComposition", () => {
     expect(html).toContain('data-height="1350"');
   });
 
+  it("faz o primeiro quadro virar capa legível, não tela preta", () => {
+    const html = buildComposition("short-video-v1", { ...base, title: "Tema da campanha" });
+    expect(html).toContain('tl.set("#hf-scene-1",{opacity:1},0);');
+    expect(html).toContain('tl.set("#hf-copy-1",{opacity:1},0);');
+  });
+
   it("registra a timeline — sem ela todo render espera 45s à toa E só pinta a primeira cena", () => {
     // data-no-timeline nasceu aqui para evitar os 45s de espera pela
     // registração. Evitava — e cobrava o preço de o renderizador não ter nada
