@@ -56,6 +56,7 @@ import {
   VOZES_NARRACAO,
   findFreeMusic,
   generateNarration,
+  generateVideoScript,
   type TimedCaption,
   findFreeSceneAssets,
   generateBytePlusMedia,
@@ -86,6 +87,11 @@ export default function HyperframesStudio() {
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("9:16");
   const [duracao, setDuracao] = useState(10);
   const [script, setScript] = useState("");
+  const [scriptTopic, setScriptTopic] = useState("");
+  const [scriptProvider, setScriptProvider] = useState<"openai" | "openrouter">("openai");
+  const [researchScript, setResearchScript] = useState(true);
+  const [generatingScript, setGeneratingScript] = useState(false);
+  const [scriptSourceCount, setScriptSourceCount] = useState(0);
   const [title, setTitle] = useState("");
   const [subtitle, setSubtitle] = useState("");
   const [brand, setBrand] = useState("PostMulti IA");
@@ -293,6 +299,36 @@ export default function HyperframesStudio() {
       setBuscandoMusica(false);
     }
   }, [climaMusica, duracao]);
+
+  const gerarRoteiroPorTema = useCallback(async () => {
+    const topic = scriptTopic.trim();
+    if (!topic) {
+      toast.error("Digite o tema que deseja pesquisar.");
+      return;
+    }
+    setGeneratingScript(true);
+    setJob(null);
+    try {
+      const generated = await generateVideoScript({
+        topic,
+        durationSeconds: duracao,
+        provider: scriptProvider,
+        research: researchScript,
+      });
+      setScript(generated.script);
+      setTitle(generated.title);
+      setScenes([]);
+      setScriptSourceCount(generated.sources.length);
+      if (generated.researchWarning) toast.warning(`Roteiro gerado, mas a pesquisa avisou: ${generated.researchWarning}`);
+      toast.success(
+        `Roteiro pronto com ${generated.wordCount} palavras para ${generated.durationSeconds}s · ${generated.provider === "openai" ? "OpenAI" : "OpenRouter"} / ${generated.model}.`,
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível pesquisar e gerar o roteiro.");
+    } finally {
+      setGeneratingScript(false);
+    }
+  }, [scriptTopic, duracao, scriptProvider, researchScript]);
 
   const montarMinhasCenas = useCallback(() => {
     setJob(null);
@@ -518,7 +554,45 @@ export default function HyperframesStudio() {
               <Label htmlFor="hf-script">1. Monte seu vídeo</Label>
               <p className="text-xs text-muted-foreground">Escreva o roteiro se quiser a estrutura pronta. Depois escolha seus clipes ou imagens — sem usar Seedance.</p>
             </div>
-            <Textarea id="hf-script" value={script} onChange={(event) => setScript(event.target.value)} rows={7} placeholder="Ex.: roteiro do vídeo, ou deixe em branco para criar espaços vazios de cena..." />
+            <div className="space-y-3 rounded-lg border border-border bg-background/60 p-3">
+              <div className="space-y-1">
+                <Label htmlFor="hf-script-topic" className="text-xs">Tema para pesquisar e transformar em roteiro</Label>
+                <Input
+                  id="hf-script-topic"
+                  value={scriptTopic}
+                  onChange={(event) => setScriptTopic(event.target.value)}
+                  placeholder="Ex.: a novidade do Claude Fable 5.1"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <Label className="text-xs">Provedor do roteiro</Label>
+                  <Select value={scriptProvider} onValueChange={(value) => setScriptProvider(value as "openai" | "openrouter")}>
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="openai">OpenAI</SelectItem>
+                      <SelectItem value="openrouter">OpenRouter</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex flex-col justify-end gap-1">
+                  <Label htmlFor="hf-research" className="text-xs">Pesquisa atualizada</Label>
+                  <label htmlFor="hf-research" className="flex h-10 cursor-pointer items-center gap-2 rounded-md border border-border px-3 text-xs text-foreground">
+                    <input id="hf-research" type="checkbox" checked={researchScript} onChange={(event) => setResearchScript(event.target.checked)} />
+                    Pesquisar na web
+                  </label>
+                </div>
+              </div>
+              <Button type="button" variant="outline" className="w-full gap-2" onClick={() => void gerarRoteiroPorTema()} disabled={generatingScript}>
+                {generatingScript ? <Loader2 className="w-4 h-4 animate-spin" /> : <WandSparkles className="w-4 h-4" />}
+                {generatingScript ? "Pesquisando e escrevendo..." : `Gerar roteiro para ${duracao} segundos`}
+              </Button>
+              <p className="text-[11px] text-muted-foreground">
+                Modelo: GPT-5.6 Luna · o roteiro é dimensionado para a duração final.
+                {scriptSourceCount > 0 ? ` Pesquisa concluída com ${scriptSourceCount} fontes.` : ""}
+              </p>
+            </div>
+            <Textarea id="hf-script" value={script} onChange={(event) => setScript(event.target.value)} rows={7} placeholder="O roteiro gerado aparecerá aqui. Você também pode escrever ou editar manualmente." />
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-xs">Tempo por cena</Label>
