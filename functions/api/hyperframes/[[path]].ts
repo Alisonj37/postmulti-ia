@@ -201,6 +201,7 @@ export const onRequest = async (context: {
             jobId,
             projectId: projeto.id,
             templateId: projeto.templateId,
+            title: projeto.title,
             html: projeto.html,
             files: projeto.files,
             fps: projeto.fps,
@@ -265,11 +266,16 @@ export const onRequest = async (context: {
             // biblioteca faça uma segunda cópia do mesmo vídeo.
             storedKey: job.outputKey,
             storedUrl: url,
+            thumbnailUrl: typeof job.coverUrl === "string" ? job.coverUrl : undefined,
           },
         ]);
         if (proximo !== acervo) await writeList(kv, MEDIA_KEY, proximo);
         job.libraryRegistered = true;
         job.outputUrl = url;
+        if (typeof job.coverKey === "string") job.coverUrl = `${origem}/media/${job.coverKey}`;
+        if (typeof job.downloadName === "string") {
+          job.downloadUrl = `${url}?download=1&filename=${encodeURIComponent(job.downloadName)}`;
+        }
         await kv.put(jobKey(id), JSON.stringify(job), { expirationTtl: 60 * 60 * 24 * 7 });
       } catch {
         // Entrar na biblioteca é melhoria; o vídeo existe no R2 de qualquer
