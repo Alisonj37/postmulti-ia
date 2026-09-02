@@ -40,6 +40,7 @@ import {
   TRANSITIONS,
   assetResolutionWarning,
   buildComposition,
+  fitNarrationDuration,
   type MediaFit,
   type MediaType,
   type MotionEffect,
@@ -97,6 +98,8 @@ export default function HyperframesStudio() {
   const [transition, setTransition] = useState<TransitionKind>("crossfade");
   const [logoUrl, setLogoUrl] = useState("");
   const [narrationUrl, setNarrationUrl] = useState("");
+  // Duração medida pelo TTS, não estimada pelo tamanho do texto.
+  const [narrationSeconds, setNarrationSeconds] = useState(0);
   const [musicUrl, setMusicUrl] = useState("");
   const [climaMusica, setClimaMusica] = useState("calmo");
   const [voz, setVoz] = useState("francisca");
@@ -146,6 +149,7 @@ export default function HyperframesStudio() {
         transition,
         logoUrl,
         narrationUrl,
+        narrationSeconds,
         musicUrl,
         captions,
         timedCaptions: legendasCronometradas,
@@ -168,6 +172,7 @@ export default function HyperframesStudio() {
       transition,
       logoUrl,
       narrationUrl,
+      narrationSeconds,
       musicUrl,
       captions,
       legendasCronometradas,
@@ -251,16 +256,16 @@ export default function HyperframesStudio() {
     try {
       const r = await generateNarration(texto, voz);
       setNarrationUrl(r.url);
+      setNarrationSeconds(r.seconds);
       setLegendasCronometradas(r.captions || []);
-      // A DURAÇÃO DA FALA MANDA NA DURAÇÃO DO VÍDEO. Vídeo mais curto que a
-      // narração corta a voz no meio de uma frase, que é pior que qualquer
-      // defeito de imagem.
-      const precisa = Math.ceil(r.seconds);
+      // A duração final nasce da mesma medição que gerou as legendas. O pequeno
+      // respiro inclui o fade da última legenda e evita cortar a última sílaba.
+      const precisa = fitNarrationDuration(duracao, r.seconds, r.captions || []);
       if (precisa > duracao) {
-        setDuracao(Math.min(60, precisa));
-        toast.success(`Narração pronta (${precisa}s). Aumentei a duração do vídeo para caber a fala inteira.`);
+        setDuracao(precisa);
+        toast.success(`Narração pronta (${r.seconds.toFixed(1)}s). Ajustei o vídeo para ${precisa}s e mantive todas as legendas sincronizadas.`);
       } else {
-        toast.success(`Narração pronta: ${precisa}s e ${r.captions?.length || 0} legendas sincronizadas.`);
+        toast.success(`Narração pronta: ${r.seconds.toFixed(1)}s e ${r.captions?.length || 0} legendas sincronizadas.`);
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Não foi possível gerar a narração.");
@@ -801,7 +806,7 @@ export default function HyperframesStudio() {
           <div className="space-y-3 pt-3">
             <div className="space-y-2">
               <Label htmlFor="hf-narration">Narração (URL)</Label>
-              <Input id="hf-narration" value={narrationUrl} onChange={(e) => setNarrationUrl(e.target.value)} placeholder="https://.../narracao.mp3" />
+              <Input id="hf-narration" value={narrationUrl} onChange={(e) => { setNarrationUrl(e.target.value); setNarrationSeconds(0); }} placeholder="https://.../narracao.mp3" />
               <div className="flex flex-wrap gap-1.5 pt-1">
                 {VOZES_NARRACAO.map((v) => (
                   <button
