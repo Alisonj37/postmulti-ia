@@ -43,7 +43,7 @@ async function storedKeys(env: Env): Promise<StoredKeys> {
 }
 
 function cleanJson(text: string): { title?: string; script?: string } {
-  const clean = text.trim().replace(/^\`\`\`(?:json)?/i, "").replace(/\`\`\`$/i, "").trim();
+  const clean = text.trim().replace(/^```(?:json)?/i, "").replace(/```$/i, "").trim();
   try {
     return JSON.parse(clean) as { title?: string; script?: string };
   } catch {
