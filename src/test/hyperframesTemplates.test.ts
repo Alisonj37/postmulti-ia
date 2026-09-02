@@ -7,6 +7,7 @@ import {
   assetResolutionWarning,
   buildAdaptiveTimeline,
   buildComposition,
+  fitNarrationDuration,
   escapeHtml,
   imagemSegura,
 } from "../../cf-shared/hyperframesTemplates";
@@ -137,6 +138,20 @@ describe("buildComposition", () => {
   it("a duração pedida chega no raiz e nos clipes", () => {
     const html = buildComposition("news-vertical-v1", { ...base, durationSeconds: 8 });
     expect(html).toContain('data-duration="8"');
+  });
+
+  it("nunca corta a última fala ou a última legenda", () => {
+    const captions = [{ texto: "última frase", inicio: 31.9, fim: 32.856 }];
+    const total = fitNarrationDuration(30, 32.856, captions);
+    expect(total).toBe(33);
+    const html = buildComposition("news-vertical-v1", {
+      ...base,
+      durationSeconds: 30,
+      narrationSeconds: 32.856,
+      timedCaptions: captions,
+    });
+    expect(html).toContain('data-duration="33"');
+    expect(html).toContain('},32.856);');
   });
 
   it("gera três cenas reais para 10 segundos", () => {
