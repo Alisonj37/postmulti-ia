@@ -165,6 +165,16 @@ describe("entrada na biblioteca de mídia", () => {
     expect(segundo).toBe(primeiro);
   });
 
+  it("guarda a capa junto do vídeo para a biblioteca não usar quadro preto", async () => {
+    const { addItems } = await import("../../cf-shared/mediaLibrary");
+    const [item] = addItems([], [{
+      url: "https://app/media/x/output.mp4",
+      kind: "video",
+      thumbnailUrl: "https://app/media/x/cover.svg",
+    }]);
+    expect(item.thumbnailUrl).toBe("https://app/media/x/cover.svg");
+  });
+
   it("o vídeo entra como vídeo, com pasta própria", async () => {
     const { addItems } = await import("../../cf-shared/mediaLibrary");
     const [item] = addItems([], [
