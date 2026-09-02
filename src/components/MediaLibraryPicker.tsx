@@ -112,7 +112,7 @@ export default function MediaLibraryPicker({
                   >
                     <div className="aspect-square bg-black/30 flex items-center justify-center">
                       {item.kind === "video" ? (
-                        <video src={bestUrl(item)} className="w-full h-full object-cover" muted preload="metadata" />
+                        <video src={bestUrl(item)} poster={item.thumbnailUrl} className="w-full h-full object-cover" muted preload="metadata" />
                       ) : (
                         <img src={bestUrl(item)} alt="" loading="lazy" className="w-full h-full object-cover" />
                       )}
