@@ -379,7 +379,11 @@ function sceneTweens(scene: TemplateSceneInput, timing: SceneTiming, width: numb
   const linhas: string[] = [];
 
   const transicao = scene.transition || "crossfade";
-  if (transicao === "slide") {
+  // O primeiro quadro é a capa do vídeo. Se começar invisível, plataformas e
+  // aparelhos escolhem uma miniatura preta antes de o primeiro tween aparecer.
+  if (timing.index === 0) {
+    linhas.push(`tl.set(${alvo},{opacity:1},0);`);
+  } else if (transicao === "slide") {
     linhas.push(`tl.fromTo(${alvo},{opacity:0,x:${num(width * 0.07)}},{opacity:1,x:0,duration:${num(t)},ease:"power2.out"},${num(entrada)});`);
   } else if (transicao === "zoom") {
     linhas.push(`tl.fromTo(${alvo},{opacity:0,scale:1.055},{opacity:1,scale:1,duration:${num(t)},ease:"power2.out"},${num(entrada)});`);
@@ -411,6 +415,11 @@ function sceneTweens(scene: TemplateSceneInput, timing: SceneTiming, width: numb
     }
   }
 
+  // A capa traz o título desde o quadro zero; as outras cenas preservam a animação.
+  if (timing.index === 0) {
+    linhas.push(`tl.set("#hf-copy-${timing.index + 1}",{opacity:1},0);`);
+  }
+
   // O texto entra logo depois da cena, para não chegar junto com a transição.
   const copia = `"#hf-copy-${timing.index + 1}"`;
   const atraso = Math.min(Math.max(0, timing.logicalEnd - 0.2), timing.logicalStart + 0.12);
@@ -426,7 +435,9 @@ function sceneTweens(scene: TemplateSceneInput, timing: SceneTiming, width: numb
     : mov === "slideLeft" || mov === "slideRight" ? "{opacity:1,x:0"
     : mov === "scaleIn" ? "{opacity:1,scale:1"
     : "{opacity:1";
-  linhas.push(`tl.fromTo(${copia},${de},${para},duration:0.6,ease:"power2.out"},${num(atraso)});`);
+  if (timing.index !== 0) {
+    linhas.push(`tl.fromTo(${copia},${de},${para},duration:0.6,ease:"power2.out"},${num(atraso)});`);
+  }
 
   return linhas;
 }
