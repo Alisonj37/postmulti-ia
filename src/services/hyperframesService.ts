@@ -88,6 +88,36 @@ export const requestRender = (projectId: string, quality: RenderQuality) =>
 
 export const getRenderStatus = (jobId: string) => chamar<{ job: RenderJob }>(`/render/${jobId}`);
 
+export interface GeneratedVideoScript {
+  title: string;
+  script: string;
+  provider: "openai" | "openrouter";
+  model: string;
+  durationSeconds: number;
+  targetWords: number;
+  wordCount: number;
+  researched: boolean;
+  researchWarning?: string;
+  sources: Array<{ title?: string; url: string }>;
+}
+
+/** Pesquisa o tema e escreve um roteiro de narração compatível com o tempo escolhido. */
+export async function generateVideoScript(options: {
+  topic: string;
+  durationSeconds: number;
+  provider: "openai" | "openrouter";
+  research: boolean;
+}): Promise<GeneratedVideoScript> {
+  const response = await apiFetch("/api/hyperframes-script", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(options),
+  });
+  const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) throw new Error((data.error as string) || `Erro ${response.status}`);
+  return data as unknown as GeneratedVideoScript;
+}
+
 export interface FreeSceneAsset {
   query: string;
   url: string;
