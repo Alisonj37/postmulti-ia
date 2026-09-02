@@ -34,6 +34,8 @@ export interface ContentAutomationRule {
   lastSuccessAt: string | null;
   nextRunAt: string | null;
   lastError: string | null;
+  /** Set by the dashboard to make the Cron Worker run this rule on its next tick. */
+  runRequestedAt?: string | null;
 }
 
 export interface ContentAutomationRun {
@@ -42,6 +44,7 @@ export interface ContentAutomationRun {
   startedAt: string;
   finishedAt: string | null;
   status: "running" | "skipped_duplicate" | "success" | "failed";
+  trigger?: "scheduled" | "manual";
   candidateTitle?: string;
   candidateUrl?: string;
   fingerprint?: string;
@@ -50,6 +53,7 @@ export interface ContentAutomationRun {
 }
 
 export const CONTENT_AUTOMATION_RULES_KEY = "content_studio:automation_rules:v1";
+export const CONTENT_AUTOMATION_RUNS_KEY = "content_studio:automation_runs:v1";
 const HOUR_MS = 60 * 60 * 1000;
 
 export function validateContentAutomationRule(input: Partial<ContentAutomationRule>): string | null {
@@ -82,6 +86,7 @@ export function contentFingerprint(rule: Pick<ContentAutomationRule, "siteId" | 
 
 export function isDue(rule: ContentAutomationRule, now = new Date()): boolean {
   if (!rule.enabled) return false;
+  if (rule.runRequestedAt) return true;
   if (!rule.lastRunAt) return true;
   if (rule.schedule.mode === "interval") {
     return now.getTime() - new Date(rule.lastRunAt).getTime() >= (rule.schedule.intervalMinutes || 60) * 60_000;

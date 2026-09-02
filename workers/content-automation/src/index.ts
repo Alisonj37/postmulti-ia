@@ -1,4 +1,12 @@
-import { CONTENT_AUTOMATION_RULES_KEY, contentFingerprint, isDue, type ContentAutomationRule } from "../../../cf-shared/contentAutomation";
+import {
+  CONTENT_AUTOMATION_RULES_KEY,
+  CONTENT_AUTOMATION_RUNS_KEY,
+  contentFingerprint,
+  isDue,
+  nextIntervalRun,
+  type ContentAutomationRule,
+  type ContentAutomationRun,
+} from "../../../cf-shared/contentAutomation";
 import { readList, writeList, type KVNamespace } from "../../../cf-shared/kvStore";
 
 interface Env {
@@ -35,6 +43,10 @@ function jsonOf<T>(result: McpResult): T {
   return parsed;
 }
 
+function optionalJsonOf<T>(result: McpResult): T | null {
+  try { return jsonOf<T>(result); } catch { return null; }
+}
+
 type SearchResponse = { results?: Array<{ title?: string; url?: string; content?: string }> };
 type ProductSearchResponse = { products?: Array<{ title?: string; url?: string; asin?: string }> };
 type ArticleResponse = {
@@ -42,12 +54,15 @@ type ArticleResponse = {
   meta_title?: string; meta_description?: string; focus_keyword?: string;
   featured_image_url?: string; affiliate_url?: string;
 };
+type PublishResponse = { url?: string; post_url?: string; link?: string };
+type RuleResult = { rule: ContentAutomationRule; run?: ContentAutomationRun };
 
 function localTime(now: Date, zone: string): string {
   return new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
 }
 
 function fixedSlotDue(rule: ContentAutomationRule, now: Date): boolean {
+  if (rule.runRequestedAt) return true;
   // Retry a recorded failure promptly instead of waiting for the full editorial interval.
   if (rule.lastError && (!rule.lastRunAt || now.getTime() - new Date(rule.lastRunAt).getTime() >= 5 * 60_000)) return true;
   if (rule.schedule.mode !== "fixed") return isDue(rule, now);
@@ -56,8 +71,20 @@ function fixedSlotDue(rule: ContentAutomationRule, now: Date): boolean {
   return !last || now.getTime() - last.getTime() >= 50 * 60_000;
 }
 
-async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promise<ContentAutomationRule> {
+function runRecord(rule: ContentAutomationRule, startedAt: string, trigger: "scheduled" | "manual"): ContentAutomationRun {
+  return { id: crypto.randomUUID(), ruleId: rule.id, startedAt, finishedAt: null, status: "running", trigger };
+}
+
+function retryAt(now: Date): string {
+  return new Date(now.getTime() + 5 * 60_000).toISOString();
+}
+
+async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promise<RuleResult> {
   const started = now.toISOString();
+  const trigger = rule.runRequestedAt ? "manual" : "scheduled";
+  const run = runRecord(rule, started, trigger);
+  let candidate: { title?: string; url?: string; content?: string } | undefined;
+  let fingerprint = "";
   try {
     const query = rule.kind === "news"
       ? `${rule.niche} ${rule.keywords.join(" ")} últimas notícias`
@@ -65,8 +92,6 @@ async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promis
         ? `${rule.niche} ${rule.keywords.join(" ")} produtos novos para review`
         : `${rule.niche} ${rule.keywords.join(" ")} guia atualizado`;
     const search = jsonOf<SearchResponse>(await callMcp(env, "search_web", { query, topic: rule.kind === "news" ? "news" : "web" }));
-    let candidate: { title?: string; url?: string; content?: string } | undefined;
-    let fingerprint = "";
     let duplicateKey = "";
     for (const result of search.results || []) {
       if (!result.title || !result.content) continue;
@@ -79,19 +104,17 @@ async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promis
         break;
       }
     }
-    if (!candidate?.title) {
-      return { ...rule, lastRunAt: started, lastError: "Nenhuma pauta nova encontrada: resultados recentes já foram usados.", nextRunAt: null, updatedAt: started };
-    }
+    if (!candidate?.title) throw new Error("Nenhuma pauta nova encontrada: resultados recentes já foram usados.");
+
     let product: { title?: string; url?: string; asin?: string } | undefined;
     if (rule.kind === "review") {
       const productSearch = jsonOf<ProductSearchResponse>(await callMcp(env, "search_products", {
         query: `${rule.niche} ${rule.keywords.join(" ")}`.trim(),
       }));
       product = productSearch.products?.find((item) => item.title && item.url);
-      if (!product?.url || !product.title) {
-        return { ...rule, lastRunAt: started, lastError: "Nenhum produto afiliável compatível foi encontrado para este review.", nextRunAt: null, updatedAt: started };
-      }
+      if (!product?.url || !product.title) throw new Error("Nenhum produto afiliável compatível foi encontrado para este review.");
     }
+
     const title = rule.kind === "review" ? product!.title!.trim() : candidate.title.trim();
     const generated = jsonOf<ArticleResponse>(await callMcp(env, "create_article", {
       mode: rule.kind === "review" ? "review" : "article",
@@ -105,9 +128,7 @@ async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promis
       site_id: rule.siteId,
       generate_image: true,
     }));
-    // Both paths persist the post. The rule decides whether it is a reviewable
-    // draft or an immediately published article.
-    await callMcp(env, "publish_article", {
+    const publishResult = await callMcp(env, "publish_article", {
       site_id: rule.siteId,
       title: generated.title,
       html: generated.html,
@@ -123,11 +144,52 @@ async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promis
       affiliate_url: product?.url || generated.affiliate_url,
       experience: "research",
     });
-    // A source is considered used only after the post was successfully created.
+    const published = optionalJsonOf<PublishResponse>(publishResult);
     await env.PMIA_KV.put(duplicateKey, started, { expirationTtl: 60 * 60 * 24 * 90 });
-    return { ...rule, lastRunAt: started, lastSuccessAt: new Date().toISOString(), lastError: null, nextRunAt: null, updatedAt: started };
+    const finished = new Date().toISOString();
+    return {
+      rule: {
+        ...rule,
+        lastRunAt: started,
+        lastSuccessAt: finished,
+        lastError: null,
+        nextRunAt: nextIntervalRun(rule.schedule, now),
+        runRequestedAt: null,
+        updatedAt: finished,
+      },
+      run: {
+        ...run,
+        finishedAt: finished,
+        status: "success",
+        candidateTitle: candidate.title,
+        candidateUrl: candidate.url,
+        fingerprint,
+        postUrl: published?.post_url || published?.url || published?.link,
+        message: rule.publishMode === "publish" ? "Artigo publicado automaticamente." : "Rascunho criado automaticamente.",
+      },
+    };
   } catch (error) {
-    return { ...rule, lastRunAt: started, lastError: error instanceof Error ? error.message : "Erro desconhecido", updatedAt: started };
+    const finished = new Date().toISOString();
+    const message = error instanceof Error ? error.message : "Erro desconhecido";
+    return {
+      rule: {
+        ...rule,
+        lastRunAt: started,
+        lastError: message,
+        nextRunAt: retryAt(now),
+        runRequestedAt: null,
+        updatedAt: finished,
+      },
+      run: {
+        ...run,
+        finishedAt: finished,
+        status: "failed",
+        candidateTitle: candidate?.title,
+        candidateUrl: candidate?.url,
+        fingerprint: fingerprint || undefined,
+        message,
+      },
+    };
   }
 }
 
@@ -136,8 +198,13 @@ export default {
     ctx.waitUntil((async () => {
       const now = new Date();
       const rules = await readList<ContentAutomationRule>(env.PMIA_KV, CONTENT_AUTOMATION_RULES_KEY);
-      const next = await Promise.all(rules.map((rule) => fixedSlotDue(rule, now) ? runRule(env, rule, now) : rule));
-      await writeList(env.PMIA_KV, CONTENT_AUTOMATION_RULES_KEY, next);
+      const results = await Promise.all(rules.map((rule) => fixedSlotDue(rule, now) ? runRule(env, rule, now) : Promise.resolve({ rule })));
+      await writeList(env.PMIA_KV, CONTENT_AUTOMATION_RULES_KEY, results.map((result) => result.rule));
+      const newRuns = results.flatMap((result) => result.run ? [result.run] : []);
+      if (newRuns.length) {
+        const history = await readList<ContentAutomationRun>(env.PMIA_KV, CONTENT_AUTOMATION_RUNS_KEY);
+        await writeList(env.PMIA_KV, CONTENT_AUTOMATION_RUNS_KEY, [...history, ...newRuns].slice(-200));
+      }
     })());
   },
 };

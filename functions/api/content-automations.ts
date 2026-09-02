@@ -2,9 +2,11 @@ import { requireSession } from "../../cf-shared/session";
 import { readList, writeList, type KVNamespace } from "../../cf-shared/kvStore";
 import {
   CONTENT_AUTOMATION_RULES_KEY,
+  CONTENT_AUTOMATION_RUNS_KEY,
   nextIntervalRun,
   validateContentAutomationRule,
   type ContentAutomationRule,
+  type ContentAutomationRun,
 } from "../../cf-shared/contentAutomation";
 
 interface Env { APP_PASSWORD?: string; PMIA_KV?: KVNamespace; }
@@ -30,6 +32,7 @@ function makeRule(input: Omit<ContentAutomationRule, "id" | "createdAt" | "updat
     lastSuccessAt: null,
     nextRunAt: input.enabled ? nextIntervalRun(input.schedule) : null,
     lastError: null,
+    runRequestedAt: null,
   };
 }
 
@@ -39,10 +42,13 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   if (!env.PMIA_KV) return json({ error: "Armazenamento (KV) não configurado no Cloudflare" }, 503);
 
   const rules = await readList<ContentAutomationRule>(env.PMIA_KV, CONTENT_AUTOMATION_RULES_KEY);
-  if (request.method === "GET") return json({ rules });
+  if (request.method === "GET") {
+    const runs = await readList<ContentAutomationRun>(env.PMIA_KV, CONTENT_AUTOMATION_RUNS_KEY);
+    return json({ rules, runs: runs.slice(-100).reverse() });
+  }
 
   try {
-    const body = await request.json() as Partial<ContentAutomationRule> & { id?: string };
+    const body = await request.json() as Partial<ContentAutomationRule> & { id?: string; action?: "run_now" };
     if (request.method === "POST") {
       const issue = validateContentAutomationRule(body);
       if (issue) return json({ error: issue }, 400);
@@ -54,13 +60,35 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
       const index = rules.findIndex((rule) => rule.id === body.id);
       if (index < 0) return json({ error: "Automação não encontrada" }, 404);
       const current = rules[index];
+      const now = new Date().toISOString();
+      if (body.action === "run_now") {
+        const queued: ContentAutomationRule = {
+          ...current,
+          enabled: true,
+          runRequestedAt: now,
+          nextRunAt: now,
+          lastError: null,
+          updatedAt: now,
+        };
+        rules[index] = queued;
+        await writeList(env.PMIA_KV, CONTENT_AUTOMATION_RULES_KEY, rules);
+        return json({ rule: queued, queued: true });
+      }
+      const enabling = body.enabled === true && !current.enabled;
       const next = {
         ...current,
         ...body,
         id: current.id,
         createdAt: current.createdAt,
-        updatedAt: new Date().toISOString(),
-        nextRunAt: body.enabled === false ? null : (body.schedule ? nextIntervalRun(body.schedule) : current.nextRunAt),
+        updatedAt: now,
+        runRequestedAt: body.enabled === false ? null : enabling ? now : current.runRequestedAt,
+        nextRunAt: body.enabled === false
+          ? null
+          : body.schedule
+            ? nextIntervalRun(body.schedule)
+            : enabling
+              ? now
+              : current.nextRunAt,
       } as ContentAutomationRule;
       const issue = validateContentAutomationRule(next);
       if (issue) return json({ error: issue }, 400);
