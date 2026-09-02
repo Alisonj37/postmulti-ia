@@ -37,6 +37,14 @@ export const onRequest = async (context: {
 
   const headers = new Headers();
   object.writeHttpMetadata(headers);
+  const url = new URL(request.url);
+  if (url.searchParams.get("download") === "1") {
+    const requested = (url.searchParams.get("filename") || key.split("/").pop() || "video.mp4")
+      .replace(/[^a-zA-Z0-9._-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 100);
+    headers.set("Content-Disposition", `attachment; filename="${requested || "video.mp4"}"`);
+  }
   // O conteúdo de uma chave nunca muda — chaves novas são geradas a cada
   // cópia — então o cache pode ser longo e imutável.
   headers.set("Cache-Control", "public, max-age=31536000, immutable");
