@@ -35,6 +35,8 @@ export interface MediaItem {
   storedUrl?: string;
   /** Tamanho da cópia em bytes. */
   bytes?: number;
+  /** Capa estável para vídeos; evita a miniatura preta no primeiro quadro. */
+  thumbnailUrl?: string;
 }
 
 /** A URL a usar de fato: a cópia quando existe, senão a origem. */
@@ -88,6 +90,7 @@ export interface MediaInput {
   storedKey?: string;
   storedUrl?: string;
   bytes?: number;
+  thumbnailUrl?: string;
 }
 
 /** Teto da pasta — mesmo raciocínio do título: o acervo inteiro é um valor só no KV. */
@@ -121,6 +124,7 @@ export function makeItem(input: MediaInput): MediaItem {
     storedKey: input.storedKey,
     storedUrl: input.storedUrl,
     bytes: input.bytes,
+    thumbnailUrl: input.thumbnailUrl,
   };
 }
 
