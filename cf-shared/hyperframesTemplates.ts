@@ -86,6 +86,8 @@ export interface TemplateInput {
   mediaFit?: MediaFit;
   logoUrl?: string;
   narrationUrl?: string;
+  /** Duração real da narração devolvida pelo TTS. Nunca truncamos a fala para caber no seletor. */
+  narrationSeconds?: number;
   musicUrl?: string;
   captions?: string;
   /**
@@ -211,7 +213,10 @@ export interface SceneTiming {
 
 /** 10s/3 cenas preserva 0–2.5, 2.5–7, 7–10; roteiros maiores ganham mais cenas. */
 export function buildAdaptiveTimeline(durationSeconds: number, sceneCount = 3): SceneTiming[] {
-  const total = Math.min(60, Math.max(2, Number(durationSeconds) || 10));
+  // A duração pode crescer um pouco além da escolhida quando a fala real exige
+  // isso. Cortar a última frase para obedecer um número do seletor é sempre
+  // pior do que preservar alguns décimos de segundo da cena final.
+  const total = Math.max(2, Number(durationSeconds) || 10);
   const count = Math.min(10, Math.max(3, Math.round(sceneCount) || 3));
   const transitionSeconds = Math.min(0.4, Math.max(0.2, total * 0.03));
   const logical: Array<{ role: SceneTiming["role"]; start: number; end: number }> = [];
@@ -372,6 +377,27 @@ function defaultScenes(templateId: string, input: TemplateInput): TemplateSceneI
 /** Número seguro para dentro do script: sem NaN e sem notação científica. */
 const num = (valor: number): string => (Number.isFinite(valor) ? valor.toFixed(3) : "0");
 
+/**
+ * Uma única fonte decide quando a composição acaba: a maior entre a duração
+ * pedida, a fala e o último bloco de legenda (incluindo o fade de saída).
+ * Assim áudio, visual e legenda nunca recebem relógios independentes.
+ */
+export function fitNarrationDuration(
+  requestedSeconds: number,
+  narrationSeconds = 0,
+  timedCaptions: Array<{ inicio: number; fim: number }> = [],
+): number {
+  const requested = Math.max(2, Number(requestedSeconds) || 10);
+  const narration = Number.isFinite(narrationSeconds) && narrationSeconds > 0 ? narrationSeconds : 0;
+  const captionEnd = timedCaptions.reduce(
+    (latest, caption) => (Number.isFinite(caption?.fim) ? Math.max(latest, caption.fim) : latest),
+    0,
+  );
+  // O fade de saída da legenda dura 0,12 s. Arredondar para décimos preserva
+  // um final limpo e mostra uma duração estável na interface.
+  return Math.ceil(Math.max(requested, narration, captionEnd + 0.12) * 10) / 10;
+}
+
 function sceneTweens(scene: TemplateSceneInput, timing: SceneTiming, width: number, ultima: boolean): string[] {
   const t = timing.transitionSeconds;
   const alvo = `"#hf-scene-${timing.index + 1}"`;
@@ -526,8 +552,12 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
   const height = Math.max(2, Math.round(entrada.height));
   const supplied = entrada.scenes?.filter(Boolean).slice(0, 10) || [];
   const scenes = supplied.length >= 3 ? supplied : defaultScenes(templateId, entrada);
-  const timeline = buildAdaptiveTimeline(entrada.durationSeconds, scenes.length);
-  const total = timeline[timeline.length - 1].logicalEnd;
+  const total = fitNarrationDuration(
+    entrada.durationSeconds,
+    entrada.narrationSeconds,
+    entrada.timedCaptions || [],
+  );
+  const timeline = buildAdaptiveTimeline(total, scenes.length);
   const blocks = timeline.map((timing, index) => renderScene(scenes[index] || {}, timing, width, index * 10));
   const tweens = timeline.map((timing, index) =>
     sceneTweens(scenes[index] || {}, timing, width, index === timeline.length - 1),
