@@ -96,7 +96,10 @@ export async function generateServerText(
 ): Promise<string> {
   const attempts = attemptsFor(keys, preferredVendor);
   if (attempts.length === 0) {
-    const label = preferredVendor === "openrouter" ? "OpenRouter" : preferredVendor === "openai" ? "OpenAI" : "OpenRouter ou OpenAI";
+    if (preferredVendor === "auto") {
+      throw new Error("Nenhuma chave de IA configurada. Adicione a chave do OpenRouter ou da OpenAI em Configurações.");
+    }
+    const label = preferredVendor === "openrouter" ? "OpenRouter" : "OpenAI";
     throw new Error(`Nenhuma chave do ${label} configurada. Adicione a chave em Configurações.`);
   }
 
