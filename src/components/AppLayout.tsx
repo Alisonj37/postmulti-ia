@@ -3,7 +3,6 @@ import {
   LayoutDashboard,
   PenSquare,
   CalendarRange,
-  BarChart3,
   Users,
   Zap,
   Settings,
@@ -52,10 +51,9 @@ const navSections: { title: string; items: { to: string; icon: typeof LayoutDash
   {
     title: "Publicar",
     items: [
-      { to: "/dashboard", icon: LayoutDashboard, label: "Dashboard" },
+      { to: "/dashboard", icon: LayoutDashboard, label: "Painel" },
       { to: "/compose", icon: PenSquare, label: "Criar Post" },
       { to: "/agenda", icon: CalendarRange, label: "Agenda da Semana" },
-      { to: "/analytics", icon: BarChart3, label: "Analytics" },
     ],
   },
   {
