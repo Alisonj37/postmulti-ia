@@ -207,16 +207,6 @@ const API_KEYS_CONFIG = [
     docsUrl: "https://www.mercadolivre.com.br/afiliados/linkbuilder",
   },
   {
-    id: "invideo",
-    label: "InVideo AI",
-    apiKeyName: "invideo",
-    envKey: "VITE_INVIDEO_API_KEY",
-    icon: "🎬",
-    description: "Geração de vídeos completos com IA",
-    placeholder: "iv_...",
-    docsUrl: "https://invideo.io",
-  },
-  {
     id: "kieai",
     label: "Kie.ai",
     apiKeyName: "kieai",
