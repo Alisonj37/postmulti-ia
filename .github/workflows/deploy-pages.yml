@@ -17,7 +17,7 @@ on:
   workflow_dispatch: {}
 
 concurrency:
-  group: postmulti-pages-production
+  group: postmulti-pages-${{ github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -25,12 +25,34 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+
       - run: npm ci
+
       - run: npm run build
+
+      - name: Conferir credenciais do Pages
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN }}
+          CONTA: ${{ secrets.CLOUDFLARE_PAGES_ACCOUNT_ID }}
+        run: |
+          if [ -z "$TOKEN" ] || [ -z "$CONTA" ]; then
+            {
+              echo "### Faltam credenciais do Cloudflare Pages"
+              echo ""
+              echo "Cadastre estes secrets do repositório:"
+              echo "- \`CLOUDFLARE_PAGES_API_TOKEN\`"
+              echo "- \`CLOUDFLARE_PAGES_ACCOUNT_ID\`"
+              echo ""
+              echo "Eles devem pertencer à conta que contém o projeto \`multipost-ai-suite\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
       - name: Resolve Pages project
         id: pages
         run: |
@@ -60,8 +82,32 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_PAGES_ACCOUNT_ID }}
+
+      - name: Definir destino do deploy
+        id: target
+        run: |
+          if [ "$GITHUB_REF_NAME" = "main" ]; then
+            TARGET_BRANCH="main"
+          else
+            TARGET_BRANCH=$(printf '%s' "$GITHUB_REF_NAME" | tr '/_' '--' | tr -cd 'A-Za-z0-9-' | cut -c1-28)
+          fi
+          if [ -z "$TARGET_BRANCH" ]; then
+            echo "Não foi possível criar um nome seguro para a branch de preview."
+            exit 1
+          fi
+          echo "branch=$TARGET_BRANCH" >> "$GITHUB_OUTPUT"
+          echo "Deploy direcionado para a branch Cloudflare: \`$TARGET_BRANCH\`" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Deploy Pages
-        run: npx wrangler pages deploy dist --project-name="${{ steps.pages.outputs.project_name }}" --branch=main
+        run: |
+          set -o pipefail
+          npx wrangler pages deploy dist \
+            --project-name="${{ steps.pages.outputs.project_name }}" \
+            --branch="${{ steps.target.outputs.branch }}" 2>&1 | tee /tmp/pages-deploy.log
+          DEPLOY_URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.pages\.dev' /tmp/pages-deploy.log | tail -1 || true)
+          if [ -n "$DEPLOY_URL" ]; then
+            echo "URL publicada: \`$DEPLOY_URL\`" >> "$GITHUB_STEP_SUMMARY"
+          fi
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_PAGES_ACCOUNT_ID }}
