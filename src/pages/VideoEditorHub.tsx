@@ -1,13 +1,23 @@
-import { Clapperboard, Repeat2 } from "lucide-react";
+import { lazy, Suspense } from "react";
+import { Clapperboard, Loader2, Repeat2 } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import VideoEditorPro from "@/pages/VideoEditorPro";
-import RemixVideo from "@/pages/RemixVideo";
+
+const VideoEditorPro = lazy(() => import("@/pages/VideoEditorPro"));
+const RemixVideo = lazy(() => import("@/pages/RemixVideo"));
 
 type EditorMode = "edit" | "remix";
 
 function normalizeMode(value: string | null): EditorMode {
   return value === "remix" ? "remix" : "edit";
+}
+
+function ModeFallback() {
+  return (
+    <div className="flex min-h-64 items-center justify-center">
+      <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+    </div>
+  );
 }
 
 export default function VideoEditorHub() {
@@ -51,10 +61,14 @@ export default function VideoEditorHub() {
         </TabsList>
 
         <TabsContent value="edit" className="mt-0 [&>div]:max-w-none [&>div]:p-0">
-          <VideoEditorPro />
+          <Suspense fallback={<ModeFallback />}>
+            <VideoEditorPro />
+          </Suspense>
         </TabsContent>
         <TabsContent value="remix" className="mt-0 [&>div]:max-w-none [&>div]:p-0">
-          <RemixVideo />
+          <Suspense fallback={<ModeFallback />}>
+            <RemixVideo />
+          </Suspense>
         </TabsContent>
       </Tabs>
     </div>
