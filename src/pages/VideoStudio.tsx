@@ -1,15 +1,25 @@
-import { Film, MessageSquareText, Sparkles } from "lucide-react";
+import { lazy, Suspense } from "react";
+import { Film, Loader2, MessageSquareText, Sparkles } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import HyperframesStudio from "@/pages/HyperframesStudio";
-import KieAiVideoSection from "@/components/KieAiVideoSection";
-import KieAiTalkingSection from "@/components/KieAiTalkingSection";
+
+const HyperframesStudio = lazy(() => import("@/pages/HyperframesStudio"));
+const KieAiVideoSection = lazy(() => import("@/components/KieAiVideoSection"));
+const KieAiTalkingSection = lazy(() => import("@/components/KieAiTalkingSection"));
 
 type StudioMode = "automatic" | "ai" | "talking";
 
 function normalizeMode(value: string | null): StudioMode {
   if (value === "ai" || value === "talking") return value;
   return "automatic";
+}
+
+function ModeFallback() {
+  return (
+    <div className="flex min-h-64 items-center justify-center">
+      <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+    </div>
+  );
 }
 
 export default function VideoStudio() {
@@ -71,7 +81,9 @@ export default function VideoStudio() {
         </TabsList>
 
         <TabsContent value="automatic" className="mt-0 [&>div]:max-w-none [&>div]:p-0">
-          <HyperframesStudio />
+          <Suspense fallback={<ModeFallback />}>
+            <HyperframesStudio />
+          </Suspense>
         </TabsContent>
 
         <TabsContent value="ai" className="mt-0">
@@ -82,13 +94,17 @@ export default function VideoStudio() {
                 Gere um clipe curto por prompt e use fotos de referência quando precisar preservar rosto, roupa e personagem.
               </p>
             </div>
-            <KieAiVideoSection />
+            <Suspense fallback={<ModeFallback />}>
+              <KieAiVideoSection />
+            </Suspense>
           </div>
         </TabsContent>
 
         <TabsContent value="talking" className="mt-0">
           <div className="mx-auto max-w-2xl">
-            <KieAiTalkingSection />
+            <Suspense fallback={<ModeFallback />}>
+              <KieAiTalkingSection />
+            </Suspense>
           </div>
         </TabsContent>
       </Tabs>
