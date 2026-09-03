@@ -7,6 +7,8 @@ import { requireSession } from "../../cf-shared/session";
 
 interface Env {
   APP_PASSWORD?: string;
+  /** Rollback-only switch. The InVideo UI is intentionally hidden. */
+  INVIDEO_ENABLED?: string;
 }
 
 const cors: Record<string, string> = {
@@ -39,6 +41,9 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
   if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  if (env.INVIDEO_ENABLED !== "true") {
+    return json({ error: "A integração InVideo está desativada. Use o Estúdio de Vídeo." }, 410);
+  }
 
   try {
     const { topic, style, format, duration, language, invideoApiKey } = await request.json();
