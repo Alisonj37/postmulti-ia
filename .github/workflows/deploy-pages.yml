@@ -1,23 +1,17 @@
-name: Deploy PostMulti IA Pages
+name: Deploy PostMulti IA Pages (fallback manual)
 
+# O projeto Pages já está conectado ao GitHub e cria automaticamente:
+# - deploy de produção para a branch main;
+# - preview isolado para cada branch e pull request.
+#
+# Este workflow fica disponível apenas como fallback manual. Ele exige
+# credenciais próprias da conta que contém o projeto Pages "postmulti-ia".
+# O fluxo normal não depende destes secrets.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "src/**"
-      - "functions/**"
-      - "cf-shared/**"
-      - "public/**"
-      - "index.html"
-      - "package.json"
-      - "package-lock.json"
-      - "vite.config.*"
-      - "tailwind.config.*"
-      - ".github/workflows/deploy-pages.yml"
   workflow_dispatch: {}
 
 concurrency:
-  group: postmulti-pages-production
+  group: postmulti-pages-manual-${{ github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -25,12 +19,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+
       - run: npm ci
+
       - run: npm run build
+
+      - name: Conferir credenciais do Pages
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN }}
+          CONTA: ${{ secrets.CLOUDFLARE_PAGES_ACCOUNT_ID }}
+        run: |
+          if [ -z "$TOKEN" ] || [ -z "$CONTA" ]; then
+            {
+              echo "### Faltam credenciais do fallback manual"
+              echo ""
+              echo "O deploy automático pelo GitHub continua funcionando normalmente."
+              echo "Para usar este fallback, cadastre:"
+              echo "- \`CLOUDFLARE_PAGES_API_TOKEN\`"
+              echo "- \`CLOUDFLARE_PAGES_ACCOUNT_ID\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
       - name: Resolve Pages project
         id: pages
         run: |
@@ -40,28 +55,36 @@ jobs:
             const raw = JSON.parse(fs.readFileSync("/tmp/pages-projects.json", "utf8"));
             const projects = Array.isArray(raw) ? raw : (raw.result || []);
             const match = projects.find((project) =>
-              project.name === "multipost-ai-suite" ||
+              project.name === "postmulti-ia" ||
               project.subdomain === "multipost-ai-suite.pages.dev"
             );
             if (match) process.stdout.write(match.name);
           ')
           if [ -z "$PROJECT_NAME" ]; then
-            echo "Nenhum projeto desta conta atende multipost-ai-suite.pages.dev."
-            echo "Projetos encontrados:"
-            node -e '
-              const fs = require("fs");
-              const raw = JSON.parse(fs.readFileSync("/tmp/pages-projects.json", "utf8"));
-              const projects = Array.isArray(raw) ? raw : (raw.result || []);
-              console.log(projects.map((project) => project.name).join(", ") || "nenhum");
-            '
+            echo "A conta informada não contém postmulti-ia / multipost-ai-suite.pages.dev."
             exit 1
           fi
           echo "project_name=$PROJECT_NAME" >> "$GITHUB_OUTPUT"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_PAGES_ACCOUNT_ID }}
+
+      - name: Definir destino do deploy
+        id: target
+        run: |
+          if [ "$GITHUB_REF_NAME" = "main" ]; then
+            TARGET_BRANCH="main"
+          else
+            TARGET_BRANCH=$(printf '%s' "$GITHUB_REF_NAME" | tr '/_' '--' | tr -cd 'A-Za-z0-9-' | cut -c1-28)
+          fi
+          test -n "$TARGET_BRANCH"
+          echo "branch=$TARGET_BRANCH" >> "$GITHUB_OUTPUT"
+
       - name: Deploy Pages
-        run: npx wrangler pages deploy dist --project-name="${{ steps.pages.outputs.project_name }}" --branch=main
+        run: |
+          npx wrangler pages deploy dist \
+            --project-name="${{ steps.pages.outputs.project_name }}" \
+            --branch="${{ steps.target.outputs.branch }}"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_PAGES_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_PAGES_ACCOUNT_ID }}

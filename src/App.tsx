@@ -1,6 +1,6 @@
 import { lazy, Suspense } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Toaster } from "sonner";
 import { Loader2 } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -24,11 +24,8 @@ const CommentAutomations = lazy(() => import("@/pages/CommentAutomations"));
 const Status = lazy(() => import("@/pages/Status"));
 const Profiles = lazy(() => import("@/pages/Profiles"));
 const Settings = lazy(() => import("@/pages/Settings"));
-const TalkingObjects = lazy(() => import("@/pages/TalkingObjects"));
-const CreateFullVideo = lazy(() => import("@/pages/CreateFullVideo"));
-const RemixVideo = lazy(() => import("@/pages/RemixVideo"));
-const VideoEditorPro = lazy(() => import("@/pages/VideoEditorPro"));
-const HyperframesStudio = lazy(() => import("@/pages/HyperframesStudio"));
+const VideoStudio = lazy(() => import("@/pages/VideoStudio"));
+const VideoEditorHub = lazy(() => import("@/pages/VideoEditorHub"));
 const MetaBusiness = lazy(() => import("@/pages/MetaBusiness"));
 const YouTubeDirect = lazy(() => import("@/pages/YouTubeDirect"));
 const TikTokDirect = lazy(() => import("@/pages/TikTokDirect"));
@@ -100,13 +97,14 @@ export default function App() {
                   <Route path="/max" element={<MaxAgent />} />
                   <Route path="/analytics" element={<Analytics />} />
                   <Route path="/accounts" element={<Accounts />} />
-                  <Route path="/talking-objects" element={<TalkingObjects />} />
-                  <Route path="/create-video" element={<CreateFullVideo />} />
-                  <Route path="/remix" element={<RemixVideo />} />
-                  <Route path="/editor-video" element={<VideoEditorPro />} />
-                  {/* Ao lado do editor, nunca no lugar dele. A tela se explica
-                      sozinha quando o módulo está desligado. */}
-                  <Route path="/hyperframes" element={<HyperframesStudio />} />
+                  <Route path="/video-studio" element={<VideoStudio />} />
+                  <Route path="/editor-video" element={<VideoEditorHub />} />
+                  {/* Compatibilidade: links antigos continuam válidos, mas agora
+                      levam ao modo correspondente dentro dos dois hubs. */}
+                  <Route path="/create-video" element={<Navigate to="/video-studio?mode=ai" replace />} />
+                  <Route path="/talking-objects" element={<Navigate to="/video-studio?mode=talking" replace />} />
+                  <Route path="/hyperframes" element={<Navigate to="/video-studio?mode=automatic" replace />} />
+                  <Route path="/remix" element={<Navigate to="/editor-video?mode=remix" replace />} />
                   <Route path="/publicar-direto" element={<DirectCompose />} />
                   <Route path="/meta-business" element={<MetaBusiness />} />
                   <Route path="/youtube-direto" element={<YouTubeDirect />} />

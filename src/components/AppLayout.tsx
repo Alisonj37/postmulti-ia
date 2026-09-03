@@ -70,11 +70,8 @@ const navSections: { title: string; items: { to: string; icon: typeof LayoutDash
   {
     title: "Vídeo",
     items: [
-      { to: "/create-video", icon: Film, label: "Vídeo com IA" },
+      { to: "/video-studio", icon: Film, label: "Estúdio de Vídeo" },
       { to: "/editor-video", icon: Clapperboard, label: "Editor de Vídeo" },
-      { to: "/hyperframes", icon: LayoutTemplate, label: "HyperFrames Studio" },
-      { to: "/remix", icon: Repeat2, label: "Republicar Vídeo" },
-      { to: "/talking-objects", icon: Video, label: "Talking Objects" },
     ],
   },
   {
