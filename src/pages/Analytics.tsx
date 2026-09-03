@@ -147,7 +147,11 @@ function filterDaily(
   return daily.slice(-days);
 }
 
-export default function Analytics() {
+interface AnalyticsProps {
+  embedded?: boolean;
+}
+
+export default function Analytics({ embedded = false }: AnalyticsProps) {
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("all");
@@ -257,9 +261,9 @@ export default function Analytics() {
 
   if (!loading && data?.noAccounts) {
     return (
-      <div className="p-4 md:p-6 space-y-6 max-w-[1400px] mx-auto">
+      <div className={embedded ? "space-y-6" : "mx-auto max-w-[1400px] space-y-6 p-4 md:p-6"}>
         <div>
-          <h1 className="text-2xl font-bold text-foreground">Analytics</h1>
+          <h2 className="text-2xl font-bold text-foreground">{embedded ? "Desempenho detalhado" : "Analytics"}</h2>
           <p className="text-muted-foreground text-sm">Métricas de desempenho por rede social</p>
         </div>
         {/* The server explains when the emptiness is a profile with no
@@ -283,11 +287,11 @@ export default function Analytics() {
   }
 
   return (
-    <div className="p-6 space-y-6">
+    <div className={embedded ? "space-y-6" : "space-y-6 p-6"}>
       {/* Header */}
       <div className="flex items-center justify-between flex-wrap gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-foreground">Analytics</h1>
+          <h2 className="text-2xl font-bold text-foreground">{embedded ? "Desempenho detalhado" : "Analytics"}</h2>
           <p className="text-muted-foreground text-sm flex items-center gap-2 flex-wrap">
             {source === "direct" ? "Métricas lidas direto de Meta, YouTube e LinkedIn" : "Métricas de desempenho por rede social"}
             {relativeTime && (
