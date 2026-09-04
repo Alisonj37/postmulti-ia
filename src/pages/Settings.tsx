@@ -21,7 +21,6 @@ const API_KEYS_CONFIG = [
     id: "zernio",
     label: "Zernio API",
     apiKeyName: "zernio",
-    envKey: "VITE_ZERNIO_API_KEY",
     icon: "🚀",
     description: "Publicação e agendamento em redes sociais",
     placeholder: "sk_...",
@@ -31,7 +30,6 @@ const API_KEYS_CONFIG = [
     id: "openai",
     label: "OpenAI",
     apiKeyName: "openai",
-    envKey: "VITE_OPENAI_API_KEY",
     icon: "🤖",
     description: "GPT-4.1, modelos de raciocínio o3/o4 e narração (Talking Objects)",
     placeholder: "sk-...",
@@ -41,7 +39,6 @@ const API_KEYS_CONFIG = [
     id: "openrouter",
     label: "OpenRouter",
     apiKeyName: "openrouter",
-    envKey: "VITE_OPENROUTER_API_KEY",
     icon: "🔀",
     description: "Acesso a Claude, Llama, DeepSeek, Gemini e +300 modelos com uma única chave",
     placeholder: "sk-or-...",
@@ -51,7 +48,6 @@ const API_KEYS_CONFIG = [
     id: "markupgo",
     label: "MarkupGo",
     apiKeyName: "markupgo",
-    envKey: "VITE_MARKUPGO_API_KEY",
     icon: "🎨",
     description: "Geração automática de capas e imagens",
     placeholder: "mg_...",
@@ -61,7 +57,6 @@ const API_KEYS_CONFIG = [
     id: "markupgo_template",
     label: "MarkupGo Template ID",
     apiKeyName: "markupgo_template",
-    envKey: "VITE_MARKUPGO_TEMPLATE_FEED",
     icon: "🖼️",
     description: "ID do template para geração de capas ao publicar",
     placeholder: "tpl_...",
@@ -73,7 +68,6 @@ const API_KEYS_CONFIG = [
     id: "markupgo_template_cover",
     label: "Template do carrossel — Capa",
     apiKeyName: MARKUPGO_TEMPLATE_KEY_NAMES.cover,
-    envKey: undefined,
     icon: "🎨",
     description: `Slide de capa. Em branco usa o padrão (${DEFAULT_MARKUPGO_TEMPLATE_IDS.cover})`,
     placeholder: DEFAULT_MARKUPGO_TEMPLATE_IDS.cover,
@@ -83,7 +77,6 @@ const API_KEYS_CONFIG = [
     id: "markupgo_template_content",
     label: "Template do carrossel — Conteúdo",
     apiKeyName: MARKUPGO_TEMPLATE_KEY_NAMES.content,
-    envKey: undefined,
     icon: "🎨",
     description: `Slides do meio. Em branco usa o padrão (${DEFAULT_MARKUPGO_TEMPLATE_IDS.content})`,
     placeholder: DEFAULT_MARKUPGO_TEMPLATE_IDS.content,
@@ -93,7 +86,6 @@ const API_KEYS_CONFIG = [
     id: "markupgo_template_cta",
     label: "Template do carrossel — CTA",
     apiKeyName: MARKUPGO_TEMPLATE_KEY_NAMES.cta,
-    envKey: undefined,
     icon: "🎨",
     description: `Slide final de chamada. Em branco usa o padrão (${DEFAULT_MARKUPGO_TEMPLATE_IDS.cta})`,
     placeholder: DEFAULT_MARKUPGO_TEMPLATE_IDS.cta,
@@ -103,7 +95,6 @@ const API_KEYS_CONFIG = [
     id: "meta_app_id",
     label: "Meta App ID",
     apiKeyName: "meta_app_id",
-    envKey: undefined,
     icon: "📘",
     description: "Cadastre uma vez para o botão 'Conectar conta' do Meta Business Direto abrir o login do Facebook e ligar Páginas/Instagram sem colar token na mão",
     placeholder: "ID numérico do seu app em developers.facebook.com",
@@ -113,7 +104,6 @@ const API_KEYS_CONFIG = [
     id: "meta_app_secret",
     label: "Meta App Secret",
     apiKeyName: "meta_app_secret",
-    envKey: undefined,
     icon: "🔐",
     description: "Fica só no servidor — nunca é enviado ao navegador. Configurações do app → Básico → Chave Secreta do App",
     placeholder: "chave secreta do app",
@@ -123,7 +113,6 @@ const API_KEYS_CONFIG = [
     id: "rapidapi",
     label: "RapidAPI — busca de produto",
     apiKeyName: "rapidapi",
-    envKey: undefined,
     icon: "🔎",
     description: "Pesquisa produtos da Amazon por palavra no Content Studio. Sem ela, o review ainda funciona colando o link do produto",
     placeholder: "chave do RapidAPI",
@@ -133,7 +122,6 @@ const API_KEYS_CONFIG = [
     id: "rapidapi_host",
     label: "RapidAPI — host (opcional)",
     apiKeyName: "rapidapi_host",
-    envKey: undefined,
     icon: "🔎",
     // Cada assinatura no RapidAPI tem um host próprio; sem este campo, trocar
     // de API exigiria um deploy.
@@ -145,7 +133,6 @@ const API_KEYS_CONFIG = [
     id: "amazon_associate_tag",
     label: "Amazon — tag de associado",
     apiKeyName: "amazon_associate_tag",
-    envKey: undefined,
     icon: "🛒",
     description: "Sua tag do programa de Associados, ex.: seusite-20. É ela que faz o link de review pagar comissão",
     placeholder: "seusite-20",
@@ -155,7 +142,6 @@ const API_KEYS_CONFIG = [
     id: "ml_matt_word",
     label: "Mercado Livre — seu identificador (matt_word)",
     apiKeyName: "ml_matt_word",
-    envKey: undefined,
     icon: "🛍️",
     // Não é para digitar de cabeça: os dois campos saem de um link que o
     // usuário gerou na Central, e a tela do catálogo extrai os dois de uma vez.
@@ -167,7 +153,6 @@ const API_KEYS_CONFIG = [
     id: "ml_matt_tool",
     label: "Mercado Livre — id da ferramenta (matt_tool)",
     apiKeyName: "ml_matt_tool",
-    envKey: undefined,
     icon: "🛍️",
     description: "O número que acompanha o matt_word no mesmo link da Central",
     placeholder: "78793736",
@@ -177,7 +162,6 @@ const API_KEYS_CONFIG = [
     id: "modelo_servidor",
     label: "Modelo da IA no servidor (MCP e automações)",
     apiKeyName: "modelo_servidor",
-    envKey: undefined,
     icon: "🧠",
     description:
       "Em branco usa gpt-5.6-luna ($0,20 entrada / $1,20 saída por 1M de tokens) — o mais barato. Só preencha para usar outro: gpt-5.6-terra custa 10x ($2 / $12) e gpt-5.6-sol mais ainda. O MCP NUNCA troca de modelo sozinho, nem quando o barato falha",
@@ -188,7 +172,6 @@ const API_KEYS_CONFIG = [
     id: "amazon_scraped_images",
     label: "Amazon — publicar foto do produto vinda da busca",
     apiKeyName: "amazon_scraped_images",
-    envKey: undefined,
     icon: "⚠️",
     description:
       "Escreva 1 para ligar. ATENÇÃO: a foto vinda da busca (RapidAPI) NÃO é canal oficial, e o contrato de Associados exige canal oficial para imagem de produto — publicar assim é motivo de encerramento da conta. O caminho seguro é copiar a imagem pelo SiteStripe e colar no campo Foto do catálogo de links",
@@ -199,7 +182,6 @@ const API_KEYS_CONFIG = [
     id: "ml_auto_link",
     label: "Mercado Livre — montar link automaticamente",
     apiKeyName: "ml_auto_link",
-    envKey: undefined,
     icon: "⚠️",
     description:
       "Escreva 1 para ligar. Com isso, produto do ML fora do catálogo ganha link montado com os seus parâmetros — o que NÃO é o caminho documentado pelo programa. Antes de publicar em série, confirme no relatório do painel que o clique aparece",
@@ -210,7 +192,6 @@ const API_KEYS_CONFIG = [
     id: "kieai",
     label: "Kie.ai",
     apiKeyName: "kieai",
-    envKey: "VITE_KIE_API_KEY",
     icon: "🤖",
     description: "Geração de vídeo (Veo 3.1) e imagem com IA, e Talking Objects (InfiniteTalk)",
     placeholder: "kie_...",
@@ -220,7 +201,6 @@ const API_KEYS_CONFIG = [
     id: "byteplus",
     label: "BytePlus ModelArk",
     apiKeyName: "byteplus",
-    envKey: undefined,
     icon: "✨",
     description: "Seedream para imagens realistas e Seedance para vídeos no HyperFrames Studio",
     placeholder: "Sua API Key do BytePlus",
@@ -230,7 +210,6 @@ const API_KEYS_CONFIG = [
     id: "byteplus_image_model",
     label: "BytePlus — modelo de imagem (opcional)",
     apiKeyName: "byteplus_image_model",
-    envKey: undefined,
     icon: "🖼️",
     description: "Em branco usa o modelo Dola-Seedream 5.0 Pro padrão da integração. Preencha somente se sua conta mostrar outro ID.",
     placeholder: "dola-seedream-5-0-pro-260628",
@@ -240,7 +219,6 @@ const API_KEYS_CONFIG = [
     id: "byteplus_video_model",
     label: "BytePlus — modelo de vídeo (opcional)",
     apiKeyName: "byteplus_video_model",
-    envKey: undefined,
     icon: "🎬",
     description: "Em branco usa o modelo Dreamina-Seedance 2.5 padrão da integração. Preencha somente se sua conta mostrar outro ID.",
     placeholder: "dreamina-seedance-2-5-260628",
@@ -250,7 +228,6 @@ const API_KEYS_CONFIG = [
     id: "cloudinary_cloud",
     label: "Cloudinary — Cloud name",
     apiKeyName: "cloudinary_cloud",
-    envKey: "VITE_CLOUDINARY_CLOUD",
     icon: "🎞️",
     description: "Nome da sua conta Cloudinary (para remixar/republicar vídeos)",
     placeholder: "meu-cloud",
@@ -260,7 +237,6 @@ const API_KEYS_CONFIG = [
     id: "cloudinary_preset",
     label: "Cloudinary — Upload preset",
     apiKeyName: "cloudinary_preset",
-    envKey: "VITE_CLOUDINARY_PRESET",
     icon: "⬆️",
     description: "Nome do upload preset UNSIGNED do Cloudinary",
     placeholder: "unsigned_preset",
@@ -270,7 +246,6 @@ const API_KEYS_CONFIG = [
     id: "jina",
     label: "Jina AI",
     apiKeyName: "jina",
-    envKey: "VITE_JINA_API_KEY",
     icon: "🔍",
     description: "Central de Scraping — extrair uma URL funciona sem chave (limite baixo); pesquisar na web exige chave",
     placeholder: "jina_...",
@@ -280,7 +255,6 @@ const API_KEYS_CONFIG = [
     id: "firecrawl",
     label: "Firecrawl",
     apiKeyName: "firecrawl",
-    envKey: "VITE_FIRECRAWL_API_KEY",
     icon: "🔥",
     description: "Central de Scraping — extração e busca na web",
     placeholder: "fc-...",
@@ -290,7 +264,6 @@ const API_KEYS_CONFIG = [
     id: "tavily",
     label: "Tavily",
     apiKeyName: "tavily",
-    envKey: "VITE_TAVILY_API_KEY",
     icon: "🌐",
     description: "Central de Scraping — pesquisa e extração em tempo real",
     placeholder: "tvly-...",
@@ -300,7 +273,6 @@ const API_KEYS_CONFIG = [
     id: "exa",
     label: "Exa",
     apiKeyName: "exa",
-    envKey: "VITE_EXA_API_KEY",
     icon: "🧭",
     description: "Central de Scraping — busca semântica com renderização avançada",
     placeholder: "exa_...",
@@ -411,7 +383,6 @@ export default function Settings() {
     }
   };
 
-  const hasEnvKey = (envKey?: string) => !!(envKey && import.meta.env[envKey]);
 
   // The MCP token is stored as a Cloudflare env var (MCP_ACCESS_TOKEN), not in
   // the app's database. This page only helps generate/copy a suggested token —
@@ -455,7 +426,9 @@ export default function Settings() {
 
       <div className="space-y-4">
         {API_KEYS_CONFIG.map((cfg) => {
-          const envActive = hasEnvKey(cfg.envKey);
+          // Chave definida no build deixou de existir: ela ia colada no bundle
+          // público. Agora só há uma origem, o cofre do servidor.
+          const envActive = false;
           const hasSaved = !!savedKeys[cfg.apiKeyName];
           const isEditing = !!inputValues[cfg.id]?.trim();
 

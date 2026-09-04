@@ -2,7 +2,7 @@
 // and, if a session token is sent, whether it is currently valid.
 // Route: /api/auth-status
 
-import { loginRequired, requireSession } from "../../cf-shared/session";
+import { loginRequired, requireSession, SEM_SENHA_CONFIGURADA } from "../../cf-shared/session";
 
 interface Env {
   APP_PASSWORD?: string;
@@ -18,9 +18,21 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
 
-  const required = loginRequired(env);
+  // ESTA ROTA CONTINUA PÚBLICA DE PROPÓSITO: é ela que a tela de login consulta
+  // antes de existir sessão. Ela não revela nada — só diz se há senha
+  // configurada e se o token enviado vale.
+  const configured = loginRequired(env);
   const authed = await requireSession(request, env);
-  return new Response(JSON.stringify({ required, authed }), {
-    headers: { ...cors, "Content-Type": "application/json" },
-  });
+  return new Response(
+    JSON.stringify({
+      // `required` fica por compatibilidade com o front que já existe.
+      required: configured,
+      configured,
+      authed,
+      // Sem senha o aplicativo não abre. Dizer isso aqui evita o pior cenário
+      // de suporte: a tela recusando tudo sem explicar o porquê.
+      ...(configured ? {} : { setupNeeded: true, setupMessage: SEM_SENHA_CONFIGURADA }),
+    }),
+    { headers: { ...cors, "Content-Type": "application/json" } },
+  );
 };

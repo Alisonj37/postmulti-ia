@@ -127,7 +127,7 @@ export async function generateTalkingVideo(payload: TalkingVideoPayload): Promis
 export async function isKieConfigured(): Promise<boolean> {
   try {
     const { getApiKey } = await import("@/services/apiKeyService");
-    return !!(await getApiKey("kieai", "VITE_KIE_API_KEY"));
+    return !!(await getApiKey("kieai"));
   } catch {
     return false;
   }

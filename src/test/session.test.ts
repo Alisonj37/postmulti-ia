@@ -20,9 +20,13 @@ describe("timingSafeEqual", () => {
 });
 
 describe("requireSession", () => {
-  it("fails open when APP_PASSWORD is unset (bootstrap mode)", async () => {
-    const allowed = await requireSession(fakeRequest(), {});
-    expect(allowed).toBe(true);
+  it("fails CLOSED when APP_PASSWORD is unset", async () => {
+    // Este teste exigia o contrário: sem senha, tudo passava. A intenção era
+    // não trancar o dono para fora antes de ele configurar — mas o preço era
+    // /api/keys devolvendo as chaves de API para qualquer requisição da
+    // internet. Um app que se recusa a abrir até ser configurado é um problema
+    // de dois minutos; uma chave vazada não tem desfazer.
+    expect(await requireSession(fakeRequest(), {})).toBe(false);
   });
 
   it("rejects requests with no bearer token once a password is set", async () => {

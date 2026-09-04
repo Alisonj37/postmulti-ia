@@ -208,6 +208,8 @@ interface StoredLinkedInAccount {
 }
 export interface Env {
   MCP_ACCESS_TOKEN?: string;
+  /** "true" reabre o `?token=` na URL — desligado por padrão, ver authorizeMcp. */
+  MCP_ALLOW_URL_TOKEN?: string;
   ZERNIO_API_KEY?: string;
   PMIA_KV?: KVNamespace;
   /** R2 bucket that backs the media library and /media/<key> — used by upload_media to host files the agent sends as bytes. */
@@ -4544,7 +4546,20 @@ async function authorizeMcp(request: Request, env: Env): Promise<boolean> {
   const url = new URL(request.url);
   const header = request.headers.get("authorization") || "";
   const bearer = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
-  const token = bearer || url.searchParams.get("token") || "";
+
+  // TOKEN NA URL: DESLIGADO POR PADRÃO.
+  //
+  // `?token=<segredo>` era aceito para clientes de MCP que não mandam header.
+  // O problema é o que acontece com uma URL depois: ela vai para o log de
+  // acesso do servidor, para o histórico do navegador e para o cabeçalho
+  // Referer de qualquer link seguido a partir dali. O segredo que dá acesso a
+  // 84 ferramentas — publicar, apagar vídeo, editar site — acaba em lugares
+  // que ninguém trata como cofre.
+  //
+  // Quem realmente precisar do formato antigo liga MCP_ALLOW_URL_TOKEN=true e
+  // aceita o risco por escolha, em vez de por padrão.
+  const urlToken = env.MCP_ALLOW_URL_TOKEN === "true" ? url.searchParams.get("token") || "" : "";
+  const token = bearer || urlToken;
   if (!token) return false;
   if (timingSafeEqual(token, expected)) return true;
   const payload = await verifyPayload(expected, token);

@@ -16,10 +16,17 @@ interface Env {
 
 const KV_KEY = "api_keys";
 
+// SEM "Access-Control-Allow-Origin: *" AQUI.
+//
+// Esta rota devolve as chaves de API. A sessão já a protege, mas um curinga de
+// CORS convida qualquer página da internet a tentar — e transforma qualquer
+// vazamento futuro de token em leitura direta pelo navegador da vítima. A tela
+// do PostMulti roda no MESMO domínio da função, então não precisa de curinga
+// nenhum para funcionar.
 const cors: Record<string, string> = {
-  "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "authorization, content-type",
+  Vary: "Origin",
 };
 
 function json(payload: unknown, status = 200): Response {

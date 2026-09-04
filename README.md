@@ -64,8 +64,14 @@ claude mcp add --transport http postmulti \
   https://<seu-site>/mcp-server \
   --header "Authorization: Bearer <token>"
 ```
-O mesmo `MCP_ACCESS_TOKEN` vai no header `Authorization: Bearer`. Clientes sem
-suporte a header podem usar `?token=<token>` na URL (menos seguro).
+O mesmo `MCP_ACCESS_TOKEN` vai no header `Authorization: Bearer`.
+
+O formato antigo `?token=<token>` na URL está **desligado por padrão**. Uma URL
+vai para o log de acesso do servidor, para o histórico do navegador e para o
+cabeçalho `Referer` de qualquer link seguido a partir dela — e este token abre
+84 ferramentas, incluindo publicar e apagar. Se algum cliente seu realmente não
+mandar header, defina `MCP_ALLOW_URL_TOKEN=true` no Cloudflare e trate esse
+token como exposto: rotacione-o com frequência.
 
 > Ao migrar a hospedagem (ex.: para a Hostinger), reimplemente
 > `functions/_middleware.ts` no novo ambiente e redefina `MCP_ACCESS_TOKEN` lá.

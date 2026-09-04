@@ -83,9 +83,16 @@ export async function removeApiKeyLocal(keyName: string): Promise<boolean> {
   }
 }
 
-/** Resolve a key: build-time env var wins, otherwise the value saved in Settings. */
-export async function getApiKey(keyName: string, envVar?: string): Promise<string | null> {
-  if (envVar && import.meta.env[envVar]) return import.meta.env[envVar] as string;
+/**
+ * A chave vem do cofre, e SÓ do cofre.
+ *
+ * Havia aqui um atalho: a variável de build VITE_ tinha prioridade sobre o
+ * valor guardado. Uma variável VITE_ definida no build é COLADA no JavaScript
+ * entregue ao navegador — a chave virava parte pública do site, sem sessão que
+ * a protegesse. `scripts/checar-bundle.mjs` agora recusa o build que leve
+ * qualquer uma; este parâmetro sumiu para que não haja como reintroduzir.
+ */
+export async function getApiKey(keyName: string): Promise<string | null> {
   const map = readStore();
   return map[keyName] ?? null;
 }
