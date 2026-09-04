@@ -108,7 +108,11 @@ function mapStatus(s: string | undefined, isFuture: boolean): "published" | "sch
   return "published";
 }
 
-export default function Dashboard() {
+interface DashboardProps {
+  embedded?: boolean;
+}
+
+export default function Dashboard({ embedded = false }: DashboardProps) {
   const [period, setPeriod] = useState<typeof periods[number]>("30d");
   const [loading, setLoading] = useState(true);
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
@@ -221,18 +225,18 @@ export default function Dashboard() {
 
   if (loading) {
     return (
-      <div className="p-6 flex items-center justify-center min-h-[400px]">
+      <div className={embedded ? "flex min-h-[400px] items-center justify-center" : "flex min-h-[400px] items-center justify-center p-6"}>
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
       </div>
     );
   }
 
   return (
-    <div className="p-4 sm:p-6 space-y-6 max-w-[1400px] mx-auto">
+    <div className={embedded ? "space-y-6" : "mx-auto max-w-[1400px] space-y-6 p-4 sm:p-6"}>
       {/* HEADER */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-foreground">Dashboard</h1>
+          <h2 className="text-2xl font-bold text-foreground">{embedded ? "Visão geral" : "Dashboard"}</h2>
           <p className="text-muted-foreground text-sm mt-1">
             {greeting}! Você tem <span className="text-foreground font-medium">{scheduledToday} post{scheduledToday === 1 ? "" : "s"}</span> agendado{scheduledToday === 1 ? "" : "s"} para hoje.
           </p>

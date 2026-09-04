@@ -1,6 +1,5 @@
-// Polls a video-editor job's status — the frontend loops on this the same
-// way CreateFullVideo.tsx already polls /api/invideo-status. The job itself
-// runs in the standalone video-editor Worker (workers/video-editor); this
+// Polls a video-editor job's status. The job itself runs in the
+// standalone video-editor Worker (workers/video-editor); this endpoint
 // endpoint just reads the status the Worker's Durable Object wrote to the
 // SAME PMIA_KV namespace, so it doesn't need to call that Worker again.
 // Route: /api/video-edit-status   Body: { jobId }

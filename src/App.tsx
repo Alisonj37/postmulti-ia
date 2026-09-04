@@ -14,10 +14,9 @@ import AppLayout from "@/components/AppLayout";
 // needs.
 import Auth from "@/pages/Auth";
 import Landing from "@/pages/Landing";
-const Dashboard = lazy(() => import("@/pages/Dashboard"));
+const DashboardHub = lazy(() => import("@/pages/DashboardHub"));
 const Compose = lazy(() => import("@/pages/Compose"));
 const WeekPlanner = lazy(() => import("@/pages/WeekPlanner"));
-const Analytics = lazy(() => import("@/pages/Analytics"));
 const Accounts = lazy(() => import("@/pages/Accounts"));
 const Automations = lazy(() => import("@/pages/Automations"));
 const CommentAutomations = lazy(() => import("@/pages/CommentAutomations"));
@@ -91,11 +90,11 @@ export default function App() {
                 <Route path="/faq" element={<Faq />} />
                 <Route element={<ProtectedRoute />}>
                 <Route element={<AppLayout />}>
-                  <Route path="/dashboard" element={<Dashboard />} />
+                  <Route path="/dashboard" element={<DashboardHub />} />
                   <Route path="/compose" element={<Compose />} />
                   <Route path="/agenda" element={<WeekPlanner />} />
                   <Route path="/max" element={<MaxAgent />} />
-                  <Route path="/analytics" element={<Analytics />} />
+                  <Route path="/analytics" element={<Navigate to="/dashboard?tab=analytics" replace />} />
                   <Route path="/accounts" element={<Accounts />} />
                   <Route path="/video-studio" element={<VideoStudio />} />
                   <Route path="/editor-video" element={<VideoEditorHub />} />

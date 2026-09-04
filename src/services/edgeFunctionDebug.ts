@@ -36,7 +36,6 @@ function keysForBody(): Record<string, string> {
   const out: Record<string, string> = {};
   if (k.openai) out.openaiApiKey = k.openai;
   if (k.openrouter) out.openrouterApiKey = k.openrouter;
-  if (k.invideo) out.invideoApiKey = k.invideo;
   if (k.did) out.didApiKey = k.did;
   if (k.kieai) out.kieaiApiKey = k.kieai;
   if (k.markupgo) out.markupgoApiKey = k.markupgo;
