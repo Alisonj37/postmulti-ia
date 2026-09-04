@@ -1,0 +1,153 @@
+name: Sonda do custo de render
+
+# POR QUE ISTO EXISTE:
+#
+# Um vídeo com narração longa virou 60 segundos e morreu no teto de 10 minutos
+# do container. A pergunta óbvia é "aumenta o teto para quanto?", e responder
+# isso por chute é como o teto errado nasceu.
+#
+# Esta sonda mede: quantos segundos de trabalho custa cada segundo de vídeo, no
+# template REAL, dentro da imagem REAL. O número que sair vira o prazo — que
+# passa a ser proporcional à duração, e não uma constante.
+
+on:
+  push:
+    paths:
+      - ".github/workflows/probe-render-cost.yml"
+  workflow_dispatch: {}
+
+jobs:
+  medir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependências do aplicativo
+        run: npm ci
+
+      - name: Gerar as composições com o template de verdade
+        run: |
+          mkdir -p /tmp/comp
+          cat > src/test/__custo.test.ts <<'TS'
+          import { it } from "vitest";
+          import { writeFileSync } from "node:fs";
+          import { buildComposition } from "../../cf-shared/hyperframesTemplates";
+          import { planScriptScenes } from "../../cf-shared/hyperframesScenes";
+
+          const ROTEIRO =
+            "Acordar mais cedo mudou o meu dia inteiro. Tomo o café olhando pela janela antes de pegar o celular. " +
+            "Depois saio para caminhar dez minutos na rua. O ar da manhã acorda melhor que qualquer alarme. " +
+            "Voltando, o trabalho rende o dobro. Vale tentar por uma semana.";
+
+          it("gera 10s e 60s", () => {
+            for (const dur of [10, 60]) {
+              const cenas = planScriptScenes(ROTEIRO, dur, { topic: ROTEIRO, brand: "PostMulti IA" }).map((c, i) => ({
+                ...c,
+                mediaUrl: `https://picsum.photos/seed/cena${i + 1}/1080/1920`,
+                mediaType: "image" as const,
+              }));
+              // As legendas precisam CABER na duração: a main cresce o vídeo
+              // para acomodá-las (fitNarrationDuration), e uma legenda que
+              // passasse do fim mudaria a duração medida.
+              const blocos = Math.max(1, Math.round(dur * 0.6));
+              const passo = dur / blocos;
+              const legendas = Array.from({ length: blocos }, (_, i) => ({
+                texto: `Bloco de legenda ${i + 1}`,
+                inicio: i * passo,
+                fim: Math.min(dur, i * passo + passo * 0.8),
+              }));
+              writeFileSync(
+                `/tmp/comp/comp-${dur}.html`,
+                buildComposition("news-vertical-v1", {
+                  title: "Rotina da manhã",
+                  brand: "PostMulti IA",
+                  scenes: cenas,
+                  timedCaptions: legendas,
+                  width: 1080,
+                  height: 1920,
+                  durationSeconds: dur,
+                }),
+              );
+            }
+          });
+          TS
+          npx vitest run src/test/__custo.test.ts --reporter=basic
+          rm -f src/test/__custo.test.ts
+          ls -l /tmp/comp
+
+      - name: Construir a imagem
+        run: docker build --platform linux/amd64 -t hf:custo workers/hyperframes
+
+      - name: Subir o container e esperar /ready
+        run: |
+          CID=$(docker run -d --rm -p 8099:8080 hf:custo)
+          echo "CID=$CID" >> "$GITHUB_ENV"
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:8099/ready >/dev/null && break
+            [ "$i" = "60" ] && { echo "container não ficou pronto"; docker logs "$CID"; exit 1; }
+            sleep 2
+          done
+          curl -s http://localhost:8099/ready
+
+      - name: Medir 10s e 60s
+        run: |
+          # O GSAP acompanha a composição, como no render de verdade.
+          docker cp "$CID":/app-gsap.min.js /tmp/comp/gsap.min.js
+
+          {
+            echo "## Custo de render, medido"
+            echo ""
+            echo "| duração do vídeo | tempo de render | segundos de trabalho por segundo de vídeo |"
+            echo "|---|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          for DUR in 10 60; do
+            python3 - "$DUR" > /tmp/payload.json <<'PY'
+          import base64, json, sys
+          dur = sys.argv[1]
+          html = open(f"/tmp/comp/comp-{dur}.html", encoding="utf-8").read()
+          gsap = open("/tmp/comp/gsap.min.js", encoding="utf-8").read()
+          print(json.dumps({
+            "jobId": f"custo-{dur}",
+            "html": html,
+            "files": {"gsap.min.js": gsap},
+            "width": 1080, "height": 1920, "fps": 30, "quality": "high",
+            # Prazo largo DE PROPÓSITO: a sonda precisa ver quanto realmente
+            # demora, e não ser morta pelo teto que ela veio medir.
+            "timeoutMs": 45 * 60 * 1000,
+          }))
+          PY
+            INICIO=$(date +%s)
+            if curl -sf -X POST http://localhost:8099/render \
+                 -H "content-type: application/json" \
+                 --data-binary @/tmp/payload.json -o "/tmp/out-$DUR.mp4"; then
+              FIM=$(date +%s)
+              GASTO=$((FIM - INICIO))
+              RAZAO=$(python3 -c "print(f'{$GASTO/$DUR:.1f}x')")
+              echo "| ${DUR}s | ${GASTO}s | ${RAZAO} |" >> "$GITHUB_STEP_SUMMARY"
+              # A duração REAL do arquivo confirma que medimos o que pedimos.
+              docker run --rm -v /tmp:/tmp hf:custo ffprobe -v error -show_entries format=duration \
+                -of default=nw=1:nk=1 "/tmp/out-$DUR.mp4" 2>/dev/null | head -1 || true
+              echo "MEDIDO: ${DUR}s de vídeo -> ${GASTO}s de render (${RAZAO})"
+              ls -lh "/tmp/out-$DUR.mp4"
+            else
+              echo "| ${DUR}s | FALHOU | — |" >> "$GITHUB_STEP_SUMMARY"
+              echo "FALHOU no render de ${DUR}s"
+              docker logs --tail 60 "$CID"
+            fi
+          done
+
+          {
+            echo ""
+            echo "O prazo do render passa a sair daqui: proporcional à duração, com folga."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Parar o container
+        if: always()
+        run: docker stop "$CID" >/dev/null 2>&1 || true

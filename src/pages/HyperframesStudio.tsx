@@ -48,6 +48,7 @@ import {
   type TemplateSceneInput,
   type TransitionKind,
 } from "../../cf-shared/hyperframesTemplates";
+import { estimarCusto, emMinutos } from "../../cf-shared/hyperframesCusto";
 import { planScriptScenes } from "../../cf-shared/hyperframesScenes";
 import {
   ModuloDesligado,
@@ -136,6 +137,15 @@ export default function HyperframesStudio() {
   // de 10 segundos por cena cria exatamente seis espaços para os clipes.
   const quantidadeCenasProprias = Math.min(10, Math.max(3, Math.ceil(duracao / duracaoPorCena)));
   const segundosPorCenaPropria = Math.round((duracao / quantidadeCenasProprias) * 10) / 10;
+
+  // A DURAÇÃO QUE VAI SER RENDERIZADA, e não a do seletor: o template cresce o
+  // vídeo para caber a fala inteira. Usar o número do seletor no aviso seria
+  // avisar sobre um vídeo que não é o que sai.
+  const duracaoFinal = useMemo(
+    () => fitNarrationDuration(duracao, narrationSeconds, legendasCronometradas),
+    [duracao, narrationSeconds, legendasCronometradas],
+  );
+  const custoDoRender = useMemo(() => estimarCusto(duracaoFinal, "high"), [duracaoFinal]);
 
   // A composição é recalculada a cada tecla — é barato, é só string, e é a
   // MESMA função que o servidor usará para renderizar.
@@ -944,6 +954,34 @@ export default function HyperframesStudio() {
           {/* Rascunho e final são trabalhos diferentes de propósito: durante a
               edição, pagar por qualidade de entrega é desperdício. */}
           <div className="sticky bottom-0 -mx-1 space-y-2 border-t border-border bg-background/95 px-1 pt-4 pb-1 backdrop-blur">
+            {/* O AVISO USA A DURAÇÃO FINAL, não a do seletor: é ela que o
+                template vai renderizar depois de crescer para caber a fala.
+                Avisar sobre o número do seletor seria avisar sobre um vídeo
+                que não existe. */}
+            {custoDoRender.vaiAvisar && (
+              <div
+                className={`rounded-md border p-2 text-xs ${
+                  custoDoRender.passaDoPrazo
+                    ? "border-red-500/40 bg-red-500/10 text-red-500"
+                    : "border-amber-500/40 bg-amber-500/10 text-amber-500"
+                }`}
+              >
+                {custoDoRender.passaDoPrazo ? (
+                  <>
+                    Este vídeo tem <strong>{emMinutos(custoDoRender.duracaoS)}</strong> e o render deve levar cerca
+                    de <strong>{emMinutos(custoDoRender.estimativaS)}</strong> — acima do limite de 10 minutos do
+                    servidor. Ele provavelmente vai morrer no fim, sem entregar nada. Encurte o roteiro até uns{" "}
+                    <strong>{emMinutos(custoDoRender.duracaoQueCabeS)}</strong> de vídeo, ou use o Rascunho, que
+                    aguenta o dobro.
+                  </>
+                ) : (
+                  <>
+                    Vídeo de <strong>{emMinutos(custoDoRender.duracaoS)}</strong> — o render deve levar cerca de{" "}
+                    <strong>{emMinutos(custoDoRender.estimativaS)}</strong>. Pode sair desta tela enquanto isso.
+                  </>
+                )}
+              </div>
+            )}
             <div className="flex items-center justify-between">
               <p className="text-sm font-semibold text-foreground">4. Renderize seu vídeo</p>
               {!scenes.length && !imageUrl.trim() && <span className="text-xs text-muted-foreground">Crie cenas primeiro</span>}
