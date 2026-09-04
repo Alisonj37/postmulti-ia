@@ -6,8 +6,8 @@
 import { getApiKey } from "./apiKeyService";
 
 export async function getCloudinaryConfig(): Promise<{ cloudName: string; preset: string } | null> {
-  const cloudName = await getApiKey("cloudinary_cloud", "VITE_CLOUDINARY_CLOUD");
-  const preset = await getApiKey("cloudinary_preset", "VITE_CLOUDINARY_PRESET");
+  const cloudName = await getApiKey("cloudinary_cloud");
+  const preset = await getApiKey("cloudinary_preset");
   if (!cloudName || !preset) return null;
   return { cloudName, preset };
 }

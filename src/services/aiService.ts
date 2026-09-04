@@ -6,12 +6,10 @@ const PROVIDERS = {
   openrouter: {
     baseUrl: "https://openrouter.ai/api/v1/chat/completions",
     keyName: "openrouter",
-    envVar: "VITE_OPENROUTER_API_KEY",
   },
   openai: {
     baseUrl: "https://api.openai.com/v1/chat/completions",
     keyName: "openai",
-    envVar: "VITE_OPENAI_API_KEY",
   },
 } as const;
 
@@ -77,7 +75,7 @@ const PLATFORM_HINTS: Record<string, string> = {
 
 async function callModel(modelId: string, provider: Provider, prompt: string, maxTokens: number): Promise<string> {
   const cfg = PROVIDERS[provider];
-  const apiKey = await getApiKey(cfg.keyName, cfg.envVar);
+  const apiKey = await getApiKey(cfg.keyName);
 
   if (!apiKey) {
     throw new Error(`API key não configurada para ${provider}. Vá em Configurações para cadastrar.`);

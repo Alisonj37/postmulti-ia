@@ -22,11 +22,23 @@ function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { "content-type": "application/json" } });
 }
 
+/** Compara sem vazar, pelo tempo, em qual byte as strings diferem. */
+function tempoConstante(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diferenca = 0;
+  for (let i = 0; i < a.length; i++) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diferenca === 0;
+}
+
 function autorizado(request: Request, env: Env): boolean {
   // Sem segredo configurado, NADA passa. O padrão inseguro seria abrir o
   // renderer para a internet — o plano proíbe explicitamente (Fase 45).
   if (!env.HYPERFRAMES_SECRET) return false;
-  return request.headers.get("authorization") === `Bearer ${env.HYPERFRAMES_SECRET}`;
+  const enviado = request.headers.get("authorization") || "";
+  // Comparação em tempo constante: `===` sai no primeiro byte diferente, e
+  // essa diferença de tempo, medida muitas vezes, entrega o segredo byte a
+  // byte. O aplicativo já faz assim nas outras portas.
+  return tempoConstante(enviado, `Bearer ${env.HYPERFRAMES_SECRET}`);
 }
 
 export default {

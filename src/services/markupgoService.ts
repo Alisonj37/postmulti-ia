@@ -13,7 +13,7 @@ const BASE_URL = "https://api.markupgo.com/api/v1";
 let cachedMarkupGoKey: string | null = null;
 
 async function loadApiKey(): Promise<string | undefined> {
-  const key = await fetchApiKey("markupgo", "VITE_MARKUPGO_API_KEY");
+  const key = await fetchApiKey("markupgo");
   cachedMarkupGoKey = key;
   return key ?? undefined;
 }
@@ -222,7 +222,7 @@ export async function renderTemplateSlide(opts: TemplateSlideOptions): Promise<s
 // ---------- Generate cover from template ----------
 
 async function getTemplateId(): Promise<string | undefined> {
-  return await fetchApiKey("markupgo_template", "VITE_MARKUPGO_TEMPLATE_FEED") ?? undefined;
+  return await fetchApiKey("markupgo_template") ?? undefined;
 }
 
 export async function generateCoverFromTemplate(

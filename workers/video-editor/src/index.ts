@@ -18,7 +18,19 @@ function json(payload: unknown, status = 200): Response {
 
 function authorized(request: Request, env: Env): boolean {
   if (!env.VIDEO_EDITOR_SECRET) return false;
-  return request.headers.get("authorization") === `Bearer ${env.VIDEO_EDITOR_SECRET}`;
+  const enviado = request.headers.get("authorization") || "";
+  // Comparação em tempo constante: `===` sai no primeiro byte diferente, e
+  // essa diferença de tempo, medida muitas vezes, entrega o segredo byte a
+  // byte. O aplicativo já faz assim nas outras portas.
+  return tempoConstante(enviado, `Bearer ${env.VIDEO_EDITOR_SECRET}`);
+}
+
+/** Compara sem vazar, pelo tempo, em qual byte as strings diferem. */
+function tempoConstante(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diferenca = 0;
+  for (let i = 0; i < a.length; i++) diferenca |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diferenca === 0;
 }
 
 export default {

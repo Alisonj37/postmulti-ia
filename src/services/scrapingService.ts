@@ -29,10 +29,10 @@ interface ScrapeKeys {
 
 async function gatherKeys(): Promise<ScrapeKeys> {
   const [jina, tavily, firecrawl, exa] = await Promise.all([
-    getApiKey("jina", "VITE_JINA_API_KEY"),
-    getApiKey("tavily", "VITE_TAVILY_API_KEY"),
-    getApiKey("firecrawl", "VITE_FIRECRAWL_API_KEY"),
-    getApiKey("exa", "VITE_EXA_API_KEY"),
+    getApiKey("jina"),
+    getApiKey("tavily"),
+    getApiKey("firecrawl"),
+    getApiKey("exa"),
   ]);
   return {
     jina: jina || undefined,

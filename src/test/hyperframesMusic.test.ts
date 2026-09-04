@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { onRequest, CLIMAS_DISPONIVEIS } from "../../functions/api/hyperframes-music";
 import type { R2Bucket } from "../../cf-shared/mediaStore";
+import { envAutenticado, pedidoAutenticado } from "./helpers/sessao";
 
 type Env = Parameters<typeof onRequest>[0]["env"];
 
@@ -28,10 +29,13 @@ function servir(resultados: unknown[] | Error) {
   });
 }
 
-const pedir = (body: unknown, env: Partial<Env> = {}) =>
+const pedir = async (body: unknown, env: Partial<Env> = {}) =>
   onRequest({
-    request: new Request("https://app.exemplo/api/hyperframes-music", { method: "POST", body: JSON.stringify(body) }),
-    env: { HYPERFRAMES_ENABLED: "true", ...env } as Env,
+    request: await pedidoAutenticado("https://app.exemplo/api/hyperframes-music", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+    env: envAutenticado({ HYPERFRAMES_ENABLED: "true", ...env }) as Env,
   });
 
 beforeEach(() => vi.clearAllMocks());

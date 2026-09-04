@@ -1,8 +1,24 @@
 // Owner-only session auth for the app, shared by the Cloudflare Functions.
 // A single password (APP_PASSWORD, a Cloudflare env var) gates the app; on
-// login we issue an HMAC-signed session token (stateless, no DB). Endpoints
-// verify it. Bootstrap-safe: when APP_PASSWORD is unset, the app stays open
-// (as it is today) so the owner is never locked out before configuring it.
+// login we issue an HMAC-signed session token (stateless, no DB).
+//
+// FALHA FECHADA, E ISTO MUDOU DE PROPÓSITO.
+//
+// Antes, sem APP_PASSWORD configurada, requireSession devolvia `true` e TODO
+// endpoint protegido passava a aceitar qualquer requisição da internet. A
+// intenção era não trancar o dono para fora antes de ele configurar a senha —
+// mas o preço era alto demais: /api/keys devolve as chaves de API em texto
+// puro, então "aberto" significava qualquer pessoa lendo a chave da OpenAI, da
+// Kie.ai e os tokens das redes sociais.
+//
+// Um aplicativo que se recusa a funcionar até ser configurado é um problema de
+// dois minutos. Um aplicativo que entrega as chaves para a internet é um
+// problema que não dá para desfazer: a chave vazada continua vazada depois de
+// qualquer conserto.
+//
+// Para o dono não ficar adivinhando o que houve, /api/auth-status continua
+// público e informa `configured: false`, e a resposta de 401 diz exatamente
+// qual variável falta e onde defini-la.
 
 interface AuthEnv {
   APP_PASSWORD?: string;
@@ -65,17 +81,24 @@ export function loginRequired(env: AuthEnv): boolean {
   return !!env.APP_PASSWORD;
 }
 
+/** Mensagem única para o 401 de instalação sem senha — a mesma em toda rota. */
+export const SEM_SENHA_CONFIGURADA =
+  "APP_PASSWORD não está configurada. Defina-a em Cloudflare Pages → Settings → " +
+  "Environment variables e refaça o deploy. Sem ela o aplicativo não abre — antes " +
+  "ele ficava aberto para a internet inteira, inclusive as chaves de API.";
+
 function bearerFrom(request: Request): string {
   const header = request.headers.get("authorization") || "";
   return header.startsWith("Bearer ") ? header.slice(7).trim() : "";
 }
 
 /**
- * Returns true if the request is allowed. Fail-open when APP_PASSWORD is unset
- * (app not yet locked down); otherwise requires a valid session token.
+ * Verdadeiro quando a requisição pode passar.
+ *
+ * FALHA FECHADA: sem APP_PASSWORD nada passa — ver o comentário do topo.
  */
 export async function requireSession(request: Request, env: AuthEnv): Promise<boolean> {
-  if (!env.APP_PASSWORD) return true;
+  if (!env.APP_PASSWORD) return false;
   const token = bearerFrom(request);
   if (!token) return false;
   return verifySession(env.APP_PASSWORD, token);

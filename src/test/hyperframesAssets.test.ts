@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { onRequest } from "../../functions/api/hyperframes-assets";
 import type { R2Bucket } from "../../cf-shared/mediaStore";
+import { envAutenticado, pedidoAutenticado } from "./helpers/sessao";
 
 const translateSceneQueries = vi.fn<(...a: unknown[]) => Promise<string[] | null>>(async () => null);
 vi.mock("../../cf-shared/hyperframesQueries", () => ({
@@ -42,13 +43,13 @@ function servir(porChamada: Array<{ results: unknown[] } | Error>) {
   });
 }
 
-const pedir = (body: unknown, env: Partial<Env> = {}) =>
+const pedir = async (body: unknown, env: Partial<Env> = {}) =>
   onRequest({
-    request: new Request("https://app.exemplo/api/hyperframes-assets", {
+    request: await pedidoAutenticado("https://app.exemplo/api/hyperframes-assets", {
       method: "POST",
       body: JSON.stringify(body),
     }),
-    env: { HYPERFRAMES_ENABLED: "true", ...env } as Env,
+    env: envAutenticado({ HYPERFRAMES_ENABLED: "true", ...env }) as Env,
   });
 
 beforeEach(() => {
@@ -133,7 +134,19 @@ describe("rota das fotografias gratuitas", () => {
   it("OPENVERSE PENDURADO NÃO PENDURA O PEDIDO", async () => {
     // Sem prazo, uma única busca sem resposta segurava a tela do Studio para
     // sempre — a mesma falha que travava o agente Max.
-    vi.useFakeTimers();
+    // A sessão é assinada ANTES do relógio falso: assinar usa crypto.subtle, que
+    // resolve fora do laço de timers, e congelar o relógio no meio disso deixa a
+    // requisição sem nunca começar.
+    const requisicao = await pedidoAutenticado("https://app.exemplo/api/hyperframes-assets", {
+      method: "POST",
+      body: JSON.stringify({ queries: ["escritório"] }),
+    });
+
+    // shouldAdvanceTime deixa o relógio real correr junto do falso. A rota
+    // agora verifica a assinatura da sessão com crypto.subtle, que resolve fora
+    // do laço de timers: com o relógio totalmente congelado, essa verificação
+    // nunca terminava e o teste travava antes de chegar ao que ele mede.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.stubGlobal(
       "fetch",
       vi.fn((_u: unknown, init: RequestInit) =>
@@ -143,8 +156,13 @@ describe("rota das fotografias gratuitas", () => {
       ),
     );
 
-    const p = pedir({ queries: ["escritório"] });
-    await vi.advanceTimersByTimeAsync(20_000);
+    const p = onRequest({ request: requisicao, env: envAutenticado({ HYPERFRAMES_ENABLED: "true" }) as Env });
+
+    // EM PASSOS, e não 20s de uma vez. A rota verifica a assinatura da sessão
+    // antes de buscar, e essa verificação resolve fora do laço de timers. Um
+    // salto único chegaria ao fim antes de o prazo da busca sequer existir, e o
+    // teste ficaria esperando um alarme que nunca foi armado.
+    for (let passo = 0; passo < 25; passo++) await vi.advanceTimersByTimeAsync(1_000);
     const { assets } = (await (await p).json()) as { assets: unknown[] };
     expect(assets[0]).toBeNull();
   });
