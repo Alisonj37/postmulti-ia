@@ -2,13 +2,13 @@
 //
 // POR QUE ISTO EXISTE, E POR QUE DESTE JEITO:
 //
-// A escolha foi UMA INSTALAÇÃO POR CLIENTE: cada cliente hospeda o PostMulti IA
-// no Cloudflare dele, com as chaves de API dele. Isso resolve isolamento e
-// custo de um jeito que nenhum servidor compartilhado resolve — o cliente não
-// gasta a chave do dono, e um cliente não enxerga dado do outro porque não
-// existe banco em comum.
+// A escolha foi UMA INSTALAÇÃO POR CLIENTE: cada cliente tem o PostMulti IA só
+// dele — projeto, KV, R2 e senha separados —, publicado pelo dono a partir do
+// repositório privado, e usando as chaves de API do próprio cliente. Um cliente
+// não enxerga dado do outro porque não existe banco em comum, e ninguém gasta
+// crédito de ninguém.
 //
-// Só que essa mesma qualidade tira do dono a visão do que está acontecendo. Uma
+// Só que instalações espalhadas tiram do dono a visão do que acontece. Uma
 // licença puramente offline — um arquivo assinado que vence sozinho — VENCE mas
 // NÃO REVOGA: enquanto o prazo não chega, não há como cancelar quem parou de
 // pagar, nem saber quantas instalações existem, em que versão, se estão dando
@@ -40,13 +40,21 @@
 // quem hospeda o aplicativo poderia emitir a própria licença vitalícia. Com
 // ECDSA a instalação carrega só a chave PÚBLICA: confere tudo, não emite nada.
 //
-// ============================== O LIMITE HONESTO ==============================
+// ============================ QUEM HOSPEDA O QUÊ ============================
 //
-// Quem hospeda o código pode editar o código. Um cliente decidido a burlar
-// consegue arrancar esta verificação da instalação dele, e nenhum truque de
-// ofuscação muda isso de verdade. O que este arquivo entrega é controle sobre o
-// uso normal — cancelar, ver quem está ativo, ver a versão — e não uma prisão.
-// Contra fraude deliberada valem o contrato e não entregar o código-fonte.
+// O CÓDIGO-FONTE NÃO VAI PARA O CLIENTE. Cada cliente tem a instalação dele —
+// projeto próprio, KV próprio, R2 próprio, senha própria, chaves de API dele —,
+// mas quem publica é o dono, a partir do repositório privado. O cliente recebe
+// endereço e senha; nunca o repositório.
+//
+// Isso muda o que esta verificação vale. Se o cliente hospedasse o código, ele
+// poderia apagar estas linhas e o controle central seria só boa-fé. Como o
+// deploy é do dono, não há como arrancá-la: a licença vira controle de verdade,
+// com data e com motivo.
+//
+// E o que ela acrescenta a "o dono apaga o projeto no painel da Cloudflare" é
+// ordem: vencimento que chega sozinho, motivo que aparece na tela do cliente em
+// vez de um erro seco, e um lugar só para enxergar todas as instalações.
 
 export interface LicencaEnv {
   /** Liga o regime de licença. Ausente = instalação do dono, nada muda. */

@@ -1,121 +1,147 @@
 # Licença do PostMulti IA: uma instalação por cliente, com controle central
 
-Este documento existe para juntar duas exigências que, no primeiro desenho, se
-empurravam:
+Este documento junta três exigências:
 
-1. **uma instalação por cliente** — cada cliente hospeda o aplicativo na conta
-   Cloudflare dele, com as chaves de API dele (BYOK);
+1. **uma instalação por cliente** — cada cliente tem o aplicativo só dele,
+   isolado, com as chaves de API dele (BYOK);
 2. **controle de todos os clientes** — o dono precisa saber quem existe, em que
-   versão está, e poder cancelar hoje quem parou de pagar.
+   versão está, e poder cancelar hoje quem parou de pagar;
+3. **o código é privado** — o cliente **nunca** recebe o repositório. Ele tem
+   acesso apenas ao aplicativo em produção.
 
-A primeira, sozinha, leva a uma licença offline: um arquivo assinado, com
-vencimento, que a instalação confere sem falar com ninguém. É simples e não tem
-custo — mas **vence, não revoga**. Enquanto o prazo não chega, não há como
-cancelar, nem contar quantas instalações existem.
+A terceira decide as outras duas.
 
-A segunda exige um serviço do dono. É a peça que faltava, e o que este
-documento resolve.
+## Quem hospeda o quê
 
-## O desenho
+O cliente não instala nada e não vê código. **Quem publica é o dono**, a partir
+do repositório privado: um projeto do Cloudflare Pages por cliente, com KV, R2 e
+senha próprios.
 
 ```
-   CLIENTE (Cloudflare dele)                 DONO (Cloudflare do dono)
-  ┌──────────────────────────┐              ┌──────────────────────────┐
-  │  PostMulti IA            │  check-in    │  Central de licenças     │
-  │  chaves de API DELE      │ ───────────► │  chave PRIVADA (assina)  │
-  │  chave PÚBLICA da        │ ◄─────────── │  lista de instalações    │
-  │  central (só confere)    │  autorização │  painel do dono          │
-  │  PMIA_KV: último estado  │   assinada   │                          │
-  └──────────────────────────┘              └──────────────────────────┘
+   REPOSITÓRIO PRIVADO (do dono)
+             │  o dono publica
+             ├──────────────► Pages "pmia-cliente-a"  → KV_A, R2_A, senha A
+             ├──────────────► Pages "pmia-cliente-b"  → KV_B, R2_B, senha B
+             └──────────────► Pages "pmia-cliente-c"  → KV_C, R2_C, senha C
+                                      │
+                                      │ check-in assinado
+                                      ▼
+                              Central de licenças (do dono)
+                              chave PRIVADA · painel · revogar
 ```
 
-- **O que sai da instalação do cliente**: o id da instalação, a licença que ele
-  já tem, a versão do código e um número aleatório (*nonce*). Nada de chave de
-  API, nada de conteúdo, nada de dado dos clientes dele.
-- **O que volta**: `ativa`, `suspensa` ou `revogada`, assinado, com o mesmo
-  *nonce* dentro.
-- **O que fica guardado** na instalação: a última resposta, no KV.
+O cliente recebe **endereço e senha**. Mais nada.
 
-## As três decisões que sustentam isso
+### O que isso corrige no que eu tinha escrito antes
+
+Eu havia registrado, quando o desenho previa o cliente hospedando o código, que
+"quem hospeda o código pode editar o código" e que a licença era controle do uso
+normal, não uma prisão. **Com o deploy nas mãos do dono, esse limite deixa de
+existir**: não há como o cliente arrancar a verificação, porque ele não tem o
+código. A licença passa a ser controle de verdade.
+
+### E o que a licença acrescenta, já que o dono pode simplesmente apagar o projeto
+
+Ordem. Vencimento que chega sozinho, sem alguém precisar lembrar; motivo que
+aparece na tela do cliente ("licença vencida", "pagamento em atraso") em vez de
+um erro seco; e um lugar único para ver todas as instalações — quem está ativo,
+em que versão, quem parou de aparecer.
+
+## As três decisões técnicas
 
 ### 1. Assinatura assimétrica (ECDSA P-256), não HMAC
 
-Com HMAC, o segredo que **confere** a licença é o mesmo que a **emite** — e ele
-teria de morar dentro da instalação do cliente. Quem hospeda o aplicativo
-poderia emitir a própria licença vitalícia. Com ECDSA a instalação carrega
-apenas a chave **pública**: confere tudo, não emite nada. A chave privada nunca
-sai da central.
+Com HMAC, o segredo que **confere** a licença é o mesmo que a **emite**. Ele
+teria de estar dentro de cada instalação, e uma cópia vazada permitiria emitir
+licença vitalícia. Com ECDSA a instalação carrega apenas a chave **pública**:
+confere tudo, não emite nada. A chave privada nunca sai da central.
 
 ### 2. A central cair não tranca ninguém
 
 A sessão do aplicativo falha **fechada** de propósito (`cf-shared/session.ts`),
-porque lá o risco é vazar chave de API. Aqui o risco é o inverso: o serviço do
-dono fica fora do ar meia hora e o cliente que pagou não trabalha.
+porque lá o risco é vazar chave de API. Aqui o risco é o inverso: a central fica
+fora do ar meia hora e o cliente que pagou não trabalha.
 
-Por isso a licença tem **carência** — sete dias por padrão, declarados na
-própria licença. A instalação guarda a última autorização e continua
-funcionando sem conseguir falar com ninguém. Só depois da carência ela trava, e
-trava dizendo que o motivo é **falta de contato**, não "licença inválida" — a
-frase errada manda o cliente procurar problema no lugar errado.
+Por isso há **carência** — sete dias por padrão, declarados na própria licença.
+A instalação guarda a última autorização assinada e segue funcionando sem falar
+com ninguém. Só depois da carência trava, e trava dizendo que o motivo é **falta
+de contato** — não "licença inválida", que mandaria o cliente procurar problema
+no lugar errado.
 
-### 3. A revogação é grudenta
+### 3. A revogação é grudenta, e a resposta traz um *nonce*
 
-Uma vez que a central disse `revogada`, sumir com a central não desfaz. Sai da
-revogação apenas com uma resposta assinada dizendo `ativa`. Sem isso, quem foi
-cancelado desligaria a internet para "voltar à carência".
+Uma vez que a central disse `revogada`, sumir com a central não desfaz; sai
+disso apenas com uma resposta assinada dizendo `ativa`. E o *nonce* impede que
+um "pode continuar" assinado de ontem seja repetido para sempre depois do
+cancelamento.
 
-E o *nonce* existe pelo mesmo motivo: sem ele, quem controla a rede da
-instalação gravaria um "pode continuar" assinado de ontem e o repetiria para
-sempre depois do cancelamento.
+## O que sai da instalação do cliente
 
-## O limite honesto
+Apenas: id da instalação, a licença que ela já tem, a versão do código e o
+*nonce*. **Nenhuma chave de API, nenhum conteúdo, nenhum dado dos clientes
+dele.** Há teste conferindo exatamente esse conjunto de campos.
 
-**Quem hospeda o código pode editar o código.** Um cliente decidido a burlar
-consegue arrancar a verificação da instalação dele, e nenhuma ofuscação muda
-isso de verdade.
+## O ponto de confiança que sobra
 
-O que este desenho entrega é controle sobre o **uso normal**: cancelar, ver quem
-está ativo, ver a versão de cada um, saber quem parou de aparecer. Contra fraude
-deliberada valem o contrato e não entregar o código-fonte — não um truque
-técnico. Prometer mais que isso seria mentira, e a mentira apareceria no primeiro
-cliente que tentasse.
+Como o dono hospeda, as chaves de API que o cliente cadastra ficam no KV de um
+projeto do dono. Criptografar em repouso (Fase 4) protege contra vazamento do
+KV, mas não muda o fato de que a aplicação precisa da chave em claro para
+chamar a OpenAI — quem opera a hospedagem sempre pode, tecnicamente, lê-la.
+
+Isso é matéria de contrato, e o cliente merece ouvir a verdade em vez de uma
+promessa técnica que não se sustenta.
+
+## Limites da Cloudflare que decidem quando esse desenho aperta
+
+| limite | valor | efeito aqui |
+|---|---|---|
+| Projetos do Pages por conta | **100** (não é aumentado de rotina) | teto de ~100 clientes por conta |
+| Builds por mês | 500 no Free, 5.000 no Pro | cada publicação de cada cliente é um build |
+| Builds simultâneos | 1 no Free, 5 no Pro | atualizar 30 clientes de uma vez fica em fila |
+
+Passando de 100 clientes, o caminho da própria Cloudflare é **Workers for
+Platforms**, que não tem limite de projeto. Não é problema para os primeiros
+clientes, mas é bom saber onde a parede está antes de bater nela.
 
 ## O que já está pronto
 
 | peça | onde | estado |
 |---|---|---|
-| Sessão falhando fechada, chaves fora do pacote do navegador | `cf-shared/session.ts`, `scripts/checar-bundle.mjs` | pronto (Fase 0, #169) |
-| Verificação da licença, carência, revogação grudenta | `cf-shared/licenca.ts` | **pronto aqui** |
-| Contato com a central, com *nonce* e resposta assinada | `cf-shared/licenca.ts` | **pronto aqui** |
-| Rota de estado da licença | `functions/api/licenca.ts` | **pronto aqui** |
+| Sessão falhando fechada, chaves fora do pacote do navegador | `cf-shared/session.ts`, `scripts/checar-bundle.mjs` | pronto (#169) |
+| Verificação da licença, carência, revogação grudenta | `cf-shared/licenca.ts` | pronto |
+| Contato com a central, com *nonce* e resposta assinada | `cf-shared/licenca.ts` | pronto |
+| Rota de estado da licença | `functions/api/licenca.ts` | pronto |
 | Bloqueio do aplicativo quando a licença não libera | `functions/_middleware.ts` | falta |
 | A central: emitir licença, painel, revogar | serviço à parte, do dono | falta |
 | Aviso na tela do cliente (vence em X dias, suspensa) | `src/` | falta |
+| Roteiro de publicação de uma instalação nova | `docs/` | falta |
 
-Tudo isto fica **desligado** enquanto `PMIA_LICENCA_ATIVA` não for `"true"`. A
-instalação do dono não tem essa variável, então nada muda para ele — hoje, nem
-depois.
+Tudo fica **desligado** enquanto `PMIA_LICENCA_ATIVA` não for `"true"`. A
+instalação do dono não tem essa variável — nada muda para ele, hoje nem depois.
 
-## Variáveis de ambiente
+## Variáveis de ambiente de uma instalação de cliente
 
-Definidas em Cloudflare Pages → Settings → Environment variables, na conta **do
-cliente**:
+Definidas pelo dono em Cloudflare Pages → Settings → Environment variables, no
+projeto daquele cliente:
 
 | variável | o que é |
 |---|---|
-| `PMIA_LICENCA_ATIVA` | `"true"` liga o regime de licença. Ausente = instalação sem licença. |
-| `PMIA_LICENCA` | a licença assinada, entregue na instalação. |
-| `PMIA_LICENCA_PUBKEY` | chave pública da central (base64 do SPKI). Confere; não emite. |
+| `APP_PASSWORD` | a senha daquele cliente. Diferente em cada instalação. |
+| `PMIA_LICENCA_ATIVA` | `"true"` liga o regime de licença. |
+| `PMIA_LICENCA` | a licença assinada daquela instalação. |
+| `PMIA_LICENCA_PUBKEY` | chave pública da central. Confere; não emite. |
 | `PMIA_CENTRAL_URL` | endereço da central. Sem ela, a licença só vence — não revoga. |
 
-Nenhuma delas é segredo do dono: a chave pública é pública por definição, e a
-licença só vale para aquela instalação.
+Nenhuma delas é segredo do dono: a chave é pública por definição, e a licença só
+vale para aquela instalação.
 
 ## O que vem a seguir, em ordem
 
 1. **A central** — emitir licença, listar instalações, revogar. É o que dá o
-   controle pedido; sem ela o resto é só vencimento.
+   controle pedido; sem ela a licença só vence.
 2. **O bloqueio** no middleware, lendo o veredito deste módulo.
 3. **O aviso na tela** — vencimento próximo, suspensão, falta de contato.
-4. **Cofre de credenciais e MCP por instalação** (Fases 4 e 5 do documento
-   original), que só fazem sentido com a identidade da instalação já existindo.
+4. **O roteiro de publicação**: criar o projeto do cliente, gerar senha, gerar
+   licença, conferir. Repetível, para não virar artesanato a cada cliente novo.
+5. **Cofre de credenciais e MCP por instalação** (Fases 4 e 5 do documento
+   original).
