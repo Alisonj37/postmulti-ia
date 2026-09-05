@@ -10,6 +10,8 @@
 // guarda nada que identifique pessoa. Ler os dados, esse sim, exige sessão.
 
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { emCadaConta } from "../../cf-shared/varredura";
+import type { WordPressSite } from "../../cf-shared/wordpress";
 import { readList, writeList, type KVNamespace } from "../../cf-shared/kvStore";
 import { clientIp, isRateLimited, recordFailedAttempt } from "../../cf-shared/rateLimit";
 import {
@@ -20,6 +22,9 @@ import {
   summarize,
   type ReviewEvent,
 } from "../../cf-shared/reviewEvents";
+
+/** Onde wp-sites.ts guarda os sites conectados — é por ele que o clique acha a conta dona. */
+const SITES_KEY = "wordpress_sites";
 
 type Env = AcessoEnv;
 
@@ -59,33 +64,50 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
 
-  // ── Registrar um clique. Sem sessão: quem clica é um visitante anônimo.
+  // ── Registrar um clique. SEM SESSÃO: quem clica é um visitante anônimo, que
+  // nem conta tem. O clique, porém, é de alguém: do cliente que publicou aquele
+  // artigo. É o siteId do evento que diz quem — e é por ele que a varredura
+  // encontra a conta dona, do mesmo jeito que o webhook do Instagram encontra a
+  // sua. Sem isso, ou o clique se perderia, ou cairia num balde comum onde o
+  // dono de cada artigo não o encontraria mais.
   if (request.method === "POST") {
-    if (!kv) return json({ ok: true, stored: false });
+    if (!env.PMIA_KV) return json({ ok: true, stored: false });
 
-    // Um IP só não pode encher o acervo de eventos. Passar do teto responde
-    // ok mesmo assim: o visitante não tem nada a ver com isso, e devolver erro
-    // só entregaria ao curioso um sinal de que o limite existe.
+    // Um IP só não pode encher o acervo de eventos. O limite é GLOBAL de
+    // propósito: ele protege a instalação, e não a conta de ninguém — e nem
+    // sabemos de qual conta é antes de ler o corpo. Passar do teto responde ok
+    // mesmo assim: o visitante não tem nada a ver com isso, e devolver erro só
+    // entregaria ao curioso um sinal de que o limite existe.
     const key = `rl:review-events:${clientIp(request)}`;
-    if (await isRateLimited(kv, key)) return json({ ok: true, stored: false });
-    await recordFailedAttempt(kv, key);
+    if (await isRateLimited(env.PMIA_KV, key)) return json({ ok: true, stored: false });
+    await recordFailedAttempt(env.PMIA_KV, key);
 
     const body = await request.json().catch(() => null);
     const event = sanitizeEvent(body);
     if (!event) return json({ ok: true, stored: false });
 
-    const events = await readList<ReviewEvent>(kv, EVENTS_KEY);
-    await writeList(kv, EVENTS_KEY, addEvent(events, event));
-    return json({ ok: true, stored: true });
+    const { resultados } = await emCadaConta(env, async (kvDaVez, passada) => {
+      // Fora do regime de contas há uma passada só, e ela é a instalação
+      // inteira: grava sem procurar dono nenhum.
+      if (passada.contaId) {
+        const sites = await readList<WordPressSite>(kvDaVez, SITES_KEY);
+        if (!sites.some((site) => site.id === event.siteId)) return false;
+      }
+      const events = await readList<ReviewEvent>(kvDaVez, EVENTS_KEY);
+      await writeList(kvDaVez!, EVENTS_KEY, addEvent(events, event));
+      return true;
+    });
+
+    return json({ ok: true, stored: resultados.some(Boolean) });
   }
 
   // ── Ler os números. Aqui sim, só o dono.
   if (request.method === "GET") {
     const identidade = await identificar(request, env);
-  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
+    if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
-  // Os registros de review são do cliente.
-  const kv = kvDoPedido(env, identidade);
+    // Os registros de review são do cliente que publicou o artigo.
+    const kv = kvDoPedido(env, identidade);
 
     const events = await readList<ReviewEvent>(kv, EVENTS_KEY);
     const history = await readList<WpHistoryEntry>(kv, HISTORY_KEY);

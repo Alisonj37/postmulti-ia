@@ -1,0 +1,28 @@
+{
+  // POR QUE ESTE ARQUIVO EXISTE:
+  //
+  // O `tsconfig.app.json` cobre só `src`. As Cloudflare Functions em
+  // `functions/` só passavam pelo compilador quando algum teste as importava —
+  // e a maioria não é importada por teste nenhum.
+  //
+  // O preço disso apareceu em produção: uma troca mecânica trocou `env.PMIA_KV`
+  // por `kv` dentro de funções auxiliares que recebiam `env`, e onze rotas
+  // ficaram com uma variável que não existe. Nada acusou. O usuário descobriu
+  // apertando um botão e recebendo Erro 500.
+  //
+  // Agora `npm run typecheck` compila a pasta inteira, tenha teste ou não.
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "noEmit": true,
+    "skipLibCheck": true,
+    // Mesmo rigor do resto do projeto: apertar aqui e não no `src` só criaria
+    // duas linguagens dentro do mesmo repositório.
+    "strict": false,
+    "noImplicitAny": false,
+    "types": []
+  },
+  "include": ["functions/**/*.ts", "cf-shared/**/*.ts"]
+}

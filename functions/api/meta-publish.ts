@@ -12,6 +12,14 @@ import { publishToMetaTargets, type MetaPublishBody, type MetaPostType } from ".
 import { readList, type KVNamespace } from "../../cf-shared/kvStore";
 import { recordHistory as appendHistory } from "../../cf-shared/historyStore";
 
+/** O KV já no escopo da conta — é o que estas funções auxiliares recebem. */
+type KVDoPedido =
+  | {
+      get(key: string): Promise<string | null>;
+      put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+    }
+  | undefined;
+
 type Env = AcessoEnv;
 
 interface StoredMetaAccount {
@@ -61,7 +69,7 @@ interface PublishBody extends MetaPublishBody {
   targets?: ("facebook" | "instagram")[];
 }
 
-async function resolveAccount(env: Env, accountId: string): Promise<StoredMetaAccount> {
+async function resolveAccount(kv: KVDoPedido, accountId: string): Promise<StoredMetaAccount> {
   if (!kv) throw new Error("Armazenamento (KV) não configurado no Cloudflare");
   const accounts = await readList<StoredMetaAccount>(kv, KV_KEY);
   const account = accounts.find((a) => a.id === accountId);
@@ -83,7 +91,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     let accountLabel = "Manual";
 
     if (body.accountId) {
-      const account = await resolveAccount(env, body.accountId);
+      const account = await resolveAccount(kv, body.accountId);
       body.pageId = account.pageId;
       body.pageAccessToken = account.pageAccessToken;
       body.igUserId = account.igUserId;
@@ -94,7 +102,10 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     }
 
     if (!body.pageAccessToken) return json({ error: "Selecione uma conta Meta (ou informe o pageAccessToken)" }, 400);
-    const targets = body.targets && body.targets.length > 0 ? body.targets : ["facebook"];
+    // O padrão precisa do tipo: sem ele o TypeScript infere string[] e a lista
+    // deixa de casar com os dois destinos que a Meta aceita.
+    const targets: ("facebook" | "instagram")[] =
+      body.targets && body.targets.length > 0 ? body.targets : ["facebook"];
 
     const { results, errors } = await publishToMetaTargets(body, targets);
 

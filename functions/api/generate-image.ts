@@ -11,6 +11,14 @@ import { generateKieImage, type KieAspectRatio } from "../../cf-shared/kieai";
 import { generateFreeImage, FREE_ENGINE, type WorkersAiBinding } from "../../cf-shared/workersAi";
 import { chatCompletionBody } from "../../cf-shared/openaiChat";
 
+/** O KV já no escopo da conta — é o que estas funções auxiliares recebem. */
+type KVDoPedido =
+  | {
+      get(key: string): Promise<string | null>;
+      put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+    }
+  | undefined;
+
 interface Env extends AcessoEnv {
   /** Workers AI binding — free image engine. Absent until it's added in the Pages dashboard. */
   AI?: WorkersAiBinding;
@@ -108,7 +116,7 @@ async function generateImage(prompt: string, aspectRatio: string, keys: Keys): P
 }
 
 /** The app stores every provider key in one KV blob under "api_keys". */
-async function getStoredKey(env: Env, name: string): Promise<string | null> {
+async function getStoredKey(kv: KVDoPedido, name: string): Promise<string | null> {
   if (!kv) return null;
   try {
     const blob = await kv.get("api_keys");
@@ -154,8 +162,8 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const freeModel = typeof b.model === "string" && b.model.startsWith("@cf/") ? b.model : undefined;
     const cloudinary = free
       ? {
-          cloud: await getStoredKey(env, "cloudinary_cloud"),
-          preset: await getStoredKey(env, "cloudinary_preset"),
+          cloud: await getStoredKey(kv, "cloudinary_cloud"),
+          preset: await getStoredKey(kv, "cloudinary_preset"),
         }
       : null;
 

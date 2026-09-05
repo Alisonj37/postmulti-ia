@@ -15,6 +15,14 @@ import {
   type SlideKind,
 } from "../../cf-shared/markupgoTemplates";
 
+/** O KV já no escopo da conta — é o que estas funções auxiliares recebem. */
+type KVDoPedido =
+  | {
+      get(key: string): Promise<string | null>;
+      put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+    }
+  | undefined;
+
 interface KVNamespace {
   get(key: string): Promise<string | null>;
 }
@@ -30,7 +38,7 @@ function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
 }
 
-async function storedKeys(env: Env): Promise<Record<string, string>> {
+async function storedKeys(kv: KVDoPedido): Promise<Record<string, string>> {
   if (!kv) return {};
   try {
     const blob = await kv.get("api_keys");
@@ -49,7 +57,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   // Os modelos são do cliente.
   const kv = kvDoPedido(env, identidade);
 
-  const keys = await storedKeys(env);
+  const keys = await storedKeys(kv);
   const apiKey = keys.markupgo;
   if (!apiKey) return json({ error: "MarkupGo não configurado. Defina a chave em Configurações." }, 400);
 

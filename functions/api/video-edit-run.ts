@@ -11,6 +11,14 @@
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { startVideoEditJob } from "../../cf-shared/videoEditor";
 
+/** O KV já no escopo da conta — é o que estas funções auxiliares recebem. */
+type KVDoPedido =
+  | {
+      get(key: string): Promise<string | null>;
+      put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+    }
+  | undefined;
+
 interface KVNamespace {
   get(key: string): Promise<string | null>;
 }
@@ -29,7 +37,7 @@ function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
 }
 
-async function getStoredKey(env: Env, name: string): Promise<string | null> {
+async function getStoredKey(kv: KVDoPedido, name: string): Promise<string | null> {
   if (!kv) return null;
   try {
     const blob = await kv.get("api_keys");
@@ -57,8 +65,8 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const openaiKey = typeof body.openaiApiKey === "string" ? body.openaiApiKey : null;
 
     const [cloudinaryCloud, cloudinaryPreset] = await Promise.all([
-      getStoredKey(env, "cloudinary_cloud"),
-      getStoredKey(env, "cloudinary_preset"),
+      getStoredKey(kv, "cloudinary_cloud"),
+      getStoredKey(kv, "cloudinary_preset"),
     ]);
 
     const { jobId } = await startVideoEditJob(

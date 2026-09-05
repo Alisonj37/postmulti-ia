@@ -2,7 +2,7 @@
 // linkedin-publish.ts, read here. Session-protected. Route: /api/linkedin-history
 
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
-import { readHistory, pruneHistory, type KVNamespace } from "../../cf-shared/historyStore";
+import { readHistory, pruneHistory } from "../../cf-shared/historyStore";
 
 type Env = AcessoEnv;
 

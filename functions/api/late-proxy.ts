@@ -9,6 +9,14 @@ import { triggerAutomations } from "../../cf-shared/automations";
 import { filterAccountsByProfile, loadAssignments, resolveProfileId } from "../../cf-shared/profiles";
 import type { KVNamespace } from "../../cf-shared/kvStore";
 
+/** O KV já no escopo da conta — é o que estas funções auxiliares recebem. */
+type KVDoPedido =
+  | {
+      get(key: string): Promise<string | null>;
+      put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+    }
+  | undefined;
+
 interface Env extends AcessoEnv {
   ZERNIO_API_KEY?: string;
 }
@@ -39,7 +47,7 @@ interface ZernioAccountShape {
 }
 
 /** Returns the re-serialised body, or null when the payload isn't in the expected shape (then the original is passed through untouched). */
-async function filterZernioAccounts(env: Env, requestedProfile: string | null, respBody: string): Promise<string | null> {
+async function filterZernioAccounts(kv: KVDoPedido, requestedProfile: string | null, respBody: string): Promise<string | null> {
   try {
     const profileId = await resolveProfileId(kv, requestedProfile);
     const assignments = await loadAssignments(kv);
@@ -105,7 +113,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     // in the browser so every caller of this route — and the profile choice
     // itself — stays consistent with the MCP server.
     if (path === "accounts" && status >= 200 && status < 300) {
-      const filtered = await filterZernioAccounts(env, url.searchParams.get("profile_id"), respBody);
+      const filtered = await filterZernioAccounts(kv, url.searchParams.get("profile_id"), respBody);
       if (filtered !== null) {
         return new Response(filtered, { status, headers: { ...cors, "Content-Type": "application/json" } });
       }

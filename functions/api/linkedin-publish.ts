@@ -7,6 +7,14 @@ import { publishToLinkedIn } from "../../cf-shared/linkedinApi";
 import { readList, type KVNamespace } from "../../cf-shared/kvStore";
 import { recordHistory as appendHistory } from "../../cf-shared/historyStore";
 
+/** O KV já no escopo da conta — é o que estas funções auxiliares recebem. */
+type KVDoPedido =
+  | {
+      get(key: string): Promise<string | null>;
+      put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+    }
+  | undefined;
+
 type Env = AcessoEnv;
 
 interface StoredLinkedInAccount {
@@ -48,7 +56,7 @@ interface HistoryEntry {
   createdAt: string;
 }
 
-async function resolveAccount(env: Env, accountId: string): Promise<StoredLinkedInAccount> {
+async function resolveAccount(kv: KVDoPedido, accountId: string): Promise<StoredLinkedInAccount> {
   if (!kv) throw new Error("Armazenamento (KV) não configurado no Cloudflare");
   const accounts = await readList<StoredLinkedInAccount>(kv, ACCOUNTS_KEY);
   const account = accounts.find((a) => a.id === accountId);
@@ -70,7 +78,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   let account: StoredLinkedInAccount;
   try {
-    account = await resolveAccount(env, body.accountId);
+    account = await resolveAccount(kv, body.accountId);
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : "Erro desconhecido" }, 404);
   }
