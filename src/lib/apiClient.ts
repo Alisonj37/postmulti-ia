@@ -37,6 +37,8 @@ export async function apiFetch(input: string, init: RequestInit = {}): Promise<R
 export interface AuthStatus {
   required: boolean;
   authed: boolean;
+  /** A instalação usa contas de cliente (e não a senha única do dono). */
+  contas?: boolean;
 }
 
 export async function fetchAuthStatus(): Promise<AuthStatus> {

@@ -87,7 +87,7 @@ pior que não ter painel.
 | 3 | Rotas: `/api/cadastrar`, `/api/entrar`, `/api/minha-conta`, `/api/admin/contas` | **pronto** |
 | 4 | **Isolamento**: o KV por conta, migração do dono e as três rotas mais sensíveis | **começou** |
 | 5 | Bloqueio no middleware: conta não liberada não usa módulo nenhum | **pronto** |
-| 6 | Telas: cadastro, "aguardando liberação", "plano venceu", painel do dono | falta |
+| 6 | Telas: cadastro, "aguardando liberação", "plano venceu", painel do dono | **pronto** |
 | 7 | MCP por conta: cada cliente com o token dele | falta |
 | 8 | Pagamento (opcional — hoje quem libera é o dono, na mão) | falta |
 
@@ -152,6 +152,24 @@ roubado não pode virar troca de senha — é assim que se perde a conta de vez.
 
 E o painel responde a mesma coisa para "não entrou" e "entrou mas não é dono": a
 existência do painel não é informação que um cliente precise confirmar.
+
+## As telas
+
+| tela | onde | para quem |
+|---|---|---|
+| Entrar / Criar conta | `/login` | cliente. Só aparece com o regime ligado; sem ele, continua a senha do dono |
+| Acesso bloqueado | qualquer página protegida | cliente aguardando, vencido ou suspenso |
+| Clientes | `/clientes` | **dono**, e o item de menu só aparece para ele |
+
+A tela de bloqueio traz um botão **"Já paguei, conferir"**. Quando o dono
+libera, nada avisa a tela do cliente — sem esse botão, a pessoa teria de
+descobrir sozinha que precisa recarregar. E ela sempre diz o que fazer: no caso
+do plano vencido, avisa que **os dados continuam guardados**, que é a primeira
+pergunta de quem vê aquela tela.
+
+No painel, liberar tem três botões (7, 30 e 365 dias). Quando a conta já tem
+prazo, eles viram `+7d`, `+30d`, `+365d` — porque **renovar soma ao que resta**,
+e o rótulo precisa dizer a verdade sobre o que o clique faz.
 
 ## Variáveis de ambiente
 

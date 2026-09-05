@@ -1,9 +1,13 @@
 import { Navigate, Outlet } from "react-router-dom";
 import { useAuthContext } from "@/contexts/AuthContext";
+import { useContaContext } from "@/contexts/ContaContext";
+import { podeUsar } from "@/hooks/useConta";
+import AcessoBloqueado from "@/components/AcessoBloqueado";
 import { Loader2 } from "lucide-react";
 
 export default function ProtectedRoute() {
-  const { loading, authed } = useAuthContext();
+  const { loading, authed, signOut } = useAuthContext();
+  const conta = useContaContext();
 
   if (loading) {
     return (
@@ -18,6 +22,22 @@ export default function ProtectedRoute() {
   }
 
   if (!authed) return <Navigate to="/login" replace />;
+
+  // ENTROU NÃO É O MESMO QUE PODE USAR. Quem está aguardando liberação ou com o
+  // plano vencido chega até aqui de propósito — é assim que consegue ler o
+  // motivo e resolver. O servidor bloqueia por conta própria; esta tela existe
+  // para a pessoa não bater num erro sem explicação.
+  if (!podeUsar(conta) && conta.veredito) {
+    return (
+      <AcessoBloqueado
+        veredito={conta.veredito}
+        nome={conta.conta?.nome}
+        expiraEm={conta.conta?.expiraEm}
+        aoRecarregar={conta.recarregar}
+        aoSair={signOut}
+      />
+    );
+  }
 
   return <Outlet />;
 }
