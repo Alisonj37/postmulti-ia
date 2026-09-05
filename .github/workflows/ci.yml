@@ -73,11 +73,11 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
-          cache-dependency-path: workers/hyperframes/package-lock.json
 
+      # Este Worker ainda não tem package-lock; npm ci e o cache do
+      # setup-node falham antes da validação. A instalação é só de CI.
       - name: Install dependencies
-        run: npm ci
+        run: npm install --ignore-scripts
 
       - name: Typecheck
         run: npm run typecheck
