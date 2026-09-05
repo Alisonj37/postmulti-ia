@@ -241,7 +241,7 @@ export const onRequest = async (context: {
     if (!job) return json({ error: "Renderização não encontrada" }, 404);
 
     const resposta = await fetchWithTimeout(
-      `${env.HYPERFRAMES_WORKER_URL.replace(/\\/$/, "")}/jobs/${encodeURIComponent(id)}/cancel`,
+      `${env.HYPERFRAMES_WORKER_URL.replace(/\/$/, "")}/jobs/${encodeURIComponent(id)}/cancel`,
       {
         method: "POST",
         headers: {
