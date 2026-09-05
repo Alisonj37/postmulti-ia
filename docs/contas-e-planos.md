@@ -84,7 +84,7 @@ pior que não ter painel.
 |---|---|---|
 | 1 | Contas: cadastro, senha, planos, liberação, painel (núcleo) | **pronto** |
 | 2 | Sessão com identidade (`uid` dentro do token) | **pronto** |
-| 3 | Rotas: `/api/cadastrar`, `/api/entrar`, `/api/minha-conta`, `/api/admin/contas` | falta |
+| 3 | Rotas: `/api/cadastrar`, `/api/entrar`, `/api/minha-conta`, `/api/admin/contas` | **pronto** |
 | 4 | **Isolamento**: toda leitura e escrita passando pela conta + migração do dono | falta |
 | 5 | Bloqueio no middleware: conta não liberada não usa módulo nenhum | falta |
 | 6 | Telas: cadastro, "aguardando liberação", "plano venceu", painel do dono | falta |
@@ -96,6 +96,40 @@ A **Fase 4 é a arriscada**, e por isso vai sozinha: ela toca todo store do
 atuais serem migrados para o prefixo dele, com leitura de reserva na chave
 antiga enquanto a migração não termina — de modo que nada do que funciona hoje
 pare de funcionar.
+
+## As rotas
+
+| rota | quem usa | o que faz |
+|---|---|---|
+| `POST /api/cadastrar` | qualquer um | cria a conta (nasce aguardando) e já devolve sessão |
+| `POST /api/entrar` | cliente | entra e recebe sessão **e** o veredito |
+| `GET /api/minha-conta` | cliente | o que a tela usa para decidir o que mostrar |
+| `POST /api/minha-conta` | cliente | troca a própria senha (exige a senha atual) |
+| `GET /api/admin/contas` | **dono** | lista todas as contas com o veredito de cada uma |
+| `POST /api/admin/contas` | **dono** | `liberar` (com dias), `suspender`, `reativar` |
+
+Três decisões dessas rotas que parecem detalhe e não são:
+
+**Quem ainda não foi liberado entra mesmo assim.** Recusar a entrada deixaria a
+pessoa sem ter onde ler o que está faltando, e o suporte viraria adivinhação.
+Ela entra, e a tela mostra "aguardando liberação".
+
+**Senha errada e e-mail inexistente dão a mesma resposta.** Mensagens diferentes
+entregariam de graça a lista de quem é cliente.
+
+**Trocar a senha exige a senha atual, mesmo com sessão válida.** Um token
+roubado não pode virar troca de senha — é assim que se perde a conta de vez.
+
+E o painel responde a mesma coisa para "não entrou" e "entrou mas não é dono": a
+existência do painel não é informação que um cliente precise confirmar.
+
+## Variáveis de ambiente
+
+| variável | o que faz |
+|---|---|
+| `PMIA_CONTAS` | `"true"` liga o regime de contas. Ausente = aplicativo de dono único, como hoje. |
+| `PMIA_DONO_EMAIL` | quem é o dono. **Sem ela, ninguém é.** |
+| `APP_PASSWORD` | continua sendo a chave que assina as sessões, e a entrada do dono. |
 
 ## O que ainda não existe e vai precisar de decisão
 

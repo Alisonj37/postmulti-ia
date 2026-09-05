@@ -196,7 +196,20 @@ export interface DadosDeCadastro {
   nome?: string;
 }
 
-export type ResultadoDeCadastro = { ok: true; conta: Conta } | { ok: false; erro: string };
+/**
+ * Resultado de criar conta ou trocar senha.
+ *
+ * Campos opcionais em vez de união discriminada porque este projeto compila com
+ * `strict: false`: sem `strictNullChecks`, o TypeScript não estreita
+ * `{ ok: true } | { ok: false }`, e todo chamador teria de fazer conversão à
+ * mão. Tipo honesto com o compilador que existe vale mais que tipo elegante que
+ * não funciona aqui.
+ */
+export interface ResultadoDeCadastro {
+  ok: boolean;
+  conta?: Conta;
+  erro?: string;
+}
 
 /**
  * Cria a conta. Ela nasce AGUARDANDO: entrar é uma coisa, usar é outra.
