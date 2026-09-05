@@ -98,6 +98,12 @@ describe("o que a trava NÃO pode pegar", () => {
     }
   });
 
+  it("A ENTRADA DO DONO PELA SENHA CONTINUA ABERTA — é a saída de emergência", () => {
+    // Se PMIA_DONO_EMAIL não bater com o e-mail cadastrado, o dono vira um
+    // cliente aguardando liberação. Esta rota é como ele volta a entrar.
+    expect(ROTAS_SEMPRE_ABERTAS).toContain("/api/login");
+  });
+
   it("o painel do dono nunca é travado", () => {
     expect(rotaSempreAberta("/api/admin/contas")).toBe(true);
     expect(rotaSempreAberta("/api/keys")).toBe(false);
