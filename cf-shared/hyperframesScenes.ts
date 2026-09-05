@@ -122,15 +122,17 @@ export function planScriptScenes(
   const clean = cleanText(script);
   if (!clean) return [];
   // A montagem com mídias próprias pode pedir uma quantidade exata de cenas.
-  // Mantemos de 3 a 10 porque esse é o limite validado pelo template e pelo
-  // renderizador.
-  const count = Math.min(10, Math.max(3, Math.round(options.sceneCount || recommendedSceneCount(durationSeconds))));
+  // Uma montagem manual pode ter uma única cena; isso é essencial quando a
+  // duração final é menor que o tempo escolhido por cena. O template sabe
+  // distribuir de uma a dez cenas sem inventar blocos extras.
+  const count = Math.min(10, Math.max(1, Math.round(options.sceneCount || recommendedSceneCount(durationSeconds))));
   const chunks = splitIntoChunks(clean, count);
   const topic = cleanText(options.topic || chunks[0] || clean);
 
   return chunks.map((chunk, index) => {
     const first = index === 0;
     const last = index === count - 1;
+    const hasClosingScene = count > 1;
     const fallback = `Cena ${index + 1}`;
     const headline = last && options.cta ? options.cta : (chunk ? headlineFrom(chunk, first ? topic : fallback) : fallback);
     const body = chunk && cleanText(chunk) === cleanText(headline.replace(/…$/, "")) ? "" : chunk;
@@ -143,8 +145,10 @@ export function planScriptScenes(
       mediaType: "image",
       mediaFit: "cover",
       overlay: true,
-      layout: last ? "closing-card" : LAYOUTS[index % LAYOUTS.length],
-      motion: last ? "scaleIn" : MOTIONS[index % MOTIONS.length],
+      // Uma cena única continua sendo um vídeo normal, não uma tela de
+      // encerramento. O CTA ainda pode aparecer, mas a imagem ocupa a cena.
+      layout: last && hasClosingScene ? "closing-card" : LAYOUTS[index % LAYOUTS.length],
+      motion: last && hasClosingScene ? "scaleIn" : MOTIONS[index % MOTIONS.length],
       transition: TRANSITIONS_BY_INDEX[index % TRANSITIONS_BY_INDEX.length],
       query: chunk ? sceneSearchQuery(topic, chunk) : "",
     };

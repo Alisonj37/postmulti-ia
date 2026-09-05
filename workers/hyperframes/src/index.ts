@@ -125,6 +125,32 @@ export default {
       return json({ ok: true, jobId, status: "queued" }, 202);
     }
 
+    // Cancelar é uma operação do dono autenticado do job. O estado é marcado
+    // antes de avisar o Durable Object: assim nenhum callback de progresso
+    // atrasado volta a mostrar uma renderização já cancelada como ativa.
+    const cancelamento = url.pathname.match(/^\/jobs\/([^/]+)\/cancel$/);
+    if (request.method === "POST" && cancelamento) {
+      const jobId = cancelamento[1];
+      const raw = await env.PMIA_KV.get(jobKey(jobId));
+      if (!raw) return json({ error: "Renderização não encontrada" }, 404);
+      const atual = JSON.parse(raw) as RenderJobRecord;
+      if (atual.status === "completed" || atual.status === "failed" || atual.status === "cancelled") {
+        return json({ ok: true, job: atual });
+      }
+
+      const cancelado: RenderJobRecord = {
+        ...atual,
+        status: "cancelled",
+        stage: "cancelado pelo usuário",
+        errorMessage: undefined,
+        updatedAt: Date.now(),
+      };
+      await env.PMIA_KV.put(jobKey(jobId), JSON.stringify(cancelado), { expirationTtl: 60 * 60 * 24 * 7 });
+      const stub = env.RENDER_JOB.get(env.RENDER_JOB.idFromName(jobId));
+      await stub.fetch("https://render-job/cancel", { method: "POST" });
+      return json({ ok: true, job: cancelado });
+    }
+
     // Progresso real vindo de dentro do Container. Chega com o mesmo segredo,
     // então já passou pela autorização acima.
     const progresso = url.pathname.match(/^\/jobs\/([^/]+)\/progress$/);
