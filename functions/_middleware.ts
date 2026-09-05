@@ -17,6 +17,8 @@
 // The MCP tools call the Zernio API directly (shared with the /api functions),
 // reading ZERNIO_API_KEY from a Cloudflare environment variable.
 
+import { bloquearSeNaoLiberado } from "../cf-shared/bloqueio";
+import { type AcessoEnv } from "../cf-shared/acesso";
 import { zernioProxy, unpublishPostRaw, deletePostRaw } from "../cf-shared/zernio";
 import { fetchAnalytics } from "../cf-shared/analytics";
 import { publishToMetaTargets, type MetaPostType } from "../cf-shared/metaGraph";
@@ -206,12 +208,11 @@ interface StoredLinkedInAccount {
   accessToken: string;
   authorUrn: string;
 }
-export interface Env {
+export interface Env extends AcessoEnv {
   MCP_ACCESS_TOKEN?: string;
   /** "true" reabre o `?token=` na URL — desligado por padrão, ver authorizeMcp. */
   MCP_ALLOW_URL_TOKEN?: string;
   ZERNIO_API_KEY?: string;
-  PMIA_KV?: KVNamespace;
   /** R2 bucket that backs the media library and /media/<key> — used by upload_media to host files the agent sends as bytes. */
   PMIA_MEDIA?: R2Bucket;
   /** Workers AI binding — free image engine. Absent until it's added in the Pages dashboard. */
@@ -4830,7 +4831,17 @@ export const onRequest = async (context: Ctx): Promise<Response> => {
     path.startsWith("/oauth/") ||
     path.startsWith("/.well-known/oauth-");
 
-  if (!isApi) return context.next();
+  if (!isApi) {
+    // A TRAVA DO PLANO MORA AQUI, e não em cada rota: são cinquenta rotas, e a
+    // de número cinquenta e um nasceria destravada — porque destravado é o
+    // estado que funciona, e ninguém repara. Fora do regime de contas isto não
+    // faz nada e nem chega a ler a sessão.
+    if (request.method !== "OPTIONS") {
+      const travado = await bloquearSeNaoLiberado(request, env, path);
+      if (travado) return travado;
+    }
+    return context.next();
+  }
 
   if (request.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });

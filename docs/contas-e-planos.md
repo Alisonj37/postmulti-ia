@@ -86,7 +86,7 @@ pior que não ter painel.
 | 2 | Sessão com identidade (`uid` dentro do token) | **pronto** |
 | 3 | Rotas: `/api/cadastrar`, `/api/entrar`, `/api/minha-conta`, `/api/admin/contas` | **pronto** |
 | 4 | **Isolamento**: o KV por conta, migração do dono e as três rotas mais sensíveis | **começou** |
-| 5 | Bloqueio no middleware: conta não liberada não usa módulo nenhum | falta |
+| 5 | Bloqueio no middleware: conta não liberada não usa módulo nenhum | **pronto** |
 | 6 | Telas: cadastro, "aguardando liberação", "plano venceu", painel do dono | falta |
 | 7 | MCP por conta: cada cliente com o token dele | falta |
 | 8 | Pagamento (opcional — hoje quem libera é o dono, na mão) | falta |
@@ -105,6 +105,27 @@ silencioso virou dívida contada.
 velha quando a nova ainda não existe, e cada dado migra sozinho no primeiro
 salvamento. Nenhuma outra conta herda nada: se herdasse, o cliente novo abriria
 o aplicativo enxergando (e gastando) a chave de API do dono.
+
+## A trava do plano
+
+Fica em `functions/_middleware.ts`, por onde **toda** requisição de `/api/`
+passa antes de chegar na rota. Copiar a trava em cinquenta rotas faria a rota
+número cinquenta e uma nascer destravada — e ninguém repararia, porque
+destravado é o estado que funciona.
+
+Três coisas que a trava **não** pega, cada uma por um motivo:
+
+- **As rotas que explicam o bloqueio** (`/api/minha-conta`, `/api/entrar`,
+  `/api/cadastrar`, `/api/auth-status`, `/api/login`, saúde). Se a trava
+  pegasse a rota que conta o motivo, a tela mostraria um erro seco.
+- **O dono**, nem pela própria conta. Um dono trancado pelo sistema não teria
+  como destrancar ninguém.
+- **Requisição sem sessão**, que segue para a rota decidir. Do contrário a
+  trava quebraria o webhook do Instagram e a checagem de saúde, que não têm
+  nada a ver com plano.
+
+A resposta é **403 com o motivo em português** — 402 "Payment Required"
+descreveria só um dos casos, e nenhum cliente HTTP faz nada útil com ele.
 
 ## As rotas
 
