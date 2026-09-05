@@ -19,7 +19,13 @@ export default function Auth() {
   const [submitting, setSubmitting] = useState(false);
 
   // Só existe quando a instalação usa contas de cliente.
-  const [modo, setModo] = useState<"entrar" | "criar">("entrar");
+  //
+  // O terceiro modo, "dono", é a PORTA DE SERVIÇO: entrar com a senha do
+  // aplicativo (APP_PASSWORD) em vez de uma conta. Ela existe porque a sessão
+  // do dono por senha nunca é bloqueada por plano — é a única saída quando
+  // PMIA_DONO_EMAIL não bate com o e-mail cadastrado e o dono fica trancado do
+  // lado de fora do próprio painel.
+  const [modo, setModo] = useState<"entrar" | "criar" | "dono">("entrar");
   const [email, setEmail] = useState("");
   const [nome, setNome] = useState("");
 
@@ -109,7 +115,9 @@ export default function Auth() {
             {contas
               ? modo === "criar"
                 ? "Crie sua conta para começar"
-                : "Entre na sua conta"
+                : modo === "dono"
+                  ? "Entrada do dono, com a senha do aplicativo"
+                  : "Entre na sua conta"
               : required
                 ? "Entre com sua senha"
                 : "App aberto — nenhuma senha configurada"}
@@ -124,7 +132,7 @@ export default function Auth() {
             boxShadow: "0 10px 40px rgba(0,0,0,0.4)",
           }}
         >
-          {contas && (
+          {contas && modo !== "dono" && (
             <>
               <div className="flex gap-1 p-1 rounded-[var(--radius-md)]" style={{ background: "var(--bg-elevated)" }}>
                 {(["entrar", "criar"] as const).map((m) => (
@@ -193,7 +201,7 @@ export default function Auth() {
                 placeholder="••••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && (contas ? enviarConta() : handleSubmit())}
+                onKeyDown={(e) => e.key === "Enter" && (contas && modo !== "dono" ? enviarConta() : handleSubmit())}
                 style={inputStyle}
               />
               <button
@@ -209,7 +217,7 @@ export default function Auth() {
 
           <button
             type="button"
-            onClick={contas ? enviarConta : handleSubmit}
+            onClick={contas && modo !== "dono" ? enviarConta : handleSubmit}
             disabled={submitting}
             className="w-full py-3 rounded-[var(--radius-md)] font-semibold text-white flex items-center justify-center gap-2 transition disabled:opacity-60"
             style={{ background: "var(--gradient-accent)", boxShadow: "var(--shadow-glow)" }}
@@ -222,6 +230,11 @@ export default function Auth() {
           {contas ? (
             modo === "criar" ? (
               "Depois de criar a conta, o acesso é liberado quando o plano é confirmado."
+            ) : modo === "dono" ? (
+              <>
+                A senha é a da variável <span className="font-mono">APP_PASSWORD</span> do Cloudflare. Esta entrada
+                nunca é bloqueada por plano.
+              </>
             ) : (
               "Esqueceu a senha? Fale com o suporte — a troca é feita por lá."
             )
@@ -231,6 +244,24 @@ export default function Auth() {
             </>
           )}
         </p>
+
+        {/* A PORTA DE SERVIÇO. Discreta de propósito: quem é cliente não tem o
+            que fazer com ela, e quem é dono precisa dela justamente no dia em
+            que alguma coisa saiu errada — um PMIA_DONO_EMAIL que não bate com
+            o e-mail cadastrado tranca o dono fora do próprio painel, e sem esta
+            porta a única saída seria mexer no Cloudflare e esperar o deploy. */}
+        {contas && (
+          <p className="text-center text-xs mt-3">
+            <button
+              type="button"
+              onClick={() => setModo(modo === "dono" ? "entrar" : "dono")}
+              className="underline underline-offset-2 transition hover:text-[var(--accent-primary)]"
+              style={{ color: "var(--text-muted)" }}
+            >
+              {modo === "dono" ? "Voltar para entrar na minha conta" : "Sou o dono — entrar com a senha do aplicativo"}
+            </button>
+          </p>
+        )}
 
         {/* Os documentos legais precisam ser alcançáveis por quem NÃO tem
             conta — é daqui que um revisor de plataforma chega até eles. */}

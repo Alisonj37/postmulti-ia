@@ -27,3 +27,31 @@ describe("o cabeçalho não quebra em telas estreitas", () => {
     expect(cabecalho).not.toContain('badge badge-info hidden sm:inline-flex');
   });
 });
+
+// ============================================================================
+// A porta de serviço do dono.
+//
+// Com o regime de contas ligado, a tela de login passou a pedir e-mail e senha
+// — e a entrada antiga, pela senha do aplicativo, sumiu. Isso criou uma
+// armadilha real: se PMIA_DONO_EMAIL não bate com o e-mail cadastrado, o dono
+// vira um cliente aguardando liberação e não sobra porta nenhuma para ele
+// entrar no próprio painel e se liberar.
+// ============================================================================
+
+describe("o dono nunca fica trancado do lado de fora", () => {
+  const fonte = readFileSync("src/pages/Auth.tsx", "utf-8");
+
+  it("existe o modo 'dono', que entra pela senha do aplicativo", () => {
+    expect(fonte).toContain('"entrar" | "criar" | "dono"');
+  });
+
+  it("a porta só aparece no regime de contas, e leva ao login antigo", () => {
+    // Fora do regime de contas a tela JÁ é a da senha: o atalho seria ruído.
+    expect(fonte).toContain("Sou o dono — entrar com a senha do aplicativo");
+    expect(fonte).toContain('contas && modo !== "dono" ? enviarConta : handleSubmit');
+  });
+
+  it("no modo dono a tela não pede e-mail de conta", () => {
+    expect(fonte).toContain('{contas && modo !== "dono" && (');
+  });
+});
