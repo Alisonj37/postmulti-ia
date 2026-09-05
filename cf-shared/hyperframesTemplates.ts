@@ -211,17 +211,22 @@ export interface SceneTiming {
   transitionSeconds: number;
 }
 
-/** 10s/3 cenas preserva 0–2.5, 2.5–7, 7–10; roteiros maiores ganham mais cenas. */
+/** Distribui de uma a dez cenas sem inventar cenas extras em vídeos curtos. */
 export function buildAdaptiveTimeline(durationSeconds: number, sceneCount = 3): SceneTiming[] {
   // A duração pode crescer um pouco além da escolhida quando a fala real exige
   // isso. Cortar a última frase para obedecer um número do seletor é sempre
   // pior do que preservar alguns décimos de segundo da cena final.
   const total = Math.max(2, Number(durationSeconds) || 10);
-  const count = Math.min(10, Math.max(3, Math.round(sceneCount) || 3));
+  const count = Math.min(10, Math.max(1, Math.round(sceneCount) || 1));
   const transitionSeconds = Math.min(0.4, Math.max(0.2, total * 0.03));
   const logical: Array<{ role: SceneTiming["role"]; start: number; end: number }> = [];
 
-  if (count === 3) {
+  if (count === 1) {
+    logical.push({ role: "hook", start: 0, end: total });
+  } else if (count === 2) {
+    const split = Math.round(total * 0.58 * 1000) / 1000;
+    logical.push({ role: "hook", start: 0, end: split }, { role: "closing", start: split, end: total });
+  } else if (count === 3) {
     const firstEnd = Math.round(total * 0.25 * 1000) / 1000;
     const secondEnd = Math.round(total * 0.7 * 1000) / 1000;
     logical.push(
@@ -551,7 +556,7 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
   const width = Math.max(2, Math.round(entrada.width));
   const height = Math.max(2, Math.round(entrada.height));
   const supplied = entrada.scenes?.filter(Boolean).slice(0, 10) || [];
-  const scenes = supplied.length >= 3 ? supplied : defaultScenes(templateId, entrada);
+  const scenes = supplied.length >= 1 ? supplied : defaultScenes(templateId, entrada);
   const total = fitNarrationDuration(
     entrada.durationSeconds,
     entrada.narrationSeconds,
