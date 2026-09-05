@@ -2,6 +2,7 @@ import { hyperframesEnabled } from "../../cf-shared/hyperframes";
 import { mediaSegura } from "../../cf-shared/hyperframesTemplates";
 import { copyToBucket, type R2Bucket } from "../../cf-shared/mediaStore";
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
 import { fetchWithTimeout, withTimeout } from "../../cf-shared/timeout";
 
 interface KvNamespace {
@@ -51,22 +52,35 @@ function baseUrl(env: Env): string {
   return (env.BYTEPLUS_API_BASE_URL || "https://ark.ap-southeast.bytepluses.com/api/v3").replace(/\/$/, "");
 }
 
-async function appBytePlusConfig(env: Env): Promise<Env> {
-  if (!env.PMIA_KV) return env;
+/**
+ * `herdar` é falso para cliente: a variável de ambiente é a chave PAGA do dono,
+ * e um cliente caindo nela geraria vídeo com o crédito de outra pessoa.
+ */
+async function appBytePlusConfig(env: Env, herdar: boolean): Promise<Env> {
+  const doAmbiente = herdar
+    ? {
+        BYTEPLUS_API_KEY: env.BYTEPLUS_API_KEY,
+        BYTEPLUS_API_BASE_URL: env.BYTEPLUS_API_BASE_URL,
+        BYTEPLUS_IMAGE_MODEL: env.BYTEPLUS_IMAGE_MODEL,
+        BYTEPLUS_VIDEO_MODEL: env.BYTEPLUS_VIDEO_MODEL,
+      }
+    : { BYTEPLUS_API_KEY: "", BYTEPLUS_API_BASE_URL: undefined, BYTEPLUS_IMAGE_MODEL: undefined, BYTEPLUS_VIDEO_MODEL: undefined };
+
+  if (!env.PMIA_KV) return { ...env, ...doAmbiente };
   try {
     const raw = await env.PMIA_KV.get("api_keys");
     const keys = raw ? (JSON.parse(raw) as Record<string, string>) : {};
-    // A Central de APIs é a fonte principal. Variáveis continuam como fallback
-    // temporário para não quebrar instalações que já as usavam.
+    // A Central de APIs é a fonte principal; o ambiente só entra para quem pode
+    // herdá-lo.
     return {
       ...env,
-      BYTEPLUS_API_KEY: keys.byteplus || env.BYTEPLUS_API_KEY,
-      BYTEPLUS_API_BASE_URL: keys.byteplus_base_url || env.BYTEPLUS_API_BASE_URL,
-      BYTEPLUS_IMAGE_MODEL: keys.byteplus_image_model || env.BYTEPLUS_IMAGE_MODEL,
-      BYTEPLUS_VIDEO_MODEL: keys.byteplus_video_model || env.BYTEPLUS_VIDEO_MODEL,
+      BYTEPLUS_API_KEY: keys.byteplus || doAmbiente.BYTEPLUS_API_KEY,
+      BYTEPLUS_API_BASE_URL: keys.byteplus_base_url || doAmbiente.BYTEPLUS_API_BASE_URL,
+      BYTEPLUS_IMAGE_MODEL: keys.byteplus_image_model || doAmbiente.BYTEPLUS_IMAGE_MODEL,
+      BYTEPLUS_VIDEO_MODEL: keys.byteplus_video_model || doAmbiente.BYTEPLUS_VIDEO_MODEL,
     };
   } catch {
-    return env;
+    return { ...env, ...doAmbiente };
   }
 }
 
@@ -216,7 +230,7 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   // Pelo token do MCP ainda não há conta: o MCP por cliente é a fase seguinte,
   // e até lá esse caminho continua vendo o KV inteiro, como sempre viu.
   const envDaConta: Env = { ...env, PMIA_KV: kvDoPedido(env, identidade) };
-  const configuredEnv = await appBytePlusConfig(envDaConta);
+  const configuredEnv = await appBytePlusConfig(envDaConta, podeHerdarChaveDoDono(env, identidade));
   const missing = configured(configuredEnv);
   if (missing) return json({ error: missing }, 503);
 

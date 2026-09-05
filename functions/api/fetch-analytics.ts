@@ -5,6 +5,7 @@
 
 import { fetchAnalytics } from "../../cf-shared/analytics";
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { chaveZernio } from "../../cf-shared/chavesDaConta";
 import { type KVNamespace } from "../../cf-shared/kvStore";
 import { accountsForProfile } from "../../cf-shared/profiles";
 
@@ -20,8 +21,15 @@ const cors: Record<string, string> = {
 
 // The profile is part of the key: two profiles have different accounts, so a
 // single shared entry would serve one brand's numbers to the other.
-const cacheUrlFor = (profileId: string) =>
-  `https://cache.internal/analytics_30d?profile=${encodeURIComponent(profileId)}`;
+/**
+ * A CHAVE DO CACHE PRECISA DA CONTA.
+ *
+ * Sem o id da conta aqui, o resultado guardado para o perfil "all" de um
+ * cliente seria servido ao perfil "all" de outro — um vazamento que não passa
+ * pelo KV nem pela sessão, e que nenhum isolamento de armazenamento pegaria.
+ */
+const cacheUrlFor = (profileId: string, contaId: string) =>
+  `https://cache.internal/analytics_30d?conta=${encodeURIComponent(contaId)}&profile=${encodeURIComponent(profileId)}`;
 
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
@@ -37,8 +45,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   // Os números são das contas do cliente.
   const kv = kvDoPedido(env, identidade);
-  if (!env.ZERNIO_API_KEY) {
-    return new Response(JSON.stringify({ noAccounts: true, reason: "ZERNIO_API_KEY não configurada" }), {
+  // A chave é de quem pediu: com uma chave global, o painel do cliente mostraria
+  // os números do dono. Sem chave, "nenhuma conta" — que é a verdade para ele.
+  const zernio = await chaveZernio(env, kv, identidade);
+  if (!zernio) {
+    return new Response(JSON.stringify({ noAccounts: true, reason: "Chave do Zernio não cadastrada" }), {
       status: 200,
       headers: { ...cors, "Content-Type": "application/json" },
     });
@@ -48,7 +59,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const forceRefresh = url.searchParams.get("refresh") === "true";
   const { profileId, accountIds } = await accountsForProfile(kv, url.searchParams.get("profile_id"));
   const cache = (caches as unknown as { default: Cache }).default;
-  const cacheKey = new Request(cacheUrlFor(profileId));
+  const cacheKey = new Request(cacheUrlFor(profileId, identidade.conta?.id || "dono"));
 
   if (!forceRefresh) {
     const cached = await cache.match(cacheKey);
@@ -59,7 +70,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   }
 
   try {
-    const result = await fetchAnalytics(env.ZERNIO_API_KEY, { accountIds });
+    const result = await fetchAnalytics(zernio, { accountIds });
     const payload = JSON.stringify(result);
     // Cache successful results for 1 hour.
     if (!(result as { noAccounts?: boolean }).noAccounts) {
