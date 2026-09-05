@@ -57,7 +57,7 @@ const cors: Record<string, string> = {
 };
 
 function json(payload: unknown, status = 200): Response {
-  return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
+  return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "no-store" } });
 }
 
 /** Guarda o projeto e mantém o índice da listagem. */
@@ -101,6 +101,19 @@ export const onRequest = async (context: {
     Boolean,
   );
   const [recurso, id, acao] = partes;
+
+  if (request.method === "POST" && recurso === "render" && id && acao === "cancel") {
+    if (!env.HYPERFRAMES_WORKER_URL || !env.HYPERFRAMES_SECRET) return json({ error: "Renderer não configurado." }, 503);
+    try {
+      const result = await fetchWithTimeout(`${env.HYPERFRAMES_WORKER_URL.replace(/\/$/, "")}/jobs/${encodeURIComponent(id)}/cancel`, {
+        method: "POST", headers: { authorization: `Bearer ${env.HYPERFRAMES_SECRET}`, "content-type": "application/json" }, body: "{}",
+      }, 25_000);
+      const data = await result.json().catch(() => ({ error: "O renderer não confirmou o cancelamento." }));
+      return json(data, result.status);
+    } catch {
+      return json({ error: "Não foi possível confirmar que o servidor parou. Tente parar novamente." }, 502);
+    }
+  }
 
   // ── Formatos: a tela precisa deles para montar o seletor.
   if (request.method === "GET" && recurso === "formats") {
@@ -233,7 +246,21 @@ export const onRequest = async (context: {
   // Lê direto do KV, o mesmo namespace onde o Worker escreve. Passar pelo
   // Worker aqui só somaria uma ida e volta a cada 2 segundos de polling.
   if (request.method === "GET" && recurso === "render" && id) {
-    const job = await readRecord<Record<string, unknown>>(kv, jobKey(id));
+    let job: Record<string, unknown> | null = null;
+    // Lê o dono do job: o espelho KV pode estar atrasado. Apenas Workers
+    // antigos (rota 404) usam o fallback durante a atualização gradual.
+    if (env.HYPERFRAMES_WORKER_URL && env.HYPERFRAMES_SECRET) {
+      try {
+        const result = await fetchWithTimeout(`${env.HYPERFRAMES_WORKER_URL.replace(/\/$/, "")}/jobs/${encodeURIComponent(id)}`, {
+          headers: { authorization: `Bearer ${env.HYPERFRAMES_SECRET}` },
+        }, 15_000);
+        if (result.ok) job = (await result.json() as { job: Record<string, unknown> }).job;
+        else if (result.status !== 404) return json({ error: `Falha ao consultar renderer (${result.status}).` }, 502);
+      } catch {
+        return json({ error: "O servidor não respondeu à consulta de andamento. O render pode continuar; tente consultar novamente." }, 502);
+      }
+    }
+    if (!job) job = await readRecord<Record<string, unknown>>(kv, jobKey(id));
     if (!job) return json({ error: "Renderização não encontrada" }, 404);
 
     // ── O vídeo pronto entra na biblioteca AQUI, e não no Worker.

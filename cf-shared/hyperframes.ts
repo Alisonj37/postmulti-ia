@@ -13,7 +13,7 @@ import type { RenderStatus } from "../workers/hyperframes/src/types";
 export type { RenderStatus };
 
 /** Estados em que uma renderização ainda está viva. */
-const EM_ANDAMENTO: RenderStatus[] = ["queued", "preparing", "rendering", "uploading"];
+const EM_ANDAMENTO: RenderStatus[] = ["queued", "preparing", "rendering", "uploading", "cancelling"];
 
 export function emAndamento(status: RenderStatus): boolean {
   return EM_ANDAMENTO.includes(status);

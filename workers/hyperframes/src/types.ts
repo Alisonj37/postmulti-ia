@@ -12,6 +12,7 @@ export type RenderStatus =
   | "uploading"
   | "completed"
   | "failed"
+  | "cancelling"
   | "cancelled";
 
 /**
@@ -21,7 +22,7 @@ export type RenderStatus =
  * aconteceu. Nada de barra que anda sozinha enquanto o processo está parado —
  * é isso que faz o usuário esperar dez minutos por algo que já morreu.
  */
-export const PROGRESS: Record<Exclude<RenderStatus, "draft" | "failed" | "cancelled">, number> = {
+export const PROGRESS: Record<Exclude<RenderStatus, "draft" | "failed" | "cancelling" | "cancelled">, number> = {
   queued: 0,
   preparing: 10,
   rendering: 20,

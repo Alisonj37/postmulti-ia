@@ -10,7 +10,8 @@
     "lint": "eslint .",
     "typecheck": "tsc -b --pretty false",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "vitest run && npm run test:hyperframes-manual",
+    "test:hyperframes-manual": "node --test scripts/test-hyperframes-manual.mjs",
     "test:watch": "vitest",
     "check:bundle": "node scripts/checar-bundle.mjs dist"
   },

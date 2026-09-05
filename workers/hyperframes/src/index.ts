@@ -53,6 +53,17 @@ export default {
 
     if (!autorizado(request, env)) return json({ error: "Não autorizado" }, 401);
 
+    const jobRoute = url.pathname.match(/^\/jobs\/([^/]+)(?:\/(cancel|progress))?$/);
+    if (jobRoute && ((request.method === "GET" && !jobRoute[2]) || (request.method === "POST" && jobRoute[2]))) {
+      const jobId = jobRoute[1];
+      const stub = env.RENDER_JOB.get(env.RENDER_JOB.idFromName(jobId));
+      if (request.method === "GET") return stub.fetch(`https://render-job/status?jobId=${encodeURIComponent(jobId)}`);
+      const body = await request.json().catch(() => ({})) as Record<string, unknown>;
+      return stub.fetch(`https://render-job/${jobRoute[2]}`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, jobId }),
+      });
+    }
+
     // NARRAÇÃO. Passa direto para o container, que é onde o cliente do Edge
     // consegue viver: ele fala por WebSocket com um token calculado na hora.
     //
@@ -125,36 +136,6 @@ export default {
       return json({ ok: true, jobId, status: "queued" }, 202);
     }
 
-    // Progresso real vindo de dentro do Container. Chega com o mesmo segredo,
-    // então já passou pela autorização acima.
-    const progresso = url.pathname.match(/^\/jobs\/([^/]+)\/progress$/);
-    if (request.method === "POST" && progresso) {
-      const jobId = progresso[1];
-      const { step, stage, progress } = (await request.json()) as { step?: string; stage?: string; progress?: number };
-      const raw = await env.PMIA_KV.get(jobKey(jobId));
-      if (raw) {
-        const atual = JSON.parse(raw) as RenderJobRecord;
-        // Só enriquece o texto da etapa: o STATUS quem manda é o Durable
-        // Object. Um aviso de progresso atrasado não pode ressuscitar um job
-        // que já falhou ou foi cancelado.
-        if (atual.status === "preparing" || atual.status === "rendering") {
-          await env.PMIA_KV.put(
-            jobKey(jobId),
-            JSON.stringify({
-              ...atual,
-              stage: step || atual.stage,
-              progress:
-                typeof progress === "number" && Number.isFinite(progress)
-                  ? Math.max(atual.progress, Math.min(94, Math.round(progress)))
-                  : atual.progress,
-              updatedAt: Date.now(),
-            }),
-            { expirationTtl: 60 * 60 * 24 * 7 },
-          );
-        }
-      }
-      return new Response(null, { status: 204 });
-    }
 
     return json({ error: "not found" }, 404);
   },

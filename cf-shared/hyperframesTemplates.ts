@@ -103,6 +103,8 @@ export interface TemplateInput {
   motion?: MotionEffect;
   transition?: TransitionKind;
   scenes?: TemplateSceneInput[];
+  /** Montagem manual: espaços de duração igual; padrão editorial preservado. */
+  equalSceneTiming?: boolean;
   width: number;
   height: number;
   durationSeconds: number;
@@ -212,16 +214,24 @@ export interface SceneTiming {
 }
 
 /** 10s/3 cenas preserva 0–2.5, 2.5–7, 7–10; roteiros maiores ganham mais cenas. */
-export function buildAdaptiveTimeline(durationSeconds: number, sceneCount = 3): SceneTiming[] {
+export function buildAdaptiveTimeline(durationSeconds: number, sceneCount = 3, equalTiming = false): SceneTiming[] {
   // A duração pode crescer um pouco além da escolhida quando a fala real exige
   // isso. Cortar a última frase para obedecer um número do seletor é sempre
   // pior do que preservar alguns décimos de segundo da cena final.
   const total = Math.max(2, Number(durationSeconds) || 10);
-  const count = Math.min(10, Math.max(3, Math.round(sceneCount) || 3));
+  const count = Math.min(10, Math.max(1, Math.round(sceneCount) || 3));
   const transitionSeconds = Math.min(0.4, Math.max(0.2, total * 0.03));
   const logical: Array<{ role: SceneTiming["role"]; start: number; end: number }> = [];
 
-  if (count === 3) {
+  if (equalTiming || count < 3) {
+    for (let index = 0; index < count; index++) {
+      logical.push({
+        role: index === 0 ? "hook" : index === count - 1 ? "closing" : "content",
+        start: total * index / count,
+        end: total * (index + 1) / count,
+      });
+    }
+  } else if (count === 3) {
     const firstEnd = Math.round(total * 0.25 * 1000) / 1000;
     const secondEnd = Math.round(total * 0.7 * 1000) / 1000;
     logical.push(
@@ -551,13 +561,13 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
   const width = Math.max(2, Math.round(entrada.width));
   const height = Math.max(2, Math.round(entrada.height));
   const supplied = entrada.scenes?.filter(Boolean).slice(0, 10) || [];
-  const scenes = supplied.length >= 3 ? supplied : defaultScenes(templateId, entrada);
+  const scenes = supplied.length ? supplied : defaultScenes(templateId, entrada);
   const total = fitNarrationDuration(
     entrada.durationSeconds,
     entrada.narrationSeconds,
     entrada.timedCaptions || [],
   );
-  const timeline = buildAdaptiveTimeline(total, scenes.length);
+  const timeline = buildAdaptiveTimeline(total, scenes.length, entrada.equalSceneTiming);
   const blocks = timeline.map((timing, index) => renderScene(scenes[index] || {}, timing, width, index * 10));
   const tweens = timeline.map((timing, index) =>
     sceneTweens(scenes[index] || {}, timing, width, index === timeline.length - 1),

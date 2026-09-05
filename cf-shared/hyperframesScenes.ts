@@ -122,9 +122,8 @@ export function planScriptScenes(
   const clean = cleanText(script);
   if (!clean) return [];
   // A montagem com mídias próprias pode pedir uma quantidade exata de cenas.
-  // Mantemos de 3 a 10 porque esse é o limite validado pelo template e pelo
-  // renderizador.
-  const count = Math.min(10, Math.max(3, Math.round(options.sceneCount || recommendedSceneCount(durationSeconds))));
+  // O padrão editorial continua igual; a quantidade explícita aceita 1–10.
+  const count = Math.min(10, Math.max(1, Math.round(options.sceneCount || recommendedSceneCount(durationSeconds))));
   const chunks = splitIntoChunks(clean, count);
   const topic = cleanText(options.topic || chunks[0] || clean);
 
@@ -143,7 +142,7 @@ export function planScriptScenes(
       mediaType: "image",
       mediaFit: "cover",
       overlay: true,
-      layout: last ? "closing-card" : LAYOUTS[index % LAYOUTS.length],
+      layout: last && !first ? "closing-card" : LAYOUTS[index % LAYOUTS.length],
       motion: last ? "scaleIn" : MOTIONS[index % MOTIONS.length],
       transition: TRANSITIONS_BY_INDEX[index % TRANSITIONS_BY_INDEX.length],
       query: chunk ? sceneSearchQuery(topic, chunk) : "",

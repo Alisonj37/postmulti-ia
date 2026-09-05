@@ -19,7 +19,10 @@ export class ModuloDesligado extends Error {
 }
 
 async function chamar<T>(caminho: string, init?: RequestInit): Promise<T> {
-  const r = await apiFetch(`/api/hyperframes${caminho}`, init);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30_000);
+  try {
+  const r = await apiFetch(`/api/hyperframes${caminho}`, { ...init, signal: controller.signal, cache: "no-store" });
   const dados = (await r.json().catch(() => ({}))) as Record<string, unknown>;
 
   if (r.status === 503 && typeof dados.comoLigar === "string") {
@@ -27,6 +30,12 @@ async function chamar<T>(caminho: string, init?: RequestInit): Promise<T> {
   }
   if (!r.ok) throw new Error((dados.error as string) || `Erro ${r.status}`);
   return dados as T;
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error("O servidor demorou a responder. O trabalho pode continuar; consulte o andamento antes de tentar gerar novamente.");
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 const corpoJson = (corpo: unknown): RequestInit => ({
@@ -52,6 +61,8 @@ export interface RenderJob {
   jobId: string;
   status: string;
   progress: number;
+  updatedAt?: number;
+  createdAt?: number;
   stage?: string;
   failedStage?: string;
   errorMessage?: string;
@@ -87,6 +98,7 @@ export const requestRender = (projectId: string, quality: RenderQuality) =>
   );
 
 export const getRenderStatus = (jobId: string) => chamar<{ job: RenderJob }>(`/render/${jobId}`);
+export const cancelRender = (jobId: string) => chamar<{ job: RenderJob }>(`/render/${jobId}/cancel`, corpoJson({}));
 
 export interface GeneratedVideoScript {
   title: string;

@@ -24,6 +24,7 @@ import {
   RefreshCw,
   Trash2,
   ChevronDown,
+  Square,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -52,6 +53,7 @@ import { estimarCusto, emMinutos } from "../../cf-shared/hyperframesCusto";
 import { planScriptScenes } from "../../cf-shared/hyperframesScenes";
 import {
   ModuloDesligado,
+  cancelRender,
   createProject,
   CLIMAS_MUSICA,
   VOZES_NARRACAO,
@@ -72,7 +74,8 @@ import {
 const POLL_MS = 3000;
 
 /** Estados em que ainda faz sentido continuar perguntando. */
-const VIVOS = ["queued", "preparing", "rendering", "uploading"];
+const VIVOS = ["queued", "preparing", "rendering", "uploading", "cancelling"];
+const ACTIVE_RENDER_KEY = "hf-active-render";
 const BYTEPLUS_IMAGE_MODELS = [{ id: "seedream-4-5-251128", label: "Seedream 4.5 — melhor qualidade" }, { id: "seedream-4-0-250828", label: "Seedream 4.0 — reserva" }];
 const BYTEPLUS_VIDEO_MODELS = [{ id: "seedance-1-5-pro-251215", label: "Seedance 1.5 Pro — melhor qualidade" }, { id: "seedance-1-0-pro-250528", label: "Seedance 1.0 Pro — reserva" }, { id: "seedance-1-0-pro-fast-251015", label: "Seedance 1.0 Pro Fast — mais rápido" }];
 
@@ -128,6 +131,9 @@ export default function HyperframesStudio() {
 
   const [projectId, setProjectId] = useState<string | null>(null);
   const [job, setJob] = useState<RenderJob | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [pollAttempt, setPollAttempt] = useState(0);
   const [enviando, setEnviando] = useState(false);
   const [desligado, setDesligado] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -135,7 +141,7 @@ export default function HyperframesStudio() {
   const formato = FORMATOS[aspectRatio];
   // A linha do tempo aceita no máximo dez cenas. Para 60 segundos, o padrão
   // de 10 segundos por cena cria exatamente seis espaços para os clipes.
-  const quantidadeCenasProprias = Math.min(10, Math.max(3, Math.ceil(duracao / duracaoPorCena)));
+  const quantidadeCenasProprias = Math.min(10, Math.max(1, Math.ceil(duracao / duracaoPorCena)));
   const segundosPorCenaPropria = Math.round((duracao / quantidadeCenasProprias) * 10) / 10;
 
   // A DURAÇÃO QUE VAI SER RENDERIZADA, e não a do seletor: o template cresce o
@@ -169,7 +175,8 @@ export default function HyperframesStudio() {
         musicUrl,
         captions,
         timedCaptions: legendasCronometradas,
-        scenes: scenes.length >= 3 ? scenes : undefined,
+        scenes: scenes.length ? scenes : undefined,
+        equalSceneTiming: true,
         width: formato.width,
         height: formato.height,
         durationSeconds: duracao,
@@ -311,6 +318,7 @@ export default function HyperframesStudio() {
   }, [climaMusica, duracao]);
 
   const gerarRoteiroPorTema = useCallback(async () => {
+    if (rodando) return;
     const topic = scriptTopic.trim();
     if (!topic) {
       toast.error("Digite o tema que deseja pesquisar.");
@@ -338,9 +346,10 @@ export default function HyperframesStudio() {
     } finally {
       setGeneratingScript(false);
     }
-  }, [scriptTopic, duracao, scriptProvider, researchScript]);
+  }, [scriptTopic, duracao, scriptProvider, researchScript, rodando]);
 
   const montarMinhasCenas = useCallback(() => {
+    if (rodando) return;
     setJob(null);
     // Sem roteiro, usamos rótulos neutros só para abrir os espaços de mídia.
     // O planejador compartilhado continua retornando vazio para entrada vazia,
@@ -353,7 +362,7 @@ export default function HyperframesStudio() {
       logoUrl,
       sceneCount: quantidadeCenasProprias,
     });
-    if (planned.length < 3) {
+    if (!planned.length) {
       toast.error("Não foi possível preparar as cenas.");
       return;
     }
@@ -362,9 +371,10 @@ export default function HyperframesStudio() {
     toast.success(
       `${planned.length} cenas preparadas para ${duracao}s (cerca de ${segundosPorCenaPropria}s por cena). Escolha os clipes ou imagens na Biblioteca.`,
     );
-  }, [script, duracao, brand, cta, logoUrl, quantidadeCenasProprias, segundosPorCenaPropria]);
+  }, [script, duracao, brand, cta, logoUrl, quantidadeCenasProprias, segundosPorCenaPropria, rodando]);
 
   const montarCenasDoRoteiro = useCallback(async () => {
+    if (rodando) return;
     if (!script.trim()) {
       toast.error("Escreva o roteiro ou tema do vídeo primeiro.");
       return;
@@ -372,8 +382,8 @@ export default function HyperframesStudio() {
     setMontandoCenas(true);
     setJob(null);
     try {
-      const planned = planScriptScenes(script, duracao, { topic: script, brand, cta, logoUrl });
-      if (planned.length < 3) throw new Error("O roteiro não gerou cenas suficientes.");
+      const planned = planScriptScenes(script, duracao, { topic: script, brand, cta, logoUrl, sceneCount: quantidadeCenasProprias });
+      if (!planned.length) throw new Error("O roteiro não gerou cenas suficientes.");
       setScenes(planned);
       const result = await findFreeSceneAssets(planned.map((scene) => scene.query), formato, {
         sceneTexts: planned.map((scene) => [scene.headline, scene.body].filter(Boolean).join(". ")),
@@ -413,18 +423,19 @@ export default function HyperframesStudio() {
     } finally {
       setMontandoCenas(false);
     }
-  }, [script, duracao, brand, cta, logoUrl, formato]);
+  }, [script, duracao, brand, cta, logoUrl, formato, quantidadeCenasProprias, rodando]);
 
   const montarCenasBytePlus = useCallback(
     async (kind: "image" | "video") => {
+    if (rodando) return;
       if (!script.trim()) {
         toast.error("Escreva o roteiro ou tema antes de gerar as cenas.");
         return;
       }
       setGerandoBytePlus(kind);
       try {
-        const planned = planScriptScenes(script, duracao, { brand, cta, logoUrl });
-        if (planned.length < 3) throw new Error("O roteiro não gerou cenas suficientes.");
+        const planned = planScriptScenes(script, duracao, { brand, cta, logoUrl, sceneCount: quantidadeCenasProprias });
+        if (!planned.length) throw new Error("O roteiro não gerou cenas suficientes.");
         const secondsPerVideoScene = kind === "video" ? Math.max(4, Math.min(12, Math.round(duracao / planned.length))) : 0;
         const ready = await Promise.all(
           planned.map(async (scene) => {
@@ -458,28 +469,73 @@ export default function HyperframesStudio() {
         setGerandoBytePlus(null);
       }
     },
-    [script, duracao, brand, cta, logoUrl, layout, motion, transition, aspectRatio, modeloImagem, modeloVideo],
+    [script, duracao, brand, cta, logoUrl, aspectRatio, modeloImagem, modeloVideo, quantidadeCenasProprias, rodando],
   );
 
-  // Enquanto o render acontece no servidor, a tela volta para perguntar. Sair
-  // da página e voltar não perde nada: o estado mora no KV, não aqui.
+  // Recupera o job da mesma aba sem disparar uma segunda renderização.
   useEffect(() => {
-    if (!rodando || !job) return;
-    const id = job.jobId;
-    const t = setInterval(async () => {
+    try {
+      const id = sessionStorage.getItem(ACTIVE_RENDER_KEY);
+      if (id) setJob({ jobId: id, status: "queued", progress: 0 });
+    } catch { /* armazenamento pode estar bloqueado */ }
+  }, []);
+
+  const activeJobId = rodando ? job?.jobId : undefined;
+  useEffect(() => {
+    if (!activeJobId) return;
+    let disposed = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
+    const poll = async () => {
       try {
-        const { job: atual } = await getRenderStatus(id);
-        setJob(atual);
-      } catch {
-        /* falha de rede numa consulta não deve derrubar o acompanhamento */
+        const { job: atual } = await getRenderStatus(activeJobId);
+        if (disposed) return;
+        if (!atual?.jobId || typeof atual.status !== "string") throw new Error("Resposta de andamento inválida.");
+        failures = 0;
+        setPollError(atual.updatedAt && Date.now() - atual.updatedAt > 180_000 && VIVOS.includes(atual.status)
+          ? "Sem atualização há mais de 3 minutos. O servidor ainda não confirmou conclusão ou falha. Você pode parar a geração."
+          : null);
+        setJob(current => current?.jobId === atual.jobId && ["completed", "failed", "cancelled"].includes(current.status) ? current : atual);
+        if (!VIVOS.includes(atual.status)) {
+          try { sessionStorage.removeItem(ACTIVE_RENDER_KEY); } catch { /* opcional */ }
+          return;
+        }
+      } catch (error) {
+        if (disposed) return;
+        failures++;
+        setPollError(`Não consegui atualizar o andamento: ${error instanceof Error ? error.message : "falha de conexão"}${failures >= 5 ? " A consulta automática foi pausada; o trabalho não foi cancelado." : " Tentando novamente…"}`);
+        if (failures >= 5) return;
       }
-    }, POLL_MS);
-    return () => clearInterval(t);
-  }, [rodando, job]);
+      if (!disposed) timer = setTimeout(poll, POLL_MS);
+    };
+    void poll();
+    return () => { disposed = true; clearTimeout(timer); };
+  }, [activeJobId, pollAttempt]);
+
+  const pararRender = async () => {
+    if (!job || cancelling) return;
+    setCancelling(true);
+    try {
+      const result = await cancelRender(job.jobId);
+      setJob(result.job);
+      setPollError(null);
+      if (!VIVOS.includes(result.job.status)) {
+        try { sessionStorage.removeItem(ACTIVE_RENDER_KEY); } catch { /* opcional */ }
+      }
+    } catch (error) {
+      setPollError(error instanceof Error ? error.message : "O cancelamento não foi confirmado. Tente novamente.");
+    } finally { setCancelling(false); }
+  };
 
   const renderizar = useCallback(
     async (quality: RenderQuality) => {
+      if (rodando || enviando) return;
+      if (scenes.length && scenes.some(scene => !scene.mediaUrl?.trim())) {
+        toast.error("Escolha a imagem ou o vídeo de todas as cenas antes de renderizar.");
+        return;
+      }
       setEnviando(true);
+      setPollError(null);
       setJob(null);
       try {
         // Salva antes de renderizar: o que vai para o container é o projeto
@@ -501,6 +557,7 @@ export default function HyperframesStudio() {
           toast.info("Este vídeo já está sendo gerado — acompanhando o que já estava em andamento.");
         }
         setJob({ jobId: r.jobId, status: r.status, progress: 0 });
+        try { sessionStorage.setItem(ACTIVE_RENDER_KEY, r.jobId); } catch { /* opcional */ }
       } catch (e) {
         if (e instanceof ModuloDesligado) setDesligado(e.comoLigar);
         else toast.error(e instanceof Error ? e.message : "Erro desconhecido");
@@ -508,7 +565,7 @@ export default function HyperframesStudio() {
         setEnviando(false);
       }
     },
-    [title, templateId, aspectRatio, composicao, projectId],
+    [title, templateId, aspectRatio, composicao, projectId, rodando, enviando, scenes],
   );
 
   if (desligado) {
@@ -608,7 +665,7 @@ export default function HyperframesStudio() {
                 <Label className="text-xs">Tempo por cena</Label>
                 <Select value={String(duracaoPorCena)} onValueChange={(value) => setDuracaoPorCena(Number(value))}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>{[4, 5, 6, 10, 12, 15, 20].map((seconds) => <SelectItem key={seconds} value={String(seconds)}>{seconds} segundos</SelectItem>)}</SelectContent>
+                  <SelectContent>{[1, 2, 3, 4, 5, 6, 10, 12, 15, 20].map((seconds) => <SelectItem key={seconds} value={String(seconds)}>{seconds} segundos</SelectItem>)}</SelectContent>
                 </Select>
               </div>
               <div className="rounded-md border border-border bg-background/60 px-3 py-2">
@@ -616,7 +673,7 @@ export default function HyperframesStudio() {
                 <p className="text-[11px] text-muted-foreground">~{segundosPorCenaPropria}s por cena · {duracao}s final</p>
               </div>
             </div>
-            <Button className="w-full gap-2" onClick={montarMinhasCenas} disabled={!!gerandoBytePlus || montandoCenas}>
+            <Button className="w-full gap-2" onClick={montarMinhasCenas} disabled={!!gerandoBytePlus || montandoCenas || rodando}>
               <Images className="w-4 h-4" />
               Criar {quantidadeCenasProprias} cenas para montar
             </Button>
@@ -629,11 +686,11 @@ export default function HyperframesStudio() {
                 <div className="space-y-1"><Label className="text-xs">Modelo de vídeo</Label><Select value={modeloVideo} onValueChange={setModeloVideo}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{BYTEPLUS_VIDEO_MODELS.map((m) => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}</SelectContent></Select></div>
               </div>
               <div className="grid gap-2">
-                <Button variant="outline" className="w-full gap-2" onClick={() => void montarCenasBytePlus("image")} disabled={!!gerandoBytePlus || montandoCenas}>
+                <Button variant="outline" className="w-full gap-2" onClick={() => void montarCenasBytePlus("image")} disabled={!!gerandoBytePlus || montandoCenas || rodando}>
                   {gerandoBytePlus === "image" ? <Loader2 className="w-4 h-4 animate-spin" /> : <WandSparkles className="w-4 h-4" />}
                   {gerandoBytePlus === "image" ? "Gerando imagens realistas..." : "Criar imagens realistas com Seedream"}
                 </Button>
-                <Button variant="outline" className="w-full gap-2" onClick={() => void montarCenasBytePlus("video")} disabled={!!gerandoBytePlus || montandoCenas}>
+                <Button variant="outline" className="w-full gap-2" onClick={() => void montarCenasBytePlus("video")} disabled={!!gerandoBytePlus || montandoCenas || rodando}>
                   {gerandoBytePlus === "video" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
                   {gerandoBytePlus === "video" ? "Gerando vídeos realistas..." : "Criar vídeos com Seedance"}
                 </Button>
@@ -644,7 +701,7 @@ export default function HyperframesStudio() {
               </div>
             </div>
           </div>
-          {scenes.length >= 3 && (
+          {scenes.length > 0 && (
             <div className="space-y-3 rounded-xl border border-border p-3">
               <div className="flex items-center justify-between gap-3">
                 <div>
@@ -659,7 +716,7 @@ export default function HyperframesStudio() {
               {scenes.map((scene, index) => (
                 <div key={index} className="space-y-3 rounded-lg bg-muted/35 p-3">
                   <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold text-foreground">Cena {index + 1} · ~{segundosPorCenaPropria}s</span>
+                    <span className="text-sm font-semibold text-foreground">Cena {index + 1} · ~{(duracaoFinal / scenes.length).toFixed(1)}s</span>
                     <span className="text-xs text-muted-foreground">
                       {index === 0 ? "Gancho" : index === scenes.length - 1 ? "Fechamento" : "Conteúdo"}
                     </span>
@@ -999,6 +1056,14 @@ export default function HyperframesStudio() {
           </div>
 
           {job && <EstadoDoRender job={job} titulo={title} />}
+          {pollError && <div role="alert" className="rounded-lg border border-amber-500/40 p-3 text-sm text-amber-500">
+            <p>{pollError}</p>
+            <Button type="button" variant="outline" className="mt-2" onClick={() => setPollAttempt(value => value + 1)}>Consultar novamente</Button>
+          </div>}
+          {rodando && <Button type="button" variant="destructive" className="w-full gap-2" disabled={cancelling} onClick={() => void pararRender()}>
+            {cancelling ? <Loader2 className="h-4 w-4 animate-spin" /> : <Square className="h-4 w-4" />}
+            {cancelling ? "Parando no servidor…" : "Parar geração"}
+          </Button>}
         </div>
       </div>
 
@@ -1029,6 +1094,8 @@ export default function HyperframesStudio() {
 
 function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
   const navigate = useNavigate();
+
+  if (job.status === "cancelled") return <div role="status" className="rounded-lg border border-border p-4 text-sm">Geração cancelada. Suas cenas e mídias foram preservadas.</div>;
 
   if (job.status === "completed") {
     return (

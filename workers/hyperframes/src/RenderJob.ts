@@ -96,24 +96,38 @@ function coverSvg(title: string, width = 1080, height = 1920): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0f172a"/><stop offset=".52" stop-color="#1d4ed8"/><stop offset="1" stop-color="#7c3aed"/></linearGradient><filter id="b"><feGaussianBlur stdDeviation="60"/></filter></defs><rect width="100%" height="100%" fill="url(#g)"/><circle cx="${Math.round(width * .82)}" cy="${Math.round(height * .2)}" r="${Math.round(width * .28)}" fill="#22d3ee" opacity=".32" filter="url(#b)"/><circle cx="${Math.round(width * .18)}" cy="${Math.round(height * .82)}" r="${Math.round(width * .25)}" fill="#f472b6" opacity=".25" filter="url(#b)"/><rect x="8%" y="16%" width="58" height="8" rx="4" fill="#67e8f9"/><text x="8%" y="13%" fill="#bae6fd" font-family="Arial, sans-serif" font-size="${Math.max(22, Math.round(font * .32))}" font-weight="700" letter-spacing="3">POSTMULTI IA</text>${text}</svg>`;
 }
 
-async function setStatus(env: Env, jobId: string, patch: Partial<RenderJobRecord>): Promise<void> {
-  const key = jobKey(jobId);
-  const raw = await env.PMIA_KV.get(key);
-  const atual: Partial<RenderJobRecord> = raw ? JSON.parse(raw) : {};
-  const proximo: RenderJobRecord = {
-    jobId,
-    status: "queued",
-    progress: 0,
-    retryCount: 0,
-    createdAt: Date.now(),
-    ...atual,
-    ...patch,
-    updatedAt: Date.now(),
-  } as RenderJobRecord;
-  await env.PMIA_KV.put(key, JSON.stringify(proximo), { expirationTtl: JOB_TTL_SECONDS });
-}
-
 export class RenderJob extends Container<Env> {
+  // Uma fila por DO serializa progresso, conclusão e cancelamento. KV é só
+  // espelho: callbacks atrasados não podem restaurar um estado antigo.
+  private writes: Promise<void> = Promise.resolve();
+  private cancelled = false;
+
+  private async readStatus(jobId: string): Promise<RenderJobRecord | undefined> {
+    const saved = await this.ctx.storage.get<RenderJobRecord>("job");
+    if (saved) return saved;
+    const raw = await this.env.PMIA_KV.get(jobKey(jobId));
+    return raw ? JSON.parse(raw) : undefined;
+  }
+
+  private setStatus(jobId: string, patch: Partial<RenderJobRecord>): Promise<void> {
+    const next = this.writes.then(async () => {
+      const current = await this.readStatus(jobId);
+      if (current && ["completed", "failed", "cancelled"].includes(current.status)) return;
+      if (current?.status === "cancelling" && patch.status !== "cancelled" && patch.status !== "cancelling") return;
+      const record = {
+        jobId, status: "queued", progress: 0, retryCount: 0, createdAt: Date.now(),
+        ...current, ...patch, updatedAt: Date.now(),
+      } as RenderJobRecord;
+      await this.ctx.storage.put("job", record);
+      await this.env.PMIA_KV.put(jobKey(jobId), JSON.stringify(record), { expirationTtl: JOB_TTL_SECONDS });
+    });
+    this.writes = next.catch(() => {});
+    return next;
+  }
+
+  private assertActive(): void {
+    if (this.cancelled) throw new Error("Renderização cancelada pelo usuário.");
+  }
   defaultPort = 8080;
   // MAIOR que CONTAINER_TIMEOUT_MS acima — a lição já registrada no editor de
   // vídeo: com sleepAfter menor que o teto do job, o Container dormia no meio
@@ -124,8 +138,49 @@ export class RenderJob extends Container<Env> {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
 
+    if (url.pathname === "/status") {
+      await this.writes;
+      const job = await this.readStatus(url.searchParams.get("jobId") || "");
+      return Response.json(job ? { job } : { error: "Renderização não encontrada" }, { status: job ? 200 : 404 });
+    }
+
+    if (url.pathname === "/progress" && request.method === "POST") {
+      const { jobId, step, progress } = await request.json() as { jobId: string; step?: string; progress?: number };
+      const current = await this.readStatus(jobId);
+      if (current && ["preparing", "rendering"].includes(current.status)) {
+        await this.setStatus(jobId, {
+          stage: step || current.stage,
+          progress: Number.isFinite(progress) ? Math.max(current.progress, Math.min(94, Math.round(progress!))) : current.progress,
+        });
+      }
+      return new Response(null, { status: 204 });
+    }
+
+    if (url.pathname === "/cancel" && request.method === "POST") {
+      const { jobId } = await request.json() as { jobId: string };
+      const current = await this.readStatus(jobId);
+      if (!current) return Response.json({ error: "Renderização não encontrada" }, { status: 404 });
+      if (["completed", "failed", "cancelled"].includes(current.status)) return Response.json({ job: current });
+      this.cancelled = true;
+      await this.setStatus(jobId, { status: "cancelling", stage: "interrompendo a geração" });
+      try {
+        const response = await this.fetchComPrazo(new Request("http://container/cancel", {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ jobId }),
+        }), 20_000);
+        if (!response.ok) throw new Error(`Cancelamento não confirmado pelo renderer (${response.status}).`);
+        await this.setStatus(jobId, { status: "cancelled", stage: "cancelado pelo usuário", errorMessage: undefined });
+        return Response.json({ job: await this.readStatus(jobId) });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Falha ao confirmar cancelamento.";
+        await this.setStatus(jobId, { status: "cancelling", errorMessage: message });
+        return Response.json({ error: message + " Tente parar novamente." }, { status: 502 });
+      }
+    }
+
     if (url.pathname === "/start" && request.method === "POST") {
       const payload = (await request.json()) as StartPayload;
+      const prior = await this.readStatus(payload.jobId);
+      if (prior && ["cancelling", "cancelled", "completed", "failed"].includes(prior.status)) return new Response(null, { status: 202 });
       // Responde já e renderiza depois: quem chamou não pode ficar segurando
       // a conexão por minutos — é a regra do 202 do plano.
       this.ctx.waitUntil(this.render(payload));
@@ -156,8 +211,9 @@ export class RenderJob extends Container<Env> {
     let etapa: RenderStatus = "queued";
 
     try {
+      this.assertActive();
       etapa = "preparing";
-      await setStatus(this.env, jobId, {
+      await this.setStatus(jobId, {
         status: etapa,
         progress: PROGRESS.preparing,
         stage: "montando a composição",
@@ -170,7 +226,8 @@ export class RenderJob extends Container<Env> {
       });
 
       etapa = "rendering";
-      await setStatus(this.env, jobId, { status: etapa, progress: PROGRESS.rendering, stage: "renderizando" });
+      await this.setStatus(jobId, { status: etapa, progress: PROGRESS.rendering, stage: "renderizando" });
+      this.assertActive();
 
       const resposta = await this.fetchComPrazo(
         new Request("http://container/render", {
@@ -195,9 +252,10 @@ export class RenderJob extends Container<Env> {
         const corpo = await resposta.text().catch(() => "");
         throw new Error(`O renderer respondeu ${resposta.status}: ${corpo.slice(0, 600)}`);
       }
+      this.assertActive();
 
       etapa = "uploading";
-      await setStatus(this.env, jobId, { status: etapa, progress: PROGRESS.uploading, stage: "salvando o vídeo" });
+      await this.setStatus(jobId, { status: etapa, progress: PROGRESS.uploading, stage: "salvando o vídeo" });
 
       // Hierarquia do plano (Fase 7), sem o nível de usuário: este aplicativo
       // tem um dono, não inquilinos. Ver docs/hyperframes-auditoria.md.
@@ -225,7 +283,8 @@ export class RenderJob extends Container<Env> {
         httpMetadata: { contentType: "image/svg+xml; charset=utf-8" },
       });
 
-      await setStatus(this.env, jobId, {
+      this.assertActive();
+      await this.setStatus(jobId, {
         status: "completed",
         progress: PROGRESS.completed,
         stage: "concluído",
@@ -248,7 +307,7 @@ export class RenderJob extends Container<Env> {
     } catch (e) {
       // failedStage guarda ONDE quebrou. Sem isso, "failed" sozinho manda a
       // pessoa procurar em todo lugar.
-      await setStatus(this.env, jobId, {
+      await this.setStatus(jobId, {
         status: "failed",
         failedStage: etapa,
         stage: "falhou",

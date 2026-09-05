@@ -12,7 +12,7 @@
 // container tem navegador e o outro não.
 
 import { createServer } from "node:http";
-import { spawn } from "node:child_process";
+import { run, renderScope } from "./processRunner.mjs";
 import { mkdir, rm, writeFile, readFile, stat, copyFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
@@ -41,6 +41,8 @@ const TMP_ROOT = "/tmp/postmulti";
  */
 const RENDER_TIMEOUT_MS = 10 * 60 * 1000;
 const MAX_BUNDLED_FILE_BYTES = 16 * 1024 * 1024;
+const activeRenders = new Map();
+const cancelledRenders = new Set();
 
 /**
  * Quanta memória este container REALMENTE tem, segundo o cgroup.
@@ -75,43 +77,6 @@ async function shellPathFromImage() {
   }
 }
 
-/** Roda um comando e devolve saída + código, sem nunca deixar processo órfão. */
-function run(cmd, args, { cwd, env, timeoutMs, onOutput } = {}) {
-  return new Promise((resolve) => {
-    const filho = spawn(cmd, args, { cwd, env: { ...process.env, ...env } });
-    let stdout = "";
-    let stderr = "";
-    let matouPorTempo = false;
-
-    const alarme = timeoutMs
-      ? setTimeout(() => {
-          matouPorTempo = true;
-          // SIGKILL e não SIGTERM: Chrome e ffmpeg travados ignoram o pedido
-          // educado, e é justamente o travado que precisamos matar.
-          filho.kill("SIGKILL");
-        }, timeoutMs)
-      : null;
-
-    filho.stdout?.on("data", (d) => {
-      const text = d.toString();
-      stdout += text;
-      onOutput?.(text);
-    });
-    filho.stderr?.on("data", (d) => {
-      const text = d.toString();
-      stderr += text;
-      onOutput?.(text);
-    });
-    filho.on("error", (e) => {
-      if (alarme) clearTimeout(alarme);
-      resolve({ code: -1, stdout, stderr: `${stderr}\n${e.message}`, matouPorTempo });
-    });
-    filho.on("close", (code) => {
-      if (alarme) clearTimeout(alarme);
-      resolve({ code, stdout, stderr, matouPorTempo });
-    });
-  });
-}
 
 async function probeOutput(outputPath) {
   const result = await run(
@@ -204,7 +169,8 @@ async function downloadAudio(track, destination, projectDir) {
   const control = new AbortController();
   const alarm = setTimeout(() => control.abort(), 60_000);
   try {
-    const response = await fetch(track.src, { signal: control.signal });
+    const renderSignal = renderScope.getStore();
+    const response = await fetch(track.src, { signal: renderSignal ? AbortSignal.any([control.signal, renderSignal]) : control.signal });
     if (!response.ok) throw new Error(`não respondeu (${response.status})`);
     const advertised = Number(response.headers.get("content-length") || 0);
     if (advertised > MAX_AUDIO_BYTES) throw new Error("passa de 32 MiB");
@@ -278,6 +244,7 @@ async function checa(cmd, args) {
 const GSAP_PATH = "/app-gsap.min.js";
 
 async function renderJob(body, aoProgredir) {
+  renderScope.getStore()?.throwIfAborted();
   const jobId = body.jobId || randomUUID();
   const workDir = path.join(TMP_ROOT, jobId);
   const projectDir = path.join(workDir, "project");
@@ -407,6 +374,25 @@ const server = createServer(async (req, res) => {
     res.end(JSON.stringify(corpo));
   };
 
+  if (req.method === "POST" && req.url === "/cancel") {
+    try {
+      const parts = [];
+      for await (const part of req) parts.push(part);
+      const { jobId } = JSON.parse(Buffer.concat(parts).toString("utf-8"));
+      if (typeof jobId !== "string" || !/^[a-zA-Z0-9_-]{1,100}$/.test(jobId)) return json(400, { error: "jobId inválido" });
+      cancelledRenders.add(jobId); // cobre cancelamento que chega antes de /render
+      const active = activeRenders.get(jobId);
+      if (active) {
+        active.control.abort(new Error("Renderização cancelada pelo usuário."));
+        await active.done.catch(() => {});
+      }
+      json(200, { jobId, status: "cancelled" });
+    } catch (error) {
+      json(500, { error: error.message });
+    }
+    return;
+  }
+
   // health = o processo está vivo. Barato de propósito: é chamado com
   // frequência e não pode custar um Chrome subindo.
   if (req.method === "GET" && req.url === "/health") {
@@ -498,9 +484,20 @@ const server = createServer(async (req, res) => {
       return;
     }
 
+    const jobId = body.jobId || randomUUID();
+    body.jobId = jobId;
+    if (!/^[a-zA-Z0-9_-]{1,100}$/.test(jobId)) return json(400, { error: "jobId inválido" });
+    if (cancelledRenders.has(jobId)) return json(409, { error: "Renderização cancelada." });
+    if (activeRenders.has(jobId)) return json(409, { error: "Renderização já está em andamento." });
+    const control = new AbortController();
+    // Um prazo para o pipeline inteiro, incluindo download, mux e streaming.
+    const deadline = setTimeout(() => control.abort(new Error("A renderização excedeu o prazo total de 10 minutos.")), RENDER_TIMEOUT_MS);
+    let settle;
+    const done = new Promise((resolve) => { settle = resolve; });
+    activeRenders.set(jobId, { control, done });
     let workDir;
     try {
-      const resultado = await renderJob(body, (step, stage, progress) => {
+      const resultado = await renderScope.run(control.signal, () => renderJob(body, (step, stage, progress) => {
         if (!body.progressCallbackUrl) return;
         // Aviso de progresso é melhor-esforço: se falhar, o render continua.
         fetch(body.progressCallbackUrl, {
@@ -511,8 +508,9 @@ const server = createServer(async (req, res) => {
           },
           body: JSON.stringify({ jobId: body.jobId, step, stage, progress }),
         }).catch(() => {});
-      });
+      }));
       workDir = resultado.workDir;
+      control.signal.throwIfAborted();
 
       // Streaming: o pico de memória vira o buffer do stream, não o tamanho do
       // vídeo. Foi o que evitou o OOM no container do editor.
@@ -529,7 +527,7 @@ const server = createServer(async (req, res) => {
         "x-render-warnings": String(resultado.warnings.length),
         ...probeHeaders,
       });
-      await pipeline(createReadStream(resultado.outPath), res);
+      await pipeline(createReadStream(resultado.outPath), res, { signal: control.signal });
     } catch (e) {
       console.error(
         JSON.stringify({
@@ -539,9 +537,12 @@ const server = createServer(async (req, res) => {
           message: e instanceof Error ? e.message : "Erro desconhecido",
         }),
       );
-      json(500, { error: e instanceof Error ? e.message : "Erro desconhecido", jobId: body.jobId });
+      json(500, { error: control.signal.aborted ? control.signal.reason.message : e instanceof Error ? e.message : "Erro desconhecido", jobId: body.jobId });
     } finally {
       if (workDir) await rm(workDir, { recursive: true, force: true }).catch(() => {});
+      clearTimeout(deadline);
+      activeRenders.delete(jobId);
+      settle();
     }
     return;
   }
