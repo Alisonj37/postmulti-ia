@@ -2,14 +2,13 @@ import { DEFAULT_SERVER_MODEL } from "../../cf-shared/aiModels";
 import { generateServerText, type ServerAiVendor } from "../../cf-shared/serverAi";
 import { searchAuto, type ScrapeKeys, type SearchResultItem } from "../../cf-shared/scraping";
 import { hyperframesEnabled } from "../../cf-shared/hyperframes";
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 
 interface KvNamespace {
   get(key: string): Promise<string | null>;
 }
 
-interface Env {
-  APP_PASSWORD?: string;
+interface Env extends AcessoEnv {
   HYPERFRAMES_ENABLED?: string;
   PMIA_KV?: KvNamespace;
 }
@@ -33,9 +32,9 @@ function json(payload: unknown, status = 200): Response {
 }
 
 async function storedKeys(env: Env): Promise<StoredKeys> {
-  if (!env.PMIA_KV) return {};
+  if (!kv) return {};
   try {
-    const raw = await env.PMIA_KV.get("api_keys");
+    const raw = await kv.get("api_keys");
     return raw ? (JSON.parse(raw) as StoredKeys) : {};
   } catch {
     return {};
@@ -96,7 +95,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
   if (request.method !== "POST") return json({ error: "Método não suportado" }, 405);
   if (!hyperframesEnabled(env.HYPERFRAMES_ENABLED)) return json({ error: "HyperFrames está desligado" }, 503);
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // O roteiro usa a chave de IA do cliente.
+  const kv = kvDoPedido(env, identidade);
 
   const body = (await request.json().catch(() => ({}))) as {
     topic?: unknown;

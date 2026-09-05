@@ -5,14 +5,11 @@
 // Cloudflare KV namespace as the API keys store. Session-protected.
 // Route: /api/meta-accounts   GET | POST {account} | DELETE {id}
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { filterAccountsByProfile, loadAssignments, resolveProfileId } from "../../cf-shared/profiles";
 import { readList, writeList, removeById, maskSecret, resolveSecret, type KVNamespace } from "../../cf-shared/kvStore";
 
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 export const KV_KEY = "meta_accounts";
 
@@ -40,15 +37,19 @@ function json(payload: unknown, status = 200): Response {
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
-  const kvConfigured = !!env.PMIA_KV;
+  // As contas da Meta são do cliente: token e segredo de app dele.
+  const kv = kvDoPedido(env, identidade);
+
+  const kvConfigured = !!kv;
 
   if (request.method === "GET") {
-    const all = await readList<MetaAccount>(env.PMIA_KV, KV_KEY);
+    const all = await readList<MetaAccount>(kv, KV_KEY);
     // Narrow to the selected profile; "all"/unset passes everything through.
-    const profileId = await resolveProfileId(env.PMIA_KV, new URL(request.url).searchParams.get("profile_id"));
-    const assignments = await loadAssignments(env.PMIA_KV);
+    const profileId = await resolveProfileId(kv, new URL(request.url).searchParams.get("profile_id"));
+    const assignments = await loadAssignments(kv);
     const accounts = filterAccountsByProfile(all, "meta", (a) => a.id, profileId, assignments);
     const masked = accounts.map((a) => ({
       ...a,
@@ -66,7 +67,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       if (!body.label || !body.pageId) {
         return json({ error: "label e pageId são obrigatórios" }, 400);
       }
-      const accounts = await readList<MetaAccount>(env.PMIA_KV, KV_KEY);
+      const accounts = await readList<MetaAccount>(kv, KV_KEY);
       const existing = body.id ? accounts.find((a) => a.id === body.id) : undefined;
       const pageAccessToken = resolveSecret(body.pageAccessToken, existing?.pageAccessToken);
       const igAccessToken = resolveSecret(body.igAccessToken, existing?.igAccessToken);
@@ -82,7 +83,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
         igUserId: body.igUserId || undefined,
         appId: body.appId || undefined,
       };
-      await writeList(env.PMIA_KV!, KV_KEY, [...accounts.filter((a) => a.id !== id), account]);
+      await writeList(kv!, KV_KEY, [...accounts.filter((a) => a.id !== id), account]);
       return json({
         ok: true,
         account: {
@@ -95,7 +96,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
     if (request.method === "DELETE") {
       const body = (await request.json()) as { id?: string };
-      await removeById<MetaAccount>(env.PMIA_KV, KV_KEY, body.id || "");
+      await removeById<MetaAccount>(kv, KV_KEY, body.id || "");
       return json({ ok: true });
     }
   } catch (e) {

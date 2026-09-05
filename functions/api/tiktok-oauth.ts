@@ -10,7 +10,7 @@
 //   POST { action: "exchange", clientKey, clientSecret, code, redirectUri }
 //                                                      -> { account, creator }
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { readList, writeList, type KVNamespace } from "../../cf-shared/kvStore";
 import {
   TIKTOK_AUDIT_NOTICE,
@@ -21,10 +21,7 @@ import {
 } from "../../cf-shared/tiktokApi";
 import { TIKTOK_KV_KEY } from "./tiktok-accounts";
 
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 const cors: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -39,7 +36,11 @@ function json(payload: unknown, status = 200): Response {
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // A conta do TikTok que sair deste fluxo é do cliente que a conectou.
+  const kv = kvDoPedido(env, identidade);
   if (request.method !== "POST") return json({ error: "Método não suportado" }, 405);
 
   const body = (await request.json().catch(() => ({}))) as {
@@ -68,7 +69,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       if (!body.clientKey || !body.clientSecret || !body.code || !body.redirectUri) {
         return json({ error: "clientKey, clientSecret, code e redirectUri são obrigatórios" }, 400);
       }
-      if (!env.PMIA_KV) return json({ error: "Armazenamento (KV) não configurado no Cloudflare" }, 503);
+      if (!kv) return json({ error: "Armazenamento (KV) não configurado no Cloudflare" }, 503);
 
       const tokens = await exchangeCode(body.clientKey, body.clientSecret, body.code, body.redirectUri);
 
@@ -82,7 +83,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
         creatorProblem = e instanceof Error ? e.message : "Não consegui ler os dados da conta.";
       }
 
-      const accounts = await readList<TikTokAccount>(env.PMIA_KV, TIKTOK_KV_KEY);
+      const accounts = await readList<TikTokAccount>(kv, TIKTOK_KV_KEY);
       // Reconectar a MESMA conta atualiza o registro em vez de duplicá-lo — o
       // open_id é o identificador estável do usuário dentro do app.
       const existing = accounts.find((a) => a.openId && a.openId === tokens.openId);
@@ -102,7 +103,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
           : undefined,
       };
 
-      await writeList(env.PMIA_KV, TIKTOK_KV_KEY, [...accounts.filter((a) => a.id !== id), account]);
+      await writeList(kv, TIKTOK_KV_KEY, [...accounts.filter((a) => a.id !== id), account]);
 
       return json({
         ok: true,

@@ -6,7 +6,7 @@
 // publishes) and functions/_middleware.ts (MCP publishes).
 // Route: /api/automations   GET | POST {automation} | PATCH {id, is_active} | DELETE {id}
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { type KVNamespace } from "../../cf-shared/kvStore";
 import {
   loadAutomations,
@@ -17,10 +17,7 @@ import {
   type AutomationTrigger,
 } from "../../cf-shared/automations";
 
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 const cors: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -35,12 +32,16 @@ function json(payload: unknown, status = 200): Response {
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
-  const kvConfigured = !!env.PMIA_KV;
+  // As automações são do cliente.
+  const kv = kvDoPedido(env, identidade);
+
+  const kvConfigured = !!kv;
 
   if (request.method === "GET") {
-    const automations = await loadAutomations(env.PMIA_KV);
+    const automations = await loadAutomations(kv);
     return json({ kvConfigured, automations });
   }
 
@@ -59,7 +60,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       if (!body.name || !body.trigger || !body.action) {
         return json({ error: "name, trigger e action são obrigatórios" }, 400);
       }
-      const automation = await createAutomation(env.PMIA_KV!, {
+      const automation = await createAutomation(kv!, {
         name: body.name,
         trigger: body.trigger,
         action: body.action,
@@ -74,14 +75,14 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       const body = (await request.json()) as { id?: string; is_active?: boolean };
       if (!body.id) return json({ error: "id é obrigatório" }, 400);
       if (typeof body.is_active !== "boolean") return json({ error: "is_active (boolean) é obrigatório" }, 400);
-      const automations = await setAutomationActive(env.PMIA_KV!, body.id, body.is_active);
+      const automations = await setAutomationActive(kv!, body.id, body.is_active);
       return json({ ok: true, automations });
     }
 
     if (request.method === "DELETE") {
       const body = (await request.json()) as { id?: string };
       if (!body.id) return json({ error: "id é obrigatório" }, 400);
-      await deleteAutomation(env.PMIA_KV!, body.id);
+      await deleteAutomation(kv!, body.id);
       return json({ ok: true });
     }
   } catch (e) {

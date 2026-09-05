@@ -10,7 +10,7 @@
 // publicidade. Deixá-la apenas no frontend significaria que qualquer chamada
 // direta à API publicaria conteúdo monetizado sem aviso.
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { readList, type KVNamespace } from "../../cf-shared/kvStore";
 import { recordHistory as appendHistory } from "../../cf-shared/historyStore";
 import { createPost, resolveTermIds, uploadFeaturedImage, type WordPressSite, type WpPostStatus } from "../../cf-shared/wordpress";
@@ -18,10 +18,7 @@ import { ensureDisclosure } from "../../cf-shared/affiliate";
 import { buildSeoMeta, rankMathMetaMissing, REGISTER_META_HELP, REGISTER_META_SNIPPET } from "../../cf-shared/seoMeta";
 import { hasJsonLd, JSONLD_STRIPPED_HELP } from "../../cf-shared/schema";
 
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 const SITES_KEY = "wordpress_sites";
 const HISTORY_KEY = "wordpress_post_history";
@@ -60,14 +57,18 @@ const ALLOWED_STATUS: WpPostStatus[] = ["draft", "publish", "future", "pending",
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // O site e o histórico são do cliente.
+  const kv = kvDoPedido(env, identidade);
 
   const body = (await request.json().catch(() => ({}))) as PublishBody;
   if (!body.siteId) return json({ error: "siteId é obrigatório" }, 400);
   if (!body.title?.trim()) return json({ error: "title é obrigatório" }, 400);
   if (!body.contentHtml?.trim()) return json({ error: "contentHtml é obrigatório" }, 400);
 
-  const sites = await readList<WordPressSite>(env.PMIA_KV, SITES_KEY);
+  const sites = await readList<WordPressSite>(kv, SITES_KEY);
   const site = sites.find((s) => s.id === body.siteId);
   if (!site) return json({ error: "Site WordPress não encontrado" }, 404);
 
@@ -144,7 +145,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       warnings.push("O artigo foi publicado SEM imagem destacada.");
     }
 
-    await appendHistory(env.PMIA_KV, HISTORY_KEY, {
+    await appendHistory(kv, HISTORY_KEY, {
       id: `wp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       siteId: site.id,
       siteLabel: site.label,
@@ -168,7 +169,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Erro desconhecido";
-    await appendHistory(env.PMIA_KV, HISTORY_KEY, {
+    await appendHistory(kv, HISTORY_KEY, {
       id: `wp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       siteId: site.id,
       siteLabel: site.label,

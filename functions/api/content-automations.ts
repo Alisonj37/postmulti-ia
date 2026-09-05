@@ -1,4 +1,4 @@
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { readList, writeList, type KVNamespace } from "../../cf-shared/kvStore";
 import {
   CONTENT_AUTOMATION_RULES_KEY,
@@ -9,7 +9,7 @@ import {
   type ContentAutomationRun,
 } from "../../cf-shared/contentAutomation";
 
-interface Env { APP_PASSWORD?: string; PMIA_KV?: KVNamespace; }
+type Env = AcessoEnv;
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
@@ -38,12 +38,16 @@ function makeRule(input: Omit<ContentAutomationRule, "id" | "createdAt" | "updat
 
 export const onRequest = async ({ request, env }: { request: Request; env: Env }): Promise<Response> => {
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
-  if (!env.PMIA_KV) return json({ error: "Armazenamento (KV) não configurado no Cloudflare" }, 503);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
-  const rules = await readList<ContentAutomationRule>(env.PMIA_KV, CONTENT_AUTOMATION_RULES_KEY);
+  // As automações de conteúdo são do cliente.
+  const kv = kvDoPedido(env, identidade);
+  if (!kv) return json({ error: "Armazenamento (KV) não configurado no Cloudflare" }, 503);
+
+  const rules = await readList<ContentAutomationRule>(kv, CONTENT_AUTOMATION_RULES_KEY);
   if (request.method === "GET") {
-    const runs = await readList<ContentAutomationRun>(env.PMIA_KV, CONTENT_AUTOMATION_RUNS_KEY);
+    const runs = await readList<ContentAutomationRun>(kv, CONTENT_AUTOMATION_RUNS_KEY);
     return json({ rules, runs: runs.slice(-100).reverse() });
   }
 
@@ -53,7 +57,7 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
       const issue = validateContentAutomationRule(body);
       if (issue) return json({ error: issue }, 400);
       const rule = makeRule(body as Parameters<typeof makeRule>[0]);
-      await writeList(env.PMIA_KV, CONTENT_AUTOMATION_RULES_KEY, [...rules, rule]);
+      await writeList(kv, CONTENT_AUTOMATION_RULES_KEY, [...rules, rule]);
       return json({ rule }, 201);
     }
     if (request.method === "PATCH") {
@@ -71,7 +75,7 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
           updatedAt: now,
         };
         rules[index] = queued;
-        await writeList(env.PMIA_KV, CONTENT_AUTOMATION_RULES_KEY, rules);
+        await writeList(kv, CONTENT_AUTOMATION_RULES_KEY, rules);
         return json({ rule: queued, queued: true });
       }
       const enabling = body.enabled === true && !current.enabled;
@@ -93,12 +97,12 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
       const issue = validateContentAutomationRule(next);
       if (issue) return json({ error: issue }, 400);
       rules[index] = next;
-      await writeList(env.PMIA_KV, CONTENT_AUTOMATION_RULES_KEY, rules);
+      await writeList(kv, CONTENT_AUTOMATION_RULES_KEY, rules);
       return json({ rule: next });
     }
     if (request.method === "DELETE") {
       if (!body.id) return json({ error: "id é obrigatório" }, 400);
-      await writeList(env.PMIA_KV, CONTENT_AUTOMATION_RULES_KEY, rules.filter((rule) => rule.id !== body.id));
+      await writeList(kv, CONTENT_AUTOMATION_RULES_KEY, rules.filter((rule) => rule.id !== body.id));
       return json({ ok: true });
     }
   } catch (error) {

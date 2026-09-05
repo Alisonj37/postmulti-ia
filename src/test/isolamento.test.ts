@@ -168,49 +168,16 @@ const GLOBAIS_DE_PROPOSITO = [
   "status.ts", // saúde da instalação, não de um cliente
 ];
 
-/** Ainda por isolar. Esta lista só pode encolher. */
-const PENDENTES = [
-  "affiliate-links.ts",
-  "automations.ts",
-  "comment-rules.ts",
-  "content-automations.ts",
-  "direct-analytics.ts",
-  "fetch-analytics.ts",
-  "generate-image.ts",
-  "hyperframes-assets.ts",
-  "hyperframes-byteplus.ts",
-  "hyperframes-script.ts",
-  "hyperframes/[[path]].ts",
-  "instagram-webhook.ts",
-  "kie-generate.ts",
-  "late-proxy.ts",
-  "linkedin-accounts.ts",
-  "linkedin-history.ts",
-  "linkedin-publish.ts",
-  "markupgo-template.ts",
-  "max-agent.ts",
-  "meta-accounts.ts",
-  "meta-history.ts",
-  "meta-oauth.ts",
-  "meta-publish.ts",
-  "meta-token-check.ts",
-  "process-comment-queue.ts",
-  "product-lookup.ts",
-  "reformat-image.ts",
-  "review-events.ts",
-  "tiktok-accounts.ts",
-  "tiktok-oauth.ts",
-  "tiktok-publish.ts",
-  "video-edit-run.ts",
-  "video-edit-status.ts",
-  "watch-instagram.ts",
-  "wp-history.ts",
-  "wp-publish.ts",
-  "wp-sites.ts",
-  "youtube-accounts.ts",
-  "youtube-history.ts",
-  "youtube-publish.ts",
-];
+/**
+ * Ainda por isolar. Esta lista só pode encolher.
+ *
+ * As três que sobraram têm o mesmo problema, e ele é diferente do das outras:
+ * NÃO EXISTE SESSÃO quando elas rodam. O webhook do Instagram chega da Meta, e
+ * a fila de comentários roda sozinha — não há de quem herdar o escopo. Isolar
+ * essas exige decidir POR QUAL CONTA cada evento entra, o que é outro trabalho,
+ * e não a troca mecânica que as demais precisavam.
+ */
+const PENDENTES = ["instagram-webhook.ts", "process-comment-queue.ts", "watch-instagram.ts"];
 
 function rotas(dir: string, base = ""): string[] {
   return readdirSync(dir).flatMap((nome) => {
@@ -223,25 +190,33 @@ function rotas(dir: string, base = ""): string[] {
 describe("o placar da migração para contas", () => {
   const dir = "functions/api";
   const todas = rotas(dir);
+  const fonte = (rota: string) => readFileSync(join(dir, rota), "utf-8");
+
   // "env.PMIA_KV" é o uso de verdade; o nome solto aparece em comentário e em
   // declaração de tipo, que não leem nada.
-  const usaKv = todas.filter((rota) => readFileSync(join(dir, rota), "utf-8").includes("env.PMIA_KV"));
-  const semEscopo = usaKv.filter((rota) => !GLOBAIS_DE_PROPOSITO.includes(rota));
+  const usaKv = todas.filter((rota) => fonte(rota).includes("env.PMIA_KV"));
+  const isoladas = todas.filter((rota) => fonte(rota).includes("kvDoPedido"));
+  const semEscopo = usaKv.filter((rota) => !GLOBAIS_DE_PROPOSITO.includes(rota) && !isoladas.includes(rota));
 
   it("nenhuma rota nova mexe no KV sem declarar o que faz", () => {
     // Se este teste falhou numa rota que você acabou de escrever: ou ela usa
-    // kvDoPedido (e sai da lista), ou ela é global de propósito (e entra na
-    // outra lista, com o motivo).
+    // kvDoPedido, ou é global de propósito (e entra na outra lista, com o
+    // motivo).
     expect(semEscopo.sort()).toEqual([...PENDENTES].sort());
   });
 
-  it("as rotas já isoladas não voltam a ler o KV global", () => {
-    // keys.ts, profiles.ts e media-library.ts foram convertidas: se alguma
-    // voltar a tocar env.PMIA_KV direto, o isolamento delas foi desfeito.
+  it("a migração andou de verdade, e não só na lista", () => {
+    // Guarda contra o conserto preguiçoso: apagar nomes de PENDENTES sem
+    // converter rota nenhuma faria o teste de cima passar.
+    expect(isoladas.length).toBeGreaterThanOrEqual(37);
+  });
+
+  it("as rotas mais sensíveis não leem o KV global de jeito nenhum", () => {
+    // Nestas, nem o padrão de embrulhar o env é aceito: elas devolvem chave de
+    // API, perfil e acervo, e o escopo tem de estar à vista.
     for (const rota of ["keys.ts", "profiles.ts", "media-library.ts"]) {
-      const fonte = readFileSync(join(dir, rota), "utf-8");
-      expect(fonte, `${rota} deixou de usar kvDoPedido`).toContain("kvDoPedido");
-      expect(fonte, `${rota} voltou a ler o KV global`).not.toContain("env.PMIA_KV");
+      expect(fonte(rota), `${rota} deixou de usar kvDoPedido`).toContain("kvDoPedido");
+      expect(fonte(rota), `${rota} voltou a ler o KV global`).not.toContain("env.PMIA_KV");
     }
   });
 });

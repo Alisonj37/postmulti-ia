@@ -4,15 +4,12 @@
 // SAME PMIA_KV namespace, so it doesn't need to call that Worker again.
 // Route: /api/video-edit-status   Body: { jobId }
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 
 interface KVNamespace {
   get(key: string): Promise<string | null>;
 }
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 const cors: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -27,14 +24,18 @@ function json(payload: unknown, status = 200): Response {
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
-  if (!env.PMIA_KV) return json({ error: "KV não configurado" }, 500);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // O trabalho de vídeo é do cliente.
+  const kv = kvDoPedido(env, identidade);
+  if (!kv) return json({ error: "KV não configurado" }, 500);
 
   try {
     const { jobId } = await request.json();
     if (!jobId) return json({ error: "Campo obrigatório: jobId" }, 400);
 
-    const raw = await env.PMIA_KV.get(`video_job:${jobId}`);
+    const raw = await kv.get(`video_job:${jobId}`);
     if (!raw) return json({ status: "error", error: "Job não encontrado (pode ter expirado)" }, 404);
 
     const record = JSON.parse(raw) as { status: string; step?: string; resultKey?: string; error?: string };

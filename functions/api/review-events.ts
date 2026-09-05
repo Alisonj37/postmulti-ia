@@ -9,7 +9,7 @@
 // campos curtos (sanitizeEvent descarta o resto), tem limite por IP, e não
 // guarda nada que identifique pessoa. Ler os dados, esse sim, exige sessão.
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { readList, writeList, type KVNamespace } from "../../cf-shared/kvStore";
 import { clientIp, isRateLimited, recordFailedAttempt } from "../../cf-shared/rateLimit";
 import {
@@ -21,10 +21,7 @@ import {
   type ReviewEvent,
 } from "../../cf-shared/reviewEvents";
 
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 interface WpHistoryEntry {
   siteId?: string;
@@ -64,30 +61,34 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   // ── Registrar um clique. Sem sessão: quem clica é um visitante anônimo.
   if (request.method === "POST") {
-    if (!env.PMIA_KV) return json({ ok: true, stored: false });
+    if (!kv) return json({ ok: true, stored: false });
 
     // Um IP só não pode encher o acervo de eventos. Passar do teto responde
     // ok mesmo assim: o visitante não tem nada a ver com isso, e devolver erro
     // só entregaria ao curioso um sinal de que o limite existe.
     const key = `rl:review-events:${clientIp(request)}`;
-    if (await isRateLimited(env.PMIA_KV, key)) return json({ ok: true, stored: false });
-    await recordFailedAttempt(env.PMIA_KV, key);
+    if (await isRateLimited(kv, key)) return json({ ok: true, stored: false });
+    await recordFailedAttempt(kv, key);
 
     const body = await request.json().catch(() => null);
     const event = sanitizeEvent(body);
     if (!event) return json({ ok: true, stored: false });
 
-    const events = await readList<ReviewEvent>(env.PMIA_KV, EVENTS_KEY);
-    await writeList(env.PMIA_KV, EVENTS_KEY, addEvent(events, event));
+    const events = await readList<ReviewEvent>(kv, EVENTS_KEY);
+    await writeList(kv, EVENTS_KEY, addEvent(events, event));
     return json({ ok: true, stored: true });
   }
 
   // ── Ler os números. Aqui sim, só o dono.
   if (request.method === "GET") {
-    if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+    const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
-    const events = await readList<ReviewEvent>(env.PMIA_KV, EVENTS_KEY);
-    const history = await readList<WpHistoryEntry>(env.PMIA_KV, HISTORY_KEY);
+  // Os registros de review são do cliente.
+  const kv = kvDoPedido(env, identidade);
+
+    const events = await readList<ReviewEvent>(kv, EVENTS_KEY);
+    const history = await readList<WpHistoryEntry>(kv, HISTORY_KEY);
 
     const published = history
       .filter((h) => !h.error && h.siteId && h.url)

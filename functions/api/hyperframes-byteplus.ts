@@ -1,7 +1,7 @@
 import { hyperframesEnabled } from "../../cf-shared/hyperframes";
 import { mediaSegura } from "../../cf-shared/hyperframesTemplates";
 import { copyToBucket, type R2Bucket } from "../../cf-shared/mediaStore";
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { fetchWithTimeout, withTimeout } from "../../cf-shared/timeout";
 
 interface KvNamespace {
@@ -9,8 +9,7 @@ interface KvNamespace {
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
 }
 
-interface Env {
-  APP_PASSWORD?: string;
+interface Env extends AcessoEnv {
   HYPERFRAMES_ENABLED?: string;
   MCP_ACCESS_TOKEN?: string;
   BYTEPLUS_API_KEY?: string;
@@ -18,7 +17,6 @@ interface Env {
   BYTEPLUS_IMAGE_MODEL?: string;
   BYTEPLUS_VIDEO_MODEL?: string;
   PMIA_MEDIA?: R2Bucket;
-  PMIA_KV?: KvNamespace;
 }
 
 type MediaKind = "image" | "video";
@@ -208,8 +206,17 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   if (!hyperframesEnabled(env.HYPERFRAMES_ENABLED)) return json({ error: "HyperFrames está desligado" }, 503);
   const bearer = request.headers.get("authorization");
   const peloMcp = !!env.MCP_ACCESS_TOKEN && bearer === `Bearer ${env.MCP_ACCESS_TOKEN}`;
-  if (!peloMcp && !(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
-  const configuredEnv = await appBytePlusConfig(env);
+  const identidade = await identificar(request, env);
+  if (!peloMcp && !identidade) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // A chave da BytePlus e os trabalhos de geração são do cliente. Tudo aqui
+  // dentro recebe `env`, então o escopo é aplicado UMA vez, no env que segue
+  // adiante — em vez de em cada função que ele atravessa.
+  //
+  // Pelo token do MCP ainda não há conta: o MCP por cliente é a fase seguinte,
+  // e até lá esse caminho continua vendo o KV inteiro, como sempre viu.
+  const envDaConta: Env = { ...env, PMIA_KV: kvDoPedido(env, identidade) };
+  const configuredEnv = await appBytePlusConfig(envDaConta);
   const missing = configured(configuredEnv);
   if (missing) return json({ error: missing }, 503);
 

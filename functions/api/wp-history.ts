@@ -10,15 +10,12 @@
 //
 // Rota: /api/wp-history   GET
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { filterAccountsByProfile, loadAssignments, resolveProfileId } from "../../cf-shared/profiles";
 import { readList, type KVNamespace } from "../../cf-shared/kvStore";
 import type { WordPressSite } from "../../cf-shared/wordpress";
 
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 interface WpHistoryEntry {
   id?: string;
@@ -50,19 +47,23 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
   if (request.method !== "GET") return json({ error: "Método não suportado" }, 405);
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // O histórico é do cliente que publicou.
+  const kv = kvDoPedido(env, identidade);
 
   const url = new URL(request.url);
   const limit = Math.min(Number(url.searchParams.get("limit")) || 50, 200);
 
-  const profileId = await resolveProfileId(env.PMIA_KV, url.searchParams.get("profile_id"));
-  const assignments = await loadAssignments(env.PMIA_KV);
-  const sites = await readList<WordPressSite>(env.PMIA_KV, SITES_KEY);
+  const profileId = await resolveProfileId(kv, url.searchParams.get("profile_id"));
+  const assignments = await loadAssignments(kv);
+  const sites = await readList<WordPressSite>(kv, SITES_KEY);
   const visiveis = new Set(
     filterAccountsByProfile(sites, "wordpress", (s) => s.id, profileId, assignments).map((s) => s.id),
   );
 
-  const history = await readList<WpHistoryEntry>(env.PMIA_KV, HISTORY_KEY);
+  const history = await readList<WpHistoryEntry>(kv, HISTORY_KEY);
   const articles = history
     // Tentativa que falhou não é artigo publicado, e sem URL não há o que
     // divulgar.
@@ -79,5 +80,5 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))
     .slice(0, limit);
 
-  return json({ kvConfigured: !!env.PMIA_KV, profileId, articles });
+  return json({ kvConfigured: !!kv, profileId, articles });
 };

@@ -5,7 +5,7 @@
 // não pode chegar ao navegador. O cliente manda o termo, o servidor devolve os
 // produtos já normalizados.
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { readRecord, type KVNamespace } from "../../cf-shared/kvStore";
 import {
   detailsRequest,
@@ -15,9 +15,7 @@ import {
   type RapidApiConfig,
 } from "../../cf-shared/productLookup";
 
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
+interface Env extends AcessoEnv {
   RAPIDAPI_KEY?: string;
 }
 
@@ -35,7 +33,7 @@ function json(payload: unknown, status = 200): Response {
 
 /** A chave pode vir do KV (cadastrada em Configurações) ou do ambiente. */
 async function resolveConfig(env: Env): Promise<RapidApiConfig | null> {
-  const stored = await readRecord<Record<string, string>>(env.PMIA_KV, KEYS_KEY);
+  const stored = await readRecord<Record<string, string>>(kv, KEYS_KEY);
   const key = stored?.rapidapi || env.RAPIDAPI_KEY;
   if (!key) return null;
   return { key, host: stored?.rapidapi_host || undefined, country: stored?.rapidapi_country || "BR" };
@@ -45,7 +43,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
   if (request.method !== "GET") return json({ error: "Método não suportado" }, 405);
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // A busca usa as credenciais do cliente.
+  const kv = kvDoPedido(env, identidade);
 
   const url = new URL(request.url);
   const query = url.searchParams.get("q")?.trim();

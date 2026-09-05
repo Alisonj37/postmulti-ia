@@ -5,15 +5,12 @@
 //
 // Rota: /api/tiktok-accounts   GET | POST {account} | DELETE {id}
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { filterAccountsByProfile, loadAssignments, resolveProfileId } from "../../cf-shared/profiles";
 import { readList, writeList, removeById, maskSecret, resolveSecret, type KVNamespace } from "../../cf-shared/kvStore";
 import type { TikTokAccount } from "../../cf-shared/tiktokApi";
 
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 export const TIKTOK_KV_KEY = "tiktok_accounts";
 
@@ -30,14 +27,18 @@ function json(payload: unknown, status = 200): Response {
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
-  const kvConfigured = !!env.PMIA_KV;
+  // As contas do TikTok são do cliente.
+  const kv = kvDoPedido(env, identidade);
+
+  const kvConfigured = !!kv;
 
   if (request.method === "GET") {
-    const all = await readList<TikTokAccount>(env.PMIA_KV, TIKTOK_KV_KEY);
-    const profileId = await resolveProfileId(env.PMIA_KV, new URL(request.url).searchParams.get("profile_id"));
-    const assignments = await loadAssignments(env.PMIA_KV);
+    const all = await readList<TikTokAccount>(kv, TIKTOK_KV_KEY);
+    const profileId = await resolveProfileId(kv, new URL(request.url).searchParams.get("profile_id"));
+    const assignments = await loadAssignments(kv);
     const accounts = filterAccountsByProfile(all, "tiktok", (a) => a.id, profileId, assignments);
     // Nem o segredo do app nem o refresh token saem daqui em claro.
     const masked = accounts.map((a) => ({
@@ -56,7 +57,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       if (!body.label?.trim() || !body.clientKey?.trim()) {
         return json({ error: "label e clientKey são obrigatórios" }, 400);
       }
-      const accounts = await readList<TikTokAccount>(env.PMIA_KV, TIKTOK_KV_KEY);
+      const accounts = await readList<TikTokAccount>(kv, TIKTOK_KV_KEY);
       const existing = body.id ? accounts.find((a) => a.id === body.id) : undefined;
 
       // Mascarado de volta significa "não mexi neste campo" — sobrescrever com
@@ -79,7 +80,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
         refreshExpiresAt: body.refreshExpiresAt,
       };
 
-      await writeList(env.PMIA_KV!, TIKTOK_KV_KEY, [...accounts.filter((a) => a.id !== id), account]);
+      await writeList(kv!, TIKTOK_KV_KEY, [...accounts.filter((a) => a.id !== id), account]);
       return json({
         ok: true,
         account: { ...account, clientSecret: maskSecret(account.clientSecret), refreshToken: maskSecret(account.refreshToken) },
@@ -88,7 +89,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
     if (request.method === "DELETE") {
       const body = (await request.json()) as { id?: string };
-      await removeById<TikTokAccount>(env.PMIA_KV, TIKTOK_KV_KEY, body.id || "");
+      await removeById<TikTokAccount>(kv, TIKTOK_KV_KEY, body.id || "");
       return json({ ok: true });
     }
   } catch (e) {

@@ -9,15 +9,12 @@
 // Rota: /api/wp-sites   GET | POST {site} | DELETE {id}
 //       POST {testId}   → testa as credenciais sem salvar nada
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { filterAccountsByProfile, loadAssignments, resolveProfileId } from "../../cf-shared/profiles";
 import { readList, writeList, removeById, maskSecret, resolveSecret, type KVNamespace } from "../../cf-shared/kvStore";
 import { normalizeSiteUrl, testConnection, type WordPressSite } from "../../cf-shared/wordpress";
 
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 const KV_KEY = "wordpress_sites";
 
@@ -35,14 +32,18 @@ function json(payload: unknown, status = 200): Response {
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
-  const kvConfigured = !!env.PMIA_KV;
+  // Os sites WordPress conectados são do cliente.
+  const kv = kvDoPedido(env, identidade);
+
+  const kvConfigured = !!kv;
 
   if (request.method === "GET") {
-    const all = await readList<WordPressSite>(env.PMIA_KV, KV_KEY);
-    const profileId = await resolveProfileId(env.PMIA_KV, new URL(request.url).searchParams.get("profile_id"));
-    const assignments = await loadAssignments(env.PMIA_KV);
+    const all = await readList<WordPressSite>(kv, KV_KEY);
+    const profileId = await resolveProfileId(kv, new URL(request.url).searchParams.get("profile_id"));
+    const assignments = await loadAssignments(kv);
     const sites = filterAccountsByProfile(all, "wordpress", (s) => s.id, profileId, assignments);
     return json({
       kvConfigured,
@@ -56,7 +57,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   try {
     if (request.method === "POST") {
       const body = (await request.json()) as Partial<WordPressSite> & { testId?: string };
-      const sites = await readList<WordPressSite>(env.PMIA_KV, KV_KEY);
+      const sites = await readList<WordPressSite>(kv, KV_KEY);
 
       // ── Testar credenciais de um site já salvo, sem alterá-lo.
       if (body.testId) {
@@ -96,7 +97,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
         warning = e instanceof Error ? e.message : "Não consegui validar as credenciais agora.";
       }
 
-      await writeList(env.PMIA_KV!, KV_KEY, [...sites.filter((s) => s.id !== id), site]);
+      await writeList(kv!, KV_KEY, [...sites.filter((s) => s.id !== id), site]);
       return json({
         ok: true,
         warning,
@@ -106,7 +107,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
     if (request.method === "DELETE") {
       const body = (await request.json()) as { id?: string };
-      await removeById<WordPressSite>(env.PMIA_KV, KV_KEY, body.id || "");
+      await removeById<WordPressSite>(kv, KV_KEY, body.id || "");
       return json({ ok: true });
     }
   } catch (e) {

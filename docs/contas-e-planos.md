@@ -85,7 +85,7 @@ pior que não ter painel.
 | 1 | Contas: cadastro, senha, planos, liberação, painel (núcleo) | **pronto** |
 | 2 | Sessão com identidade (`uid` dentro do token) | **pronto** |
 | 3 | Rotas: `/api/cadastrar`, `/api/entrar`, `/api/minha-conta`, `/api/admin/contas` | **pronto** |
-| 4 | **Isolamento**: o KV por conta, migração do dono e as três rotas mais sensíveis | **começou** |
+| 4 | **Isolamento**: 37 rotas isoladas; faltam as 3 sem sessão | **quase** |
 | 5 | Bloqueio no middleware: conta não liberada não usa módulo nenhum | **pronto** |
 | 6 | Telas: cadastro, "aguardando liberação", "plano venceu", painel do dono | **pronto** |
 | 7 | MCP por conta: cada cliente com o token dele | falta |
@@ -96,10 +96,21 @@ e testado (`cf-shared/kvDaConta.ts`): a rota continua pedindo `"api_keys"` e o
 embrulho traduz para `c:<conta>:api_keys`. Já foram convertidas as três rotas
 mais sensíveis — `keys.ts`, `profiles.ts` e `media-library.ts`.
 
-As outras quarenta estão numa lista explícita em `src/test/isolamento.test.ts`,
-o **placar da migração**: uma rota nova que mexa no KV sem escopo quebra o
-teste, e cada rota convertida precisa sair da lista. O que seria risco
-silencioso virou dívida contada.
+Hoje são **37 rotas isoladas**: contas de rede social, publicações, históricos,
+automações, links de afiliado, geração de imagem e vídeo, WordPress, o Max.
+Onde a rota espalha o `env` por várias funções — Max, BytePlus, OAuth da Meta —
+o escopo entra **uma vez**, no `env` que segue adiante, em vez de em cada função
+que ele atravessa.
+
+Faltam **três**, e o problema delas é de outra natureza: `instagram-webhook`,
+`process-comment-queue` e `watch-instagram` rodam **sem sessão** — o webhook
+chega da Meta, a fila roda sozinha. Não há de quem herdar o escopo. Isolá-las
+exige decidir *por qual conta* cada evento entra, o que é outro trabalho, e não
+a troca mecânica que as demais precisavam.
+
+O **placar** vive em `src/test/isolamento.test.ts`: uma rota nova que mexa no KV
+sem escopo quebra o teste. E há um segundo teste contra o conserto preguiçoso —
+apagar nomes da lista sem converter rota nenhuma faria o primeiro passar.
 
 **A conta do dono herda as chaves globais antigas** — leitura cai na chave
 velha quando a nova ainda não existe, e cada dado migra sozinho no primeiro
