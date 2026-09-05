@@ -228,6 +228,35 @@ export const onRequest = async (context: {
     return json({ error: "Método não suportado" }, 405);
   }
 
+  // ── Cancelamento.
+  //
+  // A Pages Function autentica o usuário; o Worker é quem acorda o Durable
+  // Object e interrompe a chamada ao Container. Marcar no KV antes evita que
+  // um progresso atrasado ressuscite o job na tela.
+  if (request.method === "POST" && recurso === "render" && id && acao === "cancel") {
+    if (!env.HYPERFRAMES_WORKER_URL || !env.HYPERFRAMES_SECRET) {
+      return json({ error: "O renderer não está configurado para cancelar trabalhos." }, 503);
+    }
+    const job = await readRecord<Record<string, unknown>>(kv, jobKey(id));
+    if (!job) return json({ error: "Renderização não encontrada" }, 404);
+
+    const resposta = await fetchWithTimeout(
+      `${env.HYPERFRAMES_WORKER_URL.replace(/\\/$/, "")}/jobs/${encodeURIComponent(id)}/cancel`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${env.HYPERFRAMES_SECRET}`,
+        },
+        body: "{}",
+      },
+      15_000,
+    );
+    const body = (await resposta.json().catch(() => ({}))) as { error?: string; job?: Record<string, unknown> };
+    if (!resposta.ok) return json({ error: body.error || `Não foi possível cancelar o render (${resposta.status}).` }, 502);
+    return json({ job: body.job || job });
+  }
+
   // ── Estado da renderização.
   //
   // Lê direto do KV, o mesmo namespace onde o Worker escreve. Passar pelo
