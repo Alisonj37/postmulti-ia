@@ -1,15 +1,18 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import { Loader2, Zap, Eye, EyeOff, Lock, Mail, User } from "lucide-react";
 import { useAuthContext } from "@/contexts/AuthContext";
 import { useContaContext } from "@/contexts/ContaContext";
+import { precisaCriarConta } from "@/hooks/useConta";
 import { criarConta, entrarNaConta } from "@/lib/contasClient";
 import { setSessionToken } from "@/lib/apiClient";
 import { toast } from "sonner";
 
 export default function Auth() {
   const { loading, required, authed, login, contas, refresh } = useAuthContext();
-  const { recarregar } = useContaContext();
+  const estadoDaConta = useContaContext();
+  const { recarregar } = estadoDaConta;
+  const semConta = precisaCriarConta(estadoDaConta);
   const navigate = useNavigate();
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
@@ -20,8 +23,19 @@ export default function Auth() {
   const [email, setEmail] = useState("");
   const [nome, setNome] = useState("");
 
-  // Already authorized (or app is open) → go home.
-  if (!loading && authed) return <Navigate to="/dashboard" replace />;
+  // Quem chegou aqui já autenticado e sem conta veio para CRIAR uma.
+  useEffect(() => {
+    if (semConta && authed) setModo("criar");
+  }, [semConta, authed]);
+
+  // Já autorizado (ou aplicativo aberto) → vai para o painel.
+  //
+  // COM UMA EXCEÇÃO, e ela é o dono no dia em que o regime de contas é ligado:
+  // ele já está dentro pela senha antiga, e essa sessão não pertence a conta
+  // nenhuma. Mandá-lo embora daqui por "já estar autenticado" o impediria de
+  // criar a própria conta — que é o passo que faz as chaves e os perfis
+  // antigos passarem a ser dela.
+  if (!loading && authed && !semConta) return <Navigate to="/dashboard" replace />;
 
   const enviarConta = async () => {
     if (!email || !password) {

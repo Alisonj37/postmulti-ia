@@ -43,3 +43,16 @@ export function podeUsar(estado: EstadoDaConta): boolean {
   if (estado.carregando || !estado.contas) return true;
   return estado.veredito?.liberado !== false;
 }
+
+/**
+ * Esta sessão precisa criar uma conta?
+ *
+ * O caso é o do DONO no dia em que o regime de contas é ligado: ele já está
+ * dentro pela senha antiga (APP_PASSWORD), e essa sessão não pertence a conta
+ * nenhuma. Sem isto, a tela de login o manda direto para o painel por já estar
+ * autenticado — e ele nunca chega no "Criar conta", que é justamente o passo
+ * que faz os dados antigos passarem a ser da conta dele.
+ */
+export function precisaCriarConta(estado: EstadoDaConta): boolean {
+  return !estado.carregando && estado.contas && !estado.conta;
+}
