@@ -166,18 +166,14 @@ const GLOBAIS_DE_PROPOSITO = [
   "login.ts", // idem, entrada do dono
   "minha-conta.ts", // a própria conta
   "status.ts", // saúde da instalação, não de um cliente
+  "process-comment-queue.ts", // a amostra de disponibilidade é da instalação; a fila em si já é por conta
 ];
 
 /**
- * Ainda por isolar. Esta lista só pode encolher.
- *
- * As três que sobraram têm o mesmo problema, e ele é diferente do das outras:
- * NÃO EXISTE SESSÃO quando elas rodam. O webhook do Instagram chega da Meta, e
- * a fila de comentários roda sozinha — não há de quem herdar o escopo. Isolar
- * essas exige decidir POR QUAL CONTA cada evento entra, o que é outro trabalho,
- * e não a troca mecânica que as demais precisavam.
+ * Ainda por isolar. A lista está VAZIA, e a graça é essa: o teste abaixo passou
+ * a ser um alarme para rota nova, e não mais um placar de dívida.
  */
-const PENDENTES = ["instagram-webhook.ts", "process-comment-queue.ts", "watch-instagram.ts"];
+const PENDENTES: string[] = [];
 
 function rotas(dir: string, base = ""): string[] {
   return readdirSync(dir).flatMap((nome) => {
@@ -195,7 +191,9 @@ describe("o placar da migração para contas", () => {
   // "env.PMIA_KV" é o uso de verdade; o nome solto aparece em comentário e em
   // declaração de tipo, que não leem nada.
   const usaKv = todas.filter((rota) => fonte(rota).includes("env.PMIA_KV"));
-  const isoladas = todas.filter((rota) => fonte(rota).includes("kvDoPedido"));
+  // Dois jeitos de isolar: pela sessão de quem pediu (kvDoPedido) ou, sem
+  // sessão nenhuma, passando por cada conta liberada (emCadaConta).
+  const isoladas = todas.filter((rota) => fonte(rota).includes("kvDoPedido") || fonte(rota).includes("emCadaConta"));
   const semEscopo = usaKv.filter((rota) => !GLOBAIS_DE_PROPOSITO.includes(rota) && !isoladas.includes(rota));
 
   it("nenhuma rota nova mexe no KV sem declarar o que faz", () => {
@@ -208,7 +206,7 @@ describe("o placar da migração para contas", () => {
   it("a migração andou de verdade, e não só na lista", () => {
     // Guarda contra o conserto preguiçoso: apagar nomes de PENDENTES sem
     // converter rota nenhuma faria o teste de cima passar.
-    expect(isoladas.length).toBeGreaterThanOrEqual(37);
+    expect(isoladas.length).toBeGreaterThanOrEqual(40);
   });
 
   it("as rotas mais sensíveis não leem o KV global de jeito nenhum", () => {

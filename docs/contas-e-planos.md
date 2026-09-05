@@ -85,7 +85,7 @@ pior que não ter painel.
 | 1 | Contas: cadastro, senha, planos, liberação, painel (núcleo) | **pronto** |
 | 2 | Sessão com identidade (`uid` dentro do token) | **pronto** |
 | 3 | Rotas: `/api/cadastrar`, `/api/entrar`, `/api/minha-conta`, `/api/admin/contas` | **pronto** |
-| 4 | **Isolamento**: 37 rotas isoladas; faltam as 3 sem sessão | **quase** |
+| 4 | **Isolamento**: todas as rotas, inclusive as que rodam sem sessão | **pronto** |
 | 5 | Bloqueio no middleware: conta não liberada não usa módulo nenhum | **pronto** |
 | 6 | Telas: cadastro, "aguardando liberação", "plano venceu", painel do dono | **pronto** |
 | 7 | MCP por conta: cada cliente com o token dele | **pronto** |
@@ -102,14 +102,27 @@ Onde a rota espalha o `env` por várias funções — Max, BytePlus, OAuth da Me
 o escopo entra **uma vez**, no `env` que segue adiante, em vez de em cada função
 que ele atravessa.
 
-Faltam **três**, e o problema delas é de outra natureza: `instagram-webhook`,
-`process-comment-queue` e `watch-instagram` rodam **sem sessão** — o webhook
-chega da Meta, a fila roda sozinha. Não há de quem herdar o escopo. Isolá-las
-exige decidir *por qual conta* cada evento entra, o que é outro trabalho, e não
-a troca mecânica que as demais precisavam.
+As três últimas — `instagram-webhook`, `process-comment-queue` e
+`watch-instagram` — rodam **sem sessão**: o webhook chega da Meta, o agendador
+dispara de fora. Não havia de quem herdar o escopo, e por isso ficaram para o
+fim. A solução foi a mais simples que funciona: **passar por todas as contas
+liberadas**, uma de cada vez (`cf-shared/varredura.ts`). Quem tiver regra para
+aquele evento age; quem não tiver, não faz nada. Não existe índice para manter
+em dia — e índice desatualizado é automação que silenciosamente para de
+responder, pior que uma volta a mais.
 
-O **placar** vive em `src/test/isolamento.test.ts`: uma rota nova que mexa no KV
-sem escopo quebra o teste. E há um segundo teste contra o conserto preguiçoso —
+Duas consequências que valem por si:
+
+**Suspender também para as automações.** Só conta liberada entra na varredura.
+Se o suspenso continuasse respondendo comentário sozinho, o bloqueio seria só da
+tela — e a automação é justamente a parte que trabalha sem ninguém olhando.
+
+**Erro numa conta não derruba as outras.** São clientes diferentes: a fila de um
+não pode ficar parada porque a de outro tem um dado torto.
+
+O **placar** vive em `src/test/isolamento.test.ts` e agora está **zerado**: de
+placar de dívida virou alarme para rota nova — qualquer uma que mexa no KV sem
+escopo quebra o teste. E há um segundo teste contra o conserto preguiçoso:
 apagar nomes da lista sem converter rota nenhuma faria o primeiro passar.
 
 **A conta do dono herda as chaves globais antigas** — leitura cai na chave

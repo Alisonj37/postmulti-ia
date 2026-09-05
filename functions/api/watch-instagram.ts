@@ -7,12 +7,12 @@
 // (a scheduled job has no logged-in user).
 // Route: /api/watch-instagram   POST  (header: X-Cron-Secret)
 
-import { type KVNamespace } from "../../cf-shared/kvStore";
 import { watchInstagramAccounts } from "../../cf-shared/instagramWatcher";
 import { timingSafeEqual } from "../../cf-shared/session";
+import { type AcessoEnv } from "../../cf-shared/acesso";
+import { emCadaConta } from "../../cf-shared/varredura";
 
-interface Env {
-  PMIA_KV?: KVNamespace;
+interface Env extends AcessoEnv {
   CRON_SECRET?: string;
   ZERNIO_API_KEY?: string;
 }
@@ -32,8 +32,19 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   if (!env.ZERNIO_API_KEY) return json({ error: "ZERNIO_API_KEY não configurada" }, 503);
 
   try {
-    const result = await watchInstagramAccounts(env.PMIA_KV, env.ZERNIO_API_KEY);
-    return json({ ok: true, ...result });
+    // O agendador não tem sessão: a varredura passa por cada conta liberada, e
+    // cada uma vigia as contas de Instagram dela.
+    const { resultados, erros } = await emCadaConta(env, (kv) => watchInstagramAccounts(kv, env.ZERNIO_API_KEY));
+    const result = resultados.reduce(
+      (soma, r) => ({
+        accountsChecked: soma.accountsChecked + (r?.accountsChecked || 0),
+        seeded: soma.seeded + (r?.seeded || 0),
+        detected: soma.detected + (r?.detected || 0),
+        skippedOwn: soma.skippedOwn + (r?.skippedOwn || 0),
+      }),
+      { accountsChecked: 0, seeded: 0, detected: 0, skippedOwn: 0 },
+    );
+    return json({ ok: true, ...result, contas: resultados.length, erros });
   } catch (e) {
     return json({ ok: false, error: e instanceof Error ? e.message : "Erro desconhecido" }, 500);
   }
