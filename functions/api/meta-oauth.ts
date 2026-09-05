@@ -65,7 +65,7 @@ const sessionKeyFor = (id: string) => `meta_oauth_session:${id}`;
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env: envOriginal } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  const identidade = await identificar(request, env);
+  const identidade = await identificar(request, envOriginal);
   if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
   if (request.method !== "POST") return json({ error: "Método não suportado" }, 405);
 

@@ -4,13 +4,16 @@ import { searchAuto, type ScrapeKeys, type SearchResultItem } from "../../cf-sha
 import { hyperframesEnabled } from "../../cf-shared/hyperframes";
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 
-interface KvNamespace {
-  get(key: string): Promise<string | null>;
-}
+/** O KV já no escopo da conta — é o que estas funções auxiliares recebem. */
+type KVDoPedido =
+  | {
+      get(key: string): Promise<string | null>;
+      put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+    }
+  | undefined;
 
 interface Env extends AcessoEnv {
   HYPERFRAMES_ENABLED?: string;
-  PMIA_KV?: KvNamespace;
 }
 
 interface StoredKeys extends ScrapeKeys {
@@ -31,7 +34,7 @@ function json(payload: unknown, status = 200): Response {
   });
 }
 
-async function storedKeys(env: Env): Promise<StoredKeys> {
+async function storedKeys(kv: KVDoPedido): Promise<StoredKeys> {
   if (!kv) return {};
   try {
     const raw = await kv.get("api_keys");
@@ -113,7 +116,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const seconds = Math.min(120, Math.max(5, Number(body.durationSeconds) || 30));
   const provider: ServerAiVendor = body.provider === "openrouter" ? "openrouter" : "openai";
   const research = body.research !== false;
-  const keys = await storedKeys(env);
+  const keys = await storedKeys(kv);
 
   if (provider === "openai" && !keys.openai) {
     return json({ error: "A chave da OpenAI não está configurada em Configurações." }, 400);

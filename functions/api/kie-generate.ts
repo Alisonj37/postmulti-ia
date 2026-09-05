@@ -22,6 +22,14 @@ import {
 } from "../../cf-shared/kieai";
 import { generateFreeImage, FREE_ENGINE, type WorkersAiBinding } from "../../cf-shared/workersAi";
 
+/** O KV já no escopo da conta — é o que estas funções auxiliares recebem. */
+type KVDoPedido =
+  | {
+      get(key: string): Promise<string | null>;
+      put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+    }
+  | undefined;
+
 interface Env extends AcessoEnv {
   /** Workers AI binding — free image engine. Absent until it's added in the Pages dashboard. */
   AI?: WorkersAiBinding;
@@ -38,7 +46,7 @@ function json(payload: unknown, status = 200): Response {
 }
 
 /** The app stores every provider key in one KV blob under "api_keys". */
-async function getStoredKey(env: Env, name: string): Promise<string | null> {
+async function getStoredKey(kv: KVDoPedido, name: string): Promise<string | null> {
   if (!kv) return null;
   try {
     const blob = await kv.get("api_keys");
@@ -49,9 +57,9 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
   }
 }
 
-async function getKieKey(env: Env, fallback?: string): Promise<string | null> {
+async function getKieKey(kv: KVDoPedido, fallback?: string): Promise<string | null> {
   if (fallback && fallback.trim()) return fallback.trim();
-  return getStoredKey(env, "kieai");
+  return getStoredKey(kv, "kieai");
 }
 
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
@@ -74,8 +82,8 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       const prompt = String(b.prompt ?? "").trim();
       if (!prompt) return json({ error: "O prompt é obrigatório." }, 400);
       const [cloud, preset] = await Promise.all([
-        getStoredKey(env, "cloudinary_cloud"),
-        getStoredKey(env, "cloudinary_preset"),
+        getStoredKey(kv, "cloudinary_cloud"),
+        getStoredKey(kv, "cloudinary_preset"),
       ]);
       const url = await generateFreeImage(env.AI, { cloud, preset }, {
         prompt,
@@ -85,7 +93,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       return json({ url });
     }
 
-    const apiKey = await getKieKey(env, typeof b.kieaiApiKey === "string" ? b.kieaiApiKey : undefined);
+    const apiKey = await getKieKey(kv, typeof b.kieaiApiKey === "string" ? b.kieaiApiKey : undefined);
     if (!apiKey) {
       return json({ error: "Chave Kie.ai não configurada. Adicione em Configurações." }, 400);
     }

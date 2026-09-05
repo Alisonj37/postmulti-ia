@@ -7,6 +7,14 @@ import { publishToYouTube, setYouTubeThumbnail, type YouTubeAccount as YouTubeAp
 import { readList, type KVNamespace } from "../../cf-shared/kvStore";
 import { recordHistory as appendHistory } from "../../cf-shared/historyStore";
 
+/** O KV já no escopo da conta — é o que estas funções auxiliares recebem. */
+type KVDoPedido =
+  | {
+      get(key: string): Promise<string | null>;
+      put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+    }
+  | undefined;
+
 type Env = AcessoEnv;
 
 interface StoredYouTubeAccount {
@@ -53,7 +61,7 @@ interface HistoryEntry {
   createdAt: string;
 }
 
-async function resolveAccount(env: Env, accountId: string): Promise<StoredYouTubeAccount> {
+async function resolveAccount(kv: KVDoPedido, accountId: string): Promise<StoredYouTubeAccount> {
   if (!kv) throw new Error("Armazenamento (KV) não configurado no Cloudflare");
   const accounts = await readList<StoredYouTubeAccount>(kv, ACCOUNTS_KEY);
   const account = accounts.find((a) => a.id === accountId);
@@ -77,7 +85,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   let account: StoredYouTubeAccount;
   try {
-    account = await resolveAccount(env, body.accountId);
+    account = await resolveAccount(kv, body.accountId);
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : "Erro desconhecido" }, 404);
   }
