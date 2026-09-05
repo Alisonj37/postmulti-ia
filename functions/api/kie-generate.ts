@@ -11,7 +11,7 @@
 //
 // Route: /api/kie-generate   POST { kind: "image" | "video" | "talking", ... }
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { type KVNamespace } from "../../cf-shared/kvStore";
 import {
   generateKieImage,
@@ -22,9 +22,7 @@ import {
 } from "../../cf-shared/kieai";
 import { generateFreeImage, FREE_ENGINE, type WorkersAiBinding } from "../../cf-shared/workersAi";
 
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
+interface Env extends AcessoEnv {
   /** Workers AI binding — free image engine. Absent until it's added in the Pages dashboard. */
   AI?: WorkersAiBinding;
 }
@@ -41,9 +39,9 @@ function json(payload: unknown, status = 200): Response {
 
 /** The app stores every provider key in one KV blob under "api_keys". */
 async function getStoredKey(env: Env, name: string): Promise<string | null> {
-  if (!env.PMIA_KV) return null;
+  if (!kv) return null;
   try {
-    const blob = await env.PMIA_KV.get("api_keys");
+    const blob = await kv.get("api_keys");
     if (!blob) return null;
     return (JSON.parse(blob) as Record<string, string>)[name] || null;
   } catch {
@@ -60,7 +58,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
   if (request.method !== "POST") return json({ error: "Método não suportado" }, 405);
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // A geração usa a chave da Kie.ai do cliente.
+  const kv = kvDoPedido(env, identidade);
 
   try {
     const b = (await request.json()) as Record<string, unknown>;

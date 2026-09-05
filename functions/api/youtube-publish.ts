@@ -2,15 +2,12 @@
 // credentials — no Zernio involved. Route: /api/youtube-publish
 // Native scheduling: privacyStatus "private" + publishAt.
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { publishToYouTube, setYouTubeThumbnail, type YouTubeAccount as YouTubeApiAccount } from "../../cf-shared/youtubeApi";
 import { readList, type KVNamespace } from "../../cf-shared/kvStore";
 import { recordHistory as appendHistory } from "../../cf-shared/historyStore";
 
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 interface StoredYouTubeAccount {
   id: string;
@@ -57,8 +54,8 @@ interface HistoryEntry {
 }
 
 async function resolveAccount(env: Env, accountId: string): Promise<StoredYouTubeAccount> {
-  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare");
-  const accounts = await readList<StoredYouTubeAccount>(env.PMIA_KV, ACCOUNTS_KEY);
+  if (!kv) throw new Error("Armazenamento (KV) não configurado no Cloudflare");
+  const accounts = await readList<StoredYouTubeAccount>(kv, ACCOUNTS_KEY);
   const account = accounts.find((a) => a.id === accountId);
   if (!account) throw new Error("Conta do YouTube não encontrada");
   return account;
@@ -67,7 +64,11 @@ async function resolveAccount(env: Env, accountId: string): Promise<StoredYouTub
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // A publicação usa as contas e o histórico do cliente.
+  const kv = kvDoPedido(env, identidade);
 
   const body = (await request.json().catch(() => ({}))) as PublishBody;
   if (!body.accountId) return json({ error: "accountId é obrigatório" }, 400);
@@ -105,7 +106,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       }
     }
 
-    await appendHistory(env.PMIA_KV, HISTORY_KEY, {
+    await appendHistory(kv, HISTORY_KEY, {
       id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       accountId: body.accountId,
       accountLabel: account.label,
@@ -119,7 +120,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     return json({ ok: true, videoId: result.videoId, url: result.url, thumbnailError });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Erro desconhecido";
-    await appendHistory(env.PMIA_KV, HISTORY_KEY, {
+    await appendHistory(kv, HISTORY_KEY, {
       id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       accountId: body.accountId,
       accountLabel: account.label,

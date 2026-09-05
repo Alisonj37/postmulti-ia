@@ -2,15 +2,12 @@
 // Zernio involved. Route: /api/linkedin-publish
 // No native scheduling (LinkedIn's API is publish-now only).
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { publishToLinkedIn } from "../../cf-shared/linkedinApi";
 import { readList, type KVNamespace } from "../../cf-shared/kvStore";
 import { recordHistory as appendHistory } from "../../cf-shared/historyStore";
 
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 interface StoredLinkedInAccount {
   id: string;
@@ -52,8 +49,8 @@ interface HistoryEntry {
 }
 
 async function resolveAccount(env: Env, accountId: string): Promise<StoredLinkedInAccount> {
-  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare");
-  const accounts = await readList<StoredLinkedInAccount>(env.PMIA_KV, ACCOUNTS_KEY);
+  if (!kv) throw new Error("Armazenamento (KV) não configurado no Cloudflare");
+  const accounts = await readList<StoredLinkedInAccount>(kv, ACCOUNTS_KEY);
   const account = accounts.find((a) => a.id === accountId);
   if (!account) throw new Error("Conta do LinkedIn não encontrada");
   return account;
@@ -62,7 +59,11 @@ async function resolveAccount(env: Env, accountId: string): Promise<StoredLinked
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // A publicação usa as contas e o histórico do cliente.
+  const kv = kvDoPedido(env, identidade);
 
   const body = (await request.json().catch(() => ({}))) as PublishBody;
   if (!body.accountId) return json({ error: "accountId é obrigatório" }, 400);
@@ -84,7 +85,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       mediaUrls: body.mediaUrls,
     });
 
-    await appendHistory(env.PMIA_KV, HISTORY_KEY, {
+    await appendHistory(kv, HISTORY_KEY, {
       id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       accountId: body.accountId,
       accountLabel: account.label,
@@ -96,7 +97,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     return json({ ok: true, postId: result.id });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Erro desconhecido";
-    await appendHistory(env.PMIA_KV, HISTORY_KEY, {
+    await appendHistory(kv, HISTORY_KEY, {
       id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       accountId: body.accountId,
       accountLabel: account.label,

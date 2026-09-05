@@ -53,28 +53,50 @@ export function timingSafeEqual(a: string, b: string): boolean {
   return out === 0;
 }
 
-export async function signSession(secret: string, ttlSeconds: number): Promise<string> {
-  const payload = { typ: "session", exp: Math.floor(Date.now() / 1000) + ttlSeconds };
+/**
+ * Assina uma sessão.
+ *
+ * O `uid` chegou com as contas de cliente. Antes o token não dizia QUEM era —
+ * só que alguém sabia a senha —, o que bastava num aplicativo de dono único e
+ * não basta mais: sem identidade dentro do token, toda rota teria de adivinhar
+ * de quem é o dado que está devolvendo.
+ *
+ * Sem `uid` continua valendo: é a sessão do dono, aberta com APP_PASSWORD.
+ */
+export async function signSession(secret: string, ttlSeconds: number, uid?: string): Promise<string> {
+  const payload: Record<string, unknown> = { typ: "session", exp: Math.floor(Date.now() / 1000) + ttlSeconds };
+  if (uid) payload.uid = uid;
   const p = b64urlFromStr(JSON.stringify(payload));
   const sig = b64urlFromBytes(await hmac(secret, p));
   return `${p}.${sig}`;
 }
 
-async function verifySession(secret: string, token: string): Promise<boolean> {
+export interface Sessao {
+  /** Id da conta de cliente. Ausente na sessão do dono por APP_PASSWORD. */
+  uid?: string;
+  exp?: number;
+}
+
+/** Confere a assinatura e o prazo, e devolve o que o token diz. `null` se não presta. */
+export async function lerSessao(secret: string, token: string): Promise<Sessao | null> {
   const dot = token.indexOf(".");
-  if (dot < 0) return false;
+  if (dot < 0) return null;
   const p = token.slice(0, dot);
   const sig = token.slice(dot + 1);
   const expected = b64urlFromBytes(await hmac(secret, p));
-  if (!timingSafeEqual(sig, expected)) return false;
+  if (!timingSafeEqual(sig, expected)) return null;
   try {
     const payload = JSON.parse(b64urlToStr(p));
-    if (payload.typ !== "session") return false;
-    if (typeof payload.exp === "number" && Date.now() / 1000 > payload.exp) return false;
-    return true;
+    if (payload.typ !== "session") return null;
+    if (typeof payload.exp === "number" && Date.now() / 1000 > payload.exp) return null;
+    return { uid: typeof payload.uid === "string" ? payload.uid : undefined, exp: payload.exp };
   } catch {
-    return false;
+    return null;
   }
+}
+
+async function verifySession(secret: string, token: string): Promise<boolean> {
+  return (await lerSessao(secret, token)) !== null;
 }
 
 export function loginRequired(env: AuthEnv): boolean {
@@ -102,4 +124,17 @@ export async function requireSession(request: Request, env: AuthEnv): Promise<bo
   const token = bearerFrom(request);
   if (!token) return false;
   return verifySession(env.APP_PASSWORD, token);
+}
+
+/**
+ * De quem é esta requisição.
+ *
+ * `null` quando não há sessão válida; `{ uid: undefined }` quando a sessão é a
+ * do dono por APP_PASSWORD, que não pertence a conta nenhuma.
+ */
+export async function sessaoDaRequisicao(request: Request, env: AuthEnv): Promise<Sessao | null> {
+  if (!env.APP_PASSWORD) return null;
+  const token = bearerFrom(request);
+  if (!token) return null;
+  return lerSessao(env.APP_PASSWORD, token);
 }

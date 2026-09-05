@@ -3,16 +3,13 @@
 // exposes, wired here for the app's own Biblioteca de Mídia.
 // Route: /api/reformat-image   Body: { imageUrl, formats }
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { reformatImage } from "../../cf-shared/smartCrop";
 
 interface KVNamespace {
   get(key: string): Promise<string | null>;
 }
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 const cors: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -25,9 +22,9 @@ function json(payload: unknown, status = 200): Response {
 }
 
 async function getStoredKey(env: Env, name: string): Promise<string | null> {
-  if (!env.PMIA_KV) return null;
+  if (!kv) return null;
   try {
-    const blob = await env.PMIA_KV.get("api_keys");
+    const blob = await kv.get("api_keys");
     if (!blob) return null;
     const map = JSON.parse(blob) as Record<string, string>;
     return map[name] || null;
@@ -39,7 +36,11 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // A imagem e a chave são do cliente.
+  const kv = kvDoPedido(env, identidade);
 
   try {
     const body = await request.json();

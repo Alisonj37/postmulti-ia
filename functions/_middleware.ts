@@ -17,6 +17,11 @@
 // The MCP tools call the Zernio API directly (shared with the /api functions),
 // reading ZERNIO_API_KEY from a Cloudflare environment variable.
 
+import { bloquearSeNaoLiberado } from "../cf-shared/bloqueio";
+import { contasHabilitadas, type AcessoEnv } from "../cf-shared/acesso";
+import { avaliarConta, lerConta } from "../cf-shared/contas";
+import { contaDoToken } from "../cf-shared/mcpDaConta";
+import { kvDaConta } from "../cf-shared/kvDaConta";
 import { zernioProxy, unpublishPostRaw, deletePostRaw } from "../cf-shared/zernio";
 import { fetchAnalytics } from "../cf-shared/analytics";
 import { publishToMetaTargets, type MetaPostType } from "../cf-shared/metaGraph";
@@ -206,12 +211,11 @@ interface StoredLinkedInAccount {
   accessToken: string;
   authorUrn: string;
 }
-export interface Env {
+export interface Env extends AcessoEnv {
   MCP_ACCESS_TOKEN?: string;
   /** "true" reabre o `?token=` na URL — desligado por padrão, ver authorizeMcp. */
   MCP_ALLOW_URL_TOKEN?: string;
   ZERNIO_API_KEY?: string;
-  PMIA_KV?: KVNamespace;
   /** R2 bucket that backs the media library and /media/<key> — used by upload_media to host files the agent sends as bytes. */
   PMIA_MEDIA?: R2Bucket;
   /** Workers AI binding — free image engine. Absent until it's added in the Pages dashboard. */
@@ -4539,10 +4543,24 @@ async function handleRpc(env: Env, message: JsonRpcRequest, origin: string): Pro
   }
 }
 
+/**
+ * Quem está do outro lado desta chamada de MCP.
+ *
+ * `contaId` só vem quando o token é de um cliente. O token do dono
+ * (MCP_ACCESS_TOKEN) e os tokens de OAuth continuam sem conta — são do dono, e
+ * enxergam o KV inteiro, como sempre enxergaram.
+ */
+interface QuemChamaOMcp {
+  autorizado: boolean;
+  contaId?: string;
+  /** Motivo em português quando a conta existe mas não pode usar. */
+  recusa?: string;
+}
+
 // Accept either the static token or a valid OAuth access token.
-async function authorizeMcp(request: Request, env: Env): Promise<boolean> {
+async function authorizeMcp(request: Request, env: Env): Promise<QuemChamaOMcp> {
   const expected = env.MCP_ACCESS_TOKEN;
-  if (!expected) return false;
+  if (!expected) return { autorizado: false };
   const url = new URL(request.url);
   const header = request.headers.get("authorization") || "";
   const bearer = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
@@ -4560,10 +4578,26 @@ async function authorizeMcp(request: Request, env: Env): Promise<boolean> {
   // aceita o risco por escolha, em vez de por padrão.
   const urlToken = env.MCP_ALLOW_URL_TOKEN === "true" ? url.searchParams.get("token") || "" : "";
   const token = bearer || urlToken;
-  if (!token) return false;
-  if (timingSafeEqual(token, expected)) return true;
+  if (!token) return { autorizado: false };
+  if (timingSafeEqual(token, expected)) return { autorizado: true };
+
+  // TOKEN DE CLIENTE. Sem isto, um cliente com token de MCP trabalharia sobre
+  // os dados de todos: a mesma biblioteca, as mesmas contas conectadas, as
+  // mesmas chaves de API.
+  if (contasHabilitadas(env)) {
+    const contaId = await contaDoToken(env.PMIA_KV, token);
+    if (contaId) {
+      const conta = await lerConta(env.PMIA_KV, contaId);
+      // Conta apagada: o token para de valer junto, e não quando vencer.
+      if (!conta) return { autorizado: false };
+      const veredito = avaliarConta(conta);
+      if (!veredito.liberado) return { autorizado: false, recusa: veredito.texto };
+      return { autorizado: true, contaId };
+    }
+  }
+
   const payload = await verifyPayload(expected, token);
-  return !!payload && payload.typ === "at";
+  return { autorizado: !!payload && payload.typ === "at" };
 }
 
 async function handleMcp(request: Request, env: Env): Promise<Response> {
@@ -4586,8 +4620,17 @@ async function handleMcp(request: Request, env: Env): Promise<Response> {
       503
     );
   }
-  if (!(await authorizeMcp(request, env))) {
-    return jsonResponse(rpcError(null, -32000, "Não autorizado"), 401, challenge);
+  const quem = await authorizeMcp(request, env);
+  if (!quem.autorizado) {
+    return jsonResponse(rpcError(null, -32000, quem.recusa || "Não autorizado"), 401, challenge);
+  }
+
+  // O ESCOPO ENTRA UMA VEZ, AQUI. As 84 ferramentas leem tudo através de
+  // env.PMIA_KV — chaves de API, contas conectadas, biblioteca, projetos de
+  // vídeo. Trocando o KV neste ponto, todas passam a enxergar só a conta de
+  // quem chamou, sem que nenhuma delas precise saber que contas existem.
+  if (quem.contaId) {
+    env = { ...env, PMIA_KV: kvDaConta(env.PMIA_KV, quem.contaId) };
   }
 
   let message: JsonRpcRequest | JsonRpcRequest[];
@@ -4830,7 +4873,17 @@ export const onRequest = async (context: Ctx): Promise<Response> => {
     path.startsWith("/oauth/") ||
     path.startsWith("/.well-known/oauth-");
 
-  if (!isApi) return context.next();
+  if (!isApi) {
+    // A TRAVA DO PLANO MORA AQUI, e não em cada rota: são cinquenta rotas, e a
+    // de número cinquenta e um nasceria destravada — porque destravado é o
+    // estado que funciona, e ninguém repara. Fora do regime de contas isto não
+    // faz nada e nem chega a ler a sessão.
+    if (request.method !== "OPTIONS") {
+      const travado = await bloquearSeNaoLiberado(request, env, path);
+      if (travado) return travado;
+    }
+    return context.next();
+  }
 
   if (request.method === "OPTIONS") {
     return new Response(null, { headers: corsHeaders });

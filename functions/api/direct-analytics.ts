@@ -5,7 +5,7 @@
 // Cada conta é consultada em paralelo e falha isoladamente: uma permissão que
 // faltou em uma conta não pode apagar os números das outras.
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { readList, type KVNamespace } from "../../cf-shared/kvStore";
 import {
   fetchFacebookAnalytics,
@@ -17,10 +17,7 @@ import {
 } from "../../cf-shared/directAnalytics";
 import { accountsForProfile, loadAssignments, accountRef, ALL_PROFILES } from "../../cf-shared/profiles";
 
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 interface StoredMeta { id: string; label: string; pageId: string; pageAccessToken: string; igAccessToken?: string; igUserId?: string }
 interface StoredYouTube { id: string; label: string; clientId: string; clientSecret: string; refreshToken: string }
@@ -42,13 +39,17 @@ const cacheUrlFor = (profileId: string, days: number) =>
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
-  if (!env.PMIA_KV) return json({ accounts: [], totals: null, reason: "KV não configurado" });
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // Os números são das contas do cliente.
+  const kv = kvDoPedido(env, identidade);
+  if (!kv) return json({ accounts: [], totals: null, reason: "KV não configurado" });
 
   const url = new URL(request.url);
   const days = Math.min(Math.max(Number(url.searchParams.get("days")) || 30, 1), 90);
   const forceRefresh = url.searchParams.get("refresh") === "true";
-  const { profileId } = await accountsForProfile(env.PMIA_KV, url.searchParams.get("profile_id"));
+  const { profileId } = await accountsForProfile(kv, url.searchParams.get("profile_id"));
 
   const cache = (caches as unknown as { default: Cache }).default;
   const cacheKey = new Request(cacheUrlFor(profileId, days));
@@ -58,16 +59,16 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   }
 
   const sinceIso = new Date(Date.now() - days * 86_400_000).toISOString();
-  const assignments = profileId === ALL_PROFILES ? {} : await loadAssignments(env.PMIA_KV);
+  const assignments = profileId === ALL_PROFILES ? {} : await loadAssignments(kv);
   // Each backend keeps its own account list, so the profile check is done per
   // source using the same "source:id" key the rest of the app uses.
   const inProfile = (source: "meta" | "youtube" | "linkedin", id: string) =>
     profileId === ALL_PROFILES || assignments[accountRef(source, id)] === profileId;
 
   const [meta, youtube, linkedin] = await Promise.all([
-    readList<StoredMeta>(env.PMIA_KV, "meta_accounts"),
-    readList<StoredYouTube>(env.PMIA_KV, "youtube_accounts"),
-    readList<StoredLinkedIn>(env.PMIA_KV, "linkedin_accounts"),
+    readList<StoredMeta>(kv, "meta_accounts"),
+    readList<StoredYouTube>(kv, "youtube_accounts"),
+    readList<StoredLinkedIn>(kv, "linkedin_accounts"),
   ]);
 
   const jobs: Promise<DirectAccountAnalytics>[] = [];

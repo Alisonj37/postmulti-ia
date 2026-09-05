@@ -8,7 +8,7 @@
 //   POST { accountId, videoUrl, title, privacy?, ... }  -> { publishId, status }
 //   POST { accountId, publishId }                       -> consulta o andamento
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { readList, writeList, type KVNamespace } from "../../cf-shared/kvStore";
 import {
   TIKTOK_AUDIT_NOTICE,
@@ -21,10 +21,7 @@ import {
 } from "../../cf-shared/tiktokApi";
 import { TIKTOK_KV_KEY } from "./tiktok-accounts";
 
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 const cors: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -62,9 +59,13 @@ export async function accessTokenFor(kv: KVNamespace, account: TikTokAccount): P
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // A publicação usa as contas e o histórico do cliente.
+  const kv = kvDoPedido(env, identidade);
   if (request.method !== "POST") return json({ error: "Método não suportado" }, 405);
-  if (!env.PMIA_KV) return json({ error: "Armazenamento (KV) não configurado no Cloudflare" }, 503);
+  if (!kv) return json({ error: "Armazenamento (KV) não configurado no Cloudflare" }, 503);
 
   const body = (await request.json().catch(() => ({}))) as {
     accountId?: string;
@@ -77,12 +78,12 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     publishId?: string;
   };
 
-  const accounts = await readList<TikTokAccount>(env.PMIA_KV, TIKTOK_KV_KEY);
+  const accounts = await readList<TikTokAccount>(kv, TIKTOK_KV_KEY);
   const account = accounts.find((a) => a.id === body.accountId);
   if (!account) return json({ error: "Conta do TikTok não encontrada. Conecte a conta primeiro." }, 404);
 
   try {
-    const accessToken = await accessTokenFor(env.PMIA_KV, account);
+    const accessToken = await accessTokenFor(kv, account);
 
     // ── Consulta de andamento de uma publicação já iniciada.
     if (body.publishId) {

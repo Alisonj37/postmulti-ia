@@ -1,7 +1,7 @@
 import { hyperframesEnabled } from "../../cf-shared/hyperframes";
 import { mediaSegura } from "../../cf-shared/hyperframesTemplates";
 import { copyToBucket, type R2Bucket } from "../../cf-shared/mediaStore";
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { fetchWithTimeout, withTimeout } from "../../cf-shared/timeout";
 import { translateSceneQueries } from "../../cf-shared/hyperframesQueries";
 
@@ -9,19 +9,22 @@ interface KvNamespace {
   get(key: string): Promise<string | null>;
 }
 
-interface Env {
-  APP_PASSWORD?: string;
+interface Env extends AcessoEnv {
   HYPERFRAMES_ENABLED?: string;
   PMIA_MEDIA?: R2Bucket;
-  PMIA_KV?: KvNamespace;
 }
 
-/** As chaves de IA moram todas sob "api_keys"; sem elas a tradução é pulada. */
-async function chavesDeIa(env: Env): Promise<{ openrouter: string | null; openai: string | null }> {
+/**
+ * As chaves de IA moram todas sob "api_keys"; sem elas a tradução é pulada.
+ *
+ * Recebe o KV JÁ NO ESCOPO DA CONTA, e não o `env`: buscar a chave direto do
+ * env leria a do dono para qualquer cliente.
+ */
+async function chavesDeIa(kv: KvNamespace | undefined): Promise<{ openrouter: string | null; openai: string | null }> {
   const vazio = { openrouter: null, openai: null };
-  if (!env.PMIA_KV) return vazio;
+  if (!kv) return vazio;
   try {
-    const blob = await env.PMIA_KV.get("api_keys");
+    const blob = await kv.get("api_keys");
     if (!blob) return vazio;
     const map = JSON.parse(blob) as Record<string, string>;
     return { openrouter: map.openrouter || null, openai: map.openai || null };
@@ -154,7 +157,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
   if (request.method !== "POST") return json({ error: "Método não suportado" }, 405);
   if (!hyperframesEnabled(env.HYPERFRAMES_ENABLED)) return json({ error: "HyperFrames está desligado" }, 503);
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // As mídias buscadas vão para o acervo do cliente.
+  const kv = kvDoPedido(env, identidade);
 
   const body = (await request.json().catch(() => ({}))) as {
     queries?: unknown;
@@ -183,7 +190,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   let queries = recebidas;
   let traduzidas = false;
   if (sceneTexts.filter(Boolean).length === recebidas.length && recebidas.length > 0) {
-    const melhores = await translateSceneQueries(await chavesDeIa(env), topic || sceneTexts[0], sceneTexts);
+    const melhores = await translateSceneQueries(await chavesDeIa(kv), topic || sceneTexts[0], sceneTexts);
     if (melhores) {
       queries = melhores;
       traduzidas = true;

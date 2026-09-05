@@ -15,7 +15,7 @@
 //   GET    /api/hyperframes/render/:jobId       estado
 //   GET    /api/hyperframes/formats             formatos disponíveis
 
-import { requireSession } from "../../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../../cf-shared/acesso";
 import { readList, readRecord, writeList, type KVNamespace } from "../../../cf-shared/kvStore";
 import { MEDIA_KEY, addItems, type MediaItem } from "../../../cf-shared/mediaLibrary";
 import { fetchWithTimeout } from "../../../cf-shared/timeout";
@@ -37,8 +37,7 @@ import {
 } from "../../../cf-shared/hyperframes";
 import { renderIdentity } from "../../../cf-shared/hyperframes";
 
-interface Env {
-  PMIA_KV?: KVNamespace;
+interface Env extends AcessoEnv {
   APP_PASSWORD?: string;
   /** Token do MCP: permite que o endpoint MCP use esta API sem cookie de navegador. */
   MCP_ACCESS_TOKEN?: string;
@@ -93,9 +92,14 @@ export const onRequest = async (context: {
 
   const bearer = request.headers.get("authorization");
   const peloMcp = !!env.MCP_ACCESS_TOKEN && bearer === `Bearer ${env.MCP_ACCESS_TOKEN}`;
-  if (!peloMcp && !(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
-  if (!env.PMIA_KV) return json({ error: "Armazenamento (KV) não configurado no Cloudflare" }, 503);
-  const kv = env.PMIA_KV;
+  const identidade = await identificar(request, env);
+  if (!peloMcp && !identidade) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // Projetos e renders de vídeo são do cliente. Pelo token do MCP ainda não há
+  // conta — o MCP por cliente é a fase seguinte, e até lá esse caminho enxerga
+  // o KV inteiro, como sempre enxergou.
+  const kv = kvDoPedido(env, identidade);
+  if (!kv) return json({ error: "Armazenamento (KV) não configurado no Cloudflare" }, 503);
 
   const partes = (Array.isArray(context.params.path) ? context.params.path : [context.params.path || ""]).filter(
     Boolean,

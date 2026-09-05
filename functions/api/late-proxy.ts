@@ -3,15 +3,13 @@
 // (set as a Cloudflare environment variable). Route: /api/late-proxy?path=...
 
 import { zernioProxy } from "../../cf-shared/zernio";
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { triggerAutomations } from "../../cf-shared/automations";
 import { filterAccountsByProfile, loadAssignments, resolveProfileId } from "../../cf-shared/profiles";
 import type { KVNamespace } from "../../cf-shared/kvStore";
 
-interface Env {
+interface Env extends AcessoEnv {
   ZERNIO_API_KEY?: string;
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
 }
 
 interface PostRequestBody {
@@ -42,8 +40,8 @@ interface ZernioAccountShape {
 /** Returns the re-serialised body, or null when the payload isn't in the expected shape (then the original is passed through untouched). */
 async function filterZernioAccounts(env: Env, requestedProfile: string | null, respBody: string): Promise<string | null> {
   try {
-    const profileId = await resolveProfileId(env.PMIA_KV, requestedProfile);
-    const assignments = await loadAssignments(env.PMIA_KV);
+    const profileId = await resolveProfileId(kv, requestedProfile);
+    const assignments = await loadAssignments(kv);
     const data = JSON.parse(respBody) as { accounts?: ZernioAccountShape[] };
     if (!Array.isArray(data.accounts)) return null;
     return JSON.stringify({
@@ -59,9 +57,13 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
 
-  if (!(await requireSession(request, env))) {
+  const identidade = await identificar(request, env);
+  if (!identidade) {
     return json({ error: "Não autorizado — faça login" }, 401);
   }
+
+  // O que passa pelo Zernio é do cliente: contas dele, publicações dele.
+  const kv = kvDoPedido(env, identidade);
   if (!env.ZERNIO_API_KEY) {
     return json({ error: "ZERNIO_API_KEY não configurada no Cloudflare" }, 500);
   }
@@ -83,7 +85,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       try {
         const parsed = JSON.parse(body) as PostRequestBody;
         const platforms = parsed.platforms || [];
-        await triggerAutomations(env.PMIA_KV, env.ZERNIO_API_KEY, parsed.scheduledFor ? "post_scheduled" : "post_published", {
+        await triggerAutomations(kv, env.ZERNIO_API_KEY, parsed.scheduledFor ? "post_scheduled" : "post_published", {
           content: parsed.content || "",
           platforms: platforms.map((p) => p.platform),
           sourceAccountIds: platforms.map((p) => p.accountId),

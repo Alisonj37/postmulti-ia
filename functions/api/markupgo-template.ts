@@ -6,7 +6,7 @@
 // desenvolvimento, onde o host é bloqueado. É por isso que este diagnóstico
 // existe do lado do servidor e não como um teste local.
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { inspectTemplate, type TemplateInspection } from "../../cf-shared/markupgoInspect";
 import {
   MARKUPGO_TEMPLATE_KEY_NAMES,
@@ -18,10 +18,7 @@ import {
 interface KVNamespace {
   get(key: string): Promise<string | null>;
 }
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 const cors: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -34,9 +31,9 @@ function json(payload: unknown, status = 200): Response {
 }
 
 async function storedKeys(env: Env): Promise<Record<string, string>> {
-  if (!env.PMIA_KV) return {};
+  if (!kv) return {};
   try {
-    const blob = await env.PMIA_KV.get("api_keys");
+    const blob = await kv.get("api_keys");
     return blob ? (JSON.parse(blob) as Record<string, string>) : {};
   } catch {
     return {};
@@ -46,7 +43,11 @@ async function storedKeys(env: Env): Promise<Record<string, string>> {
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // Os modelos são do cliente.
+  const kv = kvDoPedido(env, identidade);
 
   const keys = await storedKeys(env);
   const apiKey = keys.markupgo;

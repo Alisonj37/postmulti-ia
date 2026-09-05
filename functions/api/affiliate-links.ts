@@ -9,15 +9,12 @@
 //       GET com ?q= já devolve o resultado da busca por nome, que é
 //       exatamente o que o Content Studio e o MCP precisam.
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { removeById, type KVNamespace } from "../../cf-shared/kvStore";
 import { ambiguousMatches, findInCatalog, type AffiliateLink } from "../../cf-shared/affiliateCatalog";
 import { AFFILIATE_LINKS_KEY, loadAffiliateLinks, saveAffiliateLink } from "../../cf-shared/affiliateStore";
 
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 const cors: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -32,13 +29,17 @@ function json(payload: unknown, status = 200): Response {
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
-  const kvConfigured = !!env.PMIA_KV;
+  // O catálogo de links de afiliado é do cliente.
+  const kv = kvDoPedido(env, identidade);
+
+  const kvConfigured = !!kv;
   const url = new URL(request.url);
 
   if (request.method === "GET") {
-    const links = await loadAffiliateLinks(env.PMIA_KV, url.searchParams.get("profile_id"));
+    const links = await loadAffiliateLinks(kv, url.searchParams.get("profile_id"));
     const q = (url.searchParams.get("q") || "").trim();
 
     if (q) {
@@ -63,13 +64,13 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   try {
     if (request.method === "POST") {
       const body = (await request.json()) as Partial<AffiliateLink>;
-      const link = await saveAffiliateLink(env.PMIA_KV!, body);
+      const link = await saveAffiliateLink(kv!, body);
       return json({ ok: true, link });
     }
 
     if (request.method === "DELETE") {
       const body = (await request.json()) as { id?: string };
-      await removeById<AffiliateLink>(env.PMIA_KV, AFFILIATE_LINKS_KEY, body.id || "");
+      await removeById<AffiliateLink>(kv, AFFILIATE_LINKS_KEY, body.id || "");
       return json({ ok: true });
     }
   } catch (e) {

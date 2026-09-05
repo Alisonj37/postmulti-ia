@@ -25,7 +25,7 @@
 //   GET             -> { conversations }  (índice da barra lateral)
 //   DELETE { id }   -> { ok }
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { readList, readRecord, writeList, type KVNamespace } from "../../cf-shared/kvStore";
 import { chatCompletionBody } from "../../cf-shared/openaiChat";
 import { resolveServerModel } from "../../cf-shared/aiModels";
@@ -402,9 +402,15 @@ export const onRequest = async (context: {
   env: Env;
   waitUntil?: (p: Promise<unknown>) => void;
 }): Promise<Response> => {
-  const { request, env } = context;
+  const { request, env: envOriginal } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, envOriginal);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // A conversa do Max, as chaves que ele usa e tudo o que ele grava são do
+  // cliente. As funções deste arquivo recebem `env`, então o escopo entra uma
+  // vez só, aqui, e segue com ele.
+  const env = { ...envOriginal, PMIA_KV: kvDoPedido(envOriginal, identidade) } as Env;
   if (!env.PMIA_KV) return json({ error: "Armazenamento (KV) não configurado no Cloudflare" }, 503);
 
   const url = new URL(request.url);

@@ -15,11 +15,11 @@
 //
 // Route: /api/instagram-webhook   GET (verification handshake) | POST (event)
 
-import { type KVNamespace } from "../../cf-shared/kvStore";
 import { handleIncomingComment, processDueDms } from "../../cf-shared/commentAutomations";
+import { type AcessoEnv } from "../../cf-shared/acesso";
+import { emCadaConta } from "../../cf-shared/varredura";
 
-interface Env {
-  PMIA_KV?: KVNamespace;
+interface Env extends AcessoEnv {
   META_WEBHOOK_VERIFY_TOKEN?: string;
   META_APP_SECRET?: string;
 }
@@ -91,25 +91,30 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   }
 
   try {
-    for (const entry of payload.entry || []) {
-      const igUserId = entry.id;
-      if (!igUserId) continue;
-      for (const change of entry.changes || []) {
-        if (change.field !== "comments") continue;
-        const value = change.value;
-        if (!value?.text || !value.from?.id) continue;
-        await handleIncomingComment(env.PMIA_KV, {
-          igUserId,
-          commentId: value.id || "",
-          commentText: value.text,
-          commenterId: value.from.id,
-        });
+    // O evento chega da Meta, sem sessão: não há de quem herdar o escopo. A
+    // varredura passa por cada conta liberada, e quem tiver regra para aquele
+    // Instagram é que age — ver cf-shared/varredura.ts.
+    await emCadaConta(env, async (kv) => {
+      for (const entry of payload.entry || []) {
+        const igUserId = entry.id;
+        if (!igUserId) continue;
+        for (const change of entry.changes || []) {
+          if (change.field !== "comments") continue;
+          const value = change.value;
+          if (!value?.text || !value.from?.id) continue;
+          await handleIncomingComment(kv, {
+            igUserId,
+            commentId: value.id || "",
+            commentText: value.text,
+            commenterId: value.from.id,
+          });
+        }
       }
-    }
-    // Piggyback the delayed-DM queue flush on real webhook traffic, in
-    // addition to the scheduled GitHub Actions tick — see
-    // functions/api/process-comment-queue.ts.
-    await processDueDms(env.PMIA_KV);
+      // Piggyback the delayed-DM queue flush on real webhook traffic, in
+      // addition to the scheduled GitHub Actions tick — see
+      // functions/api/process-comment-queue.ts.
+      await processDueDms(kv);
+    });
   } catch (err) {
     console.warn("[instagram-webhook] Erro ao processar evento:", err);
   }

@@ -10,7 +10,7 @@
 // qualquer aparelho em que o dono entrar — uma imagem gerada no celular tem de
 // estar lá quando ele abrir o app no computador.
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { readList, writeList, type KVNamespace } from "../../cf-shared/kvStore";
 import {
   MEDIA_KEY,
@@ -26,9 +26,7 @@ import {
 } from "../../cf-shared/mediaLibrary";
 import { copyToBucket, type R2Bucket } from "../../cf-shared/mediaStore";
 
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
+interface Env extends AcessoEnv {
   PMIA_MEDIA?: R2Bucket;
 }
 
@@ -64,10 +62,12 @@ const MAX_COPIES_PER_REQUEST = 6;
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
-  if (!env.PMIA_KV) return json({ items: [], storageReady: false, reason: "KV não configurado" });
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
-  const kv = env.PMIA_KV;
+  // A biblioteca de mídia é o acervo do cliente, e não um depósito comum.
+  const kv = kvDoPedido(env, identidade);
+  if (!kv) return json({ items: [], storageReady: false, reason: "KV não configurado" });
   const bucket = env.PMIA_MEDIA;
   const origin = new URL(request.url).origin;
   const current = await readList<MediaItem>(kv, MEDIA_KEY);

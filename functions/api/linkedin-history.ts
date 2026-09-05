@@ -1,13 +1,10 @@
 // Read-only publish history for the LinkedIn Direto feature. Written by
 // linkedin-publish.ts, read here. Session-protected. Route: /api/linkedin-history
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { readHistory, pruneHistory, type KVNamespace } from "../../cf-shared/historyStore";
 
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 const HISTORY_KEY = "linkedin_post_history";
 
@@ -24,7 +21,11 @@ function json(payload: unknown, status = 200): Response {
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // O histórico é do cliente que publicou.
+  const kv = kvDoPedido(env, identidade);
 
   if (request.method === "DELETE") {
     // Apagar aqui limpa só o REGISTRO no aplicativo. Uma tentativa que falhou
@@ -34,10 +35,10 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const ids = Array.isArray(body.ids) ? body.ids.filter((i): i is string => typeof i === "string") : [];
     const onlyFailed = body.onlyFailed === true;
     if (ids.length === 0 && !onlyFailed) return json({ error: "Informe 'ids' ou 'onlyFailed'." }, 400);
-    const { items, removed } = await pruneHistory(env.PMIA_KV, HISTORY_KEY, { ids, onlyFailed });
+    const { items, removed } = await pruneHistory(kv, HISTORY_KEY, { ids, onlyFailed });
     return json({ history: items, removed });
   }
 
-  const history = await readHistory(env.PMIA_KV, HISTORY_KEY);
+  const history = await readHistory(kv, HISTORY_KEY);
   return json({ history });
 };

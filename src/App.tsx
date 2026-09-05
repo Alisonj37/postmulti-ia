@@ -5,6 +5,7 @@ import { Toaster } from "sonner";
 import { Loader2 } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider } from "@/contexts/AuthContext";
+import { ContaProvider } from "@/contexts/ContaContext";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import AppLayout from "@/components/AppLayout";
 
@@ -36,6 +37,10 @@ const MaxAgent = lazy(() => import("@/pages/MaxAgent"));
 const DesignTools = lazy(() => import("@/pages/DesignTools"));
 const MediaLibrary = lazy(() => import("@/pages/MediaLibrary"));
 const Plans = lazy(() => import("@/pages/Plans"));
+// O painel do dono. Fica junto das outras páginas protegidas, mas a própria
+// página manda embora quem não é dono — e a rota do servidor recusa de novo.
+const Clientes = lazy(() => import("@/pages/Clientes"));
+const MeuMcp = lazy(() => import("@/pages/MeuMcp"));
 const NotFound = lazy(() => import("@/pages/NotFound"));
 // Páginas públicas: ficam FORA do ProtectedRoute porque um revisor da Meta ou
 // do Google precisa abri-las sem ter conta — atrás do login, a revisão reprova.
@@ -61,6 +66,7 @@ export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
+        <ContaProvider>
         <TooltipProvider>
           <Toaster
             position="bottom-right"
@@ -119,6 +125,8 @@ export default function App() {
                   <Route path="/biblioteca" element={<MediaLibrary />} />
                   <Route path="/settings" element={<Settings />} />
                   <Route path="/planos" element={<Plans />} />
+                  <Route path="/clientes" element={<Clientes />} />
+                  <Route path="/meu-mcp" element={<MeuMcp />} />
                 </Route>
                 </Route>
                 <Route path="*" element={<NotFound />} />
@@ -126,6 +134,7 @@ export default function App() {
             </Suspense>
           </BrowserRouter>
         </TooltipProvider>
+        </ContaProvider>
       </AuthProvider>
     </QueryClientProvider>
   );

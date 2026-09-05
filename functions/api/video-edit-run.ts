@@ -8,15 +8,13 @@
 // keysForBody() on the frontend auto-injects it into every call already.
 // Route: /api/video-edit-run   Body: { videoUrl, operations, openaiApiKey }
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { startVideoEditJob } from "../../cf-shared/videoEditor";
 
 interface KVNamespace {
   get(key: string): Promise<string | null>;
 }
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
+interface Env extends AcessoEnv {
   VIDEO_EDITOR_URL?: string;
   VIDEO_EDITOR_SECRET?: string;
 }
@@ -32,9 +30,9 @@ function json(payload: unknown, status = 200): Response {
 }
 
 async function getStoredKey(env: Env, name: string): Promise<string | null> {
-  if (!env.PMIA_KV) return null;
+  if (!kv) return null;
   try {
-    const blob = await env.PMIA_KV.get("api_keys");
+    const blob = await kv.get("api_keys");
     if (!blob) return null;
     const map = JSON.parse(blob) as Record<string, string>;
     return map[name] || null;
@@ -46,7 +44,11 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // O trabalho de vídeo é do cliente.
+  const kv = kvDoPedido(env, identidade);
 
   try {
     const body = await request.json();

@@ -1,0 +1,123 @@
+// Conversa da tela com as rotas de conta.
+//
+// Uma coisa aqui não é detalhe: /api/minha-conta responde 200 mesmo com a conta
+// BLOQUEADA, e é de propósito — é dessa resposta que a tela tira o que mostrar
+// ("aguardando liberação", "plano venceu"). Tratar bloqueio como erro deixaria
+// a pessoa olhando para uma tela vazia sem saber o que fazer.
+
+import { apiFetch } from "./apiClient";
+
+export type MotivoDaConta = "ativa" | "aguardando-liberacao" | "vencida" | "suspensa";
+
+export interface Veredicto {
+  liberado: boolean;
+  motivo: MotivoDaConta;
+  texto: string;
+  diasAteVencer?: number;
+}
+
+export interface ContaPublica {
+  id: string;
+  email: string;
+  nome: string;
+  criadaEm: number;
+  estado: "aguardando" | "ativa" | "suspensa";
+  plano?: string;
+  liberadaEm?: number;
+  expiraEm?: number;
+  observacao?: string;
+}
+
+export interface EstadoDaMinhaConta {
+  /** `false` quando a instalação é de dono único: a tela nem menciona conta. */
+  contas: boolean;
+  conta: ContaPublica | null;
+  dono: boolean;
+  veredito: Veredicto | null;
+}
+
+const SEM_CONTAS: EstadoDaMinhaConta = { contas: false, conta: null, dono: false, veredito: null };
+
+async function corpo<T>(res: Response): Promise<T> {
+  const dados = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new Error(dados.error || `Falha (${res.status})`);
+  return dados;
+}
+
+export async function lerMinhaConta(): Promise<EstadoDaMinhaConta> {
+  try {
+    const res = await apiFetch("/api/minha-conta");
+    // 401 aqui é "não entrou ainda", e não erro: a tela de login cuida.
+    if (res.status === 401) return SEM_CONTAS;
+    const dados = (await res.json()) as EstadoDaMinhaConta;
+    return dados.contas ? dados : SEM_CONTAS;
+  } catch {
+    // Sem backend (desenvolvimento local), o aplicativo não vira um cadeado.
+    return SEM_CONTAS;
+  }
+}
+
+export interface RespostaDeEntrada {
+  token: string;
+  conta: ContaPublica;
+  dono?: boolean;
+  veredito: Veredicto;
+}
+
+export async function criarConta(dados: { email: string; senha: string; nome?: string }): Promise<RespostaDeEntrada> {
+  const res = await apiFetch("/api/cadastrar", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(dados),
+  });
+  return corpo<RespostaDeEntrada>(res);
+}
+
+export async function entrarNaConta(email: string, senha: string): Promise<RespostaDeEntrada> {
+  const res = await apiFetch("/api/entrar", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email, senha }),
+  });
+  return corpo<RespostaDeEntrada>(res);
+}
+
+export async function trocarMinhaSenha(senhaAtual: string, senhaNova: string): Promise<void> {
+  const res = await apiFetch("/api/minha-conta", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ senhaAtual, senhaNova }),
+  });
+  await corpo(res);
+}
+
+export interface ContaNoPainel extends ContaPublica {
+  veredito: Veredicto;
+}
+
+export async function listarClientes(): Promise<ContaNoPainel[]> {
+  const res = await apiFetch("/api/admin/contas");
+  const dados = await corpo<{ contas: ContaNoPainel[] }>(res);
+  return dados.contas || [];
+}
+
+export type AcaoNaConta =
+  | { acao: "liberar"; contaId: string; dias: number; plano?: string; observacao?: string }
+  | { acao: "suspender"; contaId: string; observacao?: string }
+  | { acao: "reativar"; contaId: string };
+
+export async function agirNaConta(acao: AcaoNaConta): Promise<ContaPublica> {
+  const res = await apiFetch("/api/admin/contas", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(acao),
+  });
+  const dados = await corpo<{ conta: ContaPublica }>(res);
+  return dados.conta;
+}
+
+/** "12 de março de 2026" — data que uma pessoa lê, não carimbo de tempo. */
+export function emData(segundos?: number): string {
+  if (!segundos) return "—";
+  return new Date(segundos * 1000).toLocaleDateString("pt-BR", { day: "2-digit", month: "long", year: "numeric" });
+}

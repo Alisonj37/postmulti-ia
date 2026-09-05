@@ -4,7 +4,7 @@
 // (real-time) and functions/api/process-comment-queue.ts (delayed sends).
 // Route: /api/comment-rules   GET | POST {rule} | PATCH {id, is_active} | DELETE {id}
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { type KVNamespace } from "../../cf-shared/kvStore";
 import {
   loadCommentRules,
@@ -14,10 +14,7 @@ import {
   type CommentMatchType,
 } from "../../cf-shared/commentAutomations";
 
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 const cors: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -32,12 +29,16 @@ function json(payload: unknown, status = 200): Response {
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
-  const kvConfigured = !!env.PMIA_KV;
+  // As regras de comentário são do cliente.
+  const kv = kvDoPedido(env, identidade);
+
+  const kvConfigured = !!kv;
 
   if (request.method === "GET") {
-    const rules = await loadCommentRules(env.PMIA_KV);
+    const rules = await loadCommentRules(kv);
     return json({ kvConfigured, rules });
   }
 
@@ -58,7 +59,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       if (!body.name || !body.igUserId || !body.keywords || !body.dmMessage) {
         return json({ error: "name, igUserId, keywords e dmMessage são obrigatórios" }, 400);
       }
-      const rule = await createCommentRule(env.PMIA_KV!, {
+      const rule = await createCommentRule(kv!, {
         name: body.name,
         metaAccountId: body.metaAccountId || "",
         igUserId: body.igUserId,
@@ -75,14 +76,14 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       const body = (await request.json()) as { id?: string; is_active?: boolean };
       if (!body.id) return json({ error: "id é obrigatório" }, 400);
       if (typeof body.is_active !== "boolean") return json({ error: "is_active (boolean) é obrigatório" }, 400);
-      const rules = await setCommentRuleActive(env.PMIA_KV!, body.id, body.is_active);
+      const rules = await setCommentRuleActive(kv!, body.id, body.is_active);
       return json({ ok: true, rules });
     }
 
     if (request.method === "DELETE") {
       const body = (await request.json()) as { id?: string };
       if (!body.id) return json({ error: "id é obrigatório" }, 400);
-      await deleteCommentRule(env.PMIA_KV!, body.id);
+      await deleteCommentRule(kv!, body.id);
       return json({ ok: true });
     }
   } catch (e) {

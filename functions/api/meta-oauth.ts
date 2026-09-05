@@ -18,7 +18,7 @@
 //   POST { action: "exchange", code, redirectUri }            -> { sessionKey, pages: [{pageId,pageName,hasInstagram,igUsername}] }
 //   POST { action: "save", sessionKey, selections: [{pageId,label}] } -> { accounts: [...] }
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { readList, writeList, maskSecret, type KVNamespace } from "../../cf-shared/kvStore";
 import {
   buildAuthorizeUrl,
@@ -34,8 +34,7 @@ interface KVNamespaceWithTtl extends KVNamespace {
   delete(key: string): Promise<void>;
 }
 
-interface Env {
-  APP_PASSWORD?: string;
+interface Env extends AcessoEnv {
   PMIA_KV?: KVNamespaceWithTtl;
 }
 
@@ -64,10 +63,15 @@ const SESSION_TTL_SEC = 600; // 10 minutos — tempo de sobra para escolher as P
 const sessionKeyFor = (id: string) => `meta_oauth_session:${id}`;
 
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
-  const { request, env } = context;
+  const { request, env: envOriginal } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
   if (request.method !== "POST") return json({ error: "Método não suportado" }, 405);
+
+  // As Páginas conectadas e o segredo do app são do cliente. Como as funções
+  // deste arquivo recebem `env`, o escopo é aplicado uma vez, aqui.
+  const env = { ...envOriginal, PMIA_KV: kvDoPedido(envOriginal, identidade) } as Env;
   if (!env.PMIA_KV) return json({ error: "Armazenamento (KV) não configurado no Cloudflare" }, 503);
 
   const body = (await request.json().catch(() => ({}))) as {

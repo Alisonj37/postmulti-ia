@@ -1,5 +1,8 @@
 import { NavLink, Outlet } from "react-router-dom";
+import { useContaContext } from "@/contexts/ContaContext";
 import {
+  UserCog,
+  Plug,
   LayoutDashboard,
   PenSquare,
   CalendarRange,
@@ -93,8 +96,27 @@ const navSections: { title: string; items: { to: string; icon: typeof LayoutDash
 
 const navItems = navSections.flatMap((s) => s.items);
 
+/**
+ * O painel do dono só aparece para o dono.
+ *
+ * Não é segurança — a rota do servidor é que recusa —, é não mostrar ao cliente
+ * um item de menu que ele nunca vai conseguir abrir.
+ */
+const SECAO_DO_DONO = {
+  title: "Dono",
+  items: [{ to: "/clientes", icon: UserCog, label: "Clientes" }],
+};
+
+/** Conectar por MCP só faz sentido para quem tem conta — o token é da conta. */
+const ITEM_DO_MCP = { to: "/meu-mcp", icon: Plug, label: "Conectar por MCP" };
+
 function SidebarContent({ onItemClick, compact = false }: { onItemClick?: () => void; compact?: boolean }) {
   const navigate = useNavigate();
+  const { dono, conta } = useContaContext();
+  const secoes = navSections.map((s) =>
+    s.title === "Conta" && conta ? { ...s, items: [...s.items, ITEM_DO_MCP] } : s,
+  );
+  if (dono) secoes.push(SECAO_DO_DONO);
 
   const renderLink = (item: typeof navItems[number]) => {
     const link = (
@@ -131,7 +153,7 @@ function SidebarContent({ onItemClick, compact = false }: { onItemClick?: () => 
   return (
     <>
       <nav className={`flex-1 overflow-y-auto ${compact ? "px-2" : "px-3"} py-5 space-y-1`}>
-        {navSections.map((section, i) => (
+        {secoes.map((section, i) => (
           <div key={section.title} className={i > 0 ? "pt-3" : undefined}>
             {/* Recolhido, o título viraria ruído entre os ícones — ali um
                 separador basta para agrupar. */}

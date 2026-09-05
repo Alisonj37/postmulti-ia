@@ -1,18 +1,50 @@
 import { useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
-import { Loader2, Zap, Eye, EyeOff, Lock } from "lucide-react";
+import { Loader2, Zap, Eye, EyeOff, Lock, Mail, User } from "lucide-react";
 import { useAuthContext } from "@/contexts/AuthContext";
+import { useContaContext } from "@/contexts/ContaContext";
+import { criarConta, entrarNaConta } from "@/lib/contasClient";
+import { setSessionToken } from "@/lib/apiClient";
 import { toast } from "sonner";
 
 export default function Auth() {
-  const { loading, required, authed, login } = useAuthContext();
+  const { loading, required, authed, login, contas, refresh } = useAuthContext();
+  const { recarregar } = useContaContext();
   const navigate = useNavigate();
   const [password, setPassword] = useState("");
   const [showPass, setShowPass] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
+  // Só existe quando a instalação usa contas de cliente.
+  const [modo, setModo] = useState<"entrar" | "criar">("entrar");
+  const [email, setEmail] = useState("");
+  const [nome, setNome] = useState("");
+
   // Already authorized (or app is open) → go home.
   if (!loading && authed) return <Navigate to="/dashboard" replace />;
+
+  const enviarConta = async () => {
+    if (!email || !password) {
+      toast.error("Preencha e-mail e senha");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const r = modo === "criar" ? await criarConta({ email, senha: password, nome }) : await entrarNaConta(email, password);
+      setSessionToken(r.token);
+      await refresh();
+      await recarregar();
+      // ENTRAR É UMA COISA, PODER USAR É OUTRA. Quem ainda não foi liberado
+      // segue para dentro e encontra a tela que explica o que falta — recusar
+      // aqui deixaria a pessoa sem ter onde ler o motivo.
+      toast.success(modo === "criar" ? "Conta criada! 🎉" : "Bem-vindo de volta! 👋");
+      navigate("/dashboard");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Não foi possível entrar");
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const handleSubmit = async () => {
     if (!password) {
@@ -60,7 +92,13 @@ export default function Auth() {
             PostMulti IA
           </h1>
           <p className="mt-1 text-sm" style={{ color: "var(--text-secondary)" }}>
-            {required ? "Entre com sua senha" : "App aberto — nenhuma senha configurada"}
+            {contas
+              ? modo === "criar"
+                ? "Crie sua conta para começar"
+                : "Entre na sua conta"
+              : required
+                ? "Entre com sua senha"
+                : "App aberto — nenhuma senha configurada"}
           </p>
         </div>
 
@@ -72,6 +110,64 @@ export default function Auth() {
             boxShadow: "0 10px 40px rgba(0,0,0,0.4)",
           }}
         >
+          {contas && (
+            <>
+              <div className="flex gap-1 p-1 rounded-[var(--radius-md)]" style={{ background: "var(--bg-elevated)" }}>
+                {(["entrar", "criar"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setModo(m)}
+                    className="flex-1 py-2 rounded-[var(--radius-sm)] text-sm font-medium transition"
+                    style={
+                      modo === m
+                        ? { background: "var(--gradient-accent)", color: "#fff" }
+                        : { color: "var(--text-secondary)" }
+                    }
+                  >
+                    {m === "entrar" ? "Entrar" : "Criar conta"}
+                  </button>
+                ))}
+              </div>
+
+              {modo === "criar" && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+                    Seu nome
+                  </label>
+                  <div className="relative">
+                    <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4" style={{ color: "var(--text-muted)" }} />
+                    <input
+                      type="text"
+                      placeholder="Como quer ser chamado"
+                      value={nome}
+                      onChange={(e) => setNome(e.target.value)}
+                      style={inputStyle}
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+                  E-mail
+                </label>
+                <div className="relative">
+                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4" style={{ color: "var(--text-muted)" }} />
+                  <input
+                    type="email"
+                    autoComplete="email"
+                    placeholder="voce@seudominio.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && enviarConta()}
+                    style={inputStyle}
+                  />
+                </div>
+              </div>
+            </>
+          )}
+
           <div className="space-y-1.5">
             <label className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
               Senha
@@ -83,7 +179,7 @@ export default function Auth() {
                 placeholder="••••••••"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && handleSubmit()}
+                onKeyDown={(e) => e.key === "Enter" && (contas ? enviarConta() : handleSubmit())}
                 style={inputStyle}
               />
               <button
@@ -99,17 +195,27 @@ export default function Auth() {
 
           <button
             type="button"
-            onClick={handleSubmit}
+            onClick={contas ? enviarConta : handleSubmit}
             disabled={submitting}
             className="w-full py-3 rounded-[var(--radius-md)] font-semibold text-white flex items-center justify-center gap-2 transition disabled:opacity-60"
             style={{ background: "var(--gradient-accent)", boxShadow: "var(--shadow-glow)" }}
           >
-            {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : "Entrar →"}
+            {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : contas && modo === "criar" ? "Criar conta →" : "Entrar →"}
           </button>
         </div>
 
         <p className="text-center text-xs mt-6" style={{ color: "var(--text-muted)" }}>
-          A senha é definida na variável <span className="font-mono">APP_PASSWORD</span> do Cloudflare.
+          {contas ? (
+            modo === "criar" ? (
+              "Depois de criar a conta, o acesso é liberado quando o plano é confirmado."
+            ) : (
+              "Esqueceu a senha? Fale com o suporte — a troca é feita por lá."
+            )
+          ) : (
+            <>
+              A senha é definida na variável <span className="font-mono">APP_PASSWORD</span> do Cloudflare.
+            </>
+          )}
         </p>
 
         {/* Os documentos legais precisam ser alcançáveis por quem NÃO tem

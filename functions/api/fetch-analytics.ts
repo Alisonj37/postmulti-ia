@@ -4,14 +4,12 @@
 // Supabase analytics_cache table).
 
 import { fetchAnalytics } from "../../cf-shared/analytics";
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { type KVNamespace } from "../../cf-shared/kvStore";
 import { accountsForProfile } from "../../cf-shared/profiles";
 
-interface Env {
+interface Env extends AcessoEnv {
   ZERNIO_API_KEY?: string;
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
 }
 
 const cors: Record<string, string> = {
@@ -29,12 +27,16 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
 
-  if (!(await requireSession(request, env))) {
+  const identidade = await identificar(request, env);
+  if (!identidade) {
     return new Response(JSON.stringify({ noAccounts: false, error: "Não autorizado — faça login" }), {
       status: 401,
       headers: { ...cors, "Content-Type": "application/json" },
     });
   }
+
+  // Os números são das contas do cliente.
+  const kv = kvDoPedido(env, identidade);
   if (!env.ZERNIO_API_KEY) {
     return new Response(JSON.stringify({ noAccounts: true, reason: "ZERNIO_API_KEY não configurada" }), {
       status: 200,
@@ -44,7 +46,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   const url = new URL(request.url);
   const forceRefresh = url.searchParams.get("refresh") === "true";
-  const { profileId, accountIds } = await accountsForProfile(env.PMIA_KV, url.searchParams.get("profile_id"));
+  const { profileId, accountIds } = await accountsForProfile(kv, url.searchParams.get("profile_id"));
   const cache = (caches as unknown as { default: Cache }).default;
   const cacheKey = new Request(cacheUrlFor(profileId));
 

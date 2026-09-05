@@ -7,15 +7,12 @@
 // Instagram: the Graph API has NO scheduling — publish_now only. Video
 // containers are processed async, so we poll status before publishing.
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { publishToMetaTargets, type MetaPublishBody, type MetaPostType } from "../../cf-shared/metaGraph";
 import { readList, type KVNamespace } from "../../cf-shared/kvStore";
 import { recordHistory as appendHistory } from "../../cf-shared/historyStore";
 
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 interface StoredMetaAccount {
   id: string;
@@ -65,8 +62,8 @@ interface PublishBody extends MetaPublishBody {
 }
 
 async function resolveAccount(env: Env, accountId: string): Promise<StoredMetaAccount> {
-  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare");
-  const accounts = await readList<StoredMetaAccount>(env.PMIA_KV, KV_KEY);
+  if (!kv) throw new Error("Armazenamento (KV) não configurado no Cloudflare");
+  const accounts = await readList<StoredMetaAccount>(kv, KV_KEY);
   const account = accounts.find((a) => a.id === accountId);
   if (!account) throw new Error("Conta Meta não encontrada");
   return account;
@@ -75,7 +72,11 @@ async function resolveAccount(env: Env, accountId: string): Promise<StoredMetaAc
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // A publicação usa as contas e o histórico do cliente.
+  const kv = kvDoPedido(env, identidade);
 
   try {
     const body = (await request.json()) as PublishBody;
@@ -100,7 +101,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const hasResults = Object.keys(results).length > 0;
     const hasErrors = Object.keys(errors).length > 0;
 
-    await appendHistory(env.PMIA_KV, HISTORY_KEY, {
+    await appendHistory(kv, HISTORY_KEY, {
       id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       accountId: body.accountId,
       accountLabel,

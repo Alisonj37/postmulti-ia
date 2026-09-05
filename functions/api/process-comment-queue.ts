@@ -6,13 +6,13 @@
 // scheduled job, so this is protected by a shared secret header instead.
 // Route: /api/process-comment-queue   POST  (header: X-Cron-Secret)
 
-import { type KVNamespace } from "../../cf-shared/kvStore";
 import { processDueDms } from "../../cf-shared/commentAutomations";
 import { timingSafeEqual } from "../../cf-shared/session";
 import { recordUptimeSample } from "../../cf-shared/statusStore";
+import { type AcessoEnv } from "../../cf-shared/acesso";
+import { emCadaConta } from "../../cf-shared/varredura";
 
-interface Env {
-  PMIA_KV?: KVNamespace;
+interface Env extends AcessoEnv {
   CRON_SECRET?: string;
 }
 
@@ -37,9 +37,18 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   // Functions runtime or KV is unhealthy, which is exactly what uptime
   // should reflect.
   try {
-    const result = await processDueDms(env.PMIA_KV);
+    // A fila de cada cliente é a fila dele. O agendador não tem sessão, então a
+    // varredura passa por cada conta liberada — e a suspensa fica de fora, que
+    // é o que faz a suspensão valer também para a automação.
+    const { resultados, erros } = await emCadaConta(env, (kv) => processDueDms(kv));
+    const result = resultados.reduce(
+      (soma, r) => ({ processed: soma.processed + (r?.processed || 0), remaining: soma.remaining + (r?.remaining || 0) }),
+      { processed: 0, remaining: 0 },
+    );
+    // A amostra de disponibilidade é da INSTALAÇÃO, não de um cliente: vai no
+    // KV global de propósito.
     await recordUptimeSample(env.PMIA_KV, true);
-    return new Response(JSON.stringify({ ok: true, ...result }), {
+    return new Response(JSON.stringify({ ok: true, ...result, contas: resultados.length, erros }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     });

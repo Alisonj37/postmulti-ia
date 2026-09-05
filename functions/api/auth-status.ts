@@ -2,11 +2,10 @@
 // and, if a session token is sent, whether it is currently valid.
 // Route: /api/auth-status
 
+import { contasHabilitadas, type AcessoEnv } from "../../cf-shared/acesso";
 import { loginRequired, requireSession, SEM_SENHA_CONFIGURADA } from "../../cf-shared/session";
 
-interface Env {
-  APP_PASSWORD?: string;
-}
+type Env = AcessoEnv;
 
 const cors: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -27,6 +26,10 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     JSON.stringify({
       // `required` fica por compatibilidade com o front que já existe.
       required: configured,
+      // A tela de login precisa saber ANTES de existir sessão se pede e-mail de
+      // conta ou a senha do dono. É a única coisa que ela não conseguiria
+      // descobrir sozinha.
+      contas: contasHabilitadas(env),
       configured,
       authed,
       // Sem senha o aplicativo não abre. Dizer isso aqui evita o pior cenário

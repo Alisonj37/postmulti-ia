@@ -5,6 +5,8 @@ interface AuthContextType {
   loading: boolean;
   required: boolean;
   authed: boolean;
+  /** A instalação usa contas de cliente: a tela de login pede e-mail. */
+  contas: boolean;
   login: (password: string) => Promise<void>;
   signOut: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -14,6 +16,7 @@ const AuthContext = createContext<AuthContextType>({
   loading: true,
   required: false,
   authed: false,
+  contas: false,
   login: async () => {},
   signOut: async () => {},
   refresh: async () => {},
