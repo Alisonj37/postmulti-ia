@@ -3,16 +3,13 @@
 // namespace bound as PMIA_KV. Session-protected (owner only).
 // Route: /api/keys   GET (all) | POST {name,value} | DELETE {name}
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 
 interface KVNamespace {
   get(key: string): Promise<string | null>;
   put(key: string, value: string): Promise<void>;
 }
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 const KV_KEY = "api_keys";
 
@@ -33,9 +30,9 @@ function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
 }
 
-async function readAll(env: Env): Promise<Record<string, string>> {
-  if (!env.PMIA_KV) return {};
-  const blob = await env.PMIA_KV.get(KV_KEY);
+async function readAll(kv: KVNamespace | undefined): Promise<Record<string, string>> {
+  if (!kv) return {};
+  const blob = await kv.get(KV_KEY);
   if (!blob) return {};
   try {
     return JSON.parse(blob) as Record<string, string>;
@@ -47,12 +44,17 @@ async function readAll(env: Env): Promise<Record<string, string>> {
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
-  const kvConfigured = !!env.PMIA_KV;
+  // AS CHAVES DE API SÃO DE QUEM AS CADASTROU. Este `kv` só enxerga o pedaço
+  // da conta de quem pediu — é a linha que impede o cliente A de ler (e gastar)
+  // a chave da OpenAI do cliente B.
+  const kv = kvDoPedido(env, identidade);
+  const kvConfigured = !!kv;
 
   if (request.method === "GET") {
-    const keys = await readAll(env);
+    const keys = await readAll(kv);
     return json({ kvConfigured, keys });
   }
 
@@ -63,26 +65,26 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   try {
     if (request.method === "POST") {
       const body = await request.json();
-      const map = await readAll(env);
+      const map = await readAll(kv);
       if (body.keys && typeof body.keys === "object") {
         // Full replace
-        await env.PMIA_KV!.put(KV_KEY, JSON.stringify(body.keys));
+        await kv!.put(KV_KEY, JSON.stringify(body.keys));
         return json({ ok: true, kvConfigured, keys: body.keys });
       }
       const name = String(body.name || "").trim();
       const value = String(body.value || "");
       if (!name) return json({ error: "name é obrigatório" }, 400);
       map[name] = value;
-      await env.PMIA_KV!.put(KV_KEY, JSON.stringify(map));
+      await kv!.put(KV_KEY, JSON.stringify(map));
       return json({ ok: true, kvConfigured, keys: map });
     }
 
     if (request.method === "DELETE") {
       const body = await request.json();
       const name = String(body.name || "").trim();
-      const map = await readAll(env);
+      const map = await readAll(kv);
       if (name) delete map[name];
-      await env.PMIA_KV!.put(KV_KEY, JSON.stringify(map));
+      await kv!.put(KV_KEY, JSON.stringify(map));
       return json({ ok: true, kvConfigured, keys: map });
     }
   } catch (e) {

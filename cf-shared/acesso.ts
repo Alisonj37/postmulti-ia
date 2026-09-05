@@ -17,6 +17,7 @@
 // pelo próprio sistema não teria como destrancar ninguém, inclusive ele.
 
 import { avaliarConta, ehDono, lerConta, semSegredos, type ContaPublica, type VeredictoDaConta } from "./contas";
+import { kvDaConta } from "./kvDaConta";
 import { type KVNamespace } from "./kvStore";
 import { sessaoDaRequisicao } from "./session";
 
@@ -77,4 +78,21 @@ export async function identificar(request: Request, env: AcessoEnv): Promise<Ide
 /** O id da conta cujos dados esta requisição pode ler e escrever. */
 export function contaDaIdentidade(identidade: Identidade | null): string | null {
   return identidade?.conta?.id ?? null;
+}
+
+/**
+ * O KV que esta requisição pode enxergar.
+ *
+ * É a única linha que separa o dado de um cliente do dado do outro em cada
+ * rota. Fora do regime de contas — e na sessão do dono por APP_PASSWORD, que
+ * não pertence a conta nenhuma — devolve o KV inteiro, que é como o aplicativo
+ * sempre funcionou.
+ *
+ * A conta do dono herda as chaves globais antigas: os dados dele não podem
+ * sumir quando a conta passar a existir. Nenhuma outra conta herda nada, senão
+ * um cliente novo abriria o aplicativo enxergando as chaves de API do dono.
+ */
+export function kvDoPedido(env: AcessoEnv, identidade: Identidade | null): KVDoAcesso | undefined {
+  if (!contasHabilitadas(env) || !identidade?.conta) return env.PMIA_KV;
+  return kvDaConta(env.PMIA_KV, identidade.conta.id, { herdarGlobais: identidade.dono });
 }

@@ -13,7 +13,7 @@
 //   PATCH  { refs: [], profileId|null }    → atribui contas
 //   DELETE { id }                          → exclui (contas ficam sem perfil)
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { type KVNamespace } from "../../cf-shared/kvStore";
 import {
   loadProfiles,
@@ -27,10 +27,7 @@ import {
   ALL_PROFILES,
 } from "../../cf-shared/profiles";
 
-interface Env {
-  APP_PASSWORD?: string;
-  PMIA_KV?: KVNamespace;
-}
+type Env = AcessoEnv;
 
 const cors: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -45,21 +42,24 @@ function json(payload: unknown, status = 200): Response {
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
-  const kvConfigured = !!env.PMIA_KV;
+  // Os perfis são o espaço de trabalho do cliente: só o dele.
+  const kvDaVez = kvDoPedido(env, identidade);
+  const kvConfigured = !!kvDaVez;
 
   if (request.method === "GET") {
     const [profiles, activeProfileId, assignments] = await Promise.all([
-      loadProfiles(env.PMIA_KV),
-      getActiveProfile(env.PMIA_KV),
-      loadAssignments(env.PMIA_KV),
+      loadProfiles(kvDaVez),
+      getActiveProfile(kvDaVez),
+      loadAssignments(kvDaVez),
     ]);
     return json({ kvConfigured, profiles, activeProfileId, assignments });
   }
 
   if (!kvConfigured) return json({ error: "Armazenamento (KV) não configurado no Cloudflare", kvConfigured: false }, 503);
-  const kv = env.PMIA_KV!;
+  const kv = kvDaVez!;
 
   try {
     if (request.method === "POST") {

@@ -85,17 +85,26 @@ pior que não ter painel.
 | 1 | Contas: cadastro, senha, planos, liberação, painel (núcleo) | **pronto** |
 | 2 | Sessão com identidade (`uid` dentro do token) | **pronto** |
 | 3 | Rotas: `/api/cadastrar`, `/api/entrar`, `/api/minha-conta`, `/api/admin/contas` | **pronto** |
-| 4 | **Isolamento**: toda leitura e escrita passando pela conta + migração do dono | falta |
+| 4 | **Isolamento**: o KV por conta, migração do dono e as três rotas mais sensíveis | **começou** |
 | 5 | Bloqueio no middleware: conta não liberada não usa módulo nenhum | falta |
 | 6 | Telas: cadastro, "aguardando liberação", "plano venceu", painel do dono | falta |
 | 7 | MCP por conta: cada cliente com o token dele | falta |
 | 8 | Pagamento (opcional — hoje quem libera é o dono, na mão) | falta |
 
-A **Fase 4 é a arriscada**, e por isso vai sozinha: ela toca todo store do
-`cf-shared` e toda rota. O plano é o dono virar a conta número 1 e os dados
-atuais serem migrados para o prefixo dele, com leitura de reserva na chave
-antiga enquanto a migração não termina — de modo que nada do que funciona hoje
-pare de funcionar.
+A **Fase 4 é a arriscada**, e por isso vai em pedaços. O mecanismo está pronto
+e testado (`cf-shared/kvDaConta.ts`): a rota continua pedindo `"api_keys"` e o
+embrulho traduz para `c:<conta>:api_keys`. Já foram convertidas as três rotas
+mais sensíveis — `keys.ts`, `profiles.ts` e `media-library.ts`.
+
+As outras quarenta estão numa lista explícita em `src/test/isolamento.test.ts`,
+o **placar da migração**: uma rota nova que mexa no KV sem escopo quebra o
+teste, e cada rota convertida precisa sair da lista. O que seria risco
+silencioso virou dívida contada.
+
+**A conta do dono herda as chaves globais antigas** — leitura cai na chave
+velha quando a nova ainda não existe, e cada dado migra sozinho no primeiro
+salvamento. Nenhuma outra conta herda nada: se herdasse, o cliente novo abriria
+o aplicativo enxergando (e gastando) a chave de API do dono.
 
 ## As rotas
 
