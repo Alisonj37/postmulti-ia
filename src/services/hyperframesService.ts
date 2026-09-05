@@ -88,6 +88,10 @@ export const requestRender = (projectId: string, quality: RenderQuality) =>
 
 export const getRenderStatus = (jobId: string) => chamar<{ job: RenderJob }>(`/render/${jobId}`);
 
+/** Cancela um job em andamento e libera o Container associado a ele. */
+export const cancelRender = (jobId: string) =>
+  chamar<{ job: RenderJob }>(`/render/${encodeURIComponent(jobId)}/cancel`, corpoJson({}));
+
 export interface GeneratedVideoScript {
   title: string;
   script: string;
