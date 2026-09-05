@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import AcessoBloqueado from "../components/AcessoBloqueado";
-import { podeUsar, type EstadoDaConta } from "../hooks/useConta";
+import { podeUsar, precisaCriarConta, type EstadoDaConta } from "../hooks/useConta";
 import { lerMinhaConta, emData } from "../lib/contasClient";
 
 // A parte visível do regime de contas. O que estes testes guardam é que a
@@ -143,5 +143,28 @@ describe("emData", () => {
 
   it("sem data, não inventa", () => {
     expect(emData(undefined)).toBe("—");
+  });
+});
+
+describe("o dono no dia em que o regime de contas é ligado", () => {
+  it("PRECISA CRIAR CONTA: entrou pela senha antiga, e essa sessão não é de conta nenhuma", () => {
+    // Sem isto, a tela de login o manda para o painel por já estar autenticado
+    // — e ele nunca chega no "Criar conta", que é o passo que faz as chaves e
+    // os perfis antigos passarem a ser da conta dele.
+    expect(precisaCriarConta({ ...base, contas: true, conta: null })).toBe(true);
+  });
+
+  it("quem já tem conta não é mandado criar outra", () => {
+    const conta = { id: "c1", email: "j@x.com", nome: "João", criadaEm: 1, estado: "ativa" as const };
+    expect(precisaCriarConta({ ...base, contas: true, conta })).toBe(false);
+  });
+
+  it("fora do regime de contas, ninguém precisa criar nada", () => {
+    // A instalação de dono único não tem conta, e nem deve pedir uma.
+    expect(precisaCriarConta({ ...base, contas: false, conta: null })).toBe(false);
+  });
+
+  it("enquanto carrega, não decide — senão a tela pisca o convite errado", () => {
+    expect(precisaCriarConta({ ...base, contas: true, conta: null, carregando: true })).toBe(false);
   });
 });

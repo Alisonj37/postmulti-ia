@@ -59,20 +59,20 @@ export default function ProfileSwitcher() {
   const active = profiles.find((p) => p.id === activeId);
 
   return (
-    <div className="relative">
+    <div className="relative shrink-0">
       <button
         onClick={() => setOpen((v) => !v)}
-        className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] transition text-sm"
+        className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border border-[var(--border-subtle)] hover:bg-[var(--bg-hover)] transition text-sm whitespace-nowrap"
         title="Perfil ativo"
       >
         <span
           className="w-2.5 h-2.5 rounded-full shrink-0"
           style={{ background: active?.color ?? "var(--text-muted)" }}
         />
-        <span className="max-w-[110px] truncate text-[var(--text-primary)] font-medium">
+        <span className="max-w-[90px] sm:max-w-[110px] truncate text-[var(--text-primary)] font-medium">
           {active?.name ?? "Todos os perfis"}
         </span>
-        <ChevronDown className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
+        <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[var(--text-secondary)]" />
       </button>
 
       {open && (

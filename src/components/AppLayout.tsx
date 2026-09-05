@@ -1,5 +1,6 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { useContaContext } from "@/contexts/ContaContext";
+import { precisaCriarConta } from "@/hooks/useConta";
 import {
   UserCog,
   Plug,
@@ -242,9 +243,13 @@ export default function AppLayout() {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const navigate = useNavigate();
   const { signOut, required } = useAuthContext();
+  const estadoDaConta = useContaContext();
+  const precisaDeConta = precisaCriarConta(estadoDaConta);
 
-  const displayName = "Você";
-  const initial = "V";
+  // Com contas ligadas, o nome de quem está usando deixa de ser um enfeite
+  // fixo: é a conta que está dentro.
+  const displayName = estadoDaConta.conta?.nome || "Você";
+  const initial = displayName.trim().charAt(0).toUpperCase() || "V";
 
   const handleSignOut = async () => {
     setUserMenuOpen(false);
@@ -260,7 +265,7 @@ export default function AppLayout() {
   return (
     <div className="min-h-screen flex flex-col" style={{ background: "var(--bg-base)" }}>
       <header
-        className="fixed top-0 left-0 right-0 z-[100] h-[60px] flex items-center px-4 md:px-6 border-b backdrop-blur-xl"
+        className="fixed top-0 left-0 right-0 z-[100] h-[60px] flex items-center gap-2 md:gap-3 px-4 md:px-6 border-b backdrop-blur-xl"
         style={{
           background: "rgba(15,20,32,0.85)",
           borderColor: "var(--border-subtle)",
@@ -268,37 +273,44 @@ export default function AppLayout() {
       >
         <button
           onClick={() => setMobileOpen(true)}
-          className="md:hidden mr-3 p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          className="md:hidden shrink-0 p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
           aria-label="Abrir menu"
         >
           <Menu className="w-5 h-5" />
         </button>
 
-        <div className="flex items-center gap-2">
+        {/* O NOME NÃO PODE QUEBRAR EM DUAS LINHAS: o cabeçalho tem 60px de
+            altura fixa, e "PostMulti IA" partido no meio empurra tudo para
+            fora. `min-w-0` deixa o bloco encolher e `truncate` corta com
+            reticências em vez de embrulhar. */}
+        <div className="flex items-center gap-2 min-w-0">
           <div
-            className="w-8 h-8 rounded-lg flex items-center justify-center"
+            className="w-8 h-8 shrink-0 rounded-lg flex items-center justify-center"
             style={{ background: "var(--gradient-accent)", boxShadow: "var(--shadow-glow)" }}
           >
             <Zap className="w-4 h-4 text-white" />
           </div>
           <span
-            className="text-[18px] font-bold text-[var(--text-primary)] tracking-tight"
+            className="text-[18px] font-bold text-[var(--text-primary)] tracking-tight whitespace-nowrap truncate"
             style={{ fontFamily: "var(--font-display)" }}
           >
             PostMulti IA
           </span>
         </div>
 
-        <div className="flex-1" />
+        <div className="flex-1 min-w-0" />
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 md:gap-3 shrink-0">
           <ProfileSwitcher />
-          <span className="badge badge-info hidden sm:inline-flex">Pro · 450 posts</span>
+          {/* Entre 640px e 767px cabiam o menu sanduíche, o seletor de perfis,
+              o selo e o avatar ao mesmo tempo — e não cabiam. O selo é o que
+              menos faz falta, então ele só aparece quando sobra espaço mesmo. */}
+          <span className="badge badge-info hidden lg:inline-flex whitespace-nowrap">Pro · 450 posts</span>
 
           <div className="relative">
             <button
               onClick={() => setUserMenuOpen((v) => !v)}
-              className="flex items-center gap-2 p-1 pr-2 rounded-full hover:bg-[var(--bg-hover)] transition"
+              className="flex items-center gap-2 shrink-0 p-1 pr-2 rounded-full hover:bg-[var(--bg-hover)] transition"
             >
               <div
                 className="w-9 h-9 rounded-full flex items-center justify-center text-white font-bold text-sm"
@@ -324,6 +336,21 @@ export default function AppLayout() {
                     <p className="text-sm font-semibold text-[var(--text-primary)] truncate">{displayName}</p>
                     <p className="text-xs text-[var(--text-secondary)] truncate">PostMulti IA</p>
                   </div>
+                  {/* O dono que ligou o regime de contas está aqui dentro
+                      pela senha antiga, sem conta nenhuma. Este é o caminho
+                      visível para ele criar a dele — sem isto, teria de
+                      adivinhar que precisa voltar para /login. */}
+                  {precisaDeConta && (
+                    <button
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        navigate("/login");
+                      }}
+                      className="w-full text-left px-4 py-2.5 text-sm font-medium text-[var(--accent-primary)] hover:bg-[var(--bg-hover)] transition"
+                    >
+                      Criar minha conta
+                    </button>
+                  )}
                   <button
                     onClick={() => {
                       setUserMenuOpen(false);
