@@ -258,6 +258,9 @@ async function muxAudio(videoPath, tracks, totalSeconds, profile, workDir, outpu
     outputPath,
   );
   const result = await run("ffmpeg", args, { timeoutMs: 3 * 60 * 1000 });
+  if (result.matouPorTempo) {
+    throw new Error("A mixagem de narração/música passou de 180s e foi interrompida. Verifique as URLs de áudio e tente novamente.");
+  }
   if (result.code !== 0) throw new Error(`FFmpeg não conseguiu mixar o áudio (${result.code}): ${result.stderr.slice(-1500)}`);
 }
 
@@ -375,6 +378,9 @@ async function renderJob(body, aoProgredir) {
       const finalizacao = await run("ffmpeg", finalizeArgs(profile, rawPath, outPath), {
         timeoutMs: Math.min(body.timeoutMs || RENDER_TIMEOUT_MS, 3 * 60 * 1000),
       });
+      if (finalizacao.matouPorTempo) {
+        throw new Error("A finalização do codec passou de 180s e foi interrompida. O job foi encerrado em vez de ficar travado.");
+      }
       if (finalizacao.code !== 0) {
         throw new Error(`FFmpeg final falhou (${finalizacao.code}): ${finalizacao.stderr.slice(-1500)}`);
       }
