@@ -158,11 +158,20 @@ describe("rota das fotografias gratuitas", () => {
 
     const p = onRequest({ request: requisicao, env: envAutenticado({ HYPERFRAMES_ENABLED: "true" }) as Env });
 
-    // EM PASSOS, e não 20s de uma vez. A rota verifica a assinatura da sessão
+    // EM PASSOS, e não 20s de uma vez: a rota verifica a assinatura da sessão
     // antes de buscar, e essa verificação resolve fora do laço de timers. Um
     // salto único chegaria ao fim antes de o prazo da busca sequer existir, e o
     // teste ficaria esperando um alarme que nunca foi armado.
-    for (let passo = 0; passo < 25; passo++) await vi.advanceTimersByTimeAsync(1_000);
+    //
+    // E o laço anda ATÉ A RESPOSTA CHEGAR, em vez de um número fixo de passos.
+    // Com número fixo ele falhava de vez em quando: sob carga, a verificação da
+    // sessão não terminava dentro dos passos disponíveis, o alarme não era
+    // armado e o teste travava esperando algo que ninguém ia cumprir. Falha de
+    // tempo é a pior de todas — some quando você vai olhar.
+    let respondeu = false;
+    void p.then(() => (respondeu = true));
+    for (let passo = 0; passo < 300 && !respondeu; passo++) await vi.advanceTimersByTimeAsync(1_000);
+
     const { assets } = (await (await p).json()) as { assets: unknown[] };
     expect(assets[0]).toBeNull();
   });

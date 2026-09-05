@@ -3,9 +3,10 @@
 // the Zernio account. Route: /api/instagram-carousel
 
 import { ZERNIO_BASE } from "../../cf-shared/zernio";
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { chaveZernio, FALTA_ZERNIO } from "../../cf-shared/chavesDaConta";
 
-interface Env {
+interface Env extends AcessoEnv {
   ZERNIO_API_KEY?: string;
   APP_PASSWORD?: string;
 }
@@ -65,8 +66,12 @@ async function graphPost(igUserId: string, endpoint: string, body: Record<string
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
-  if (!env.ZERNIO_API_KEY) return json({ error: "ZERNIO_API_KEY não configurada no Cloudflare" }, 500);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
+  const kv = kvDoPedido(env, identidade);
+  // A conta do Instagram é de quem pediu, e a chave que a alcança também.
+  const zernio = await chaveZernio(env, kv, identidade);
+  if (!zernio) return json({ error: identidade.conta && !identidade.dono ? FALTA_ZERNIO : "ZERNIO_API_KEY não configurada no Cloudflare" }, 500);
 
   try {
     const body = (await request.json()) as {
@@ -81,7 +86,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     let ig_user_id: string;
     let access_token: string;
     if (account_id) {
-      const creds = await getCredentials(env.ZERNIO_API_KEY, account_id);
+      const creds = await getCredentials(zernio, account_id);
       ig_user_id = creds.ig_user_id;
       access_token = creds.access_token;
     } else if (body.ig_user_id && body.access_token) {

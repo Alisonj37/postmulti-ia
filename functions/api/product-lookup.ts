@@ -6,6 +6,7 @@
 // produtos já normalizados.
 
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
 import { readRecord, type KVNamespace } from "../../cf-shared/kvStore";
 import {
   detailsRequest,
@@ -31,10 +32,14 @@ function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
 }
 
-/** A chave pode vir do KV (cadastrada em Configurações) ou do ambiente. */
-async function resolveConfig(env: Env): Promise<RapidApiConfig | null> {
+/**
+ * A chave vem do KV (cadastrada em Configurações) ou do ambiente — e o ambiente
+ * só vale para quem pode herdá-lo. Para o cliente, a busca usa a chave dele ou
+ * não acontece: a do ambiente é paga, e é do dono.
+ */
+async function resolveConfig(env: Env, kv: Parameters<typeof readRecord>[0], herdar: boolean): Promise<RapidApiConfig | null> {
   const stored = await readRecord<Record<string, string>>(kv, KEYS_KEY);
-  const key = stored?.rapidapi || env.RAPIDAPI_KEY;
+  const key = stored?.rapidapi || (herdar ? env.RAPIDAPI_KEY : "");
   if (!key) return null;
   return { key, host: stored?.rapidapi_host || undefined, country: stored?.rapidapi_country || "BR" };
 }
@@ -54,7 +59,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const asin = url.searchParams.get("asin")?.trim();
   if (!query && !asin) return json({ error: "Informe 'q' (termo de busca) ou 'asin'." }, 400);
 
-  const config = await resolveConfig(env);
+  const config = await resolveConfig(env, kv, podeHerdarChaveDoDono(env, identidade));
   if (!config) {
     return json(
       {

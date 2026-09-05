@@ -11,6 +11,7 @@ import { watchInstagramAccounts } from "../../cf-shared/instagramWatcher";
 import { timingSafeEqual } from "../../cf-shared/session";
 import { type AcessoEnv } from "../../cf-shared/acesso";
 import { emCadaConta } from "../../cf-shared/varredura";
+import { chaveZernioDaConta } from "../../cf-shared/chavesDaConta";
 
 interface Env extends AcessoEnv {
   CRON_SECRET?: string;
@@ -29,12 +30,16 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   if (!timingSafeEqual(request.headers.get("X-Cron-Secret") || "", env.CRON_SECRET)) {
     return new Response("Forbidden", { status: 403 });
   }
-  if (!env.ZERNIO_API_KEY) return json({ error: "ZERNIO_API_KEY não configurada" }, 503);
-
   try {
     // O agendador não tem sessão: a varredura passa por cada conta liberada, e
-    // cada uma vigia as contas de Instagram dela.
-    const { resultados, erros } = await emCadaConta(env, (kv) => watchInstagramAccounts(kv, env.ZERNIO_API_KEY));
+    // cada uma vigia com a CHAVE DELA. Com a chave global, o vigia de um
+    // cliente leria as contas de Instagram do dono. Conta sem chave é pulada —
+    // e não uma varredura que falha inteira.
+    const { resultados, erros } = await emCadaConta(env, async (kv, passada) => {
+      const zernio = await chaveZernioDaConta(env, kv, passada.contaId);
+      if (!zernio) return null;
+      return watchInstagramAccounts(kv, zernio);
+    });
     const result = resultados.reduce(
       (soma, r) => ({
         accountsChecked: soma.accountsChecked + (r?.accountsChecked || 0),

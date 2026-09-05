@@ -22,6 +22,7 @@ import { contasHabilitadas, type AcessoEnv } from "../cf-shared/acesso";
 import { avaliarConta, lerConta } from "../cf-shared/contas";
 import { contaDoToken } from "../cf-shared/mcpDaConta";
 import { kvDaConta } from "../cf-shared/kvDaConta";
+import { chaveGuardada } from "../cf-shared/chavesDaConta";
 import { zernioProxy, unpublishPostRaw, deletePostRaw } from "../cf-shared/zernio";
 import { fetchAnalytics } from "../cf-shared/analytics";
 import { publishToMetaTargets, type MetaPostType } from "../cf-shared/metaGraph";
@@ -4630,7 +4631,12 @@ async function handleMcp(request: Request, env: Env): Promise<Response> {
   // vídeo. Trocando o KV neste ponto, todas passam a enxergar só a conta de
   // quem chamou, sem que nenhuma delas precise saber que contas existem.
   if (quem.contaId) {
-    env = { ...env, PMIA_KV: kvDaConta(env.PMIA_KV, quem.contaId) };
+    const doCliente = kvDaConta(env.PMIA_KV, quem.contaId);
+    // A CHAVE DO ZERNIO TAMBÉM É TROCADA. Ela mora em variável de ambiente e é
+    // do dono: sem isto, a ferramenta list_accounts do cliente devolveria as
+    // contas conectadas do dono — um vazamento que o KV escopado não pega,
+    // porque não passa pelo KV.
+    env = { ...env, PMIA_KV: doCliente, ZERNIO_API_KEY: await chaveGuardada(doCliente, "zernio") };
   }
 
   let message: JsonRpcRequest | JsonRpcRequest[];

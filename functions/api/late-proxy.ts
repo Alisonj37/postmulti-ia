@@ -4,6 +4,7 @@
 
 import { zernioProxy } from "../../cf-shared/zernio";
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { chaveZernio, FALTA_ZERNIO } from "../../cf-shared/chavesDaConta";
 import { triggerAutomations } from "../../cf-shared/automations";
 import { filterAccountsByProfile, loadAssignments, resolveProfileId } from "../../cf-shared/profiles";
 import type { KVNamespace } from "../../cf-shared/kvStore";
@@ -64,8 +65,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   // O que passa pelo Zernio é do cliente: contas dele, publicações dele.
   const kv = kvDoPedido(env, identidade);
-  if (!env.ZERNIO_API_KEY) {
-    return json({ error: "ZERNIO_API_KEY não configurada no Cloudflare" }, 500);
+  // A CHAVE É DE QUEM PEDIU. Com uma chave global, todo cliente listaria as
+  // contas conectadas do dono e publicaria por elas.
+  const zernio = await chaveZernio(env, kv, identidade);
+  if (!zernio) {
+    return json({ error: identidade?.conta && !identidade.dono ? FALTA_ZERNIO : "ZERNIO_API_KEY não configurada no Cloudflare" }, 500);
   }
 
   const url = new URL(request.url);
@@ -74,7 +78,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   try {
     const body = method !== "GET" ? await request.text() : undefined;
-    const { status, body: respBody } = await zernioProxy(env.ZERNIO_API_KEY, path, method, body);
+    const { status, body: respBody } = await zernioProxy(zernio, path, method, body);
 
     // Fire automations for a successful post creation — runs here (not in the
     // browser) so it works reliably for every publish made through the app's
@@ -85,7 +89,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       try {
         const parsed = JSON.parse(body) as PostRequestBody;
         const platforms = parsed.platforms || [];
-        await triggerAutomations(kv, env.ZERNIO_API_KEY, parsed.scheduledFor ? "post_scheduled" : "post_published", {
+        await triggerAutomations(kv, zernio, parsed.scheduledFor ? "post_scheduled" : "post_published", {
           content: parsed.content || "",
           platforms: platforms.map((p) => p.platform),
           sourceAccountIds: platforms.map((p) => p.accountId),
