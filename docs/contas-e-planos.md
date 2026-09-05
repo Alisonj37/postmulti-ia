@@ -1,0 +1,106 @@
+# PostMulti IA com contas de cliente
+
+O aplicativo passa a funcionar como qualquer serviço com assinatura: **uma
+produção só**, o cliente cria conta, o dono libera o acesso, o plano vence
+sozinho. Cada cliente cadastra as **próprias** chaves de API e as próprias
+contas de rede social. O dono não entrega chave nenhuma — entrega acesso.
+
+```
+  cliente cria conta ──► estado AGUARDANDO ──► dono libera ──► ATIVA (com prazo)
+        │                      │                                    │
+        │                entra e vê a tela,                    usa tudo: posts,
+        │                não usa nada                          vídeo, artigos, MCP
+        │                                                            │
+        └──────────────── painel do dono ◄──────────────────── vence sozinho
+                     (quem entrou, quem pagou, liberar/suspender)
+```
+
+## O que o dono controla, e só isso
+
+Ver quem se cadastrou, liberar o acesso quando o plano for pago, renovar,
+suspender. Nada mais precisa de intervenção: o vencimento chega sozinho e o
+bloqueio é automático.
+
+## O que é do cliente
+
+Tudo o que faz o aplicativo funcionar para ele:
+
+- chaves de API — Zernio, BytePlus, Kie.ai, OpenAI, o que ele usar;
+- contas conectadas — Meta Business, LinkedIn, YouTube/Google Cloud, TikTok;
+- o site WordPress dele;
+- o conteúdo que ele produz: posts, vídeos, artigos, biblioteca de mídia.
+
+Nada disso é do dono, e nada disso é compartilhado entre clientes.
+
+## Isolamento: a parte que não pode falhar
+
+Hoje o dado do dono mora em chaves globais do KV — `api_keys`, `profiles`,
+`video_job:<id>`. Com dois clientes, isso seria o dado de um aparecendo para o
+outro.
+
+A partir de agora **toda** chave de dado de cliente passa por
+`chaveDaConta(contaId, chave)` → `c:<id>:<chave>`, e todo arquivo no R2 por
+`pastaDaConta(contaId)` → `contas/<id>/`. A regra vale sem exceção, e o motivo
+de existir uma função em vez de cada rota montar a string é justamente que o
+erro seria **silencioso**: nada quebra, só aparece o dado errado para a pessoa
+errada.
+
+## Estados de uma conta
+
+| estado | o que significa | usa o aplicativo? |
+|---|---|---|
+| `aguardando` | cadastrou-se, o dono ainda não liberou | não |
+| `ativa` | liberada, com data de vencimento | sim, até vencer |
+| *vencida* | passou da data (calculado, não guardado) | não |
+| `suspensa` | o dono travou — atraso, abuso | não |
+
+**"Vencida" é calculado, não guardado.** Um estado guardado dependeria de
+alguém rodar uma varredura no horário certo, e a conta ficaria aberta até a
+varredura passar.
+
+**Renovar cedo soma ao que resta**, em vez de recomeçar de hoje — senão renovar
+antes de vencer custaria dias ao cliente, e ninguém renovaria antes de vencer.
+
+## Senha
+
+PBKDF2-SHA256 com 100 mil iterações e sal por conta. Senha em texto puro é
+indefensável e hash rápido cai em minutos numa placa de vídeo.
+
+Isso custa CPU: **no plano gratuito da Cloudflare o limite é 10 ms de CPU por
+requisição e este cálculo estoura sozinho; no plano pago o padrão é 30
+segundos.** O PostMulti IA já roda em plano pago por causa dos contêineres do
+HyperFrames, então cabe com folga — mas num eventual plano gratuito o login
+quebraria.
+
+## O dono
+
+É o e-mail em `PMIA_DONO_EMAIL`. **Sem essa variável, ninguém é dono** — nem o
+primeiro que se cadastrar. Um painel que se abre para quem chegar primeiro seria
+pior que não ter painel.
+
+## Fases
+
+| # | o que | estado |
+|---|---|---|
+| 1 | Contas: cadastro, senha, planos, liberação, painel (núcleo) | **pronto** |
+| 2 | Sessão com identidade (`uid` dentro do token) | **pronto** |
+| 3 | Rotas: `/api/cadastrar`, `/api/entrar`, `/api/minha-conta`, `/api/admin/contas` | falta |
+| 4 | **Isolamento**: toda leitura e escrita passando pela conta + migração do dono | falta |
+| 5 | Bloqueio no middleware: conta não liberada não usa módulo nenhum | falta |
+| 6 | Telas: cadastro, "aguardando liberação", "plano venceu", painel do dono | falta |
+| 7 | MCP por conta: cada cliente com o token dele | falta |
+| 8 | Pagamento (opcional — hoje quem libera é o dono, na mão) | falta |
+
+A **Fase 4 é a arriscada**, e por isso vai sozinha: ela toca todo store do
+`cf-shared` e toda rota. O plano é o dono virar a conta número 1 e os dados
+atuais serem migrados para o prefixo dele, com leitura de reserva na chave
+antiga enquanto a migração não termina — de modo que nada do que funciona hoje
+pare de funcionar.
+
+## O que ainda não existe e vai precisar de decisão
+
+- **Recuperar senha** exige enviar e-mail, e isso exige um serviço de e-mail
+  (Resend, Postmark, MailChannels). Enquanto não houver, quem esquece a senha
+  depende do dono trocar.
+- **Pagamento automático** (Mercado Pago, Stripe). Hoje o dono libera na mão,
+  que é o que ele pediu para o começo.
