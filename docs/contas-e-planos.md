@@ -88,7 +88,7 @@ pior que não ter painel.
 | 4 | **Isolamento**: 37 rotas isoladas; faltam as 3 sem sessão | **quase** |
 | 5 | Bloqueio no middleware: conta não liberada não usa módulo nenhum | **pronto** |
 | 6 | Telas: cadastro, "aguardando liberação", "plano venceu", painel do dono | **pronto** |
-| 7 | MCP por conta: cada cliente com o token dele | falta |
+| 7 | MCP por conta: cada cliente com o token dele | **pronto** |
 | 8 | Pagamento (opcional — hoje quem libera é o dono, na mão) | falta |
 
 A **Fase 4 é a arriscada**, e por isso vai em pedaços. O mecanismo está pronto
@@ -181,6 +181,26 @@ pergunta de quem vê aquela tela.
 No painel, liberar tem três botões (7, 30 e 365 dias). Quando a conta já tem
 prazo, eles viram `+7d`, `+30d`, `+365d` — porque **renovar soma ao que resta**,
 e o rótulo precisa dizer a verdade sobre o que o clique faz.
+
+## O MCP de cada cliente
+
+O servidor MCP tem 84 ferramentas — publicar, apagar vídeo, editar site — e era
+aberto por **um** token só, o `MCP_ACCESS_TOKEN` do dono. Com clientes, isso
+seria cada um trabalhando sobre os dados de todos.
+
+Agora cada conta gera o próprio token em `/meu-mcp`. Quando ele chega, o
+servidor descobre de quem é e **troca o KV uma única vez**, antes de despachar a
+ferramenta: as 84 passam a enxergar só aquela conta sem que nenhuma delas
+precise saber que contas existem.
+
+- **O token não fica guardado** — só a impressão SHA-256 dele. Vazar a base não
+  dá acesso a ninguém, e por isso o token aparece **uma vez só**, na criação.
+- **Gerar de novo revoga o anterior.** Dois tokens vivos para a mesma conta
+  seriam um deles esquecido em algum lugar, valendo para sempre.
+- **O plano vale aqui também**: conta suspensa ou vencida não usa o MCP, e ouve
+  o motivo. Sem isso, bloquear alguém pela tela deixaria aberta justamente a
+  porta com 84 ferramentas.
+- **O token do dono continua enxergando tudo**, como sempre enxergou.
 
 ## Variáveis de ambiente
 

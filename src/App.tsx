@@ -40,6 +40,7 @@ const Plans = lazy(() => import("@/pages/Plans"));
 // O painel do dono. Fica junto das outras páginas protegidas, mas a própria
 // página manda embora quem não é dono — e a rota do servidor recusa de novo.
 const Clientes = lazy(() => import("@/pages/Clientes"));
+const MeuMcp = lazy(() => import("@/pages/MeuMcp"));
 const NotFound = lazy(() => import("@/pages/NotFound"));
 // Páginas públicas: ficam FORA do ProtectedRoute porque um revisor da Meta ou
 // do Google precisa abri-las sem ter conta — atrás do login, a revisão reprova.
@@ -125,6 +126,7 @@ export default function App() {
                   <Route path="/settings" element={<Settings />} />
                   <Route path="/planos" element={<Plans />} />
                   <Route path="/clientes" element={<Clientes />} />
+                  <Route path="/meu-mcp" element={<MeuMcp />} />
                 </Route>
                 </Route>
                 <Route path="*" element={<NotFound />} />

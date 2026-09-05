@@ -2,6 +2,7 @@ import { NavLink, Outlet } from "react-router-dom";
 import { useContaContext } from "@/contexts/ContaContext";
 import {
   UserCog,
+  Plug,
   LayoutDashboard,
   PenSquare,
   CalendarRange,
@@ -106,10 +107,16 @@ const SECAO_DO_DONO = {
   items: [{ to: "/clientes", icon: UserCog, label: "Clientes" }],
 };
 
+/** Conectar por MCP só faz sentido para quem tem conta — o token é da conta. */
+const ITEM_DO_MCP = { to: "/meu-mcp", icon: Plug, label: "Conectar por MCP" };
+
 function SidebarContent({ onItemClick, compact = false }: { onItemClick?: () => void; compact?: boolean }) {
   const navigate = useNavigate();
-  const { dono } = useContaContext();
-  const secoes = dono ? [...navSections, SECAO_DO_DONO] : navSections;
+  const { dono, conta } = useContaContext();
+  const secoes = navSections.map((s) =>
+    s.title === "Conta" && conta ? { ...s, items: [...s.items, ITEM_DO_MCP] } : s,
+  );
+  if (dono) secoes.push(SECAO_DO_DONO);
 
   const renderLink = (item: typeof navItems[number]) => {
     const link = (
