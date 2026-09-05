@@ -1,5 +1,11 @@
 import { describe, it, expect, vi } from "vitest";
-import { chaveGuardada, chaveZernio, chaveZernioDaConta, podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
+import {
+  chaveGuardada,
+  chaveZernio,
+  chaveZernioDaConta,
+  podeHerdarChaveDoDono,
+  type ZernioEnv,
+} from "../../cf-shared/chavesDaConta";
 import { kvDaConta } from "../../cf-shared/kvDaConta";
 import { onRequest as analytics } from "../../functions/api/fetch-analytics";
 import { criarConta, liberarConta } from "../../cf-shared/contas";
@@ -25,8 +31,10 @@ function kvFalso() {
   };
 }
 
-const comContas = { PMIA_CONTAS: "true", PMIA_DONO_EMAIL: "dono@x.com", ZERNIO_API_KEY: CHAVE_DO_DONO };
-const semContas = { ZERNIO_API_KEY: CHAVE_DO_DONO };
+// Anotados de propósito: sem o tipo, `semContas` fica com uma forma estreita
+// demais e o TypeScript recusa passá-lo onde se espera o ambiente inteiro.
+const comContas: ZernioEnv = { PMIA_CONTAS: "true", PMIA_DONO_EMAIL: "dono@x.com", ZERNIO_API_KEY: CHAVE_DO_DONO };
+const semContas: ZernioEnv = { ZERNIO_API_KEY: CHAVE_DO_DONO };
 
 const identidadeDe = (dono: boolean) =>
   ({
