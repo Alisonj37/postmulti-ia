@@ -17,6 +17,7 @@ import {
   AlertTriangle,
   PowerOff,
   Download,
+  XCircle,
   CheckCircle2,
   Send,
   Images,
@@ -63,6 +64,7 @@ import {
   generateBytePlusMedia,
   getBytePlusMediaStatus,
   getRenderStatus,
+  cancelRender,
   requestRender,
   updateProject,
   type RenderJob,
@@ -135,7 +137,7 @@ export default function HyperframesStudio() {
   const formato = FORMATOS[aspectRatio];
   // A linha do tempo aceita no máximo dez cenas. Para 60 segundos, o padrão
   // de 10 segundos por cena cria exatamente seis espaços para os clipes.
-  const quantidadeCenasProprias = Math.min(10, Math.max(3, Math.ceil(duracao / duracaoPorCena)));
+  const quantidadeCenasProprias = Math.min(10, Math.max(1, Math.ceil(duracao / duracaoPorCena)));
   const segundosPorCenaPropria = Math.round((duracao / quantidadeCenasProprias) * 10) / 10;
 
   // A DURAÇÃO QUE VAI SER RENDERIZADA, e não a do seletor: o template cresce o
@@ -169,7 +171,7 @@ export default function HyperframesStudio() {
         musicUrl,
         captions,
         timedCaptions: legendasCronometradas,
-        scenes: scenes.length >= 3 ? scenes : undefined,
+        scenes: scenes.length >= 1 ? scenes : undefined,
         width: formato.width,
         height: formato.height,
         durationSeconds: duracao,
@@ -353,7 +355,7 @@ export default function HyperframesStudio() {
       logoUrl,
       sceneCount: quantidadeCenasProprias,
     });
-    if (planned.length < 3) {
+    if (planned.length < 1) {
       toast.error("Não foi possível preparar as cenas.");
       return;
     }
@@ -373,7 +375,7 @@ export default function HyperframesStudio() {
     setJob(null);
     try {
       const planned = planScriptScenes(script, duracao, { topic: script, brand, cta, logoUrl });
-      if (planned.length < 3) throw new Error("O roteiro não gerou cenas suficientes.");
+      if (planned.length < 1) throw new Error("O roteiro não gerou nenhuma cena.");
       setScenes(planned);
       const result = await findFreeSceneAssets(planned.map((scene) => scene.query), formato, {
         sceneTexts: planned.map((scene) => [scene.headline, scene.body].filter(Boolean).join(". ")),
@@ -424,7 +426,7 @@ export default function HyperframesStudio() {
       setGerandoBytePlus(kind);
       try {
         const planned = planScriptScenes(script, duracao, { brand, cta, logoUrl });
-        if (planned.length < 3) throw new Error("O roteiro não gerou cenas suficientes.");
+        if (planned.length < 1) throw new Error("O roteiro não gerou nenhuma cena.");
         const secondsPerVideoScene = kind === "video" ? Math.max(4, Math.min(12, Math.round(duracao / planned.length))) : 0;
         const ready = await Promise.all(
           planned.map(async (scene) => {
@@ -476,6 +478,20 @@ export default function HyperframesStudio() {
     }, POLL_MS);
     return () => clearInterval(t);
   }, [rodando, job]);
+
+  const cancelarRenderizacao = useCallback(async () => {
+    if (!job || !VIVOS.includes(job.status)) return;
+    setEnviando(true);
+    try {
+      const { job: cancelado } = await cancelRender(job.jobId);
+      setJob(cancelado);
+      toast.info("Renderização cancelada.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível cancelar a renderização.");
+    } finally {
+      setEnviando(false);
+    }
+  }, [job]);
 
   const renderizar = useCallback(
     async (quality: RenderQuality) => {
@@ -612,13 +628,13 @@ export default function HyperframesStudio() {
                 </Select>
               </div>
               <div className="rounded-md border border-border bg-background/60 px-3 py-2">
-                <p className="text-xs font-medium text-foreground">{quantidadeCenasProprias} cenas para montar</p>
+                <p className="text-xs font-medium text-foreground">{quantidadeCenasProprias} {quantidadeCenasProprias === 1 ? "cena para montar" : "cenas para montar"}</p>
                 <p className="text-[11px] text-muted-foreground">~{segundosPorCenaPropria}s por cena · {duracao}s final</p>
               </div>
             </div>
             <Button className="w-full gap-2" onClick={montarMinhasCenas} disabled={!!gerandoBytePlus || montandoCenas}>
               <Images className="w-4 h-4" />
-              Criar {quantidadeCenasProprias} cenas para montar
+              Criar {quantidadeCenasProprias} {quantidadeCenasProprias === 1 ? "cena para montar" : "cenas para montar"}
             </Button>
             <p className="text-xs text-muted-foreground">Para um vídeo de 60 segundos, escolha 10 segundos por cena: serão 6 cenas. Em cada uma, selecione um arquivo da Biblioteca ou cole uma URL pública.</p>
 
@@ -644,7 +660,7 @@ export default function HyperframesStudio() {
               </div>
             </div>
           </div>
-          {scenes.length >= 3 && (
+          {scenes.length >= 1 && (
             <div className="space-y-3 rounded-xl border border-border p-3">
               <div className="flex items-center justify-between gap-3">
                 <div>
@@ -996,6 +1012,12 @@ export default function HyperframesStudio() {
                 Render final
               </Button>
             </div>
+            {rodando && (
+              <Button type="button" variant="outline" className="w-full gap-2 border-destructive/40 text-destructive hover:bg-destructive/10" onClick={() => void cancelarRenderizacao()} disabled={enviando}>
+                <XCircle className="w-4 h-4" />
+                Cancelar renderização
+              </Button>
+            )}
           </div>
 
           {job && <EstadoDoRender job={job} titulo={title} />}
@@ -1096,6 +1118,18 @@ function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
             </Button>
           </>
         )}
+      </div>
+    );
+  }
+
+  if (job.status === "cancelled") {
+    return (
+      <div className="rounded-lg p-4 bg-muted text-muted-foreground text-sm space-y-1">
+        <div className="flex items-center gap-2 font-medium">
+          <XCircle className="w-4 h-4" />
+          Renderização cancelada
+        </div>
+        <p className="text-xs">Nenhum vídeo foi salvo. Você pode ajustar as cenas e renderizar novamente.</p>
       </div>
     );
   }
