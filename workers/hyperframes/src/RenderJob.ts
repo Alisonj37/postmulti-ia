@@ -57,6 +57,13 @@ const CONTAINER_TIMEOUT_MS = 12 * 60 * 1000;
 /** Falar uma frase leva segundos; um minuto é folga com sobra. */
 const TTS_TIMEOUT_MS = 60_000;
 
+class RenderCancelledError extends Error {
+  constructor() {
+    super("A renderização foi cancelada.");
+    this.name = "RenderCancelledError";
+  }
+}
+
 function cleanTitle(value: string | undefined): string {
   const title = (value || "").replace(/\s+/g, " ").trim().slice(0, 120);
   return title || "Vídeo do HyperFrames";
@@ -100,6 +107,9 @@ async function setStatus(env: Env, jobId: string, patch: Partial<RenderJobRecord
   const key = jobKey(jobId);
   const raw = await env.PMIA_KV.get(key);
   const atual: Partial<RenderJobRecord> = raw ? JSON.parse(raw) : {};
+  // Um callback ou uma etapa que chegou atrasada nunca pode ressuscitar um
+  // trabalho que o usuário já cancelou.
+  if (atual.status === "cancelled" && patch.status !== "cancelled") return;
   const proximo: RenderJobRecord = {
     jobId,
     status: "queued",
@@ -115,6 +125,7 @@ async function setStatus(env: Env, jobId: string, patch: Partial<RenderJobRecord
 
 export class RenderJob extends Container<Env> {
   defaultPort = 8080;
+  private activeRender: { jobId: string; cancel: () => void } | null = null;
   // MAIOR que CONTAINER_TIMEOUT_MS acima — a lição já registrada no editor de
   // vídeo: com sleepAfter menor que o teto do job, o Container dormia no meio
   // de um render longo e a requisição morria sem virar erro. Na tela isso vira
@@ -130,6 +141,11 @@ export class RenderJob extends Container<Env> {
       // a conexão por minutos — é a regra do 202 do plano.
       this.ctx.waitUntil(this.render(payload));
       return new Response(null, { status: 202 });
+    }
+
+    if (url.pathname === "/cancel" && request.method === "POST") {
+      this.activeRender?.cancel();
+      return new Response(null, { status: 204 });
     }
 
     // NARRAÇÃO: síncrona de propósito. Falar uma frase leva segundos, não
@@ -154,8 +170,11 @@ export class RenderJob extends Container<Env> {
   private async render(payload: StartPayload): Promise<void> {
     const { jobId } = payload;
     let etapa: RenderStatus = "queued";
+    const controller = new AbortController();
+    this.activeRender = { jobId, cancel: () => controller.abort() };
 
     try {
+      if (await this.wasCancelled(jobId)) return;
       etapa = "preparing";
       await setStatus(this.env, jobId, {
         status: etapa,
@@ -189,14 +208,18 @@ export class RenderJob extends Container<Env> {
             progressCallbackSecret: this.env.HYPERFRAMES_SECRET,
           }),
         }),
+        CONTAINER_TIMEOUT_MS,
+        controller.signal,
       );
 
+      if (await this.wasCancelled(jobId)) return;
       if (!resposta.ok) {
         const corpo = await resposta.text().catch(() => "");
         throw new Error(`O renderer respondeu ${resposta.status}: ${corpo.slice(0, 600)}`);
       }
 
       etapa = "uploading";
+      if (await this.wasCancelled(jobId)) return;
       await setStatus(this.env, jobId, { status: etapa, progress: PROGRESS.uploading, stage: "salvando o vídeo" });
 
       // Hierarquia do plano (Fase 7), sem o nível de usuário: este aplicativo
@@ -246,6 +269,10 @@ export class RenderJob extends Container<Env> {
         fps: outputProbe?.fps ?? payload.fps,
       });
     } catch (e) {
+      if (e instanceof RenderCancelledError || controller.signal.aborted || (await this.wasCancelled(jobId))) {
+        await setStatus(this.env, jobId, { status: "cancelled", stage: "cancelado pelo usuário" });
+        return;
+      }
       // failedStage guarda ONDE quebrou. Sem isso, "failed" sozinho manda a
       // pessoa procurar em todo lugar.
       await setStatus(this.env, jobId, {
@@ -254,17 +281,56 @@ export class RenderJob extends Container<Env> {
         stage: "falhou",
         errorMessage: e instanceof Error ? e.message : "Erro desconhecido",
       });
+    } finally {
+      if (this.activeRender?.jobId === jobId) this.activeRender = null;
     }
   }
 
-  /** super.fetch com prazo: um Container mudo não pode prender o job para sempre. */
-  private async fetchComPrazo(request: Request, prazoMs = CONTAINER_TIMEOUT_MS): Promise<Response> {
+  private async wasCancelled(jobId: string): Promise<boolean> {
+    const raw = await this.env.PMIA_KV.get(jobKey(jobId));
+    if (!raw) return false;
+    return (JSON.parse(raw) as Partial<RenderJobRecord>).status === "cancelled";
+  }
+
+  /**
+   * Um AbortSignal sozinho não é confiável no proxy de Container: ele pode
+   * ignorar o sinal e deixar a Promise pendurada. A corrida garante que timeout
+   * e cancelamento sempre encerram o job, inclusive em “finalizando codec”.
+   */
+  private async fetchComPrazo(request: Request, prazoMs = CONTAINER_TIMEOUT_MS, cancelSignal?: AbortSignal): Promise<Response> {
     const controle = new AbortController();
-    const alarme = setTimeout(() => controle.abort(), prazoMs);
+    const cancelar = () => controle.abort();
+    if (cancelSignal?.aborted) cancelar();
+    else cancelSignal?.addEventListener("abort", cancelar, { once: true });
+
+    let alarme: ReturnType<typeof setTimeout> | undefined;
+    let encerrarCancelamento: (() => void) | undefined;
+    const prazo = new Promise<never>((_, reject) => {
+      alarme = setTimeout(() => {
+        controle.abort();
+        reject(new Error(`O Container não respondeu em ${Math.round(prazoMs / 1000)}s. A renderização foi encerrada para não ficar travada.`));
+      }, prazoMs);
+    });
+    const cancelado = new Promise<never>((_, reject) => {
+      const parar = () => {
+        controle.abort();
+        reject(new RenderCancelledError());
+      };
+      encerrarCancelamento = () => cancelSignal?.removeEventListener("abort", parar);
+      if (cancelSignal?.aborted) parar();
+      else cancelSignal?.addEventListener("abort", parar, { once: true });
+    });
+
     try {
-      return await super.fetch(new Request(request, { signal: controle.signal }));
+      return await Promise.race([
+        super.fetch(new Request(request, { signal: controle.signal })),
+        prazo,
+        cancelado,
+      ]);
     } finally {
-      clearTimeout(alarme);
+      if (alarme) clearTimeout(alarme);
+      encerrarCancelamento?.();
+      cancelSignal?.removeEventListener("abort", cancelar);
     }
   }
 }
