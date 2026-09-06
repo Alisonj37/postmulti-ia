@@ -67,6 +67,26 @@ const TTS_TIMEOUT_MS = 60_000;
  */
 const UPLOAD_TIMEOUT_MS = 3 * 60 * 1000;
 
+/**
+ * Rede de segurança de ÚLTIMA instância — durável, ao contrário de tudo acima.
+ *
+ * fetchComPrazo e comPrazo usam `setTimeout`, que só dispara se ESTE isolate
+ * continuar vivo. Um Durable Object pode ser despejado da memória e
+ * reinstanciado (o container travou tempo demais, por exemplo) — e quando
+ * isso acontece, o `setTimeout` pendente simplesmente desaparece junto com o
+ * resto do estado em memória: nada mais o substitui, e o job fica preso no KV
+ * para sempre, exibindo o último progresso que chegou antes do despejo. Foi
+ * exatamente esse sintoma que voltou a aparecer depois do conserto do envio
+ * ao R2 — só que numa etapa anterior.
+ *
+ * A saída é `this.schedule()`, da própria classe `Container`: ele grava a
+ * tarefa no armazenamento durável do Durable Object (SQLite), não em memória.
+ * Sobrevive a um despejo e a um reinício do isolate. O teto é bem maior que a
+ * soma dos outros dois de propósito: só deve agir quando ELES já deveriam ter
+ * agido e não puderam.
+ */
+const WATCHDOG_TIMEOUT_MS = CONTAINER_TIMEOUT_MS + UPLOAD_TIMEOUT_MS + 3 * 60 * 1000;
+
 class RenderCancelledError extends Error {
   constructor() {
     super("A renderização foi cancelada.");
@@ -184,6 +204,13 @@ export class RenderJob extends Container<Env> {
     this.activeRender = { jobId, cancel: () => controller.abort() };
 
     try {
+      // Ver WATCHDOG_TIMEOUT_MS acima. Agendado uma vez por render — cada
+      // clique em "Renderizar" gera um jobId novo (e portanto um Durable
+      // Object novo), então não há como um agendamento de uma tentativa
+      // antiga atrapalhar esta. Dentro do try: uma falha ao agendar deve
+      // reportar "failed", como qualquer outro passo do render.
+      await this.schedule(Math.ceil(WATCHDOG_TIMEOUT_MS / 1000), "onRenderWatchdog", { jobId });
+
       if (await this.wasCancelled(jobId)) return;
       etapa = "preparing";
       await setStatus(this.env, jobId, {
@@ -316,6 +343,31 @@ export class RenderJob extends Container<Env> {
     const raw = await this.env.PMIA_KV.get(jobKey(jobId));
     if (!raw) return false;
     return (JSON.parse(raw) as Partial<RenderJobRecord>).status === "cancelled";
+  }
+
+  /**
+   * Chamado pelo `this.schedule()` em `render()`, através do alarme durável
+   * da classe `Container` — ver WATCHDOG_TIMEOUT_MS. Precisa ser público:
+   * quem invoca é a própria base, por nome (`this[callback]`).
+   *
+   * Inofensivo no caminho normal: se o job já terminou por qualquer via
+   * (concluído, falhou, foi cancelado), não faz nada. Só age quando ainda
+   * está "vivo" depois do teto — o sinal de que o resto do mecanismo não
+   * conseguiu agir, porque o isolate que o hospedava não existe mais.
+   */
+  async onRenderWatchdog(payload: { jobId: string }): Promise<void> {
+    const raw = await this.env.PMIA_KV.get(jobKey(payload.jobId));
+    if (!raw) return;
+    const atual = JSON.parse(raw) as Partial<RenderJobRecord>;
+    if (atual.status && ["completed", "failed", "cancelled"].includes(atual.status)) return;
+
+    this.activeRender?.cancel();
+    await setStatus(this.env, payload.jobId, {
+      status: "failed",
+      failedStage: atual.status,
+      stage: "falhou",
+      errorMessage: "A renderização não respondeu dentro do prazo máximo e foi encerrada. Tente novamente.",
+    });
   }
 
   /**
