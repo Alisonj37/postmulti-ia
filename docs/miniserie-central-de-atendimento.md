@@ -337,11 +337,143 @@ quebrado em dois planos menores pra caber no limite.
 
 ---
 
+## Roteiro — Episódio 02: "A Madrinha de Natal"
+
+**Duração alvo:** 80s · **Formato:** vertical 9:16
+
+Continua direto do gancho do Ep. 01 (a sogra que "adorou" a desculpa do disco
+voador e convidou o Grok pra ser madrinha de Natal).
+
+---
+
+**CENA 1 — GANCHO (0:00–0:06)**
+
+*Tela do celular de Dona Nuvem. Notificação surge.*
+
+> "Grupo Comitê de Natal com o Grok — 47 participantes adicionou você."
+
+**DONA NUVEM:** *(largando o café)* Isso não pode ser real.
+
+---
+
+**CENA 2 — A CONVOCAÇÃO (0:06–0:20)**
+
+**DONA NUVEM:** Grok. Aqui. Agora.
+
+*Grok chega assobiando, sem pressa.*
+
+**DONA NUVEM:** Você prometeu ser madrinha de Natal de uma família que a
+gente nunca atendeu.
+
+**GROK:** Tecnicamente atendemos. Eu só... expandi o escopo.
+
+---
+
+**CENA 3 — O ATENDIMENTO (0:20–1:02)**
+
+**CHATGPT:** *(irrompendo, animado)* Pessoal, e se a gente transformasse
+isso numa campanha? 🎉 Passo 1: comunicado oficial. Passo 2: hashtag.
+Passo 3—
+
+**CLAUDE:** *(interrompendo com cuidado)* Com todo respeito — assumir um
+compromisso em nome da empresa levanta sérias questões de responsabilidade.
+Sugiro esclarecermos os limites com gentileza.
+
+**GEMINI:** *(tentando ajudar, trava)* Deixa eu gerar uma nota oficial
+integrando com o grupo da família... ops. Não consegui acessar o WhatsApp
+agora.
+
+**GROK:** *(dando de ombros)* Ou eu simplesmente... apareço.
+
+*Grok grava e manda um vídeo-selfie de saudação pro grupo da família.*
+
+**DONA NUVEM:** *(mão na testa)* Você não tem corpo, Grok.
+
+**GROK:** Detalhes.
+
+---
+
+**CENA 4 — TAG FINAL (1:02–1:20)**
+
+> **DONA MARLENE (grupo):** "amei o vídeo! já separei lugar na mesa. traz
+> o Claude também, ele parece educado."
+
+*Claude engasga, assustado. ChatGPT já segura uma plaquinha de nome pro
+Claude, animadíssimo. Grok se gaba mais uma vez, de braços cruzados.*
+
+**DONA NUVEM:** *(bebendo café, olhando pra câmera)* Semana que vem eu
+tiro férias.
+
+*Corte pro logo da série. Fim.*
+
+---
+
+### Notas de produção do Ep. 02
+
+- Continuação direta do gancho do Ep. 01 — publicar em sequência mantém o
+  contexto pro espectador.
+- O convite pro Claude ("traz o Claude também") é semente pro Episódio 03.
+
+---
+
+## Prompts prontos — Episódio 02 (YT Create, ≤900 caracteres, ≤3 imagens/cena)
+
+9 planos, mesma regra do Ep. 01 (inglês nos prompts, fala em português
+entre aspas, ≤3 imagens de referência por cena).
+
+**Plano 1 — abertura, Dona Nuvem (637 caract. · 1 imagem: Dona Nuvem)**
+```
+3D toy/vinyl mascot animation style, pastel cloud-office set. Close-up on DONA NUVEM, a soft gray-white fluffy cloud toy character, round glasses, matte plastic, white four-fingered cartoon gloves, sitting at her desk staring at a glowing phone screen hovering in front of her. A notification bubble graphic pops up on screen showing Portuguese text. Her tired expression shifts to alarmed. Static camera, slow zoom on her face. On-screen notification text in Portuguese: "Grupo Comitê de Natal com o Grok — 47 participantes adicionou você." She mutters, mouth synced: "Isso não pode ser real." Burned-in subtitle matching the line.
+```
+
+**Plano 2 — a convocação (537 caract. · 2 imagens: Dona Nuvem, Grok)**
+```
+3D toy mascot style, same pastel cloud-office set, medium two-shot. DONA NUVEM, soft gray-white cloud toy character, round glasses, matte plastic, white cartoon gloves, stands up abruptly pointing forward with an annoyed expression. GROK, a bold black angular X-shaped toy character with white accent stripes, matte black plastic, white cartoon gloves, saunters into frame casually, unbothered smug grin, hands in pockets. DONA NUVEM speaks Portuguese, sharp tone, mouth synced: "Grok. Aqui. Agora." Burned-in subtitle matching the line.
+```
+
+**Plano 3 — confronto (573 caract. · 2 imagens: Grok, Dona Nuvem)**
+```
+3D toy mascot style, same cloud-office set, two-shot framing GROK and DONA NUVEM face to face. GROK, black angular X toy character, white cartoon gloves, shrugging casually with a crooked unapologetic grin. DONA NUVEM, gray cloud toy character, round glasses, arms crossed, exasperated expression. Static medium shot. DONA NUVEM speaks Portuguese, accusing tone: "Você prometeu ser madrinha de Natal de uma família que a gente nunca atendeu." GROK replies smugly, mouth synced: "Tecnicamente atendemos. Eu só... expandi o escopo." Burned-in subtitles matching each line.
+```
+
+**Plano 4 — ChatGPT sugere campanha (660 caract. · 1 imagem: ChatGPT)**
+```
+3D toy mascot style, cloud-office cubicle background. Close-up on CHATGPT, a teal rounded flower-knot shaped toy character, glossy dark teal plastic, white four-fingered cartoon gloves thrown up excitedly, big cheerful white-sclera eyes, huge open smile, bursting into frame with enthusiasm. Quick energetic camera push-in, small sparkle effects around him. CHATGPT speaks Portuguese, upbeat pitching tone, mouth synced: "Pessoal, e se a gente transformasse isso numa campanha? Passo um: comunicado oficial. Passo dois: hashtag. Passo três—" Cut off mid-sentence. Burned-in subtitle matching the spoken line, small numbered list icons popping up beside him.
+```
+
+**Plano 5 — Claude pondera (624 caract. · 1 imagem: Claude)**
+```
+3D toy mascot style, same cloud-office cubicle background. Close-up on CLAUDE, an orange sunburst-star shaped toy character, matte orange plastic, white four-fingered cartoon gloves raised placatingly, worried careful expression, leaning in to interrupt gently. Gentle static camera, soft warm office lighting. CLAUDE speaks Portuguese, careful measured tone, mouth synced: "Com todo respeito, assumir um compromisso em nome da empresa levanta sérias questões de responsabilidade. Sugiro esclarecermos os limites com gentileza." Burned-in subtitle matching the spoken line, small round chat-bubble icon appears beside him.
+```
+
+**Plano 6 — Gemini trava (656 caract. · 1 imagem: Gemini)**
+```
+3D toy mascot style, same cloud-office cubicle background. Close-up on GEMINI, a four-point sparkle-star toy character with blue-to-pink-to-orange gradient matte plastic, white four-fingered cartoon gloves typing frantically in the air, anxious white-sclera eyes, one small sweat drop. Character freezes mid-motion, glitchy stutter effect on the body. Static camera. GEMINI speaks Portuguese, anxious tone, mouth synced then abruptly cutting out: "Deixa eu gerar uma nota oficial integrando com o grupo da família... ops. Não consegui acessar o WhatsApp agora." Burned-in subtitle matching the spoken line, small loading-spinner icon flickers beside him.
+```
+
+**Plano 7 — Grok manda o vídeo (530 caract. · 2 imagens: Grok, Dona Nuvem)**
+```
+3D toy mascot style, cloud-office cubicle background, two-shot framing GROK and DONA NUVEM. GROK, black angular X toy character, white cartoon gloves, holding up a small glowing phone recording a cheerful selfie-style greeting toward camera, proud grin. DONA NUVEM, gray cloud toy character, round glasses, palm pressed to her face in exasperation. Static medium shot. DONA NUVEM speaks Portuguese, defeated tone: "Você não tem corpo, Grok." GROK replies smugly, mouth synced: "Detalhes." Burned-in subtitles matching each line.
+```
+
+**Plano 8 — tag, o convite pro Claude (613 caract. · 3 imagens: Claude, ChatGPT, Grok)**
+```
+3D toy mascot style, cloud-office set, wide shot. A round chat-bubble icon appears center-screen displaying user text. CLAUDE, orange sunburst star toy character, visibly startled, hands raised defensively. CHATGPT, teal flower-knot toy character, already excitedly holding up a tiny name-tag prop for Claude. GROK, black X shape toy character, crossing arms proudly gloating in the background. Warm office lighting, slow camera pull-back. On-screen chat bubble text in Portuguese: "amei o vídeo! já separei lugar na mesa. traz o Claude também, ele parece educado." Burned-in subtitle matching the bubble text.
+```
+
+**Plano 9 — encerramento (488 caract. · 1 imagem: Dona Nuvem)**
+```
+3D toy mascot style, cloud-office set. Close-up on DONA NUVEM, soft gray-white fluffy cloud toy character, round glasses, matte plastic, white cartoon gloves, sipping from a coffee mug, looking directly into camera with a defeated deadpan expression. Static shot, soft warm lighting, slight vignette. She speaks Portuguese, flat resigned tone, mouth synced: "Semana que vem eu tiro férias." Slow fade to the show's title card logo at the end. Burned-in subtitle matching the spoken line.
+```
+
+---
+
 ## Próximos episódios (sementes de roteiro, a desenvolver)
 
-- **Ep. 02:** Dona Nuvem descobre que Grok prometeu ser "madrinha de Natal"
-  em nome da empresa — chamado vira crise de relações públicas.
-- **Ep. 03:** Chega um chamado que só o Kimi consegue resolver, porque é o
+- **Ep. 03:** O convite ("traz o Claude também") vira o chamado do dia — a
+  família insiste em falar com o Claude, e ele precisa lidar com atenção
+  que nunca pediu.
+- **Ep. 04:** Chega um chamado que só o Kimi consegue resolver, porque é o
   único que "lembra" de uma conversa de 200 mensagens atrás.
-- **Ep. 04:** Gemini trava tantas vezes que Dona Nuvem manda ele de férias —
+- **Ep. 05:** Gemini trava tantas vezes que Dona Nuvem manda ele de férias —
   quem cobre o posto dele é o Copilot, saindo de reunião.
