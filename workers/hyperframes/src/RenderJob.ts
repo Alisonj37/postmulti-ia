@@ -57,6 +57,16 @@ const CONTAINER_TIMEOUT_MS = 12 * 60 * 1000;
 /** Falar uma frase leva segundos; um minuto é folga com sobra. */
 const TTS_TIMEOUT_MS = 60_000;
 
+/**
+ * Teto do envio ao R2, depois que o container já respondeu.
+ *
+ * Daqui em diante é só rede interna da Cloudflare — sempre rápido. Sem este
+ * prazo, um `put()` que trava no meio do stream (container reiniciou, conexão
+ * caiu) fica pendurado para sempre: sem erro, sem conclusão, parado em
+ * "salvando o vídeo" com a barra quase cheia. Foi exatamente o que aconteceu.
+ */
+const UPLOAD_TIMEOUT_MS = 3 * 60 * 1000;
+
 class RenderCancelledError extends Error {
   constructor() {
     super("A renderização foi cancelada.");
@@ -191,6 +201,13 @@ export class RenderJob extends Container<Env> {
       etapa = "rendering";
       await setStatus(this.env, jobId, { status: etapa, progress: PROGRESS.rendering, stage: "renderizando" });
 
+      // Handle próprio para esta conexão: o `fetchComPrazo` abaixo já resolve
+      // quando o container manda os cabeçalhos, mas o corpo (o vídeo) ainda
+      // está sendo transmitido durante o envio ao R2 mais abaixo. Guardar este
+      // controller é o que permite abortar a conexão RETROATIVAMENTE, se o
+      // envio travar depois que esta chamada já terminou.
+      const controleDoEnvio = new AbortController();
+
       const resposta = await this.fetchComPrazo(
         new Request("http://container/render", {
           method: "POST",
@@ -210,6 +227,7 @@ export class RenderJob extends Container<Env> {
         }),
         CONTAINER_TIMEOUT_MS,
         controller.signal,
+        controleDoEnvio,
       );
 
       if (await this.wasCancelled(jobId)) return;
@@ -241,9 +259,17 @@ export class RenderJob extends Container<Env> {
       const corpo = tamanho ? resposta.body.pipeThrough(new FixedLengthStream(tamanho)) : resposta.body;
       const outputProbe = renderProbeFromHeaders(resposta.headers);
 
-      await this.env.PMIA_MEDIA.put(chave, corpo, {
-        httpMetadata: { contentType: "video/mp4" },
-      });
+      // Com prazo: sem ele, um envio que trava fica pendurado para sempre (ver
+      // UPLOAD_TIMEOUT_MS acima). Estourando, aborta a conexão do container
+      // que originou `corpo` — é o único jeito confiável de errar um stream já
+      // sendo lido pelo put() do R2, já que `ReadableStream.cancel()` recusa
+      // um stream travado por um leitor, e o put() não aceita AbortSignal.
+      await this.comPrazo(
+        this.env.PMIA_MEDIA.put(chave, corpo, { httpMetadata: { contentType: "video/mp4" } }),
+        UPLOAD_TIMEOUT_MS,
+        controller.signal,
+        () => controleDoEnvio.abort(),
+      );
       await this.env.PMIA_MEDIA.put(coverKey, coverSvg(title, payload.width, payload.height), {
         httpMetadata: { contentType: "image/svg+xml; charset=utf-8" },
       });
@@ -297,8 +323,17 @@ export class RenderJob extends Container<Env> {
    * ignorar o sinal e deixar a Promise pendurada. A corrida garante que timeout
    * e cancelamento sempre encerram o job, inclusive em “finalizando codec”.
    */
-  private async fetchComPrazo(request: Request, prazoMs = CONTAINER_TIMEOUT_MS, cancelSignal?: AbortSignal): Promise<Response> {
-    const controle = new AbortController();
+  private async fetchComPrazo(
+    request: Request,
+    prazoMs = CONTAINER_TIMEOUT_MS,
+    cancelSignal?: AbortSignal,
+    controleExterno?: AbortController,
+  ): Promise<Response> {
+    // Aceita um controller de fora para quem chama poder abortar esta mesma
+    // conexão MAIS TARDE, depois que esta função já retornou — é o que
+    // `render()` faz para conseguir encerrar o container se o envio ao R2
+    // travar durante a leitura do corpo da resposta.
+    const controle = controleExterno ?? new AbortController();
     const cancelar = () => controle.abort();
     if (cancelSignal?.aborted) cancelar();
     else cancelSignal?.addEventListener("abort", cancelar, { once: true });
@@ -331,6 +366,50 @@ export class RenderJob extends Container<Env> {
       if (alarme) clearTimeout(alarme);
       encerrarCancelamento?.();
       cancelSignal?.removeEventListener("abort", cancelar);
+    }
+  }
+
+  /**
+   * A mesma corrida do `fetchComPrazo`, mas para uma promessa qualquer — usada
+   * no envio ao R2, que não é um fetch e não recebe AbortSignal nenhum.
+   *
+   * `aoEstourar` é como isto força a promessa a desistir: não há como cancelar
+   * um `put()` do R2 diretamente, então quem chama passa aqui um jeito de
+   * abortar a CONEXÃO DE ORIGEM do stream (o fetch do container). Abortar ali
+   * erra o stream na fonte, e o erro se propaga para o `put()` mesmo que ele já
+   * tenha travado o stream como leitor — que é justamente o caso em que
+   * `ReadableStream.cancel()` não serviria: a especificação recusa cancelar um
+   * stream que já tem leitor.
+   */
+  private async comPrazo<T>(
+    promessa: Promise<T>,
+    prazoMs: number,
+    cancelSignal: AbortSignal | undefined,
+    aoEstourar: () => void,
+  ): Promise<T> {
+    let alarme: ReturnType<typeof setTimeout> | undefined;
+    let encerrarCancelamento: (() => void) | undefined;
+    const prazo = new Promise<never>((_, reject) => {
+      alarme = setTimeout(() => {
+        aoEstourar();
+        reject(new Error(`O envio não terminou em ${Math.round(prazoMs / 1000)}s. A renderização foi encerrada para não ficar travada.`));
+      }, prazoMs);
+    });
+    const cancelado = new Promise<never>((_, reject) => {
+      const parar = () => {
+        aoEstourar();
+        reject(new RenderCancelledError());
+      };
+      encerrarCancelamento = () => cancelSignal?.removeEventListener("abort", parar);
+      if (cancelSignal?.aborted) parar();
+      else cancelSignal?.addEventListener("abort", parar, { once: true });
+    });
+
+    try {
+      return await Promise.race([promessa, prazo, cancelado]);
+    } finally {
+      if (alarme) clearTimeout(alarme);
+      encerrarCancelamento?.();
     }
   }
 }
