@@ -127,6 +127,19 @@ export function formatarNumero(idioma: Idioma, valor: number, opcoes?: Intl.Numb
 }
 
 /**
+ * Preço, com a moeda dita por extenso quando quem lê é de fora.
+ *
+ * O preço é cobrado em reais — isso não muda com o idioma da tela, e fingir o
+ * contrário seria mentir sobre o valor. O que muda é a FORMA: "R$ 49,00" para
+ * quem lê em português, "R$49.00" para quem lê em inglês. O Intl resolve os
+ * dois, e de quebra deixa claro que a moeda é real, e não dólar — que é
+ * exatamente a dúvida de alguém de fora olhando um número com cifrão.
+ */
+export function formatarPreco(idioma: Idioma, valor: number, moeda = "BRL"): string {
+  return new Intl.NumberFormat(idioma, { style: "currency", currency: moeda }).format(valor);
+}
+
+/**
  * O que vai no atributo `lang` do documento.
  *
  * Não é enfeite: é o que faz o leitor de tela escolher a pronúncia certa e o

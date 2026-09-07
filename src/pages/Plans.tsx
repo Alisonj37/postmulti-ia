@@ -1,35 +1,45 @@
 import { useState } from "react";
 import { Check, Zap } from "lucide-react";
 import { toast } from "sonner";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import type { ChaveDeTexto } from "@/lib/i18n";
 
 type Billing = "monthly" | "yearly";
 
+// Nome, chamada e itens são CHAVES: esta lista é constante de módulo e não
+// pode chamar um hook. "Pro" e "Agency" continuam texto cru — são nomes dos
+// planos, e nome de produto não se traduz.
+//
+// `included` aceita uma chave quando o item não é um simples sim/não ("Básico"
+// vs "Completo"), e `true`/`false` quando é.
 interface Plan {
   id: string;
   name: string;
+  nameKey?: ChaveDeTexto;
   monthly: number;
   yearly: number;
   featured?: boolean;
-  cta: string;
+  ctaKey: ChaveDeTexto;
   disabled?: boolean;
-  features: { label: string; included: boolean | string }[];
+  features: { labelKey: ChaveDeTexto; included: boolean | ChaveDeTexto }[];
 }
 
 const PLANS: Plan[] = [
   {
     id: "free",
     name: "Gratuito",
+    nameKey: "planos.gratuito",
     monthly: 0,
     yearly: 0,
-    cta: "Plano atual",
+    ctaKey: "planos.ctaAtual",
     disabled: true,
     features: [
-      { label: "10 posts/mês", included: true },
-      { label: "2 redes sociais", included: true },
-      { label: "Agendamento", included: false },
-      { label: "5 posts IA/mês", included: true },
-      { label: "Analytics básico", included: "Básico" },
-      { label: "Suporte por email", included: "Email" },
+      { labelKey: "planos.free.posts", included: true },
+      { labelKey: "planos.free.redes", included: true },
+      { labelKey: "planos.free.agendamento", included: false },
+      { labelKey: "planos.free.ia", included: true },
+      { labelKey: "planos.free.analytics", included: "planos.marca.basico" },
+      { labelKey: "planos.free.suporte", included: "planos.marca.email" },
     ],
   },
   {
@@ -38,14 +48,14 @@ const PLANS: Plan[] = [
     monthly: 49,
     yearly: 470,
     featured: true,
-    cta: "Assinar Pro →",
+    ctaKey: "planos.ctaPro",
     features: [
-      { label: "500 posts/mês", included: true },
-      { label: "7 redes sociais", included: true },
-      { label: "Agendamento ilimitado", included: true },
-      { label: "100 posts IA/mês", included: true },
-      { label: "Analytics completo", included: "Completo" },
-      { label: "Suporte por chat", included: "Chat" },
+      { labelKey: "planos.pro.posts", included: true },
+      { labelKey: "planos.pro.redes", included: true },
+      { labelKey: "planos.pro.agendamento", included: true },
+      { labelKey: "planos.pro.ia", included: true },
+      { labelKey: "planos.pro.analytics", included: "planos.marca.completo" },
+      { labelKey: "planos.pro.suporte", included: "planos.marca.chat" },
     ],
   },
   {
@@ -53,23 +63,24 @@ const PLANS: Plan[] = [
     name: "Agency",
     monthly: 149,
     yearly: 1430,
-    cta: "Assinar Agency →",
+    ctaKey: "planos.ctaAgency",
     features: [
-      { label: "Posts ilimitados", included: true },
-      { label: "7 redes sociais", included: true },
-      { label: "Agendamento ilimitado", included: true },
-      { label: "IA ilimitada", included: true },
-      { label: "Analytics + exportação", included: "+ Export" },
-      { label: "Suporte prioritário", included: "Prioritário" },
+      { labelKey: "planos.agency.posts", included: true },
+      { labelKey: "planos.agency.redes", included: true },
+      { labelKey: "planos.agency.agendamento", included: true },
+      { labelKey: "planos.agency.ia", included: true },
+      { labelKey: "planos.agency.analytics", included: "planos.marca.export" },
+      { labelKey: "planos.agency.suporte", included: "planos.marca.prioritario" },
     ],
   },
 ];
 
 export default function Plans() {
+  const { t, preco } = useIdioma();
   const [billing, setBilling] = useState<Billing>("monthly");
 
   const handleSubscribe = (planId: string) => {
-    toast.info(`Em breve: assinatura do plano ${planId}`);
+    toast.info(t("planos.emBreve", { plano: planId }));
   };
 
   return (
@@ -80,10 +91,10 @@ export default function Plans() {
           className="text-[32px] sm:text-[40px] font-bold mb-3"
           style={{ fontFamily: "var(--font-display)", color: "var(--text-primary)" }}
         >
-          Escolha seu plano
+          {t("planos.titulo")}
         </h1>
         <p className="text-[var(--text-secondary)] text-base mb-6">
-          Sem contratos. Cancele quando quiser.
+          {t("planos.subtitulo")}
         </p>
 
         {/* Billing toggle */}
@@ -103,7 +114,7 @@ export default function Plans() {
             }`}
             style={billing === "monthly" ? { background: "var(--gradient-accent)" } : undefined}
           >
-            Mensal
+            {t("planos.mensal")}
           </button>
           <button
             onClick={() => setBilling("yearly")}
@@ -114,7 +125,7 @@ export default function Plans() {
             }`}
             style={billing === "yearly" ? { background: "var(--gradient-accent)" } : undefined}
           >
-            Anual
+            {t("planos.anual")}
             <span className="badge badge-success text-[10px] py-0">-20%</span>
           </button>
         </div>
@@ -152,7 +163,7 @@ export default function Plans() {
                   color: "var(--text-primary)",
                 }}
               >
-                {plan.name}
+                {plan.nameKey ? t(plan.nameKey) : plan.name}
               </h3>
 
               <div className="mb-6 mt-4">
@@ -164,16 +175,16 @@ export default function Plans() {
                       color: isFeatured ? "var(--accent-primary)" : "var(--text-primary)",
                     }}
                   >
-                    R${price}
+                    {preco(price)}
                   </span>
-                  <span className="text-sm text-[var(--text-secondary)]">/mês</span>
+                  <span className="text-sm text-[var(--text-secondary)]">{t("planos.porMes")}</span>
                 </div>
                 {billing === "yearly" && plan.yearly > 0 && (
                   <p
                     className="text-xs text-[var(--text-muted)] mt-1"
                     style={{ fontFamily: "var(--font-mono)" }}
                   >
-                    R${plan.yearly} cobrado anualmente
+                    {t("planos.cobradoAnual", { total: preco(plan.yearly) })}
                   </p>
                 )}
               </div>
@@ -187,7 +198,7 @@ export default function Plans() {
                 style={{ justifyContent: "center" }}
               >
                 {isFeatured && <Zap className="w-4 h-4" />}
-                {plan.cta}
+                {t(plan.ctaKey)}
               </button>
 
               <ul className="space-y-3">
@@ -210,10 +221,10 @@ export default function Plans() {
                           : "var(--text-muted)",
                       }}
                     >
-                      {feat.label}
+                      {t(feat.labelKey)}
                       {typeof feat.included === "string" && (
                         <span className="text-[var(--text-secondary)] text-xs ml-1">
-                          ({feat.included})
+                          ({t(feat.included)})
                         </span>
                       )}
                     </span>
@@ -227,7 +238,7 @@ export default function Plans() {
 
       {/* Footer note */}
       <p className="text-center text-xs text-[var(--text-muted)] mt-8">
-        Todos os planos incluem garantia de 7 dias. Pagamento seguro processado em moeda local.
+        {t("planos.garantia")}
       </p>
     </div>
   );

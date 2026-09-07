@@ -12,6 +12,7 @@ import {
   codigoDoDocumento,
   formatarData,
   formatarNumero,
+  formatarPreco,
   resolverIdioma,
   traduzir,
   type ChaveDeTexto,
@@ -25,6 +26,8 @@ export interface EstadoDoIdioma {
   t: (chave: ChaveDeTexto, valores?: Record<string, string | number>) => string;
   data: (quando: Date | number) => string;
   numero: (valor: number, opcoes?: Intl.NumberFormatOptions) => string;
+  /** Preço na moeda em que ele é cobrado, no formato de quem lê. */
+  preco: (valor: number, moeda?: string) => string;
 }
 
 // O valor padrão precisa se comportar EXATAMENTE como o provider, só que no
@@ -37,6 +40,7 @@ const IdiomaContext = createContext<EstadoDoIdioma>({
   t: (chave, valores) => traduzir(IDIOMA_PADRAO, chave, valores),
   data: (quando) => formatarData(IDIOMA_PADRAO, quando),
   numero: (valor, opcoes) => formatarNumero(IDIOMA_PADRAO, valor, opcoes),
+  preco: (valor, moeda) => formatarPreco(IDIOMA_PADRAO, valor, moeda),
 });
 
 /**
@@ -89,6 +93,7 @@ export function IdiomaProvider({ children }: { children: ReactNode }) {
       t: (chave, valores) => traduzir(idioma, chave, valores),
       data: (quando) => formatarData(idioma, quando),
       numero: (v, opcoes) => formatarNumero(idioma, v, opcoes),
+      preco: (v, moeda) => formatarPreco(idioma, v, moeda),
     }),
     [idioma, definirIdioma],
   );

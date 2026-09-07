@@ -7,6 +7,7 @@ import {
   escolherPlural,
   formatarData,
   formatarNumero,
+  formatarPreco,
   resolverIdioma,
   traduzir,
 } from "../lib/i18n";
@@ -105,6 +106,28 @@ describe("plural, data e número saem no formato de quem lê", () => {
     // duzentos e trinta e quatro" nos EUA e "um vírgula dois" aqui.
     expect(formatarNumero("pt-BR", 1234.5)).toBe("1.234,5");
     expect(formatarNumero("en", 1234.5)).toBe("1,234.5");
+  });
+
+  it("PREÇO: a moeda continua sendo real, mas o formato é o de quem lê", () => {
+    // O preço é cobrado em reais — isso não muda com o idioma, e fingir que
+    // muda seria mentir sobre o valor. O que muda é a forma. E o símbolo "R$"
+    // explícito é o que tira a dúvida de quem, de fora, veria só um cifrão e
+    // suporia dólar.
+    //
+    // O espaço entre "R$" e o número é NÃO-QUEBRÁVEL (U+00A0), e não o espaço
+    // comum — é isso que impede o preço de partir em duas linhas no meio.
+    // Parece igual na tela e não é igual na comparação; normalizar aqui evita
+    // um teste que falha por um caractere invisível.
+    const normal = (texto: string) => texto.replace(/\u00a0/g, " ");
+
+    expect(normal(formatarPreco("pt-BR", 49))).toBe("R$ 49,00");
+    expect(normal(formatarPreco("en", 49))).toBe("R$49.00");
+    expect(normal(formatarPreco("pt-BR", 1430))).toBe("R$ 1.430,00");
+    expect(normal(formatarPreco("en", 1430))).toBe("R$1,430.00");
+
+    // E o símbolo aparece sempre: um número sozinho faria quem está de fora
+    // supor dólar.
+    expect(formatarPreco("en", 49)).toContain("R$");
   });
 
   it("DATA por extenso em cada idioma", () => {
