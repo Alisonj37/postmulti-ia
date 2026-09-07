@@ -608,10 +608,17 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
   // O HyperFrames cuida apenas dos quadros. A versão fixada do motor falha
   // ao codificar vídeo+<audio>; por isso as faixas vão num manifesto e o
   // Container faz o mux AAC com FFmpeg depois da captura visual.
-  const audioTracks: Array<{ src: string; start: number; duration: number; volume: number; loop?: boolean }> = [];
+  const audioTracks: Array<{
+    src: string;
+    start: number;
+    duration: number;
+    volume: number;
+    kind: "narration" | "music" | "media";
+    loop?: boolean;
+  }> = [];
 
-  if (narration) audioTracks.push({ src: narration, start: 0, duration: total, volume: 1 });
-  if (music) audioTracks.push({ src: music, start: 0, duration: total, volume: 0.18, loop: true });
+  if (narration) audioTracks.push({ src: narration, start: 0, duration: total, volume: 1, kind: "narration" });
+  if (music) audioTracks.push({ src: music, start: 0, duration: total, volume: 0.18, kind: "music", loop: true });
   for (const [index, scene] of scenes.entries()) {
     const source = scene.includeMediaAudio && scene.mediaType === "video" ? mediaSegura(scene.mediaUrl) : null;
     if (!source) continue;
@@ -621,6 +628,7 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
       start: timing.logicalStart,
       duration: timing.logicalEnd - timing.logicalStart,
       volume: 1,
+      kind: "media",
     });
   }
   // Em script JSON, '<' precisa ser escapado para uma URL/texto nunca encerrar
