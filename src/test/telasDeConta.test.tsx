@@ -77,8 +77,30 @@ describe("a tela de acesso bloqueado", () => {
   });
 
   it("suspensa: mostra o texto que o dono escreveu, e não um genérico", () => {
-    render(<AcessoBloqueado {...props} veredito={{ liberado: false, motivo: "suspensa", texto: "Pagamento não identificado." }} />);
+    // A nota do dono vem em `observacao`, e NÃO no `texto`: o texto é a frase
+    // padrão do servidor, sempre em português, e a tela escreve a sua própria
+    // versão dela no idioma de quem lê. A nota é a única frase desta tela que
+    // uma pessoa escreveu — ela aparece exatamente como foi escrita.
+    render(
+      <AcessoBloqueado
+        {...props}
+        veredito={{
+          liberado: false,
+          motivo: "suspensa",
+          texto: "Pagamento não identificado.",
+          observacao: "Pagamento não identificado.",
+        }}
+      />,
+    );
     expect(screen.getByText("Pagamento não identificado.")).toBeTruthy();
+  });
+
+  it("SEM nota do dono, a tela ainda explica o que houve", () => {
+    // Suspender sem escrever nada é o caminho mais comum. Antes de existir a
+    // frase própria da tela, este caso mostrava o que o servidor mandasse.
+    render(<AcessoBloqueado {...props} veredito={{ liberado: false, motivo: "suspensa", texto: "" }} />);
+    expect(screen.getByRole("heading", { name: /suspensa/i })).toBeTruthy();
+    expect(screen.getByText(/Sua conta está suspensa/i)).toBeTruthy();
   });
 
   it('"JÁ PAGUEI, CONFERIR" recarrega — sem ele a pessoa não sabe que precisa', async () => {

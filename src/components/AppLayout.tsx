@@ -1,5 +1,8 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { useContaContext } from "@/contexts/ContaContext";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import SeletorDeIdioma from "@/components/SeletorDeIdioma";
+import type { ChaveDeTexto } from "@/lib/i18n";
 import { precisaCriarConta } from "@/hooks/useConta";
 import {
   UserCog,
@@ -51,46 +54,50 @@ import { toast } from "sonner";
  * de pé (o Content Studio manda conteúdo para elas) e o acesso está em Canais,
  * ao lado de onde essas contas são conectadas, que é o que elas realmente são.
  */
-const navSections: { title: string; items: { to: string; icon: typeof LayoutDashboard; label: string }[] }[] = [
+// Os rótulos aqui são CHAVES de tradução, não texto: esta lista é uma
+// constante de módulo e não pode chamar um hook, então quem resolve o texto é
+// quem desenha. O tipo ChaveDeTexto faz o compilador recusar uma chave que não
+// exista no dicionário — um item de menu em branco não chega à tela.
+const navSections: { title: ChaveDeTexto; items: { to: string; icon: typeof LayoutDashboard; label: ChaveDeTexto }[] }[] = [
   {
-    title: "Publicar",
+    title: "nav.secao.publicar",
     items: [
-      { to: "/dashboard", icon: LayoutDashboard, label: "Painel" },
-      { to: "/compose", icon: PenSquare, label: "Criar Post" },
-      { to: "/agenda", icon: CalendarRange, label: "Agenda da Semana" },
+      { to: "/dashboard", icon: LayoutDashboard, label: "nav.painel" },
+      { to: "/compose", icon: PenSquare, label: "nav.criarPost" },
+      { to: "/agenda", icon: CalendarRange, label: "nav.agenda" },
     ],
   },
   {
-    title: "Conteúdo",
+    title: "nav.secao.conteudo",
     items: [
-      { to: "/estudio", icon: Store, label: "Content Studio" },
-      { to: "/scraping", icon: ScanSearch, label: "Central de Scraping" },
-      { to: "/biblioteca", icon: Images, label: "Biblioteca de Mídia" },
-      { to: "/design-tools", icon: Palette, label: "Design Tools" },
+      { to: "/estudio", icon: Store, label: "nav.contentStudio" },
+      { to: "/scraping", icon: ScanSearch, label: "nav.scraping" },
+      { to: "/biblioteca", icon: Images, label: "nav.biblioteca" },
+      { to: "/design-tools", icon: Palette, label: "nav.designTools" },
     ],
   },
   {
-    title: "Vídeo",
+    title: "nav.secao.video",
     items: [
-      { to: "/video-studio", icon: Film, label: "Estúdio de Vídeo" },
-      { to: "/editor-video", icon: Clapperboard, label: "Editor de Vídeo" },
+      { to: "/video-studio", icon: Film, label: "nav.videoStudio" },
+      { to: "/editor-video", icon: Clapperboard, label: "nav.editorVideo" },
     ],
   },
   {
-    title: "Automação",
+    title: "nav.secao.automacao",
     items: [
-      { to: "/max", icon: Bot, label: "MAX — Agente IA" },
-      { to: "/automations", icon: Zap, label: "Automações" },
-      { to: "/comment-automations", icon: MessageSquareReply, label: "Comentário vira DM" },
+      { to: "/max", icon: Bot, label: "nav.max" },
+      { to: "/automations", icon: Zap, label: "nav.automacoes" },
+      { to: "/comment-automations", icon: MessageSquareReply, label: "nav.comentarioDm" },
     ],
   },
   {
-    title: "Conta",
+    title: "nav.secao.conta",
     items: [
-      { to: "/accounts", icon: Users, label: "Canais" },
-      { to: "/perfis", icon: Users2, label: "Perfis" },
-      { to: "/status", icon: Activity, label: "Painel de Status" },
-      { to: "/settings", icon: Settings, label: "Configurações" },
+      { to: "/accounts", icon: Users, label: "nav.canais" },
+      { to: "/perfis", icon: Users2, label: "nav.perfis" },
+      { to: "/status", icon: Activity, label: "nav.status" },
+      { to: "/settings", icon: Settings, label: "nav.configuracoes" },
     ],
   },
 ];
@@ -103,19 +110,20 @@ const navItems = navSections.flatMap((s) => s.items);
  * Não é segurança — a rota do servidor é que recusa —, é não mostrar ao cliente
  * um item de menu que ele nunca vai conseguir abrir.
  */
-const SECAO_DO_DONO = {
-  title: "Dono",
-  items: [{ to: "/clientes", icon: UserCog, label: "Clientes" }],
+const SECAO_DO_DONO: (typeof navSections)[number] = {
+  title: "nav.secao.dono",
+  items: [{ to: "/clientes", icon: UserCog, label: "nav.clientes" }],
 };
 
 /** Conectar por MCP só faz sentido para quem tem conta — o token é da conta. */
-const ITEM_DO_MCP = { to: "/meu-mcp", icon: Plug, label: "Conectar por MCP" };
+const ITEM_DO_MCP = { to: "/meu-mcp", icon: Plug, label: "nav.mcp" };
 
 function SidebarContent({ onItemClick, compact = false }: { onItemClick?: () => void; compact?: boolean }) {
   const navigate = useNavigate();
   const { dono, conta } = useContaContext();
+  const { t } = useIdioma();
   const secoes = navSections.map((s) =>
-    s.title === "Conta" && conta ? { ...s, items: [...s.items, ITEM_DO_MCP] } : s,
+    s.title === "nav.secao.conta" && conta ? { ...s, items: [...s.items, ITEM_DO_MCP] } : s,
   );
   if (dono) secoes.push(SECAO_DO_DONO);
 
@@ -135,7 +143,7 @@ function SidebarContent({ onItemClick, compact = false }: { onItemClick?: () => 
         }
       >
         <item.icon className="w-[18px] h-[18px] shrink-0" />
-        {!compact && <span className="truncate">{item.label}</span>}
+        {!compact && <span className="truncate">{t(item.label)}</span>}
       </NavLink>
     );
 
@@ -145,7 +153,7 @@ function SidebarContent({ onItemClick, compact = false }: { onItemClick?: () => 
       <Tooltip key={item.to}>
         <TooltipTrigger asChild>{link}</TooltipTrigger>
         <TooltipContent side="right" className="font-medium">
-          {item.label}
+          {t(item.label)}
         </TooltipContent>
       </Tooltip>
     );
@@ -162,7 +170,7 @@ function SidebarContent({ onItemClick, compact = false }: { onItemClick?: () => 
               i > 0 && <div className="mx-2 mb-2 border-t border-[var(--border-subtle)]" />
             ) : (
               <p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                {section.title}
+                {t(section.title)}
               </p>
             )}
             <div className="space-y-1">{section.items.map(renderLink)}</div>
@@ -185,15 +193,15 @@ function SidebarContent({ onItemClick, compact = false }: { onItemClick?: () => 
                 <Zap className="w-4 h-4" />
               </button>
             </TooltipTrigger>
-            <TooltipContent side="right">Upgrade para Pro</TooltipContent>
+            <TooltipContent side="right">{t("menu.upgrade")}</TooltipContent>
           </Tooltip>
         ) : (
           <div
             className="rounded-[var(--radius-md)] p-3 text-xs"
             style={{ background: "var(--gradient-accent)" }}
           >
-            <p className="font-semibold text-white mb-1">Upgrade para Pro</p>
-            <p className="text-white/80 mb-2">Posts ilimitados e IA avançada</p>
+            <p className="font-semibold text-white mb-1">{t("menu.upgrade")}</p>
+            <p className="text-white/80 mb-2">{t("menu.upgradeDescricao")}</p>
             <button
               onClick={() => {
                 navigate("/planos");
@@ -201,27 +209,27 @@ function SidebarContent({ onItemClick, compact = false }: { onItemClick?: () => 
               }}
               className="w-full bg-white/15 hover:bg-white/25 transition text-white font-semibold py-1.5 rounded-md"
             >
-              Ver planos
+              {t("menu.verPlanos")}
             </button>
           </div>
         )}
         {!compact && (
           <>
             <nav className="flex flex-wrap justify-center gap-x-2.5 gap-y-1">
-              {[
-                { to: "/sobre", label: "Sobre" },
-                { to: "/faq", label: "FAQ" },
-                { to: "/privacidade", label: "Privacidade" },
-                { to: "/termos", label: "Termos" },
-                { to: "/contato", label: "Contato" },
-              ].map((l) => (
+              {([
+                { to: "/sobre", label: "legal.sobre" },
+                { to: "/faq", label: "legal.faq" },
+                { to: "/privacidade", label: "legal.privacidade" },
+                { to: "/termos", label: "legal.termos" },
+                { to: "/contato", label: "legal.contato" },
+              ] as const).map((l) => (
                 <NavLink
                   key={l.to}
                   to={l.to}
                   onClick={onItemClick}
                   className="text-[11px] text-[var(--text-muted)] hover:text-[var(--accent-primary)] transition"
                 >
-                  {l.label}
+                  {t(l.label)}
                 </NavLink>
               ))}
             </nav>
@@ -244,6 +252,7 @@ export default function AppLayout() {
   const navigate = useNavigate();
   const { signOut, required } = useAuthContext();
   const estadoDaConta = useContaContext();
+  const { t } = useIdioma();
   const precisaDeConta = precisaCriarConta(estadoDaConta);
 
   // Com contas ligadas, o nome de quem está usando deixa de ser um enfeite
@@ -348,7 +357,7 @@ export default function AppLayout() {
                       }}
                       className="w-full text-left px-4 py-2.5 text-sm font-medium text-[var(--accent-primary)] hover:bg-[var(--bg-hover)] transition"
                     >
-                      Criar minha conta
+                      {t("menu.criarConta")}
                     </button>
                   )}
                   <button
@@ -358,7 +367,7 @@ export default function AppLayout() {
                     }}
                     className="w-full text-left px-4 py-2.5 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition"
                   >
-                    Planos & Cobrança
+                    {t("menu.planos")}
                   </button>
                   <button
                     onClick={() => {
@@ -367,15 +376,25 @@ export default function AppLayout() {
                     }}
                     className="w-full text-left px-4 py-2.5 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition"
                   >
-                    Configurações
+                    {t("menu.configuracoes")}
                   </button>
+                  {/* O seletor mora no menu da pessoa, e não nas Configurações:
+                      quem precisa trocar de idioma normalmente não consegue ler
+                      a palavra "Configurações" para chegar lá. */}
+                  <div
+                    className="flex items-center justify-between px-4 py-2.5 border-t"
+                    style={{ borderColor: "var(--border-subtle)" }}
+                  >
+                    <span className="text-sm text-[var(--text-secondary)]">{t("idioma.rotulo")}</span>
+                    <SeletorDeIdioma compacto />
+                  </div>
                   {required && (
                     <button
                       onClick={handleSignOut}
                       className="w-full text-left px-4 py-2.5 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] transition border-t"
                       style={{ borderColor: "var(--border-subtle)" }}
                     >
-                      Sair
+                      {t("menu.sair")}
                     </button>
                   )}
                 </div>

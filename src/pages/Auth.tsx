@@ -3,6 +3,8 @@ import { Link, Navigate, useNavigate } from "react-router-dom";
 import { Loader2, Zap, Eye, EyeOff, Lock, Mail, User } from "lucide-react";
 import { useAuthContext } from "@/contexts/AuthContext";
 import { useContaContext } from "@/contexts/ContaContext";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import SeletorDeIdioma from "@/components/SeletorDeIdioma";
 import { precisaCriarConta } from "@/hooks/useConta";
 import { criarConta, entrarNaConta } from "@/lib/contasClient";
 import { setSessionToken } from "@/lib/apiClient";
@@ -11,6 +13,7 @@ import { toast } from "sonner";
 export default function Auth() {
   const { loading, required, authed, login, contas, refresh } = useAuthContext();
   const estadoDaConta = useContaContext();
+  const { t } = useIdioma();
   const { recarregar } = estadoDaConta;
   const semConta = precisaCriarConta(estadoDaConta);
   const navigate = useNavigate();
@@ -45,7 +48,7 @@ export default function Auth() {
 
   const enviarConta = async () => {
     if (!email || !password) {
-      toast.error("Preencha e-mail e senha");
+      toast.error(t("auth.erro.preenchaEmailSenha"));
       return;
     }
     setSubmitting(true);
@@ -57,10 +60,10 @@ export default function Auth() {
       // ENTRAR É UMA COISA, PODER USAR É OUTRA. Quem ainda não foi liberado
       // segue para dentro e encontra a tela que explica o que falta — recusar
       // aqui deixaria a pessoa sem ter onde ler o motivo.
-      toast.success(modo === "criar" ? "Conta criada! 🎉" : "Bem-vindo de volta! 👋");
+      toast.success(t(modo === "criar" ? "auth.ok.contaCriada" : "auth.ok.bemVindoDeVolta"));
       navigate("/dashboard");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Não foi possível entrar");
+      toast.error(err instanceof Error ? err.message : t("auth.erro.naoEntrou"));
     } finally {
       setSubmitting(false);
     }
@@ -68,16 +71,16 @@ export default function Auth() {
 
   const handleSubmit = async () => {
     if (!password) {
-      toast.error("Digite a senha");
+      toast.error(t("auth.erro.digiteSenha"));
       return;
     }
     setSubmitting(true);
     try {
       await login(password);
-      toast.success("Bem-vindo! 👋");
+      toast.success(t("auth.ok.bemVindo"));
       navigate("/dashboard");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Senha incorreta");
+      toast.error(err instanceof Error ? err.message : t("auth.erro.senhaIncorreta"));
     } finally {
       setSubmitting(false);
     }
@@ -114,13 +117,13 @@ export default function Auth() {
           <p className="mt-1 text-sm" style={{ color: "var(--text-secondary)" }}>
             {contas
               ? modo === "criar"
-                ? "Crie sua conta para começar"
+                ? t("auth.subtitulo.criar")
                 : modo === "dono"
-                  ? "Entrada do dono, com a senha do aplicativo"
-                  : "Entre na sua conta"
+                  ? t("auth.subtitulo.dono")
+                  : t("auth.subtitulo.entrar")
               : required
-                ? "Entre com sua senha"
-                : "App aberto — nenhuma senha configurada"}
+                ? t("auth.subtitulo.senha")
+                : t("auth.subtitulo.aberto")}
           </p>
         </div>
 
@@ -147,7 +150,7 @@ export default function Auth() {
                         : { color: "var(--text-secondary)" }
                     }
                   >
-                    {m === "entrar" ? "Entrar" : "Criar conta"}
+                    {t(m === "entrar" ? "auth.aba.entrar" : "auth.aba.criar")}
                   </button>
                 ))}
               </div>
@@ -155,13 +158,13 @@ export default function Auth() {
               {modo === "criar" && (
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                    Seu nome
+                    {t("auth.campo.nome")}
                   </label>
                   <div className="relative">
                     <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4" style={{ color: "var(--text-muted)" }} />
                     <input
                       type="text"
-                      placeholder="Como quer ser chamado"
+                      placeholder={t("auth.campo.nomePlaceholder")}
                       value={nome}
                       onChange={(e) => setNome(e.target.value)}
                       style={inputStyle}
@@ -172,14 +175,14 @@ export default function Auth() {
 
               <div className="space-y-1.5">
                 <label className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-                  E-mail
+                  {t("auth.campo.email")}
                 </label>
                 <div className="relative">
                   <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4" style={{ color: "var(--text-muted)" }} />
                   <input
                     type="email"
                     autoComplete="email"
-                    placeholder="voce@seudominio.com"
+                    placeholder={t("auth.campo.emailPlaceholder")}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && enviarConta()}
@@ -192,7 +195,7 @@ export default function Auth() {
 
           <div className="space-y-1.5">
             <label className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
-              Senha
+              {t("auth.campo.senha")}
             </label>
             <div className="relative">
               <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4" style={{ color: "var(--text-muted)" }} />
@@ -222,27 +225,18 @@ export default function Auth() {
             className="w-full py-3 rounded-[var(--radius-md)] font-semibold text-white flex items-center justify-center gap-2 transition disabled:opacity-60"
             style={{ background: "var(--gradient-accent)", boxShadow: "var(--shadow-glow)" }}
           >
-            {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : contas && modo === "criar" ? "Criar conta →" : "Entrar →"}
+            {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : t(contas && modo === "criar" ? "auth.botao.criar" : "auth.botao.entrar")}
           </button>
         </div>
 
         <p className="text-center text-xs mt-6" style={{ color: "var(--text-muted)" }}>
-          {contas ? (
-            modo === "criar" ? (
-              "Depois de criar a conta, o acesso é liberado quando o plano é confirmado."
-            ) : modo === "dono" ? (
-              <>
-                A senha é a da variável <span className="font-mono">APP_PASSWORD</span> do Cloudflare. Esta entrada
-                nunca é bloqueada por plano.
-              </>
-            ) : (
-              "Esqueceu a senha? Fale com o suporte — a troca é feita por lá."
-            )
-          ) : (
-            <>
-              A senha é definida na variável <span className="font-mono">APP_PASSWORD</span> do Cloudflare.
-            </>
-          )}
+          {contas
+            ? modo === "criar"
+              ? t("auth.rodape.criar")
+              : modo === "dono"
+                ? t("auth.rodape.dono")
+                : t("auth.rodape.esqueceu")
+            : t("auth.rodape.senhaCloudflare")}
         </p>
 
         {/* A PORTA DE SERVIÇO. Discreta de propósito: quem é cliente não tem o
@@ -258,30 +252,37 @@ export default function Auth() {
               className="underline underline-offset-2 transition hover:text-[var(--accent-primary)]"
               style={{ color: "var(--text-muted)" }}
             >
-              {modo === "dono" ? "Voltar para entrar na minha conta" : "Sou o dono — entrar com a senha do aplicativo"}
+              {t(modo === "dono" ? "auth.porta.voltar" : "auth.porta.entrar")}
             </button>
           </p>
         )}
 
+        {/* O seletor fica ANTES dos documentos legais e depois do formulário:
+            quem precisa dele não lê o que está escrito acima, então ele tem de
+            ser achável pelo formato (PT | EN), não pelo texto do rótulo. */}
+        <div className="mt-6 flex justify-center">
+          <SeletorDeIdioma />
+        </div>
+
         {/* Os documentos legais precisam ser alcançáveis por quem NÃO tem
             conta — é daqui que um revisor de plataforma chega até eles. */}
         <nav className="mt-8 flex flex-wrap justify-center gap-x-4 gap-y-2">
-          {[
-            { to: "/sobre", label: "Sobre" },
-            { to: "/faq", label: "FAQ" },
-            { to: "/privacidade", label: "Privacidade" },
-            { to: "/termos", label: "Termos" },
-            { to: "/cookies", label: "Cookies" },
-            { to: "/exclusao-de-dados", label: "Exclusão de dados" },
-            { to: "/contato", label: "Contato" },
-          ].map((l) => (
+          {([
+            { to: "/sobre", label: "legal.sobre" },
+            { to: "/faq", label: "legal.faq" },
+            { to: "/privacidade", label: "legal.privacidade" },
+            { to: "/termos", label: "legal.termos" },
+            { to: "/cookies", label: "legal.cookies" },
+            { to: "/exclusao-de-dados", label: "legal.exclusao" },
+            { to: "/contato", label: "legal.contato" },
+          ] as const).map((l) => (
             <Link
               key={l.to}
               to={l.to}
               className="text-xs transition hover:text-[var(--accent-primary)]"
               style={{ color: "var(--text-muted)" }}
             >
-              {l.label}
+              {t(l.label)}
             </Link>
           ))}
         </nav>

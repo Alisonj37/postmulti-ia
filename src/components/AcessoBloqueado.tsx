@@ -7,7 +7,10 @@
 
 import { Clock, CalendarX, Ban, LogOut, RefreshCw } from "lucide-react";
 import { useState } from "react";
-import { emData, type Veredicto } from "@/lib/contasClient";
+import { type Veredicto } from "@/lib/contasClient";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import SeletorDeIdioma from "@/components/SeletorDeIdioma";
+import type { ChaveDeTexto } from "@/lib/i18n";
 
 interface Props {
   veredito: Veredicto;
@@ -17,36 +20,47 @@ interface Props {
   aoSair: () => void;
 }
 
-const APARENCIA = {
+// Cada motivo tem ícone, cor e as CHAVES do que escrever — não o texto pronto.
+// O texto sai do dicionário na hora de desenhar, porque esta é a primeira tela
+// que um cliente novo vê e ele pode não ler português.
+const APARENCIA: Record<
+  Veredicto["motivo"],
+  { Icone: typeof Clock; cor: string; titulo: ChaveDeTexto; texto: ChaveDeTexto; ajuda: ChaveDeTexto | null }
+> = {
   "aguardando-liberacao": {
     Icone: Clock,
-    titulo: "Sua conta está quase pronta",
     cor: "var(--accent-primary)",
-    ajuda: "Assim que o pagamento do plano for confirmado, o acesso é liberado e tudo aparece aqui.",
+    titulo: "bloqueio.aguardando.titulo",
+    texto: "bloqueio.aguardando.texto",
+    ajuda: "bloqueio.aguardando.ajuda",
   },
   vencida: {
     Icone: CalendarX,
-    titulo: "Seu plano venceu",
     cor: "#f59e0b",
-    ajuda: "Seus dados continuam guardados. Renovando, tudo volta exatamente como estava.",
+    titulo: "bloqueio.vencida.titulo",
+    texto: "bloqueio.vencida.texto",
+    ajuda: "bloqueio.vencida.ajuda",
   },
   suspensa: {
     Icone: Ban,
-    titulo: "Conta suspensa",
     cor: "#ef4444",
-    ajuda: "Fale com o suporte para entender e resolver.",
+    titulo: "bloqueio.suspensa.titulo",
+    texto: "bloqueio.suspensa.texto",
+    ajuda: "bloqueio.suspensa.ajuda",
   },
   ativa: {
     Icone: Clock,
-    titulo: "Acesso indisponível",
     cor: "var(--accent-primary)",
-    ajuda: "",
+    titulo: "bloqueio.indisponivel.titulo",
+    texto: "bloqueio.indisponivel.titulo",
+    ajuda: null,
   },
-} as const;
+};
 
 export default function AcessoBloqueado({ veredito, nome, expiraEm, aoRecarregar, aoSair }: Props) {
   const [conferindo, setConferindo] = useState(false);
-  const { Icone, titulo, cor, ajuda } = APARENCIA[veredito.motivo] || APARENCIA.ativa;
+  const { t, data } = useIdioma();
+  const { Icone, titulo, cor, texto, ajuda } = APARENCIA[veredito.motivo] || APARENCIA.ativa;
 
   const conferir = async () => {
     setConferindo(true);
@@ -76,29 +90,40 @@ export default function AcessoBloqueado({ veredito, nome, expiraEm, aoRecarregar
             <Icone className="w-7 h-7" style={{ color: cor }} />
           </div>
           <h1 className="text-xl font-bold" style={{ color: "var(--text-primary)" }}>
-            {titulo}
+            {t(titulo)}
           </h1>
         </div>
 
         {nome && (
           <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
-            Olá, {nome}.
+            {t("bloqueio.ola", { nome })}
           </p>
         )}
 
         <p className="text-sm leading-relaxed" style={{ color: "var(--text-secondary)" }}>
-          {veredito.texto}
+          {t(texto)}
         </p>
+
+        {/* A nota do dono, quando existe, aparece COMO ELE ESCREVEU e destacada
+            do resto: é a única frase desta tela que não é do aplicativo. */}
+        {veredito.observacao && (
+          <p
+            className="text-sm leading-relaxed rounded-[var(--radius-md)] px-3 py-2"
+            style={{ background: "var(--bg-elevated)", color: "var(--text-primary)" }}
+          >
+            {veredito.observacao}
+          </p>
+        )}
 
         {ajuda && (
           <p className="text-xs leading-relaxed" style={{ color: "var(--text-muted)" }}>
-            {ajuda}
+            {t(ajuda)}
           </p>
         )}
 
         {veredito.motivo === "vencida" && expiraEm && (
           <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-            Venceu em {emData(expiraEm)}.
+            {t("bloqueio.venceuEm", { data: data(expiraEm * 1000) })}
           </p>
         )}
 
@@ -112,7 +137,7 @@ export default function AcessoBloqueado({ veredito, nome, expiraEm, aoRecarregar
             style={{ background: "var(--gradient-accent)", color: "#fff" }}
           >
             <RefreshCw className={`w-4 h-4 ${conferindo ? "animate-spin" : ""}`} />
-            {conferindo ? "Conferindo..." : "Já paguei, conferir"}
+            {t(conferindo ? "bloqueio.conferindo" : "bloqueio.conferir")}
           </button>
           <button
             onClick={aoSair}
@@ -120,8 +145,15 @@ export default function AcessoBloqueado({ veredito, nome, expiraEm, aoRecarregar
             style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-subtle)", color: "var(--text-secondary)" }}
           >
             <LogOut className="w-4 h-4" />
-            Sair
+            {t("bloqueio.sair")}
           </button>
+        </div>
+
+        {/* Quem está bloqueado ainda não tem menu nenhum: sem o seletor aqui,
+            um cliente estrangeiro travado nesta tela não teria por onde trocar
+            o idioma para entender por que está travado. */}
+        <div className="flex justify-center pt-1">
+          <SeletorDeIdioma />
         </div>
       </div>
     </div>
