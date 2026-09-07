@@ -20,6 +20,7 @@ import {
   type SearchResultItem,
   type SearchTopic,
 } from "@/services/scrapingService";
+import { CabecalhoDaPagina } from "@/components/CascaDaPagina";
 
 const PROVIDER_LABELS: Record<ScrapeProvider, string> = {
   auto: "Automático",
@@ -209,15 +210,11 @@ export default function ScrapingHub() {
 
   return (
     <div className="p-6 space-y-6 max-w-4xl">
-      <div>
-        <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
-          <ScanSearch className="w-6 h-6 text-primary" />
-          Central de Scraping
-        </h1>
-        <p className="text-muted-foreground text-sm">
-          Extraia conteúdo de qualquer página, ou pesquise na web, usando Jina AI, Firecrawl, Tavily ou Exa — depois gere um post original com IA a partir do resultado.
-        </p>
-      </div>
+      <CabecalhoDaPagina
+        titulo="Central de Scraping"
+        subtitulo="Extraia conteúdo de qualquer página, ou pesquise na web, usando Jina AI, Firecrawl, Tavily ou Exa — depois gere um post original com IA a partir do resultado."
+        Icone={ScanSearch}
+      />
 
       <div className="glass rounded-xl p-5 space-y-4">
         <Tabs value={mode} onValueChange={(v) => setMode(v as "extract" | "search")}>

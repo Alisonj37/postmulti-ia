@@ -58,6 +58,7 @@ import { edgeErrorMessage, fetchApiKeysForEdge, invokeEdgeFunction, type Generat
 
 import { searchProducts, getProductDetails, type ProductCandidate } from "@/services/productLookupService";
 import { buildSocialPostPrompt, trimToChannel, type SocialChannel } from "../../cf-shared/socialPost";
+import { CabecalhoDaPagina } from "@/components/CascaDaPagina";
 import { VIDEO_URL_HELP, buildVideoEmbed } from "../../cf-shared/videoEmbed";
 import { buildTrackingScript, type EventSummary } from "../../cf-shared/reviewEvents";
 import { extractAsin, extractMlbId } from "../../cf-shared/affiliate";
@@ -660,16 +661,11 @@ export default function ContentStudio() {
 
   return (
     <div className="p-4 sm:p-6 space-y-5 max-w-5xl">
-      <div>
-        <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
-          <Store className="w-6 h-6 text-primary" />
-          Content Studio
-        </h1>
-        <p className="text-muted-foreground text-sm">
-          Artigos de review com link de afiliado e artigos comuns para os seus sites — otimizados para busca (SEO),
-          resposta direta (AEO) e citação por IA (GEO).
-        </p>
-      </div>
+      <CabecalhoDaPagina
+        titulo="Content Studio"
+        subtitulo="Artigos de review com link de afiliado e artigos comuns para os seus sites — otimizados para busca (SEO), resposta direta (AEO) e citação por IA (GEO)."
+        Icone={Store}
+      />
 
       <ContentAutomationPanel sites={sites} />
 
