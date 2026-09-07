@@ -210,6 +210,8 @@ describe("buildComposition", () => {
     expect(html).toContain('id="hf-audio-tracks"');
     expect(html).toContain('"src":"https://cdn.example.com/voice.mp3"');
     expect(html).toContain('"src":"https://cdn.example.com/music.wav"');
+    expect(html).toContain('"kind":"narration"');
+    expect(html).toContain('"kind":"music"');
     expect(html).toContain('"loop":true');
     expect(html).toContain('class="hf-logo"');
     expect(html).toContain('id="hf-captions"');
