@@ -51,6 +51,7 @@ import {
 import { MOVIMENTOS_DE_CAMERA } from "../../cf-shared/movimentoDeCamera";
 import { GRUPOS as GRUPOS_DE_CINEMA, sufixoDeCinema, type EscolhaDeCinema } from "../../cf-shared/cinema";
 import { ELENCO_VAZIO, sufixoDeContinuidade, type Elenco } from "../../cf-shared/continuidade";
+import { aprovada as cenaAprovada, resumirStoryboard } from "../../cf-shared/storyboard";
 import PainelDeContinuidade from "@/components/PainelDeContinuidade";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import type { ChaveDeTexto } from "@/lib/i18n";
@@ -88,6 +89,8 @@ type StudioScene = TemplateSceneInput & {
   credit?: string;
   sourcePage?: string;
   stored?: boolean;
+  /** Aprovada para gerar. Ausente conta como sim — ver cf-shared/storyboard.ts. */
+  aprovada?: boolean;
 };
 
 export default function HyperframesStudio() {
@@ -162,6 +165,21 @@ export default function HyperframesStudio() {
     [duracao, narrationSeconds, legendasCronometradas],
   );
   const custoDoRender = useMemo(() => estimarCusto(duracaoFinal, "high"), [duracaoFinal]);
+
+  // O QUE A PRÓXIMA GERAÇÃO VAI COBRAR. "Gerar cenas" esconde quantas chamadas
+  // de API saem; com a chave do cliente, esse número é informação de preço.
+  const storyboard = useMemo(
+    () =>
+      resumirStoryboard(
+        scenes.map((cena, i) => ({
+          indice: i,
+          segundos: 0,
+          mediaUrl: cena.mediaUrl,
+          aprovada: cena.aprovada,
+        })),
+      ),
+    [scenes],
+  );
 
   // A composição é recalculada a cada tecla — é barato, é só string, e é a
   // MESMA função que o servidor usará para renderizar.
@@ -439,8 +457,21 @@ export default function HyperframesStudio() {
       }
       setGerandoBytePlus(kind);
       try {
-        const planned = planScriptScenes(script, duracao, { brand, cta, logoUrl });
-        if (planned.length < 1) throw new Error("O roteiro não gerou nenhuma cena.");
+        const planejadas = planScriptScenes(script, duracao, { brand, cta, logoUrl });
+        if (planejadas.length < 1) throw new Error("O roteiro não gerou nenhuma cena.");
+
+        // STORYBOARD: só as cenas aprovadas são geradas. Com a chave de API do
+        // cliente, cada cena que escapa daqui é dinheiro dele saindo por algo
+        // que ele já disse que não queria.
+        //
+        // A aprovação vem da lista JÁ NA TELA (`scenes`), casada por posição:
+        // é ali que a pessoa recusou. Um roteiro ainda não montado não tem
+        // recusa nenhuma, e aí tudo entra — que é o comportamento de sempre.
+        const planned = planejadas.filter((_, i) => (scenes[i] ? cenaAprovada(scenes[i]) : true));
+        if (planned.length < 1) {
+          toast.error(t("storyboard.nenhumaAprovada"));
+          return;
+        }
         const secondsPerVideoScene = kind === "video" ? Math.max(4, Math.min(12, Math.round(duracao / planned.length))) : 0;
         const ready = await Promise.all(
           planned.map(async (scene) => {
@@ -671,6 +702,15 @@ export default function HyperframesStudio() {
                 <div className="space-y-1"><Label className="text-xs">Modelo de imagem</Label><Select value={modeloImagem} onValueChange={setModeloImagem}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{BYTEPLUS_IMAGE_MODELS.map((m) => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}</SelectContent></Select></div>
                 <div className="space-y-1"><Label className="text-xs">Modelo de vídeo</Label><Select value={modeloVideo} onValueChange={setModeloVideo}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{BYTEPLUS_VIDEO_MODELS.map((m) => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}</SelectContent></Select></div>
               </div>
+              {/* O número sai ANTES do clique: com BYO API, quantas cenas serão
+                  geradas é preço, e não detalhe de interface. */}
+              {scenes.length > 0 && (
+                <p className="text-xs text-[var(--text-muted)]">
+                  {storyboard.aGerar > 0
+                    ? t("storyboard.resumo", { aGerar: storyboard.aGerar, total: storyboard.total })
+                    : t("storyboard.nadaAGerar")}
+                </p>
+              )}
               <div className="grid gap-2">
                 <Button variant="outline" className="w-full gap-2" onClick={() => void montarCenasBytePlus("image")} disabled={!!gerandoBytePlus || montandoCenas}>
                   {gerandoBytePlus === "image" ? <Loader2 className="w-4 h-4 animate-spin" /> : <WandSparkles className="w-4 h-4" />}
@@ -718,6 +758,20 @@ export default function HyperframesStudio() {
                     rows={3}
                     placeholder="Texto complementar"
                   />
+                  {/* APROVAR OU RECUSAR ESTA CENA. Recusada, ela continua na
+                      tela (a pessoa pode mudar de ideia) e some da geração —
+                      que é onde o dinheiro sai. */}
+                  <button
+                    type="button"
+                    aria-pressed={cenaAprovada(scene)}
+                    onClick={() => updateScene(index, { aprovada: !cenaAprovada(scene) })}
+                    className="flex items-center gap-1.5 text-xs font-medium transition"
+                    style={{ color: cenaAprovada(scene) ? "var(--accent-success)" : "var(--text-muted)" }}
+                  >
+                    {cenaAprovada(scene) ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
+                    {t(cenaAprovada(scene) ? "storyboard.aprovada" : "storyboard.recusada")}
+                  </button>
+
                   {scene.mediaUrl && (
                     <div className="overflow-hidden rounded-md bg-black/20 aspect-video">
                       {scene.mediaType === "video" ? (

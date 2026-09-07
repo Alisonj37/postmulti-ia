@@ -306,6 +306,13 @@ export const en: Dicionario = {
   "continuidade.nota": "Fixed rule for every scene (optional)",
   "continuidade.notaDica": "e.g. no people in the background",
 
+  // ── Storyboard ────────────────────────────────────────────────────────────
+  "storyboard.nenhumaAprovada": "No scene approved. Approve at least one before generating.",
+  "storyboard.aprovada": "Approved — will be generated",
+  "storyboard.recusada": "Skipped — will not be generated",
+  "storyboard.resumo": "{aGerar} of {total} scenes will be generated.",
+  "storyboard.nadaAGerar": "Nothing to generate: the approved scenes already have images.",
+
   // ── Language picker ───────────────────────────────────────────────────────
   "idioma.rotulo": "Language",
 };
