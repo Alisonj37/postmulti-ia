@@ -489,9 +489,11 @@ export default function HyperframesStudio() {
         // A aprovação vem da lista JÁ NA TELA (`scenes`), casada por posição:
         // é ali que a pessoa recusou. Um roteiro ainda não montado não tem
         // recusa nenhuma, e aí tudo entra — que é o comportamento de sempre.
-        const atuais = planejadas.map((planejada, i) =>
-          scenes[i] ? { ...planejada, ...scenes[i] } : planejada,
-        );
+        const atuais: StudioScene[] = planejadas.map((planejada, i) => ({
+          ...planejada,
+          ...(scenes[i] || {}),
+          aprovada: scenes[i]?.aprovada ?? true,
+        }));
         const aprovadas = atuais.filter(cenaAprovada);
         if (aprovadas.length < 1) {
           toast.error(t("storyboard.nenhumaAprovada"));
@@ -576,9 +578,6 @@ export default function HyperframesStudio() {
       brand,
       cta,
       logoUrl,
-      layout,
-      motion,
-      transition,
       aspectRatio,
       modeloImagem,
       modeloVideo,
