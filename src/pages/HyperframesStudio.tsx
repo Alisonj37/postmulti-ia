@@ -35,7 +35,6 @@ import MediaLibraryPicker from "@/components/MediaLibraryPicker";
 import { toast } from "sonner";
 import { FORMATOS, type AspectRatio, type RenderQuality } from "../../cf-shared/hyperframes";
 import {
-  MOTION_EFFECTS,
   SCENE_LAYOUTS,
   TEMPLATES,
   TRANSITIONS,
@@ -49,6 +48,9 @@ import {
   type TemplateSceneInput,
   type TransitionKind,
 } from "../../cf-shared/hyperframesTemplates";
+import { MOVIMENTOS_DE_CAMERA } from "../../cf-shared/movimentoDeCamera";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import type { ChaveDeTexto } from "@/lib/i18n";
 import { estimarCusto, emMinutos } from "../../cf-shared/hyperframesCusto";
 import { planScriptScenes } from "../../cf-shared/hyperframesScenes";
 import {
@@ -86,6 +88,7 @@ type StudioScene = TemplateSceneInput & {
 };
 
 export default function HyperframesStudio() {
+  const { t } = useIdioma();
   const [templateId, setTemplateId] = useState(TEMPLATES[0].id);
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("9:16");
   const [duracao, setDuracao] = useState(10);
@@ -103,7 +106,9 @@ export default function HyperframesStudio() {
   const [mediaType, setMediaType] = useState<MediaType>("image");
   const [mediaFit, setMediaFit] = useState<MediaFit>("cover");
   const [layout, setLayout] = useState<SceneLayout>("media-fullscreen");
-  const [motion, setMotion] = useState<MotionEffect>("zoomSlow");
+  // "zoomIn" é o mesmo movimento que "zoomSlow" fazia — só passou a ter nome
+  // na lista de câmera. Trocar o padrão aqui não muda nenhum vídeo.
+  const [motion, setMotion] = useState<MotionEffect>("zoomIn");
   const [transition, setTransition] = useState<TransitionKind>("crossfade");
   const [logoUrl, setLogoUrl] = useState("");
   const [narrationUrl, setNarrationUrl] = useState("");
@@ -741,12 +746,12 @@ export default function HyperframesStudio() {
                       </SelectContent>
                     </Select>
                     <Select
-                      value={scene.motion || "zoomSlow"}
+                      value={scene.motion || "zoomIn"}
                       onValueChange={(value) => updateScene(index, { motion: value as MotionEffect })}
                     >
                       <SelectTrigger><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        {MOTION_EFFECTS.map((item) => <SelectItem key={item.id} value={item.id}>{item.nome}</SelectItem>)}
+                        {MOVIMENTOS_DE_CAMERA.map((item) => <SelectItem key={item.id} value={item.id}>{t(item.nome as ChaveDeTexto)}</SelectItem>)}
                       </SelectContent>
                     </Select>
                   </div>
@@ -809,11 +814,11 @@ export default function HyperframesStudio() {
                   </div>
                 </div>
           <div className="space-y-2">
-            <Label>Motion</Label>
+            <Label>{t("movimento.titulo")}</Label>
             <Select value={motion} onValueChange={(v) => setMotion(v as MotionEffect)}>
               <SelectTrigger><SelectValue /></SelectTrigger>
               <SelectContent>
-                {MOTION_EFFECTS.map((item) => <SelectItem key={item.id} value={item.id}>{item.nome}</SelectItem>)}
+                {MOVIMENTOS_DE_CAMERA.map((item) => <SelectItem key={item.id} value={item.id}>{t(item.nome as ChaveDeTexto)}</SelectItem>)}
               </SelectContent>
             </Select>
           </div>
