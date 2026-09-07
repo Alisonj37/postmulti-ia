@@ -15,14 +15,32 @@ import {
   DEFAULT_MARKUPGO_TEMPLATE_IDS,
   MARKUPGO_TEMPLATE_KEY_NAMES,
 } from "../../cf-shared/markupgoTemplates";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import type { ChaveDeTexto } from "@/lib/i18n";
 
-const API_KEYS_CONFIG = [
+// Rótulo e descrição são CHAVES de tradução. O `label` cru continua existindo
+// para nome próprio — "OpenAI" e "Firecrawl" não se traduzem, e criar uma chave
+// só para repetir a mesma palavra nos dois idiomas seria ruído.
+//
+// `descValores` existe para as descrições que citam um valor do código (o id do
+// template padrão): a frase muda de idioma, o valor não.
+const API_KEYS_CONFIG: {
+  id: string;
+  label: string;
+  labelKey?: ChaveDeTexto;
+  apiKeyName: string;
+  icon: string;
+  descKey: ChaveDeTexto;
+  descValores?: Record<string, string>;
+  placeholder: string;
+  docsUrl: string;
+}[] = [
   {
     id: "zernio",
     label: "Zernio API",
     apiKeyName: "zernio",
     icon: "🚀",
-    description: "Publicação e agendamento em redes sociais",
+    descKey: "apis.desc.zernio",
     placeholder: "sk_...",
     docsUrl: "https://zernio.com",
   },
@@ -31,7 +49,7 @@ const API_KEYS_CONFIG = [
     label: "OpenAI",
     apiKeyName: "openai",
     icon: "🤖",
-    description: "GPT-4.1, modelos de raciocínio o3/o4 e narração (Talking Objects)",
+    descKey: "apis.desc.openai",
     placeholder: "sk-...",
     docsUrl: "https://platform.openai.com/api-keys",
   },
@@ -40,7 +58,7 @@ const API_KEYS_CONFIG = [
     label: "OpenRouter",
     apiKeyName: "openrouter",
     icon: "🔀",
-    description: "Acesso a Claude, Llama, DeepSeek, Gemini e +300 modelos com uma única chave",
+    descKey: "apis.desc.openrouter",
     placeholder: "sk-or-...",
     docsUrl: "https://openrouter.ai/keys",
   },
@@ -49,7 +67,7 @@ const API_KEYS_CONFIG = [
     label: "MarkupGo",
     apiKeyName: "markupgo",
     icon: "🎨",
-    description: "Geração automática de capas e imagens",
+    descKey: "apis.desc.markupgo",
     placeholder: "mg_...",
     docsUrl: "https://markupgo.com",
   },
@@ -58,7 +76,7 @@ const API_KEYS_CONFIG = [
     label: "MarkupGo Template ID",
     apiKeyName: "markupgo_template",
     icon: "🖼️",
-    description: "ID do template para geração de capas ao publicar",
+    descKey: "apis.desc.markupgo_template",
     placeholder: "tpl_...",
     docsUrl: "https://markupgo.com",
   },
@@ -67,27 +85,33 @@ const API_KEYS_CONFIG = [
   {
     id: "markupgo_template_cover",
     label: "Template do carrossel — Capa",
+    labelKey: "apis.rotulo.markupgo_template_cover",
     apiKeyName: MARKUPGO_TEMPLATE_KEY_NAMES.cover,
     icon: "🎨",
-    description: `Slide de capa. Em branco usa o padrão (${DEFAULT_MARKUPGO_TEMPLATE_IDS.cover})`,
+    descKey: "apis.desc.markupgo_template_cover",
+    descValores: { padrao: DEFAULT_MARKUPGO_TEMPLATE_IDS.cover },
     placeholder: DEFAULT_MARKUPGO_TEMPLATE_IDS.cover,
     docsUrl: "https://markupgo.com",
   },
   {
     id: "markupgo_template_content",
     label: "Template do carrossel — Conteúdo",
+    labelKey: "apis.rotulo.markupgo_template_content",
     apiKeyName: MARKUPGO_TEMPLATE_KEY_NAMES.content,
     icon: "🎨",
-    description: `Slides do meio. Em branco usa o padrão (${DEFAULT_MARKUPGO_TEMPLATE_IDS.content})`,
+    descKey: "apis.desc.markupgo_template_content",
+    descValores: { padrao: DEFAULT_MARKUPGO_TEMPLATE_IDS.content },
     placeholder: DEFAULT_MARKUPGO_TEMPLATE_IDS.content,
     docsUrl: "https://markupgo.com",
   },
   {
     id: "markupgo_template_cta",
     label: "Template do carrossel — CTA",
+    labelKey: "apis.rotulo.markupgo_template_cta",
     apiKeyName: MARKUPGO_TEMPLATE_KEY_NAMES.cta,
     icon: "🎨",
-    description: `Slide final de chamada. Em branco usa o padrão (${DEFAULT_MARKUPGO_TEMPLATE_IDS.cta})`,
+    descKey: "apis.desc.markupgo_template_cta",
+    descValores: { padrao: DEFAULT_MARKUPGO_TEMPLATE_IDS.cta },
     placeholder: DEFAULT_MARKUPGO_TEMPLATE_IDS.cta,
     docsUrl: "https://markupgo.com",
   },
@@ -96,7 +120,7 @@ const API_KEYS_CONFIG = [
     label: "Meta App ID",
     apiKeyName: "meta_app_id",
     icon: "📘",
-    description: "Cadastre uma vez para o botão 'Conectar conta' do Meta Business Direto abrir o login do Facebook e ligar Páginas/Instagram sem colar token na mão",
+    descKey: "apis.desc.meta_app_id",
     placeholder: "ID numérico do seu app em developers.facebook.com",
     docsUrl: "https://developers.facebook.com/apps",
   },
@@ -105,86 +129,91 @@ const API_KEYS_CONFIG = [
     label: "Meta App Secret",
     apiKeyName: "meta_app_secret",
     icon: "🔐",
-    description: "Fica só no servidor — nunca é enviado ao navegador. Configurações do app → Básico → Chave Secreta do App",
+    descKey: "apis.desc.meta_app_secret",
     placeholder: "chave secreta do app",
     docsUrl: "https://developers.facebook.com/apps",
   },
   {
     id: "rapidapi",
     label: "RapidAPI — busca de produto",
+    labelKey: "apis.rotulo.rapidapi",
     apiKeyName: "rapidapi",
     icon: "🔎",
-    description: "Pesquisa produtos da Amazon por palavra no Content Studio. Sem ela, o review ainda funciona colando o link do produto",
+    descKey: "apis.desc.rapidapi",
     placeholder: "chave do RapidAPI",
     docsUrl: "https://rapidapi.com/",
   },
   {
     id: "rapidapi_host",
     label: "RapidAPI — host (opcional)",
+    labelKey: "apis.rotulo.rapidapi_host",
     apiKeyName: "rapidapi_host",
     icon: "🔎",
     // Cada assinatura no RapidAPI tem um host próprio; sem este campo, trocar
     // de API exigiria um deploy.
-    description: "Só se a sua assinatura não for a Real-Time Amazon Data. Em branco usa real-time-amazon-data.p.rapidapi.com",
+    descKey: "apis.desc.rapidapi_host",
     placeholder: "real-time-amazon-data.p.rapidapi.com",
     docsUrl: "https://rapidapi.com/",
   },
   {
     id: "amazon_associate_tag",
     label: "Amazon — tag de associado",
+    labelKey: "apis.rotulo.amazon_associate_tag",
     apiKeyName: "amazon_associate_tag",
     icon: "🛒",
-    description: "Sua tag do programa de Associados, ex.: seusite-20. É ela que faz o link de review pagar comissão",
+    descKey: "apis.desc.amazon_associate_tag",
     placeholder: "seusite-20",
     docsUrl: "https://associados.amazon.com.br/",
   },
   {
     id: "ml_matt_word",
     label: "Mercado Livre — seu identificador (matt_word)",
+    labelKey: "apis.rotulo.ml_matt_word",
     apiKeyName: "ml_matt_word",
     icon: "🛍️",
     // Não é para digitar de cabeça: os dois campos saem de um link que o
     // usuário gerou na Central, e a tela do catálogo extrai os dois de uma vez.
-    description: "Sai de um link que você gerou na Central de Afiliados. Só é usado quando a montagem automática estiver ligada",
+    descKey: "apis.desc.ml_matt_word",
     placeholder: "seunome",
     docsUrl: "https://www.mercadolivre.com.br/afiliados/linkbuilder",
   },
   {
     id: "ml_matt_tool",
     label: "Mercado Livre — id da ferramenta (matt_tool)",
+    labelKey: "apis.rotulo.ml_matt_tool",
     apiKeyName: "ml_matt_tool",
     icon: "🛍️",
-    description: "O número que acompanha o matt_word no mesmo link da Central",
+    descKey: "apis.desc.ml_matt_tool",
     placeholder: "78793736",
     docsUrl: "https://www.mercadolivre.com.br/afiliados/linkbuilder",
   },
   {
     id: "modelo_servidor",
     label: "Modelo da IA no servidor (MCP e automações)",
+    labelKey: "apis.rotulo.modelo_servidor",
     apiKeyName: "modelo_servidor",
     icon: "🧠",
-    description:
-      "Em branco usa gpt-5.6-luna ($0,20 entrada / $1,20 saída por 1M de tokens) — o mais barato. Só preencha para usar outro: gpt-5.6-terra custa 10x ($2 / $12) e gpt-5.6-sol mais ainda. O MCP NUNCA troca de modelo sozinho, nem quando o barato falha",
+    descKey: "apis.desc.modelo_servidor",
     placeholder: "gpt-5.6-luna (padrão)",
     docsUrl: "https://platform.openai.com/docs/pricing",
   },
   {
     id: "amazon_scraped_images",
     label: "Amazon — publicar foto do produto vinda da busca",
+    labelKey: "apis.rotulo.amazon_scraped_images",
     apiKeyName: "amazon_scraped_images",
     icon: "⚠️",
-    description:
-      "Escreva 1 para ligar. ATENÇÃO: a foto vinda da busca (RapidAPI) NÃO é canal oficial, e o contrato de Associados exige canal oficial para imagem de produto — publicar assim é motivo de encerramento da conta. O caminho seguro é copiar a imagem pelo SiteStripe e colar no campo Foto do catálogo de links",
+    descKey: "apis.desc.amazon_scraped_images",
     placeholder: "vazio = desligado (recomendado)",
     docsUrl: "https://associados.amazon.com.br/help/operating/agreement",
   },
   {
     id: "ml_auto_link",
     label: "Mercado Livre — montar link automaticamente",
+    labelKey: "apis.rotulo.ml_auto_link",
     apiKeyName: "ml_auto_link",
     icon: "⚠️",
-    description:
-      "Escreva 1 para ligar. Com isso, produto do ML fora do catálogo ganha link montado com os seus parâmetros — o que NÃO é o caminho documentado pelo programa. Antes de publicar em série, confirme no relatório do painel que o clique aparece",
+    descKey: "apis.desc.ml_auto_link",
     placeholder: "vazio = desligado",
     docsUrl: "https://www.mercadolivre.com.br/afiliados/linkbuilder",
   },
@@ -193,7 +222,7 @@ const API_KEYS_CONFIG = [
     label: "Kie.ai",
     apiKeyName: "kieai",
     icon: "🤖",
-    description: "Geração de vídeo (Veo 3.1) e imagem com IA, e Talking Objects (InfiniteTalk)",
+    descKey: "apis.desc.kieai",
     placeholder: "kie_...",
     docsUrl: "https://kie.ai",
   },
@@ -202,43 +231,47 @@ const API_KEYS_CONFIG = [
     label: "BytePlus ModelArk",
     apiKeyName: "byteplus",
     icon: "✨",
-    description: "Seedream para imagens realistas e Seedance para vídeos no HyperFrames Studio",
+    descKey: "apis.desc.byteplus",
     placeholder: "Sua API Key do BytePlus",
     docsUrl: "https://console.byteplus.com/ark/",
   },
   {
     id: "byteplus_image_model",
     label: "BytePlus — modelo de imagem (opcional)",
+    labelKey: "apis.rotulo.byteplus_image_model",
     apiKeyName: "byteplus_image_model",
     icon: "🖼️",
-    description: "Em branco usa o modelo Dola-Seedream 5.0 Pro padrão da integração. Preencha somente se sua conta mostrar outro ID.",
+    descKey: "apis.desc.byteplus_image_model",
     placeholder: "dola-seedream-5-0-pro-260628",
     docsUrl: "https://console.byteplus.com/ark/",
   },
   {
     id: "byteplus_video_model",
     label: "BytePlus — modelo de vídeo (opcional)",
+    labelKey: "apis.rotulo.byteplus_video_model",
     apiKeyName: "byteplus_video_model",
     icon: "🎬",
-    description: "Em branco usa o modelo Dreamina-Seedance 2.5 padrão da integração. Preencha somente se sua conta mostrar outro ID.",
+    descKey: "apis.desc.byteplus_video_model",
     placeholder: "dreamina-seedance-2-5-260628",
     docsUrl: "https://console.byteplus.com/ark/",
   },
   {
     id: "cloudinary_cloud",
     label: "Cloudinary — Cloud name",
+    labelKey: "apis.rotulo.cloudinary_cloud",
     apiKeyName: "cloudinary_cloud",
     icon: "🎞️",
-    description: "Nome da sua conta Cloudinary (para remixar/republicar vídeos)",
+    descKey: "apis.desc.cloudinary_cloud",
     placeholder: "meu-cloud",
     docsUrl: "https://cloudinary.com/console",
   },
   {
     id: "cloudinary_preset",
     label: "Cloudinary — Upload preset",
+    labelKey: "apis.rotulo.cloudinary_preset",
     apiKeyName: "cloudinary_preset",
     icon: "⬆️",
-    description: "Nome do upload preset UNSIGNED do Cloudinary",
+    descKey: "apis.desc.cloudinary_preset",
     placeholder: "unsigned_preset",
     docsUrl: "https://cloudinary.com/documentation/upload_presets",
   },
@@ -247,7 +280,7 @@ const API_KEYS_CONFIG = [
     label: "Jina AI",
     apiKeyName: "jina",
     icon: "🔍",
-    description: "Central de Scraping — extrair uma URL funciona sem chave (limite baixo); pesquisar na web exige chave",
+    descKey: "apis.desc.jina",
     placeholder: "jina_...",
     docsUrl: "https://jina.ai/reader",
   },
@@ -256,7 +289,7 @@ const API_KEYS_CONFIG = [
     label: "Firecrawl",
     apiKeyName: "firecrawl",
     icon: "🔥",
-    description: "Central de Scraping — extração e busca na web",
+    descKey: "apis.desc.firecrawl",
     placeholder: "fc-...",
     docsUrl: "https://www.firecrawl.dev/app/api-keys",
   },
@@ -265,7 +298,7 @@ const API_KEYS_CONFIG = [
     label: "Tavily",
     apiKeyName: "tavily",
     icon: "🌐",
-    description: "Central de Scraping — pesquisa e extração em tempo real",
+    descKey: "apis.desc.tavily",
     placeholder: "tvly-...",
     docsUrl: "https://app.tavily.com/home",
   },
@@ -274,7 +307,7 @@ const API_KEYS_CONFIG = [
     label: "Exa",
     apiKeyName: "exa",
     icon: "🧭",
-    description: "Central de Scraping — busca semântica com renderização avançada",
+    descKey: "apis.desc.exa",
     placeholder: "exa_...",
     docsUrl: "https://dashboard.exa.ai/api-keys",
   },
@@ -299,6 +332,7 @@ function generateMcpToken(): string {
 }
 
 export default function Settings() {
+  const { t } = useIdioma();
   const [visible, setVisible] = useState<Record<string, boolean>>({});
   const [inputValues, setInputValues] = useState<Record<string, string>>({});
   const [savedKeys, setSavedKeys] = useState<Record<string, string>>({});
@@ -418,9 +452,9 @@ export default function Settings() {
   return (
     <div className="p-6 space-y-6 max-w-3xl">
       <div>
-        <h1 className="text-2xl font-bold text-foreground">Configurações</h1>
+        <h1 className="text-2xl font-bold text-foreground">{t("apis.titulo")}</h1>
         <p className="text-muted-foreground text-sm">
-          Gerencie suas chaves de API para os provedores de IA
+          {t("apis.subtitulo")}
         </p>
       </div>
 
@@ -438,8 +472,8 @@ export default function Settings() {
                 <div className="flex items-center gap-3">
                   <span className="text-2xl">{cfg.icon}</span>
                   <div>
-                    <h3 className="font-semibold text-foreground">{cfg.label}</h3>
-                    <p className="text-xs text-muted-foreground">{cfg.description}</p>
+                    <h3 className="font-semibold text-foreground">{cfg.labelKey ? t(cfg.labelKey) : cfg.label}</h3>
+                    <p className="text-xs text-muted-foreground">{t(cfg.descKey, cfg.descValores)}</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -450,7 +484,7 @@ export default function Settings() {
                   )}
                   {hasSaved && !envActive && (
                     <span className="flex items-center gap-1 text-xs text-primary bg-primary/10 px-2 py-1 rounded-full">
-                      <CheckCircle className="w-3 h-3" /> Salva
+                      <CheckCircle className="w-3 h-3" /> {t("apis.salva")}
                     </span>
                   )}
                 </div>
@@ -476,9 +510,9 @@ export default function Settings() {
                     type="password"
                     placeholder={
                       envActive
-                        ? "Usando variável de ambiente"
+                        ? t("apis.usandoAmbiente")
                         : hasSaved
-                        ? "Digite nova chave para substituir..."
+                        ? t("apis.digiteNova")
                         : cfg.placeholder
                     }
                     value={inputValues[cfg.id] || ""}
@@ -526,7 +560,7 @@ export default function Settings() {
                 rel="noopener noreferrer"
                 className="text-xs text-primary hover:underline"
               >
-                Obter chave de API →
+                {t("apis.obterChave")}
               </a>
             </div>
           );
@@ -643,12 +677,12 @@ export default function Settings() {
       </div>
 
       <div className="glass rounded-xl p-5">
-        <h3 className="font-semibold text-foreground mb-2">ℹ️ Como funciona</h3>
+        <h3 className="font-semibold text-foreground mb-2">ℹ️ {t("apis.comoFunciona")}</h3>
         <ul className="text-sm text-muted-foreground space-y-1 list-disc list-inside">
-          <li>Chaves são salvas de forma segura no banco de dados</li>
-          <li>Variáveis de ambiente (VITE_*) têm prioridade sobre chaves salvas</li>
-          <li>Chaves são exibidas mascaradas — apenas os últimos 4 caracteres são visíveis</li>
-          <li>OpenRouter cobra por uso (créditos pré-pagos), mas dá acesso a Claude, Llama, DeepSeek, Gemini e outros com uma única chave</li>
+          <li>{t("apis.comoFunciona1")}</li>
+          <li>{t("apis.comoFunciona2")}</li>
+          <li>{t("apis.comoFunciona3")}</li>
+          <li>{t("apis.comoFunciona4")}</li>
         </ul>
       </div>
     </div>
