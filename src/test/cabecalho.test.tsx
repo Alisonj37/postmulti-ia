@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
+import { pt } from "../locales/pt-BR";
+import { en } from "../locales/en";
 
 // O cabeçalho tem 60px de altura FIXA. Qualquer coisa que quebre linha ali
 // dentro empurra o resto para fora da tela — foi o que aconteceu no celular.
@@ -47,7 +49,14 @@ describe("o dono nunca fica trancado do lado de fora", () => {
 
   it("a porta só aparece no regime de contas, e leva ao login antigo", () => {
     // Fora do regime de contas a tela JÁ é a da senha: o atalho seria ruído.
-    expect(fonte).toContain("Sou o dono — entrar com a senha do aplicativo");
+    //
+    // A frase saiu do componente e foi para o dicionário quando o aplicativo
+    // passou a falar dois idiomas — então o teste confere as duas pontas: que
+    // a tela usa a chave, e que a chave tem texto nos DOIS idiomas. A porta de
+    // serviço em branco seria pior do que porta nenhuma.
+    expect(fonte).toContain('auth.porta.entrar');
+    expect(pt["auth.porta.entrar"]).toContain("Sou o dono");
+    expect(en["auth.porta.entrar"].trim().length).toBeGreaterThan(0);
     expect(fonte).toContain('contas && modo !== "dono" ? enviarConta : handleSubmit');
   });
 

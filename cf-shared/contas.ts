@@ -79,8 +79,23 @@ export type MotivoDaConta = "ativa" | "aguardando-liberacao" | "vencida" | "susp
 export interface VeredictoDaConta {
   liberado: boolean;
   motivo: MotivoDaConta;
-  /** Frase pronta para a tela do cliente. */
+  /**
+   * Frase pronta para a tela do cliente, em português.
+   *
+   * Continua existindo porque nem todo consumidor deste veredito é a tela —
+   * o middleware devolve este texto no corpo do 403, e ali não há idioma de
+   * ninguém para consultar. A TELA, porém, escreve a própria frase a partir
+   * de `motivo`: ela sabe o idioma de quem está lendo, e este campo não.
+   */
   texto: string;
+  /**
+   * A nota que o DONO escreveu ao suspender, quando escreveu.
+   *
+   * Vem separada do `texto` justamente para a tela conseguir traduzir a frase
+   * padrão sem traduzir a frase de outra pessoa — reescrever o recado do dono
+   * noutro idioma seria inventar o que ele quis dizer.
+   */
+  observacao?: string;
   diasAteVencer?: number;
 }
 
@@ -353,6 +368,7 @@ export function avaliarConta(conta: Conta | ContaPublica | null, agoraS = Math.f
       liberado: false,
       motivo: "suspensa",
       texto: conta.observacao || "Sua conta está suspensa. Fale com o suporte do PostMulti IA.",
+      observacao: conta.observacao,
     };
   }
   if (conta.estado === "aguardando" || !conta.expiraEm) {

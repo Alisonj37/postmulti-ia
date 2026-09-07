@@ -6,6 +6,7 @@ import { Loader2 } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { ContaProvider } from "@/contexts/ContaContext";
+import { IdiomaProvider } from "@/contexts/IdiomaContext";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import AppLayout from "@/components/AppLayout";
 
@@ -65,6 +66,10 @@ function PageFallback() {
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
+      {/* O idioma envolve TUDO, inclusive a autenticação: a tela de entrada é
+          justamente onde alguém de fora do Brasil chega primeiro, e ela
+          precisa poder ser lida (e trocada) antes de existir uma conta. */}
+      <IdiomaProvider>
       <AuthProvider>
         <ContaProvider>
         <TooltipProvider>
@@ -136,6 +141,7 @@ export default function App() {
         </TooltipProvider>
         </ContaProvider>
       </AuthProvider>
+      </IdiomaProvider>
     </QueryClientProvider>
   );
 }

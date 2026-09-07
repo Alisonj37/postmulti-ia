@@ -12,7 +12,10 @@ export type MotivoDaConta = "ativa" | "aguardando-liberacao" | "vencida" | "susp
 export interface Veredicto {
   liberado: boolean;
   motivo: MotivoDaConta;
+  /** A frase do servidor, sempre em português. A tela prefere a sua própria. */
   texto: string;
+  /** A nota escrita pelo dono ao suspender — mostrada como ele escreveu. */
+  observacao?: string;
   diasAteVencer?: number;
 }
 
