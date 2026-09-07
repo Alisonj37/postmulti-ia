@@ -17,6 +17,7 @@ import { apiFetch } from "@/lib/apiClient";
 import DirectAnalyticsPanel from "@/components/DirectAnalyticsPanel";
 import { fetchDirectAnalytics } from "@/services/directAnalyticsService";
 import { pickAnalytics, type AnalyticsSource } from "@/services/mergedAnalytics";
+import { useIdioma } from "@/contexts/IdiomaContext";
 
 
 const tooltipStyle = {
@@ -152,6 +153,7 @@ interface AnalyticsProps {
 }
 
 export default function Analytics({ embedded = false }: AnalyticsProps) {
+  const { t } = useIdioma();
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("all");
@@ -264,7 +266,7 @@ export default function Analytics({ embedded = false }: AnalyticsProps) {
       <div className={embedded ? "space-y-6" : "mx-auto max-w-[1400px] space-y-6 p-4 md:p-6"}>
         <div>
           <h2 className="text-2xl font-bold text-foreground">{embedded ? "Desempenho detalhado" : "Analytics"}</h2>
-          <p className="text-muted-foreground text-sm">Métricas de desempenho por rede social</p>
+          <p className="text-muted-foreground text-sm">{t("analytics.subtitulo")}</p>
         </div>
         {/* The server explains when the emptiness is a profile with no
             accounts — telling that user to "connect a network" is wrong. */}
@@ -273,7 +275,7 @@ export default function Analytics({ embedded = false }: AnalyticsProps) {
         ) : (
           <EmptyState
             title="Sem dados ainda"
-            description="Conecte uma rede social e publique seu primeiro post para ver métricas de desempenho aqui."
+            description={t("analytics.vazio")}
             ctaLabel="Criar primeiro post"
             ctaHref="/compose"
           />
@@ -537,7 +539,7 @@ export default function Analytics({ embedded = false }: AnalyticsProps) {
               <thead>
                 <tr className="text-left text-muted-foreground border-b border-border">
                   <th className="pb-2 pr-3 font-medium">Rede</th>
-                  <th className="pb-2 pr-3 font-medium">Conteúdo</th>
+                  <th className="pb-2 pr-3 font-medium">{t("analytics.conteudo")}</th>
                   <th className="pb-2 pr-3 font-medium">Data</th>
                   <th className="pb-2 pr-3 font-medium text-right">Alcance</th>
                   <th className="pb-2 pr-3 font-medium text-right">Engajamento</th>

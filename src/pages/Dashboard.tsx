@@ -16,6 +16,7 @@ import EmptyState from "@/components/EmptyState";
 import { apiFetch } from "@/lib/apiClient";
 import { fetchDirectAnalytics } from "@/services/directAnalyticsService";
 import { pickAnalytics, type AnalyticsSource } from "@/services/mergedAnalytics";
+import { useIdioma } from "@/contexts/IdiomaContext";
 
 const periods = ["7d", "14d", "30d"] as const;
 
@@ -113,6 +114,7 @@ interface DashboardProps {
 }
 
 export default function Dashboard({ embedded = false }: DashboardProps) {
+  const { t } = useIdioma();
   const [period, setPeriod] = useState<typeof periods[number]>("30d");
   const [loading, setLoading] = useState(true);
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
@@ -256,7 +258,7 @@ export default function Dashboard({ embedded = false }: DashboardProps) {
 
       {source === "direct" && (
         <p className="text-xs text-muted-foreground -mt-2">
-          Números vindos das <strong>conexões diretas</strong> (Meta, YouTube, LinkedIn) — o plano da
+          Números vindos das <strong>{t("painel.conexoesDiretas")}</strong> (Meta, YouTube, LinkedIn) — o plano da
           Zernio não inclui o painel de métricas.
         </p>
       )}
@@ -264,7 +266,7 @@ export default function Dashboard({ embedded = false }: DashboardProps) {
       {noAccounts ? (
         <EmptyState
           title="Nenhuma conta conectada"
-          description="Conecte suas redes sociais em Contas para ver seus dados reais de impressões, engajamento e posts aqui."
+          description={t("painel.conecteParaVer")}
         />
       ) : (
         <>
@@ -349,7 +351,7 @@ export default function Dashboard({ embedded = false }: DashboardProps) {
             <div className="glass rounded-xl p-5">
               <div className="flex items-center gap-2 mb-4">
                 <Clock className="w-5 h-5 text-secondary" />
-                <h2 className="text-lg font-bold text-foreground">Próximos Agendamentos</h2>
+                <h2 className="text-lg font-bold text-foreground">{t("painel.proximosAgendamentos")}</h2>
               </div>
               {upcoming.length === 0 ? (
                 <p className="text-sm text-muted-foreground py-10 text-center">Nenhum post agendado.</p>
