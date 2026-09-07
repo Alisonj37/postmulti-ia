@@ -313,6 +313,14 @@ export const en: Dicionario = {
   "storyboard.resumo": "{aGerar} of {total} scenes will be generated.",
   "storyboard.nadaAGerar": "Nothing to generate: the approved scenes already have images.",
 
+  // ── Spend estimate ────────────────────────────────────────────────────────
+  "gasto.previsao": "≈ {valor} on your own API key.",
+  "gasto.piso": "At least {valor} on your own API key — one model has no price in our table.",
+  "gasto.conferido": "Reference prices checked in {quando}; the provider may have changed them since.",
+
+  "cenas.imagem": "Images",
+  "cenas.video": "Videos",
+
   // ── Language picker ───────────────────────────────────────────────────────
   "idioma.rotulo": "Language",
 };

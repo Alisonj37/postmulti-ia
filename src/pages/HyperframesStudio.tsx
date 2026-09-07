@@ -52,6 +52,7 @@ import { MOVIMENTOS_DE_CAMERA } from "../../cf-shared/movimentoDeCamera";
 import { GRUPOS as GRUPOS_DE_CINEMA, sufixoDeCinema, type EscolhaDeCinema } from "../../cf-shared/cinema";
 import { ELENCO_VAZIO, sufixoDeContinuidade, type Elenco } from "../../cf-shared/continuidade";
 import { aprovada as cenaAprovada, resumirStoryboard } from "../../cf-shared/storyboard";
+import { ehApenasPiso, estimarGasto } from "../../cf-shared/custoEmDinheiro";
 import PainelDeContinuidade from "@/components/PainelDeContinuidade";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import type { ChaveDeTexto } from "@/lib/i18n";
@@ -94,7 +95,7 @@ type StudioScene = TemplateSceneInput & {
 };
 
 export default function HyperframesStudio() {
-  const { t } = useIdioma();
+  const { t, preco } = useIdioma();
   const [templateId, setTemplateId] = useState(TEMPLATES[0].id);
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("9:16");
   const [duracao, setDuracao] = useState(10);
@@ -168,6 +169,27 @@ export default function HyperframesStudio() {
 
   // O QUE A PRÓXIMA GERAÇÃO VAI COBRAR. "Gerar cenas" esconde quantas chamadas
   // de API saem; com a chave do cliente, esse número é informação de preço.
+  const storyboardAGerar = useMemo(
+    () =>
+      scenes.filter((cena) => cenaAprovada(cena) && !cena.mediaUrl).length,
+    [scenes],
+  );
+
+  // QUANTO ISSO VAI CUSTAR, na chave do cliente. O número sai antes do clique
+  // porque, com BYO API, é ele quem paga — e hoje ele decide sem ver preço.
+  const gastoDaGeracao = useMemo(
+    () => ({
+      imagem: estimarGasto([{ servico: "byteplus-seedream", quantidade: storyboardAGerar }]),
+      video: estimarGasto([
+        {
+          servico: "byteplus-seedance",
+          quantidade: storyboardAGerar * Math.max(4, Math.min(12, Math.round(duracao / Math.max(1, storyboardAGerar)))),
+        },
+      ]),
+    }),
+    [storyboardAGerar, duracao],
+  );
+
   const storyboard = useMemo(
     () =>
       resumirStoryboard(
@@ -705,11 +727,37 @@ export default function HyperframesStudio() {
               {/* O número sai ANTES do clique: com BYO API, quantas cenas serão
                   geradas é preço, e não detalhe de interface. */}
               {scenes.length > 0 && (
-                <p className="text-xs text-[var(--text-muted)]">
-                  {storyboard.aGerar > 0
-                    ? t("storyboard.resumo", { aGerar: storyboard.aGerar, total: storyboard.total })
-                    : t("storyboard.nadaAGerar")}
-                </p>
+                <div className="text-xs text-[var(--text-muted)] space-y-0.5">
+                  <p>
+                    {storyboard.aGerar > 0
+                      ? t("storyboard.resumo", { aGerar: storyboard.aGerar, total: storyboard.total })
+                      : t("storyboard.nadaAGerar")}
+                  </p>
+                  {storyboard.aGerar > 0 && (
+                    <>
+                      {/* Imagem e vídeo custam ordens de grandeza diferentes —
+                          mostrar um número só, sem dizer de qual botão ele é,
+                          seria informação inútil na hora de escolher. */}
+                      <p>
+                        {t("cenas.imagem")}:{" "}
+                        {t(ehApenasPiso(gastoDaGeracao.imagem) ? "gasto.piso" : "gasto.previsao", {
+                          valor: preco(gastoDaGeracao.imagem.totalUsd, "USD"),
+                        })}
+                      </p>
+                      <p>
+                        {t("cenas.video")}:{" "}
+                        {t(ehApenasPiso(gastoDaGeracao.video) ? "gasto.piso" : "gasto.previsao", {
+                          valor: preco(gastoDaGeracao.video.totalUsd, "USD"),
+                        })}
+                      </p>
+                      {gastoDaGeracao.imagem.conferidoEm && (
+                        <p className="italic">
+                          {t("gasto.conferido", { quando: gastoDaGeracao.imagem.conferidoEm })}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
               )}
               <div className="grid gap-2">
                 <Button variant="outline" className="w-full gap-2" onClick={() => void montarCenasBytePlus("image")} disabled={!!gerandoBytePlus || montandoCenas}>
