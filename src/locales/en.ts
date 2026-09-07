@@ -309,7 +309,10 @@ export const en: Dicionario = {
   // ── Storyboard ────────────────────────────────────────────────────────────
   "storyboard.nenhumaAprovada": "No scene approved. Approve at least one before generating.",
   "storyboard.aprovada": "Approved — will be generated",
+  "storyboard.reaproveitada": "Approved — existing media will be reused",
   "storyboard.recusada": "Skipped — will not be generated",
+  "storyboard.aprovarTodas": "Approve all",
+  "storyboard.refazerMidia": "Regenerate media",
   "storyboard.resumo": "{aGerar} of {total} scenes will be generated.",
   "storyboard.nadaAGerar": "Nothing to generate: the approved scenes already have images.",
 
@@ -329,7 +332,7 @@ export const en: Dicionario = {
   "hf.duracao": "Length",
   "hf.modeloVideo": "Video model",
   "hf.avancados": "Advanced settings",
-  "hf.avancadosDescricao": "Template, branding, media, transitions and captions.",
+  "hf.avancadosDescricao": "Motion, continuity, cinema, template, branding and captions.",
   "hf.transicao": "Transition",
   "hf.titulo": "Title",
   "hf.subtitulo": "Subtitle",
