@@ -6,6 +6,7 @@ import {
   CHAVE_DO_IDIOMA,
   escolherPlural,
   formatarData,
+  formatarDataHora,
   formatarNumero,
   formatarPreco,
   resolverIdioma,
@@ -135,6 +136,23 @@ describe("plural, data e número saem no formato de quem lê", () => {
     expect(formatarData("pt-BR", quando)).toMatch(/15 de janeiro de 2027/);
     expect(formatarData("en", quando)).toMatch(/January 15, 2027/);
   });
+
+  it("DATA COM HORA: 13h em português é 1 PM em inglês", () => {
+    // O histórico e o agendamento mostram hora, e é aqui que a tradução
+    // caseira erra feio: escrever "13:00" para quem lê em inglês faz um post
+    // agendado para a tarde parecer de madrugada.
+    const quando = new Date(2027, 0, 15, 13, 5);
+    expect(formatarDataHora("pt-BR", quando)).toContain("13:05");
+    const emIngles = formatarDataHora("en", quando);
+    expect(emIngles).toContain("01:05");
+    expect(emIngles).toMatch(/PM/i);
+  });
+
+  it("e a ordem dia/mês também vira: 15/01 no Brasil, 01/15 nos EUA", () => {
+    const quando = new Date(2027, 0, 15, 13, 5);
+    expect(formatarDataHora("pt-BR", quando)).toContain("15/01/2027");
+    expect(formatarDataHora("en", quando)).toContain("01/15/2027");
+  });
 });
 
 describe("o seletor de idioma", () => {
@@ -234,6 +252,37 @@ describe("o seletor de idioma", () => {
     } finally {
       if (original) Object.defineProperty(window, "localStorage", original);
     }
+  });
+
+  it("CARIMBO ESTRAGADO NÃO DERRUBA A LISTA DE HISTÓRICO", () => {
+    // O histórico vem da API como texto. `Intl` LANÇA numa data inválida, e uma
+    // linha ruim levaria a tela inteira junto — então o valor cru aparece.
+    expect(formatarDataHora("pt-BR", "isto-não-é-data")).toBe("isto-não-é-data");
+    expect(formatarDataHora("en", "2027-01-15T13:05:00Z")).toMatch(/2027/);
+  });
+
+  it("O PADRÃO FORA DO PROVIDER OFERECE TUDO QUE O PROVIDER OFERECE", () => {
+    // Já aconteceu de o valor padrão do contexto ficar para trás do provider —
+    // ele "quase" funcionava e engolia os {marcadores}. Este teste compara os
+    // dois conjuntos de funções: uma tela montada fora do provider tem que
+    // encontrar todas, e não descobrir a que falta em produção.
+    let deDentro: string[] = [];
+    let deFora: string[] = [];
+    function Dentro() {
+      deDentro = Object.keys(useIdioma()).sort();
+      return null;
+    }
+    function Fora() {
+      deFora = Object.keys(useIdioma()).sort();
+      return null;
+    }
+    render(
+      <IdiomaProvider>
+        <Dentro />
+      </IdiomaProvider>,
+    );
+    render(<Fora />);
+    expect(deFora).toEqual(deDentro);
   });
 
   it("todo idioma da lista tem nome e sigla para caber no cabeçalho", () => {

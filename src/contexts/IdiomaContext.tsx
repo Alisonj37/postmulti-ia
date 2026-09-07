@@ -11,6 +11,7 @@ import {
   IDIOMA_PADRAO,
   codigoDoDocumento,
   formatarData,
+  formatarDataHora,
   formatarNumero,
   formatarPreco,
   resolverIdioma,
@@ -25,6 +26,8 @@ export interface EstadoDoIdioma {
   /** O texto de uma chave. Só chaves que existem em português são aceitas. */
   t: (chave: ChaveDeTexto, valores?: Record<string, string | number>) => string;
   data: (quando: Date | number) => string;
+  /** Data com hora — histórico, agendamento, "publicado em". */
+  dataHora: (quando: Date | number | string) => string;
   numero: (valor: number, opcoes?: Intl.NumberFormatOptions) => string;
   /** Preço na moeda em que ele é cobrado, no formato de quem lê. */
   preco: (valor: number, moeda?: string) => string;
@@ -39,6 +42,7 @@ const IdiomaContext = createContext<EstadoDoIdioma>({
   definirIdioma: () => {},
   t: (chave, valores) => traduzir(IDIOMA_PADRAO, chave, valores),
   data: (quando) => formatarData(IDIOMA_PADRAO, quando),
+  dataHora: (quando) => formatarDataHora(IDIOMA_PADRAO, quando),
   numero: (valor, opcoes) => formatarNumero(IDIOMA_PADRAO, valor, opcoes),
   preco: (valor, moeda) => formatarPreco(IDIOMA_PADRAO, valor, moeda),
 });
@@ -92,6 +96,7 @@ export function IdiomaProvider({ children }: { children: ReactNode }) {
       definirIdioma,
       t: (chave, valores) => traduzir(idioma, chave, valores),
       data: (quando) => formatarData(idioma, quando),
+      dataHora: (quando) => formatarDataHora(idioma, quando),
       numero: (v, opcoes) => formatarNumero(idioma, v, opcoes),
       preco: (v, moeda) => formatarPreco(idioma, v, moeda),
     }),
