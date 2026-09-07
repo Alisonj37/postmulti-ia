@@ -26,6 +26,7 @@ import {
   probeWarnings,
   resolveRenderProfile,
 } from "./renderProfile.mjs";
+import { audioMixStage, finiteAudioInputArgs } from "./audioMix.mjs";
 
 const PORT = Number(process.env.PORT || 8080);
 
@@ -183,6 +184,7 @@ function audioManifest(html, totalSeconds) {
       start: Math.min(start, totalSeconds),
       duration: Math.min(duration, totalSeconds),
       volume: Number.isFinite(volume) ? Math.max(0, Math.min(volume, 2)) : 1,
+      kind: item?.kind === "narration" || item?.kind === "music" ? item.kind : "media",
       loop: item?.loop === true,
     };
   }).filter((track) => track.duration > 0 && track.start < totalSeconds);
@@ -226,10 +228,11 @@ async function muxAudio(videoPath, tracks, totalSeconds, profile, workDir, outpu
     localTracks.push({ ...track, file });
   }
 
-  const args = ["-hide_banner", "-loglevel", "error", "-y", "-i", videoPath];
+  const args = ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", videoPath];
   for (const track of localTracks) {
-    if (track.loop) args.push("-stream_loop", "-1");
-    args.push("-i", track.file);
+    // Cada entrada recebe o próprio -t. Só atrim na saída não encerra o
+    // demuxer de uma música em loop e foi isso que deixava o job infinito.
+    args.push(...finiteAudioInputArgs(track, track.file));
   }
   // Uma faixa de silêncio com duração exata mantém a stream AAC até o último
   // quadro sem depender de apad — a combinação apad+adelay quebra no FFmpeg 7.
@@ -253,6 +256,9 @@ async function muxAudio(videoPath, tracks, totalSeconds, profile, workDir, outpu
     "-c:a", "aac",
     "-ar", String(profile.audioSampleRate),
     "-b:a", profile.audioBitrate,
+    // Segunda trava: mesmo que um codec ignore o limite da entrada, o mux
+    // encerra junto do vídeo e nunca fica esperando uma faixa em loop.
+    "-shortest",
     "-t", totalSeconds.toFixed(3),
     "-movflags", "+faststart",
     outputPath,
@@ -371,7 +377,7 @@ async function renderJob(body, aoProgredir) {
     const totalSeconds = rawProbe.duration && rawProbe.duration > 0 ? rawProbe.duration : Number(body.durationSeconds) || 10;
     const tracks = audioManifest(body.html, totalSeconds);
 
-    aoProgredir?.(tracks.length ? "mixando narração e música" : "finalizando codec", "rendering", 92);
+    aoProgredir?.(tracks.length ? audioMixStage(tracks) : "finalizando codec", "rendering", 92);
     if (tracks.length) {
       await muxAudio(rawPath, tracks, totalSeconds, profile, workDir, outPath);
     } else {
