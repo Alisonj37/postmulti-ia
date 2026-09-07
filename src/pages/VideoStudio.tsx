@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import { Film, Loader2, MessageSquareText, Sparkles } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useIdioma } from "@/contexts/IdiomaContext";
 
 const HyperframesStudio = lazy(() => import("@/pages/HyperframesStudio"));
 const KieAiVideoSection = lazy(() => import("@/components/KieAiVideoSection"));
@@ -23,6 +24,7 @@ function ModeFallback() {
 }
 
 export default function VideoStudio() {
+  const { t } = useIdioma();
   const [searchParams, setSearchParams] = useSearchParams();
   const mode = normalizeMode(searchParams.get("mode"));
 
@@ -52,7 +54,7 @@ export default function VideoStudio() {
           >
             <Sparkles className="h-5 w-5 shrink-0" />
             <span>
-              <span className="block font-semibold">Vídeo automático</span>
+              <span className="block font-semibold">{t("videoStudio.automatico")}</span>
               <span className="block text-xs font-normal text-muted-foreground">Roteiro, cenas, voz e legendas</span>
             </span>
           </TabsTrigger>
@@ -64,7 +66,7 @@ export default function VideoStudio() {
             <Film className="h-5 w-5 shrink-0" />
             <span>
               <span className="block font-semibold">Cena realista com IA</span>
-              <span className="block text-xs font-normal text-muted-foreground">Veo, Seedance e fotos de referência</span>
+              <span className="block text-xs font-normal text-muted-foreground">{t("videoStudio.veo")}</span>
             </span>
           </TabsTrigger>
 
@@ -75,7 +77,7 @@ export default function VideoStudio() {
             <MessageSquareText className="h-5 w-5 shrink-0" />
             <span>
               <span className="block font-semibold">Foto ou objeto falando</span>
-              <span className="block text-xs font-normal text-muted-foreground">Narração e lip-sync com InfiniteTalk</span>
+              <span className="block text-xs font-normal text-muted-foreground">{t("videoStudio.lipsync")}</span>
             </span>
           </TabsTrigger>
         </TabsList>

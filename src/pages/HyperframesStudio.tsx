@@ -321,7 +321,7 @@ export default function HyperframesStudio() {
     // frase inteira para ser lida. Sem ele não há o que falar.
     const texto = (script || [title, subtitle].filter(Boolean).join(". ")).trim();
     if (!texto) {
-      toast.error("Escreva o roteiro antes de gerar a narração.");
+      toast.error(t("hf.erro.roteiroAntesNarracao"));
       return;
     }
     setNarrando(true);
@@ -410,7 +410,7 @@ export default function HyperframesStudio() {
       sceneCount: quantidadeCenasProprias,
     });
     if (planned.length < 1) {
-      toast.error("Não foi possível preparar as cenas.");
+      toast.error(t("hf.erro.cenas"));
       return;
     }
     setScenes(planned);
@@ -422,7 +422,7 @@ export default function HyperframesStudio() {
 
   const montarCenasDoRoteiro = useCallback(async () => {
     if (!script.trim()) {
-      toast.error("Escreva o roteiro ou tema do vídeo primeiro.");
+      toast.error(t("hf.erro.roteiroPrimeiro"));
       return;
     }
     setMontandoCenas(true);
@@ -565,7 +565,7 @@ export default function HyperframesStudio() {
     try {
       const { job: cancelado } = await cancelRender(job.jobId);
       setJob(cancelado);
-      toast.info("Renderização cancelada.");
+      toast.info(t("hf.cancelada"));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Não foi possível cancelar a renderização.");
     } finally {
@@ -594,7 +594,7 @@ export default function HyperframesStudio() {
 
         const r = await requestRender(project.id, quality);
         if (r.reaproveitado) {
-          toast.info("Este vídeo já está sendo gerado — acompanhando o que já estava em andamento.");
+          toast.info(t("hf.jaEmAndamento"));
         }
         setJob({ jobId: r.jobId, status: r.status, progress: 0 });
       } catch (e) {
@@ -613,7 +613,7 @@ export default function HyperframesStudio() {
         <div className="glass rounded-xl p-6 space-y-3">
           <div className="flex items-center gap-2 text-foreground">
             <PowerOff className="w-5 h-5" />
-            <h1 className="font-semibold">HyperFrames Studio está desligado</h1>
+            <h1 className="font-semibold">{t("hf.desligado")}</h1>
           </div>
           <p className="text-sm text-muted-foreground">
             O módulo nasce desligado de propósito: assim, um problema nele nunca vira um problema do resto do
@@ -649,7 +649,7 @@ export default function HyperframesStudio() {
               <p className="text-xs text-muted-foreground">{formato.rotulo}</p>
             </div>
             <div className="space-y-2">
-              <Label htmlFor="hf-dur">Duração</Label>
+              <Label htmlFor="hf-dur">{t("hf.duracao")}</Label>
               <Input id="hf-dur" type="number" min={2} max={60} value={duracao} onChange={(e) => setDuracao(Math.min(60, Math.max(2, Number(e.target.value) || 10)))} />
               <p className="text-xs text-muted-foreground">segundos</p>
             </div>
@@ -657,7 +657,7 @@ export default function HyperframesStudio() {
 
           <div className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4">
             <div className="space-y-1">
-              <Label htmlFor="hf-script">1. Monte seu vídeo</Label>
+              <Label htmlFor="hf-script">{t("hf.passo1")}</Label>
               <p className="text-xs text-muted-foreground">Escreva o roteiro se quiser a estrutura pronta. Depois escolha seus clipes ou imagens — sem usar Seedance.</p>
             </div>
             <div className="space-y-3 rounded-lg border border-border bg-background/60 p-3">
@@ -698,7 +698,7 @@ export default function HyperframesStudio() {
                 {scriptSourceCount > 0 ? ` Pesquisa concluída com ${scriptSourceCount} fontes.` : ""}
               </p>
             </div>
-            <Textarea id="hf-script" value={script} onChange={(event) => setScript(event.target.value)} rows={7} placeholder="O roteiro gerado aparecerá aqui. Você também pode escrever ou editar manualmente." />
+            <Textarea id="hf-script" value={script} onChange={(event) => setScript(event.target.value)} rows={7} placeholder={t("hf.roteiroPlaceholder")} />
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-xs">Tempo por cena</Label>
@@ -722,7 +722,7 @@ export default function HyperframesStudio() {
               <p className="text-xs font-medium text-muted-foreground">Gerar dentro do aplicativo (opcional)</p>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1"><Label className="text-xs">Modelo de imagem</Label><Select value={modeloImagem} onValueChange={setModeloImagem}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{BYTEPLUS_IMAGE_MODELS.map((m) => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}</SelectContent></Select></div>
-                <div className="space-y-1"><Label className="text-xs">Modelo de vídeo</Label><Select value={modeloVideo} onValueChange={setModeloVideo}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{BYTEPLUS_VIDEO_MODELS.map((m) => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}</SelectContent></Select></div>
+                <div className="space-y-1"><Label className="text-xs">{t("hf.modeloVideo")}</Label><Select value={modeloVideo} onValueChange={setModeloVideo}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{BYTEPLUS_VIDEO_MODELS.map((m) => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}</SelectContent></Select></div>
               </div>
               {/* O número sai ANTES do clique: com BYO API, quantas cenas serão
                   geradas é preço, e não detalhe de interface. */}
@@ -833,7 +833,7 @@ export default function HyperframesStudio() {
                     <Input
                       value={scene.query}
                       onChange={(event) => updateScene(index, { query: event.target.value })}
-                      placeholder="Busca temática da foto"
+                      placeholder={t("hf.buscaFoto")}
                     />
                     <Button
                       type="button"
@@ -853,7 +853,7 @@ export default function HyperframesStudio() {
                     <Input
                       value={scene.mediaUrl || ""}
                       onChange={(event) => updateScene(index, { mediaUrl: event.target.value })}
-                      placeholder="URL da mídia desta cena"
+                      placeholder={t("hf.urlDaCena")}
                     />
                     <Button type="button" variant="outline" onClick={() => setBibliotecaCenaIndex(index)} className="shrink-0 gap-1.5">
                       <Images className="w-4 h-4" /> Biblioteca
@@ -904,8 +904,8 @@ export default function HyperframesStudio() {
           <div className="rounded-xl border border-border bg-background">
             <button type="button" onClick={() => setAdvancedOpen((open) => !open)} className="flex w-full items-center justify-between gap-3 p-4 text-left" aria-expanded={advancedOpen}>
               <div>
-                <p className="text-sm font-semibold text-foreground">Ajustes avançados</p>
-                <p className="text-xs text-muted-foreground">Template, marca, mídia, transições e legendas.</p>
+                <p className="text-sm font-semibold text-foreground">{t("hf.avancados")}</p>
+                <p className="text-xs text-muted-foreground">{t("hf.avancadosDescricao")}</p>
               </div>
               <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${advancedOpen ? "rotate-180" : ""}`} />
             </button>
@@ -930,7 +930,7 @@ export default function HyperframesStudio() {
                     </Select>
                   </div>
                   <div className="space-y-2">
-                    <Label>Transição</Label>
+                    <Label>{t("hf.transicao")}</Label>
                     <Select value={transition} onValueChange={(v) => setTransition(v as TransitionKind)}>
                       <SelectTrigger><SelectValue /></SelectTrigger>
                       <SelectContent>{TRANSITIONS.map((item) => <SelectItem key={item.id} value={item.id}>{item.nome}</SelectItem>)}</SelectContent>
@@ -993,12 +993,12 @@ export default function HyperframesStudio() {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="hf-titulo">Título</Label>
+            <Label htmlFor="hf-titulo">{t("hf.titulo")}</Label>
             <Textarea id="hf-titulo" value={title} onChange={(e) => setTitle(e.target.value)} rows={3} />
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="hf-sub">Subtítulo</Label>
+            <Label htmlFor="hf-sub">{t("hf.subtitulo")}</Label>
             <Textarea id="hf-sub" value={subtitle} onChange={(e) => setSubtitle(e.target.value)} rows={2} />
           </div>
 
@@ -1008,13 +1008,13 @@ export default function HyperframesStudio() {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="hf-cta">Chamada para ação</Label>
+            <Label htmlFor="hf-cta">{t("hf.cta")}</Label>
             <Input id="hf-cta" value={cta} onChange={(e) => setCta(e.target.value)} placeholder="Link na bio" />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-2">
-              <Label>Tipo de mídia</Label>
+              <Label>{t("hf.tipoMidia")}</Label>
               <Select value={mediaType} onValueChange={(v) => setMediaType(v as MediaType)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
@@ -1036,7 +1036,7 @@ export default function HyperframesStudio() {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="hf-img">Mídia principal (URL)</Label>
+            <Label htmlFor="hf-img">{t("hf.midiaPrincipal")}</Label>
             <Input
               id="hf-img"
               value={imageUrl}
@@ -1070,8 +1070,8 @@ export default function HyperframesStudio() {
           <div className="rounded-xl border border-border bg-background">
             <button type="button" onClick={() => setAudioOpen((open) => !open)} className="flex w-full items-center justify-between gap-3 p-4 text-left" aria-expanded={audioOpen}>
               <div>
-                <p className="text-sm font-semibold text-foreground">3. Áudio <span className="font-normal text-muted-foreground">(opcional)</span></p>
-                <p className="text-xs text-muted-foreground">Narração, música e legendas sincronizadas.</p>
+                <p className="text-sm font-semibold text-foreground">{t("hf.passo3")} <span className="font-normal text-muted-foreground">(opcional)</span></p>
+                <p className="text-xs text-muted-foreground">{t("hf.audioDescricao")}</p>
               </div>
               <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${audioOpen ? "rotate-180" : ""}`} />
             </button>
@@ -1079,7 +1079,7 @@ export default function HyperframesStudio() {
               <div className="border-t border-border px-4 pb-4">
           <div className="space-y-3 pt-3">
             <div className="space-y-2">
-              <Label htmlFor="hf-narration">Narração (URL)</Label>
+              <Label htmlFor="hf-narration">{t("hf.narracao")}</Label>
               <Input id="hf-narration" value={narrationUrl} onChange={(e) => { setNarrationUrl(e.target.value); setNarrationSeconds(0); }} placeholder="https://.../narracao.mp3" />
               <div className="flex flex-wrap gap-1.5 pt-1">
                 {VOZES_NARRACAO.map((v) => (
@@ -1107,7 +1107,7 @@ export default function HyperframesStudio() {
               )}
             </div>
             <div className="space-y-2">
-              <Label htmlFor="hf-music">Música (URL)</Label>
+              <Label htmlFor="hf-music">{t("hf.musica")}</Label>
               <Input id="hf-music" value={musicUrl} onChange={(e) => setMusicUrl(e.target.value)} placeholder="https://.../trilha.mp3" />
               {/* Clima em vez de gênero: ninguém escrevendo uma legenda pensa
                   "lo-fi instrumental", pensa "algo calmo". */}
@@ -1173,7 +1173,7 @@ export default function HyperframesStudio() {
               </div>
             )}
             <div className="flex items-center justify-between">
-              <p className="text-sm font-semibold text-foreground">4. Renderize seu vídeo</p>
+              <p className="text-sm font-semibold text-foreground">{t("hf.passo4")}</p>
               {!scenes.length && !imageUrl.trim() && <span className="text-xs text-muted-foreground">Crie cenas primeiro</span>}
             </div>
             <div className="grid grid-cols-2 gap-3">
@@ -1202,20 +1202,20 @@ export default function HyperframesStudio() {
       <div className="flex-1 min-w-0 bg-muted/20 p-4 sm:p-6 overflow-auto">
         <div className="mx-auto flex max-w-xl items-center justify-between gap-3 pb-4">
           <div>
-            <p className="text-sm font-semibold text-foreground">Prévia ao vivo</p>
-            <p className="text-xs text-muted-foreground">A composição que será renderizada.</p>
+            <p className="text-sm font-semibold text-foreground">{t("hf.previaAoVivo")}</p>
+            <p className="text-xs text-muted-foreground">{t("hf.previaDescricao")}</p>
           </div>
           <span className="rounded-full bg-background px-3 py-1 text-xs text-muted-foreground shadow-sm">{aspectRatio} · {duracao}s</span>
         </div>
         {script.trim() || imageUrl.trim() || scenes.length ? (
           <div className="mx-auto bg-black rounded-xl overflow-hidden shadow-2xl ring-1 ring-black/10" style={{ width: "min(100%, 360px)", aspectRatio: `${formato.width} / ${formato.height}` }}>
-            <iframe ref={iframeRef} title="Prévia" srcDoc={composicao} sandbox="" className="border-0 origin-top-left" style={{ width: formato.width, height: formato.height, transform: `scale(${360 / formato.width})` }} />
+            <iframe ref={iframeRef} title={t("hf.previa")} srcDoc={composicao} sandbox="" className="border-0 origin-top-left" style={{ width: formato.width, height: formato.height, transform: `scale(${360 / formato.width})` }} />
           </div>
         ) : (
           <div className="mx-auto flex min-h-[440px] max-w-md flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-background/70 p-8 text-center shadow-sm">
             <div className="mb-4 rounded-2xl bg-primary/10 p-4 text-primary"><Film className="h-7 w-7" /></div>
-            <h2 className="text-lg font-semibold text-foreground">Seu vídeo começa aqui</h2>
-            <p className="mt-2 max-w-xs text-sm text-muted-foreground">Descreva o roteiro e escolha Seedream para imagens ou Seedance para vídeos realistas.</p>
+            <h2 className="text-lg font-semibold text-foreground">{t("hf.comecaAqui")}</h2>
+            <p className="mt-2 max-w-xs text-sm text-muted-foreground">{t("hf.comecaAquiDescricao")}</p>
           </div>
         )}
       </div>
@@ -1224,6 +1224,7 @@ export default function HyperframesStudio() {
 }
 
 function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
+  const { t } = useIdioma();
   const navigate = useNavigate();
 
   if (job.status === "completed") {
@@ -1244,7 +1245,7 @@ function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
 
         {job.outputProbe && (
           <div className="rounded-md bg-muted/40 p-3 text-xs text-muted-foreground space-y-1">
-            <p className="font-medium text-foreground">Verificação automática (ffprobe)</p>
+            <p className="font-medium text-foreground">{t("hf.verificacao")}</p>
             <p>
               {job.outputProbe.width}×{job.outputProbe.height} · {job.outputProbe.fps} fps · {job.outputProbe.duration?.toFixed(2)}s
             </p>
@@ -1303,7 +1304,7 @@ function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
           <XCircle className="w-4 h-4" />
           Renderização cancelada
         </div>
-        <p className="text-xs">Nenhum vídeo foi salvo. Você pode ajustar as cenas e renderizar novamente.</p>
+        <p className="text-xs">{t("hf.nadaSalvo")}</p>
       </div>
     );
   }
