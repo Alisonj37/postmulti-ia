@@ -121,6 +121,31 @@ export function formatarData(idioma: Idioma, data: Date | number): string {
   return new Intl.DateTimeFormat(idioma, { day: "2-digit", month: "long", year: "numeric" }).format(quando);
 }
 
+/**
+ * Data COM hora — para histórico, agendamento, "publicado em".
+ *
+ * Separado de `formatarData` porque a diferença entre os dois idiomas aqui não
+ * é só a ordem dia/mês: o inglês usa 12 horas com AM/PM e o português usa 24.
+ * Escrever isso à mão é onde a data de um post agendado às 13h vira 1h.
+ */
+export function formatarDataHora(idioma: Idioma, data: Date | number | string): string {
+  const quando = data instanceof Date ? data : new Date(data);
+
+  // Data que não dá para ler: o histórico vem da API, e uma linha com um
+  // carimbo estragado não pode derrubar a lista inteira — `Intl` LANÇA numa
+  // data inválida. Mostrar o valor cru deixa o defeito visível para quem
+  // souber olhar, em vez de virar um espaço em branco que ninguém reporta.
+  if (Number.isNaN(quando.getTime())) return String(data);
+
+  return new Intl.DateTimeFormat(idioma, {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(quando);
+}
+
 /** Número com o separador de quem lê: 1.234,5 no Brasil, 1,234.5 nos EUA. */
 export function formatarNumero(idioma: Idioma, valor: number, opcoes?: Intl.NumberFormatOptions): string {
   return new Intl.NumberFormat(idioma, opcoes).format(valor);

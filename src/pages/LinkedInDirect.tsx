@@ -17,6 +17,8 @@ import {
 } from "@/services/linkedinService";
 import { uploadMedia, getCloudinaryConfig, toDirectUrl } from "@/services/cloudinaryService";
 import { apiFetch } from "@/lib/apiClient";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import { Destacado } from "@/components/Destacado";
 
 const emptyForm = { id: "", label: "", accessToken: "", authorUrn: "" };
 const CONNECT_SESSION_KEY = "pmia_linkedin_connect";
@@ -27,6 +29,7 @@ function daysAgo(iso?: string): number | null {
 }
 
 export default function LinkedInDirect() {
+  const { t, dataHora } = useIdioma();
   const [accounts, setAccounts] = useState<LinkedInAccount[]>([]);
   const [kvConfigured, setKvConfigured] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -60,7 +63,7 @@ export default function LinkedInDirect() {
         setKvConfigured(data.kvConfigured);
         setSelectedId((current) => current || data.accounts[0]?.id || "");
       })
-      .catch(() => toast.error("Erro ao carregar contas do LinkedIn"))
+      .catch(() => toast.error(t("li.erroCarregarContas")))
       .finally(() => setLoading(false));
   };
 
@@ -72,6 +75,10 @@ export default function LinkedInDirect() {
       .finally(() => setHistoryLoading(false));
   };
 
+  // Uma vez, ao abrir. `load` fecha sobre `t` só para a mensagem de erro —
+  // recarregar a lista de contas ao trocar de idioma seria uma chamada de rede
+  // a mais sem nada de novo na tela.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   useEffect(load, []);
   useEffect(loadHistory, []);
 
@@ -96,7 +103,7 @@ export default function LinkedInDirect() {
     setConnecting(true);
     exchangeLinkedInCode({ code, clientId, clientSecret, redirectUri: `${window.location.origin}${window.location.pathname}` })
       .then((result) => {
-        toast.success("Conectado ao LinkedIn! Revise e salve a conta abaixo.");
+        toast.success(t("li.conectado"));
         setForm({
           id: "",
           label: "",
@@ -105,18 +112,22 @@ export default function LinkedInDirect() {
         });
         setShowForm(true);
         if (!result.personUrn) {
-          toast.info("Não deu pra identificar o perfil automaticamente — cole o URN manualmente (pessoa ou página).");
+          toast.info(t("li.semUrnAutomatico"));
         }
       })
-      .catch((err) => toast.error(err instanceof Error ? err.message : "Erro ao conectar com o LinkedIn", { duration: 9000 }))
+      .catch((err) => toast.error(err instanceof Error ? err.message : t("li.erroConectar"), { duration: 9000 }))
       .finally(() => setConnecting(false));
+    // Roda UMA vez: o ?code= do LinkedIn só pode ser trocado por token uma
+    // vez, e já é apagado da URL aqui em cima. Reagir a `t` faria este efeito
+    // rodar de novo ao trocar de idioma, sobre um código já gasto.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const selectedAccount = accounts.find((a) => a.id === selectedId);
 
   const handleConnect = () => {
     if (!connectClientId || !connectClientSecret) {
-      toast.error("Preencha o Client ID e o Client Secret do seu app do LinkedIn");
+      toast.error(t("li.preenchaClient"));
       return;
     }
     sessionStorage.setItem(CONNECT_SESSION_KEY, JSON.stringify({ clientId: connectClientId, clientSecret: connectClientSecret, postAsOrg }));
@@ -142,11 +153,11 @@ export default function LinkedInDirect() {
 
   const handleSaveAccount = async () => {
     if (!form.label || !form.authorUrn) {
-      toast.error("Preencha nome e o URN (pessoa ou página)");
+      toast.error(t("li.preenchaNomeUrn"));
       return;
     }
     if (!form.id && !form.accessToken) {
-      toast.error("Conecte com o LinkedIn ou informe o Access Token");
+      toast.error(t("li.conecteOuToken"));
       return;
     }
     setSaving(true);
@@ -162,7 +173,7 @@ export default function LinkedInDirect() {
       setShowForm(false);
       load();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao salvar conta");
+      toast.error(err instanceof Error ? err.message : t("comum.erroSalvarConta"));
     } finally {
       setSaving(false);
     }
@@ -171,25 +182,25 @@ export default function LinkedInDirect() {
   const handleDelete = async (id: string) => {
     try {
       await deleteLinkedInAccount(id);
-      toast.success("Conta removida");
+      toast.success(t("comum.contaRemovida"));
       if (selectedId === id) setSelectedId("");
       load();
     } catch {
-      toast.error("Erro ao remover conta");
+      toast.error(t("comum.erroRemoverConta"));
     }
   };
 
   const handleFile = async (file: File) => {
     const cfg = await getCloudinaryConfig();
     if (!cfg) {
-      toast.error("Configure o Cloudinary (Cloud name + Upload preset) em Configurações para enviar imagem.");
+      toast.error(t("li.configureCloudinaryImagem"));
       return;
     }
     setUploading(true);
     try {
       const uploaded = await uploadMedia(file);
       setMediaUrl(uploaded.originalUrl);
-      toast.success("Imagem enviada!");
+      toast.success(t("li.imagemEnviada"));
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Erro ao enviar imagem");
     } finally {
@@ -200,7 +211,7 @@ export default function LinkedInDirect() {
   const handleImportLink = async () => {
     const url = linkUrl.trim();
     if (!url) {
-      toast.error("Cole o link da imagem");
+      toast.error(t("li.coleLinkImagem"));
       return;
     }
     setImportingLink(true);
@@ -216,7 +227,7 @@ export default function LinkedInDirect() {
       await handleFile(file);
       setLinkUrl("");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao importar link", { duration: 9000 });
+      toast.error(err instanceof Error ? err.message : t("comum.erroImportarLink"), { duration: 9000 });
     } finally {
       setImportingLink(false);
     }
@@ -224,11 +235,11 @@ export default function LinkedInDirect() {
 
   const handlePublish = async () => {
     if (!selectedAccount) {
-      toast.error("Selecione uma conta do LinkedIn");
+      toast.error(t("li.selecioneConta"));
       return;
     }
     if (!message.trim() && !mediaUrl) {
-      toast.error("Escreva um texto ou anexe uma imagem");
+      toast.error(t("li.escrevaTextoOuImagem"));
       return;
     }
     setPublishing(true);
@@ -240,15 +251,15 @@ export default function LinkedInDirect() {
         mediaType: mediaUrl ? "image" : undefined,
       });
       if (result.ok) {
-        toast.success("Publicado no LinkedIn! 🚀");
+        toast.success(t("li.publicado"));
         setMessage("");
         setMediaUrl(null);
         loadHistory();
       } else {
-        toast.error(result.error || "Erro ao publicar", { duration: 9000 });
+        toast.error(result.error || t("comum.erroPublicar"), { duration: 9000 });
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao publicar", { duration: 9000 });
+      toast.error(err instanceof Error ? err.message : t("comum.erroPublicar"), { duration: 9000 });
     } finally {
       setPublishing(false);
     }
@@ -259,36 +270,34 @@ export default function LinkedInDirect() {
       <div>
         <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
           <Linkedin className="w-6 h-6 text-primary" />
-          LinkedIn Direto
+          {t("li.titulo")}
         </h1>
-        <p className="text-muted-foreground text-sm">
-          Publique direto no LinkedIn (perfil pessoal ou Página da empresa) usando seu próprio app do LinkedIn — sem depender do Zernio.
-        </p>
+        <p className="text-muted-foreground text-sm">{t("li.subtitulo")}</p>
       </div>
 
       {!kvConfigured && (
         <div className="glass rounded-xl p-4 border border-amber-500/30">
-          <p className="text-sm text-amber-400">⚠️ Armazenamento (KV) não configurado no Cloudflare. Configure o binding <code>PMIA_KV</code> para salvar contas.</p>
+          <p className="text-sm text-amber-400">{t("comum.semKv")}</p>
         </div>
       )}
 
       <div className="glass rounded-xl p-4 border border-amber-500/20 flex gap-3">
         <Info className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
         <div className="text-xs text-muted-foreground space-y-1">
-          <p><strong className="text-foreground">Importante — diferente do Meta:</strong> o LinkedIn não emite token de longa duração para apps padrão. O token dura <strong>60 dias</strong> e precisa ser renovado clicando em "Conectar com LinkedIn" de novo quando expirar (sem precisar apagar a conta).</p>
-          <p>1. Crie um app em <strong>developer.linkedin.com/apps</strong>, vinculado a uma Página do LinkedIn (obrigatório, mesmo para postar no perfil pessoal).</p>
-          <p>2. Em "Products", peça acesso a <strong>"Share on LinkedIn"</strong> e <strong>"Sign In with LinkedIn using OpenID Connect"</strong> (para postar como página, peça também a Community Management API).</p>
-          <p>3. Em "Auth", adicione exatamente esta URL como "Authorized redirect URL": <code className="break-all">{redirectUri}</code></p>
-          <p>4. Preencha o Client ID/Secret abaixo e clique em "Conectar com LinkedIn" — você será redirecionado para autorizar, e voltará aqui automaticamente.</p>
+          <p><Destacado texto={t("li.avisoToken")} /></p>
+          <p><Destacado texto={t("li.guia1")} /></p>
+          <p><Destacado texto={t("li.guia2")} /></p>
+          <p><Destacado texto={t("li.guia3")} /> <code className="break-all">{redirectUri}</code></p>
+          <p><Destacado texto={t("li.guia4")} /></p>
         </div>
       </div>
 
       {/* Connect flow */}
       <div className="glass rounded-xl p-5 space-y-4">
-        <h3 className="text-lg font-semibold text-foreground">Conectar com LinkedIn</h3>
+        <h3 className="text-lg font-semibold text-foreground">{t("li.conectar")}</h3>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div>
-            <Label className="text-xs">Client ID do app do LinkedIn</Label>
+            <Label className="text-xs">{t("li.clientId")}</Label>
             <Input value={connectClientId} onChange={(e) => setConnectClientId(e.target.value)} placeholder="86xxxxxxxxxxx" className="text-sm bg-accent/20 border-border" />
           </div>
           <div>
@@ -298,44 +307,44 @@ export default function LinkedInDirect() {
         </div>
         <div className="flex items-center gap-2">
           <Input readOnly value={redirectUri} className="text-xs bg-accent/20 border-border" />
-          <Button type="button" size="sm" variant="outline" onClick={() => { navigator.clipboard.writeText(redirectUri); toast.success("Copiado!"); }} className="gap-1.5 shrink-0">
-            <Copy className="w-3.5 h-3.5" /> Copiar
+          <Button type="button" size="sm" variant="outline" onClick={() => { navigator.clipboard.writeText(redirectUri); toast.success(t("li.copiado")); }} className="gap-1.5 shrink-0">
+            <Copy className="w-3.5 h-3.5" /> {t("li.copiar")}
           </Button>
         </div>
         <div className="flex gap-2">
           <button onClick={() => setPostAsOrg(false)} className={`px-2.5 py-1.5 rounded-lg border text-xs transition ${!postAsOrg ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground"}`}>
-            Perfil pessoal
+            {t("li.perfilPessoal")}
           </button>
           <button onClick={() => setPostAsOrg(true)} className={`px-2.5 py-1.5 rounded-lg border text-xs transition ${postAsOrg ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground"}`}>
-            Página da empresa
+            {t("li.paginaEmpresa")}
           </button>
         </div>
         <Button onClick={handleConnect} disabled={connecting} className="gap-2">
           {connecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Linkedin className="w-4 h-4" />}
-          {connecting ? "Conectando..." : "Conectar com LinkedIn"}
+          {connecting ? t("li.conectando") : t("li.conectar")}
         </Button>
       </div>
 
       {/* Accounts */}
       <div className="glass rounded-xl p-5 space-y-4">
         <div className="flex items-center justify-between">
-          <h3 className="text-lg font-semibold text-foreground">Contas do LinkedIn configuradas</h3>
+          <h3 className="text-lg font-semibold text-foreground">{t("li.contasConfiguradas")}</h3>
           <Button size="sm" variant="outline" className="gap-1" onClick={() => (showForm ? setShowForm(false) : openNewAccountForm())}>
-            <Plus className="w-4 h-4" /> {showForm ? "Cancelar" : "Adicionar manualmente"}
+            <Plus className="w-4 h-4" /> {showForm ? t("comum.cancelar") : t("li.adicionarManual")}
           </Button>
         </div>
 
         {showForm && (
           <div className="rounded-lg border border-border p-4 space-y-3">
-            {form.id && <p className="text-xs text-primary font-medium">Editando conta existente</p>}
+            {form.id && <p className="text-xs text-primary font-medium">{t("comum.editandoConta")}</p>}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
-                <Label className="text-xs">Nome (para identificar) *</Label>
-                <Input value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder="Ex: Perfil do Cliente XPTO" className="text-sm bg-accent/20 border-border" />
+                <Label className="text-xs">{t("comum.nomeParaIdentificar")}</Label>
+                <Input value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder={t("li.exemploPerfil")} className="text-sm bg-accent/20 border-border" />
               </div>
               <div>
-                <Label className="text-xs">URN (pessoa ou página) *</Label>
-                <Input value={form.authorUrn} onChange={(e) => setForm({ ...form, authorUrn: e.target.value })} placeholder="urn:li:person:xxxx ou urn:li:organization:xxxx" className="text-sm bg-accent/20 border-border" />
+                <Label className="text-xs">{t("li.urn")}</Label>
+                <Input value={form.authorUrn} onChange={(e) => setForm({ ...form, authorUrn: e.target.value })} placeholder={t("li.urnPlaceholder")} className="text-sm bg-accent/20 border-border" />
               </div>
               <div className="md:col-span-2">
                 <Label className="text-xs">Access Token {!form.id && "*"}</Label>
@@ -343,22 +352,22 @@ export default function LinkedInDirect() {
                   type="password"
                   value={form.accessToken}
                   onChange={(e) => setForm({ ...form, accessToken: e.target.value })}
-                  placeholder={form.id ? "Deixe em branco para manter o atual" : "Preenchido automaticamente ao conectar acima"}
+                  placeholder={form.id ? t("comum.deixeEmBrancoManter") : t("li.tokenAoConectar")}
                   className="text-sm bg-accent/20 border-border"
                 />
               </div>
             </div>
             <Button onClick={handleSaveAccount} disabled={saving} className="gap-2">
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-              {form.id ? "Salvar alterações" : "Salvar conta"}
+              {form.id ? t("comum.salvarAlteracoes") : t("comum.salvarConta")}
             </Button>
           </div>
         )}
 
         {loading ? (
-          <p className="text-sm text-muted-foreground">Carregando...</p>
+          <p className="text-sm text-muted-foreground">{t("comum.carregando")}</p>
         ) : accounts.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Nenhuma conta do LinkedIn cadastrada ainda.</p>
+          <p className="text-sm text-muted-foreground">{t("li.semContas")}</p>
         ) : (
           <div className="space-y-2">
             {accounts.map((acc) => {
@@ -374,8 +383,8 @@ export default function LinkedInDirect() {
                     <Linkedin className="w-4 h-4 text-blue-400" />
                     <div>
                       <p className="text-sm font-medium text-foreground">{acc.label}</p>
-                      <p className="text-[11px] text-muted-foreground">{acc.authorUrn} · Token: {acc.accessToken}</p>
-                      {expiring && <p className="text-[11px] text-amber-400">⚠️ Token com {age} dias — o LinkedIn expira em 60. Reconecte em breve.</p>}
+                      <p className="text-[11px] text-muted-foreground">{t("li.linhaConta", { urn: acc.authorUrn, token: acc.accessToken })}</p>
+                      {expiring && <p className="text-[11px] text-amber-400">{t("li.tokenExpirando", { dias: age ?? 0 })}</p>}
                     </div>
                   </div>
                   <div className="flex gap-1">
@@ -396,10 +405,10 @@ export default function LinkedInDirect() {
       {/* Compose / publish */}
       {accounts.length > 0 && (
         <div className="glass rounded-xl p-5 space-y-4">
-          <h3 className="text-lg font-semibold text-foreground flex items-center gap-2"><Send className="w-4 h-4 text-primary" /> Publicar</h3>
+          <h3 className="text-lg font-semibold text-foreground flex items-center gap-2"><Send className="w-4 h-4 text-primary" /> {t("comum.publicar")}</h3>
 
           <div>
-            <Label className="text-xs mb-1 block">Conta</Label>
+            <Label className="text-xs mb-1 block">{t("comum.conta")}</Label>
             <div className="flex flex-wrap gap-2">
               {accounts.map((acc) => (
                 <button key={acc.id} onClick={() => setSelectedId(acc.id)}
@@ -410,10 +419,10 @@ export default function LinkedInDirect() {
             </div>
           </div>
 
-          <Textarea value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Texto da publicação..." className="min-h-[90px] text-sm bg-accent/20 border-border" />
+          <Textarea value={message} onChange={(e) => setMessage(e.target.value)} placeholder={t("meta.textoPublicacao")} className="min-h-[90px] text-sm bg-accent/20 border-border" />
 
           <div>
-            <Label className="text-xs mb-1 block">Imagem (opcional — vídeo ainda não é suportado nesta integração)</Label>
+            <Label className="text-xs mb-1 block">{t("li.imagemOpcional")}</Label>
             {mediaUrl ? (
               <div className="relative inline-block">
                 <img src={mediaUrl} className="h-32 rounded-lg border border-border object-cover" />
@@ -425,22 +434,22 @@ export default function LinkedInDirect() {
               <div className="space-y-2">
                 <Button variant="outline" size="sm" className="gap-2" onClick={() => fileRef.current?.click()} disabled={uploading}>
                   {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-                  {uploading ? "Enviando..." : "Enviar imagem"}
+                  {uploading ? t("comum.enviando") : t("li.enviarImagem")}
                 </Button>
                 <div className="flex items-center gap-2 max-w-md">
-                  <div className="h-px flex-1 bg-border" /><span className="text-[11px] text-muted-foreground">ou por link</span><div className="h-px flex-1 bg-border" />
+                  <div className="h-px flex-1 bg-border" /><span className="text-[11px] text-muted-foreground">{t("comum.ouPorLink")}</span><div className="h-px flex-1 bg-border" />
                 </div>
                 <div className="flex gap-2 max-w-md">
                   <Input
                     value={linkUrl}
                     onChange={(e) => setLinkUrl(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && handleImportLink()}
-                    placeholder="Link direto da imagem"
+                    placeholder={t("li.linkImagem")}
                     className="text-sm bg-accent/20 border-border"
                   />
                   <Button onClick={handleImportLink} disabled={importingLink || uploading} variant="outline" className="gap-2 shrink-0">
                     {importingLink ? <Loader2 className="w-4 h-4 animate-spin" /> : <Link2 className="w-4 h-4" />}
-                    Importar
+                    {t("comum.importar")}
                   </Button>
                 </div>
               </div>
@@ -448,22 +457,22 @@ export default function LinkedInDirect() {
             <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleFile(f); }} />
           </div>
 
-          <p className="text-[11px] text-muted-foreground">O LinkedIn não tem agendamento nativo pela API — a publicação é sempre imediata.</p>
+          <p className="text-[11px] text-muted-foreground">{t("li.semAgendamento")}</p>
 
           <Button onClick={handlePublish} disabled={publishing || !selectedAccount} className="w-full gap-2">
             {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-            {publishing ? "Publicando..." : "Publicar agora"}
+            {publishing ? t("li.publicando") : t("comum.publicarAgora")}
           </Button>
         </div>
       )}
 
       {/* History */}
       <div className="glass rounded-xl p-5 space-y-3">
-        <h3 className="text-lg font-semibold text-foreground flex items-center gap-2"><History className="w-4 h-4 text-primary" /> Histórico de publicações</h3>
+        <h3 className="text-lg font-semibold text-foreground flex items-center gap-2"><History className="w-4 h-4 text-primary" /> {t("comum.historico")}</h3>
         {historyLoading ? (
-          <p className="text-sm text-muted-foreground">Carregando...</p>
+          <p className="text-sm text-muted-foreground">{t("comum.carregando")}</p>
         ) : history.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Nenhuma publicação feita por aqui ainda.</p>
+          <p className="text-sm text-muted-foreground">{t("comum.semPublicacoes")}</p>
         ) : (
           <div className="space-y-2">
             {history.map((h) => (
@@ -471,7 +480,7 @@ export default function LinkedInDirect() {
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-foreground truncate">{h.accountLabel}</p>
                   {h.message && <p className="text-xs text-muted-foreground truncate">{h.message}</p>}
-                  <p className="text-[11px] text-muted-foreground mt-0.5">{new Date(h.createdAt).toLocaleString("pt-BR")}</p>
+                  <p className="text-[11px] text-muted-foreground mt-0.5">{dataHora(h.createdAt)}</p>
                   {h.error && <p className="text-[11px] text-red-400 mt-0.5">{h.error}</p>}
                 </div>
                 <div className="shrink-0">
@@ -481,7 +490,7 @@ export default function LinkedInDirect() {
                     </span>
                   ) : (
                     <span className="flex items-center gap-1 text-[11px] px-2 py-1 rounded-md border border-red-500/30 text-red-400">
-                      <XCircle className="w-3 h-3" /> Falhou
+                      <XCircle className="w-3 h-3" /> {t("li.falhou")}
                     </span>
                   )}
                 </div>

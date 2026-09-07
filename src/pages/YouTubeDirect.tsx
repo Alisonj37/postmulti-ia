@@ -22,10 +22,13 @@ import { rememberMedia } from "@/services/mediaLibraryService";
 import MediaLibraryPicker from "@/components/MediaLibraryPicker";
 import SocialCardDialog from "@/components/SocialCardDialog";
 import YouTubeAiPanel from "@/components/youtube/YouTubeAiPanel";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import { Destacado } from "@/components/Destacado";
 
 const emptyForm = { id: "", label: "", clientId: "", clientSecret: "", refreshToken: "" };
 
 export default function YouTubeDirect() {
+  const { t, dataHora } = useIdioma();
   const [accounts, setAccounts] = useState<YouTubeAccount[]>([]);
   const [kvConfigured, setKvConfigured] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -111,7 +114,7 @@ export default function YouTubeDirect() {
       setShowForm(false);
       load();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao salvar conta");
+      toast.error(err instanceof Error ? err.message : t("comum.erroSalvarConta"));
     } finally {
       setSaving(false);
     }
@@ -120,18 +123,18 @@ export default function YouTubeDirect() {
   const handleDelete = async (id: string) => {
     try {
       await deleteYouTubeAccount(id);
-      toast.success("Conta removida");
+      toast.success(t("comum.contaRemovida"));
       if (selectedId === id) setSelectedId("");
       load();
     } catch {
-      toast.error("Erro ao remover conta");
+      toast.error(t("comum.erroRemoverConta"));
     }
   };
 
   const handleFile = async (file: File) => {
     const cfg = await getCloudinaryConfig();
     if (!cfg) {
-      toast.error("Configure o Cloudinary (Cloud name + Upload preset) em Configurações para enviar o vídeo.");
+      toast.error(t("yt.configureCloudinaryVideo"));
       return;
     }
     setUploading(true);
@@ -141,9 +144,9 @@ export default function YouTubeDirect() {
       // Vai para o acervo: quem envia um vídeo aqui costuma reaproveitá-lo em
       // outra rede depois, e reenviar o mesmo arquivo é trabalho repetido.
       rememberMedia([{ url: uploaded.originalUrl, kind: "video", title: file.name, source: "upload" }]);
-      toast.success("Vídeo enviado!");
+      toast.success(t("yt.videoEnviado"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao enviar vídeo");
+      toast.error(err instanceof Error ? err.message : t("yt.erroEnviarVideo"));
     } finally {
       setUploading(false);
     }
@@ -152,7 +155,7 @@ export default function YouTubeDirect() {
   const handleImportLink = async () => {
     const url = linkUrl.trim();
     if (!url) {
-      toast.error("Cole o link do vídeo");
+      toast.error(t("yt.coleLinkVideo"));
       return;
     }
     setImportingLink(true);
@@ -168,7 +171,7 @@ export default function YouTubeDirect() {
       await handleFile(file);
       setLinkUrl("");
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao importar link", { duration: 9000 });
+      toast.error(err instanceof Error ? err.message : t("comum.erroImportarLink"), { duration: 9000 });
     } finally {
       setImportingLink(false);
     }
@@ -180,11 +183,11 @@ export default function YouTubeDirect() {
       return;
     }
     if (!videoUrl) {
-      toast.error("Envie ou importe um vídeo primeiro");
+      toast.error(t("yt.envieVideoPrimeiro"));
       return;
     }
     if (!title.trim()) {
-      toast.error("Escreva um título para o vídeo");
+      toast.error(t("yt.escrevaTitulo"));
       return;
     }
     setPublishing(true);
@@ -200,11 +203,11 @@ export default function YouTubeDirect() {
         thumbnailUrl: thumbnailUrl || undefined,
       });
       if (result.ok) {
-        toast.success(scheduleAt ? "Vídeo agendado no YouTube! 🗓️" : "Vídeo publicado no YouTube! 🚀");
+        toast.success(scheduleAt ? t("yt.videoAgendado") : t("yt.videoPublicado"));
         // A capa é um segundo pedido depois do vídeo já estar no ar: se ela
         // falhar, a publicação continua válida e o aviso precisa dizer isso.
         if (result.thumbnailError) {
-          toast.warning(`O vídeo foi publicado, mas a capa não subiu: ${result.thumbnailError}`, { duration: 12000 });
+          toast.warning(t("yt.capaNaoSubiu", { motivo: result.thumbnailError }), { duration: 12000 });
         }
         setTitle("");
         setDescription("");
@@ -214,10 +217,10 @@ export default function YouTubeDirect() {
         setScheduleAt("");
         loadHistory();
       } else {
-        toast.error(result.error || "Erro ao publicar", { duration: 9000 });
+        toast.error(result.error || t("comum.erroPublicar"), { duration: 9000 });
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao publicar", { duration: 9000 });
+      toast.error(err instanceof Error ? err.message : t("comum.erroPublicar"), { duration: 9000 });
     } finally {
       setPublishing(false);
     }
@@ -228,16 +231,14 @@ export default function YouTubeDirect() {
       <div>
         <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
           <Youtube className="w-6 h-6 text-primary" />
-          YouTube Direto
+          {t("yt.titulo")}
         </h1>
-        <p className="text-muted-foreground text-sm">
-          Publique vídeos direto no YouTube usando suas próprias credenciais do Google Cloud — sem depender do Zernio. Ideal para clientes que já têm um canal e não têm acesso à API do Zernio.
-        </p>
+        <p className="text-muted-foreground text-sm">{t("yt.subtitulo")}</p>
       </div>
 
       {!kvConfigured && (
         <div className="glass rounded-xl p-4 border border-amber-500/30">
-          <p className="text-sm text-amber-400">⚠️ Armazenamento (KV) não configurado no Cloudflare. Configure o binding <code>PMIA_KV</code> para salvar contas.</p>
+          <p className="text-sm text-amber-400">{t("comum.semKv")}</p>
         </div>
       )}
 
@@ -249,7 +250,7 @@ export default function YouTubeDirect() {
         <CollapsibleTrigger asChild>
           <Button variant="outline" size="sm" className="gap-2 text-xs">
             <Info className="w-4 h-4 text-blue-400" />
-            Como conseguir o Client ID, Client Secret e Refresh Token
+            {t("yt.comoConseguir")}
             <ChevronDown className={`w-4 h-4 transition-transform ${instructionsOpen ? "rotate-180" : ""}`} />
           </Button>
         </CollapsibleTrigger>
@@ -257,25 +258,15 @@ export default function YouTubeDirect() {
           <div className="glass rounded-xl p-4 border border-blue-500/20 flex gap-3">
             <Info className="w-5 h-5 text-blue-400 shrink-0 mt-0.5" />
             <div className="text-xs text-muted-foreground space-y-1">
-          <p>1. No <strong>Google Cloud Console</strong> (console.cloud.google.com), crie um projeto e ative a <strong>YouTube Data API v3</strong>.</p>
-          <p>2. Em "Credenciais", crie um <strong>OAuth Client ID</strong> do tipo <strong>"Aplicativo da Web"</strong> (Web application) e, em "URIs de redirecionamento autorizados", adicione exatamente <code>https://developers.google.com/oauthplayground</code> — <strong>sem barra no final</strong>, o Google compara o endereço caractere por caractere. Anote o Client ID e o Client Secret.</p>
-          <p>3. Acesse o <strong>OAuth 2.0 Playground</strong> (developers.google.com/oauthplayground) → ⚙️ (canto superior direito) → marque "Use your own OAuth credentials", cole seu Client ID/Secret e confirme que <strong>Access type</strong> está em <strong>Offline</strong>.</p>
-          <p>4. No passo 1, use "Input your own scopes" e informe os <strong>dois</strong> escopos: <code>https://www.googleapis.com/auth/youtube.upload</code> (publicar) e <code>https://www.googleapis.com/auth/youtube.readonly</code> (ler as métricas do canal). Autorize com a conta do canal e, no passo 2, clique em "Exchange authorization code for tokens" — copie o <strong>Refresh token</strong> gerado.</p>
-          <p className="text-yellow-200/80">
-            ⚠️ Erro <code>400: redirect_uri_mismatch</code> ao autorizar tem três causas, nesta ordem de frequência: (a) o URI do passo 2 foi salvo com <strong>barra no final</strong> (<code>.../oauthplayground/</code>) — apague a barra; (b) o client é do tipo "App para computador" (Desktop app), que <strong>não funciona</strong> com o Playground desde que o Google desativou esse fluxo em 2022; (c) o URI ainda não foi salvo. Depois de salvar, a mudança leva cerca de um minuto para valer.
-          </p>
-          <p className="text-yellow-200/80">
-            ⚠️ Se você gerou o token antes com só o escopo de upload, ele publica mas <strong>não lê estatísticas</strong> — o Analytics vai mostrar erro 403 para este canal. Refaça o passo 4 com os dois escopos e cole o novo Refresh token aqui.
-          </p>
-          <p className="text-yellow-200/80">
-            ⚠️ Enquanto a tela de consentimento estiver como <strong>"Testing"</strong>, o Refresh token expira em 7 dias e o canal para de publicar sozinho. Publique o app ("In production") na tela de consentimento — mesmo sem verificação ele funciona, só mostra um aviso extra ao autorizar.
-          </p>
-          <p>
-            O mesmo Client ID/Secret serve para todos os canais: repita os passos 3 e 4 logado em cada canal e cadastre um Refresh token por conta aqui embaixo. Atenção à cota do projeto — cada publicação custa 1.600 das 10.000 unidades diárias (~6 vídeos/dia somando todos os canais), e cada capa enviada, mais 50.
-          </p>
-          <p>
-            A <strong>capa (thumbnail)</strong> usa o mesmo escopo <code>youtube.upload</code> — não precisa reautorizar nada. O que o YouTube exige é que o canal esteja <strong>verificado por telefone</strong> (youtube.com/verify) para aceitar capa personalizada.
-          </p>
+          <p><Destacado texto={t("yt.guia1")} /></p>
+          <p><Destacado texto={t("yt.guia2")} /></p>
+          <p><Destacado texto={t("yt.guia3")} /></p>
+          <p><Destacado texto={t("yt.guia4")} /></p>
+          <p className="text-yellow-200/80"><Destacado texto={t("yt.avisoRedirect")} /></p>
+          <p className="text-yellow-200/80"><Destacado texto={t("yt.avisoEscopo")} /></p>
+          <p className="text-yellow-200/80"><Destacado texto={t("yt.avisoTesting")} /></p>
+          <p>{t("yt.varosCanais")}</p>
+          <p><Destacado texto={t("yt.sobreCapa")} /></p>
             </div>
           </div>
         </CollapsibleContent>
@@ -284,19 +275,19 @@ export default function YouTubeDirect() {
       {/* Accounts */}
       <div className="glass rounded-xl p-5 space-y-4">
         <div className="flex items-center justify-between">
-          <h3 className="text-lg font-semibold text-foreground">Contas do YouTube configuradas</h3>
+          <h3 className="text-lg font-semibold text-foreground">{t("yt.contasConfiguradas")}</h3>
           <Button size="sm" variant="outline" className="gap-1" onClick={() => (showForm ? setShowForm(false) : openNewAccountForm())}>
-            <Plus className="w-4 h-4" /> {showForm ? "Cancelar" : "Adicionar conta"}
+            <Plus className="w-4 h-4" /> {showForm ? t("comum.cancelar") : t("yt.adicionarConta")}
           </Button>
         </div>
 
         {showForm && (
           <div className="rounded-lg border border-border p-4 space-y-3">
-            {form.id && <p className="text-xs text-primary font-medium">Editando conta existente</p>}
+            {form.id && <p className="text-xs text-primary font-medium">{t("comum.editandoConta")}</p>}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
-                <Label className="text-xs">Nome (para identificar) *</Label>
-                <Input value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder="Ex: Canal do Cliente XPTO" className="text-sm bg-accent/20 border-border" />
+                <Label className="text-xs">{t("comum.nomeParaIdentificar")}</Label>
+                <Input value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} placeholder={t("yt.exemploCanal")} className="text-sm bg-accent/20 border-border" />
               </div>
               <div>
                 <Label className="text-xs">Client ID *</Label>
@@ -308,7 +299,7 @@ export default function YouTubeDirect() {
                   type="password"
                   value={form.clientSecret}
                   onChange={(e) => setForm({ ...form, clientSecret: e.target.value })}
-                  placeholder={form.id ? "Deixe em branco para manter o atual" : "GOCSPX-..."}
+                  placeholder={form.id ? t("comum.deixeEmBrancoManter") : "GOCSPX-..."}
                   className="text-sm bg-accent/20 border-border"
                 />
               </div>
@@ -318,22 +309,22 @@ export default function YouTubeDirect() {
                   type="password"
                   value={form.refreshToken}
                   onChange={(e) => setForm({ ...form, refreshToken: e.target.value })}
-                  placeholder={form.id ? "Deixe em branco para manter o atual" : "1//..."}
+                  placeholder={form.id ? t("comum.deixeEmBrancoManter") : "1//..."}
                   className="text-sm bg-accent/20 border-border"
                 />
               </div>
             </div>
             <Button onClick={handleSaveAccount} disabled={saving} className="gap-2">
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-              {form.id ? "Salvar alterações" : "Salvar conta"}
+              {form.id ? t("comum.salvarAlteracoes") : t("comum.salvarConta")}
             </Button>
           </div>
         )}
 
         {loading ? (
-          <p className="text-sm text-muted-foreground">Carregando...</p>
+          <p className="text-sm text-muted-foreground">{t("comum.carregando")}</p>
         ) : accounts.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Nenhuma conta do YouTube cadastrada ainda.</p>
+          <p className="text-sm text-muted-foreground">{t("yt.semContas")}</p>
         ) : (
           <div className="space-y-2">
             {accounts.map((acc) => (
@@ -346,7 +337,7 @@ export default function YouTubeDirect() {
                   <Youtube className="w-4 h-4 text-red-500" />
                   <div>
                     <p className="text-sm font-medium text-foreground">{acc.label}</p>
-                    <p className="text-[11px] text-muted-foreground">Client ID: {acc.clientId.slice(0, 18)}... · Refresh token: {acc.refreshToken}</p>
+                    <p className="text-[11px] text-muted-foreground">{t("yt.linhaConta", { clientId: acc.clientId.slice(0, 18), token: acc.refreshToken })}</p>
                   </div>
                 </div>
                 <div className="flex gap-1">
@@ -366,10 +357,10 @@ export default function YouTubeDirect() {
       {/* Compose / publish */}
       {accounts.length > 0 && (
         <div className="glass rounded-xl p-5 space-y-4">
-          <h3 className="text-lg font-semibold text-foreground flex items-center gap-2"><Send className="w-4 h-4 text-primary" /> Publicar vídeo</h3>
+          <h3 className="text-lg font-semibold text-foreground flex items-center gap-2"><Send className="w-4 h-4 text-primary" /> {t("yt.publicarVideo")}</h3>
 
           <div>
-            <Label className="text-xs mb-1 block">Conta</Label>
+            <Label className="text-xs mb-1 block">{t("comum.conta")}</Label>
             <div className="flex flex-wrap gap-2">
               {accounts.map((acc) => (
                 <button key={acc.id} onClick={() => setSelectedId(acc.id)}
@@ -381,7 +372,7 @@ export default function YouTubeDirect() {
           </div>
 
           <div>
-            <Label className="text-xs mb-1 block">Vídeo</Label>
+            <Label className="text-xs mb-1 block">{t("yt.video")}</Label>
             {videoUrl ? (
               <div className="relative inline-block">
                 <video src={videoUrl} className="h-32 rounded-lg border border-border" controls />
@@ -394,27 +385,27 @@ export default function YouTubeDirect() {
                 <div className="flex flex-wrap gap-2">
                   <Button variant="outline" size="sm" className="gap-2" onClick={() => fileRef.current?.click()} disabled={uploading}>
                     {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-                    {uploading ? "Enviando..." : "Enviar vídeo"}
+                    {uploading ? t("comum.enviando") : t("yt.enviarVideo")}
                   </Button>
                   <Button variant="outline" size="sm" className="gap-2" onClick={() => setVideoLibraryOpen(true)} disabled={uploading}>
                     <Images className="w-4 h-4" />
-                    Da biblioteca
+                    {t("yt.daBiblioteca")}
                   </Button>
                 </div>
                 <div className="flex items-center gap-2 max-w-md">
-                  <div className="h-px flex-1 bg-border" /><span className="text-[11px] text-muted-foreground">ou por link</span><div className="h-px flex-1 bg-border" />
+                  <div className="h-px flex-1 bg-border" /><span className="text-[11px] text-muted-foreground">{t("comum.ouPorLink")}</span><div className="h-px flex-1 bg-border" />
                 </div>
                 <div className="flex gap-2 max-w-md">
                   <Input
                     value={linkUrl}
                     onChange={(e) => setLinkUrl(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && handleImportLink()}
-                    placeholder="Link direto (.mp4) ou do Google Drive"
+                    placeholder={t("yt.linkDireto")}
                     className="text-sm bg-accent/20 border-border"
                   />
                   <Button onClick={handleImportLink} disabled={importingLink || uploading} variant="outline" className="gap-2 shrink-0">
                     {importingLink ? <Loader2 className="w-4 h-4 animate-spin" /> : <Link2 className="w-4 h-4" />}
-                    Importar
+                    {t("comum.importar")}
                   </Button>
                 </div>
               </div>
@@ -433,10 +424,10 @@ export default function YouTubeDirect() {
           />
 
           <div>
-            <Label className="text-xs mb-1 block">Capa (thumbnail) — opcional</Label>
+            <Label className="text-xs mb-1 block">{t("yt.capa")}</Label>
             {thumbnailUrl ? (
               <div className="relative inline-block">
-                <img src={thumbnailUrl} alt="Capa do vídeo" className="h-24 rounded-lg border border-border" />
+                <img src={thumbnailUrl} alt={t("yt.capaAlt")} className="h-24 rounded-lg border border-border" />
                 <button onClick={() => setThumbnailUrl(null)} className="absolute -top-2 -right-2 p-1 rounded-full bg-background border border-border">
                   <X className="w-3.5 h-3.5" />
                 </button>
@@ -446,69 +437,67 @@ export default function YouTubeDirect() {
                 <SocialCardDialog
                   postTitle={title}
                   onlyFormatIds={["youtube"]}
-                  triggerLabel="Gerar capa 1280×720"
+                  triggerLabel={t("yt.gerarCapa")}
                   onCardsGenerated={(urls) => {
                     if (urls.length > 0) setThumbnailUrl(urls[0]);
                   }}
                 />
                 <Button variant="outline" size="sm" className="gap-2 text-xs" onClick={() => setThumbLibraryOpen(true)}>
                   <ImageIcon className="w-3.5 h-3.5" />
-                  Da biblioteca
+                  {t("yt.daBiblioteca")}
                 </Button>
               </div>
             )}
-            <p className="text-[11px] text-muted-foreground mt-1">
-              A capa sobe depois do vídeo, com o mesmo escopo da publicação. O canal precisa estar verificado por telefone para aceitá-la.
-            </p>
+            <p className="text-[11px] text-muted-foreground mt-1">{t("yt.capaAjuda")}</p>
           </div>
 
           <div>
-            <Label className="text-xs">Título *</Label>
-            <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Título do vídeo" className="text-sm bg-accent/20 border-border" />
+            <Label className="text-xs">{t("yt.tituloCampo")}</Label>
+            <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t("yt.tituloPlaceholder")} className="text-sm bg-accent/20 border-border" />
           </div>
-          <Textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Descrição do vídeo (opcional)" className="min-h-[90px] text-sm bg-accent/20 border-border" />
+          <Textarea value={description} onChange={(e) => setDescription(e.target.value)} placeholder={t("yt.descricaoPlaceholder")} className="min-h-[90px] text-sm bg-accent/20 border-border" />
           <div>
-            <Label className="text-xs">Tags (separadas por vírgula, opcional)</Label>
-            <Input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="marketing, dicas, ia" className="text-sm bg-accent/20 border-border" />
+            <Label className="text-xs">{t("yt.tags")}</Label>
+            <Input value={tags} onChange={(e) => setTags(e.target.value)} placeholder={t("yt.tagsPlaceholder")} className="text-sm bg-accent/20 border-border" />
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
-              <Label className="text-xs mb-1 block">Privacidade</Label>
+              <Label className="text-xs mb-1 block">{t("yt.privacidade")}</Label>
               <Select value={privacyStatus} onValueChange={(v) => setPrivacyStatus(v as typeof privacyStatus)}>
                 <SelectTrigger className="bg-accent/20 border-border">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="public">Público</SelectItem>
-                  <SelectItem value="unlisted">Não listado</SelectItem>
-                  <SelectItem value="private">Privado</SelectItem>
+                  <SelectItem value="public">{t("yt.publico")}</SelectItem>
+                  <SelectItem value="unlisted">{t("yt.naoListado")}</SelectItem>
+                  <SelectItem value="private">{t("yt.privado")}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
             <div>
-              <Label className="text-xs mb-1 flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> Agendar (opcional)</Label>
+              <Label className="text-xs mb-1 flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> {t("yt.agendarOpcional")}</Label>
               <Input type="datetime-local" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)} className="text-sm bg-accent/20 border-border" />
             </div>
           </div>
           {scheduleAt && (
-            <p className="text-[11px] text-muted-foreground -mt-2">Ao agendar, o YouTube mantém o vídeo como privado e o publica automaticamente na data escolhida.</p>
+            <p className="text-[11px] text-muted-foreground -mt-2">{t("yt.agendarAjuda")}</p>
           )}
 
           <Button onClick={handlePublish} disabled={publishing || !selectedAccount} className="w-full gap-2">
             {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : scheduleAt ? <Clock className="w-4 h-4" /> : <Send className="w-4 h-4" />}
-            {publishing ? "Enviando ao YouTube..." : scheduleAt ? "Agendar" : "Publicar agora"}
+            {publishing ? t("yt.enviandoAoYouTube") : scheduleAt ? t("comum.agendar") : t("comum.publicarAgora")}
           </Button>
         </div>
       )}
 
       {/* History */}
       <div className="glass rounded-xl p-5 space-y-3">
-        <h3 className="text-lg font-semibold text-foreground flex items-center gap-2"><History className="w-4 h-4 text-primary" /> Histórico de publicações</h3>
+        <h3 className="text-lg font-semibold text-foreground flex items-center gap-2"><History className="w-4 h-4 text-primary" /> {t("comum.historico")}</h3>
         {historyLoading ? (
-          <p className="text-sm text-muted-foreground">Carregando...</p>
+          <p className="text-sm text-muted-foreground">{t("comum.carregando")}</p>
         ) : history.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Nenhuma publicação feita por aqui ainda.</p>
+          <p className="text-sm text-muted-foreground">{t("comum.semPublicacoes")}</p>
         ) : (
           <div className="space-y-2">
             {history.map((h) => (
@@ -516,19 +505,19 @@ export default function YouTubeDirect() {
                 <div className="min-w-0">
                   <p className="text-sm font-medium text-foreground truncate">{h.accountLabel} — {h.title}</p>
                   <p className="text-[11px] text-muted-foreground mt-0.5">
-                    {new Date(h.createdAt).toLocaleString("pt-BR")}
-                    {h.scheduledAt && ` · agendado para ${new Date(h.scheduledAt).toLocaleString("pt-BR")}`}
+                    {dataHora(h.createdAt)}
+                    {h.scheduledAt && ` · ${t("comum.agendadoPara", { quando: dataHora(h.scheduledAt) })}`}
                   </p>
                   {h.error && <p className="text-[11px] text-red-400 mt-0.5">{h.error}</p>}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   {h.url ? (
                     <a href={h.url} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-[11px] px-2 py-1 rounded-md border border-emerald-500/30 text-emerald-400">
-                      <CheckCircle2 className="w-3 h-3" /> Ver <ExternalLink className="w-3 h-3" />
+                      <CheckCircle2 className="w-3 h-3" /> {t("yt.ver")} <ExternalLink className="w-3 h-3" />
                     </a>
                   ) : (
                     <span className="flex items-center gap-1 text-[11px] px-2 py-1 rounded-md border border-red-500/30 text-red-400">
-                      <XCircle className="w-3 h-3" /> Falhou
+                      <XCircle className="w-3 h-3" /> {t("yt.falhou")}
                     </span>
                   )}
                 </div>
@@ -542,20 +531,20 @@ export default function YouTubeDirect() {
         open={videoLibraryOpen}
         onOpenChange={setVideoLibraryOpen}
         accept={["video"]}
-        title="Escolher um vídeo da biblioteca"
+        title={t("yt.escolherVideo")}
         onPick={(url) => {
           setVideoUrl(url);
-          toast.success("Vídeo escolhido da biblioteca");
+          toast.success(t("yt.videoEscolhido"));
         }}
       />
       <MediaLibraryPicker
         open={thumbLibraryOpen}
         onOpenChange={setThumbLibraryOpen}
         accept={["image"]}
-        title="Escolher a capa na biblioteca"
+        title={t("yt.escolherCapa")}
         onPick={(url) => {
           setThumbnailUrl(url);
-          toast.success("Capa escolhida da biblioteca");
+          toast.success(t("yt.capaEscolhida"));
         }}
       />
     </div>
