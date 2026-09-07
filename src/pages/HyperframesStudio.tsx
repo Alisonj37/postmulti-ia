@@ -491,7 +491,7 @@ export default function HyperframesStudio() {
         // recusa nenhuma, e aí tudo entra — que é o comportamento de sempre.
         const atuais = planejadas.map((planejada, i) =>
           scenes[i] ? { ...planejada, ...scenes[i] } : planejada,
-               );
+        );
         const aprovadas = atuais.filter(cenaAprovada);
         if (aprovadas.length < 1) {
           toast.error(t("storyboard.nenhumaAprovada"));
