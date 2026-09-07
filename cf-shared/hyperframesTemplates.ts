@@ -1,6 +1,8 @@
 // HyperFrames Studio — templates versionados e composição adaptativa.
 // A saída é HTML autocontido: animação CSS seek-safe, sem CDN ou script remoto.
 
+import { ehMovimentoDeCamera, tweenDoMovimento, type MovimentoDeCamera } from "./movimentoDeCamera";
+
 export function escapeHtml(texto: string): string {
   return texto
     .replace(/&/g, "&amp;")
@@ -17,6 +19,18 @@ export type SceneLayout =
   | "headline-overlay"
   | "breaking-news"
   | "closing-card";
+/**
+ * O que anima numa cena.
+ *
+ * São DUAS coisas no mesmo campo, e isso é herança: antes de existir a lista de
+ * movimentos de câmera, `motion` guardava só a animação de entrada do texto.
+ * Manter o campo único é o que faz todo projeto já salvo continuar renderizando
+ * igual — a separação seria mais limpa e custaria uma migração de dados que não
+ * melhora nenhum vídeo.
+ *
+ * Na prática: o gerador usa o valor como MOVIMENTO DE CÂMERA quando ele é um
+ * (ver movimentoDeCamera.ts), e como animação do TEXTO quando é um dos antigos.
+ */
 export type MotionEffect =
   | "fadeIn"
   | "fadeOut"
@@ -25,8 +39,7 @@ export type MotionEffect =
   | "slideRight"
   | "scaleIn"
   | "zoomSlow"
-  | "panLeft"
-  | "panRight";
+  | MovimentoDeCamera;
 export type TransitionKind = "fade" | "crossfade" | "slide" | "zoom";
 export type MediaType = "image" | "video";
 export type MediaFit = "cover" | "contain";
@@ -429,21 +442,43 @@ function sceneTweens(scene: TemplateSceneInput, timing: SceneTiming, width: numb
     linhas.push(`tl.to(${alvo},{opacity:0,duration:${num(t)},ease:"power1.in"},${num(saida)});`);
   }
 
-  // Movimento lento da foto (Ken Burns): é o que separa um vídeo de uma
-  // sequência de cartazes parados.
+  // O movimento de câmera é o que separa um vídeo de uma sequência de cartazes
+  // parados. A tabela dos movimentos mora em movimentoDeCamera.ts — aqui só
+  // traduzimos o par de/para para a linha do GSAP.
+  //
+  // COMPATIBILIDADE, e ela é literal: `motion` guarda tanto movimento de câmera
+  // quanto animação de entrada do TEXTO ("slideUp", "fadeIn"…), porque era um
+  // campo só antes de existir a lista de câmera.
+  //
+  // A reserva é `zoomIn`, e NÃO o Ken Burns, apesar de o Ken Burns ser o
+  // movimento mais bonito dos dois. Motivo: antes desta mudança, tudo que não
+  // fosse panLeft/panRight caía num zoom de 1.01 para 1.1 — que é exatamente o
+  // que `zoomIn` faz. Escolher o Ken Burns aqui deixaria mais bonito e mudaria
+  // o vídeo de TODO projeto já salvo, inclusive os que a pessoa já aprovou e
+  // publicou. Um render que muda sozinho é defeito, mesmo quando melhora.
   const temMidia = !!mediaSegura(scene.mediaUrl);
   if (temMidia) {
     const midia = `"#hf-media-${timing.index + 1}"`;
     const dur = Math.max(0.5, timing.logicalEnd - timing.logicalStart + t);
-    const desloc = width * 0.025;
-    const movimento = scene.motion || "zoomSlow";
-    if (movimento === "panLeft") {
-      linhas.push(`tl.fromTo(${midia},{scale:1.08,x:${num(desloc)}},{scale:1.08,x:${num(-desloc)},duration:${num(dur)},ease:"none"},${num(entrada)});`);
-    } else if (movimento === "panRight") {
-      linhas.push(`tl.fromTo(${midia},{scale:1.08,x:${num(-desloc)}},{scale:1.08,x:${num(desloc)},duration:${num(dur)},ease:"none"},${num(entrada)});`);
-    } else {
-      linhas.push(`tl.fromTo(${midia},{scale:1.01},{scale:1.1,duration:${num(dur)},ease:"none"},${num(entrada)});`);
-    }
+    const pedido = scene.motion || "";
+    const movimento: MovimentoDeCamera = ehMovimentoDeCamera(pedido) ? pedido : "zoomIn";
+    // A altura acompanha a proporção do formato; o gerador só recebe a largura,
+    // e um pan vertical precisa de uma altura para calcular o deslocamento.
+    const { de, para, ease } = tweenDoMovimento(movimento, { width, height: Math.round(width * (16 / 9)) }, timing.index);
+    const quadro = (q: typeof de) =>
+      "{" +
+      [
+        q.scale !== undefined ? `scale:${num(q.scale)}` : "",
+        q.x !== undefined ? `x:${num(q.x)}` : "",
+        q.y !== undefined ? `y:${num(q.y)}` : "",
+        q.rotation !== undefined ? `rotation:${num(q.rotation)}` : "",
+      ]
+        .filter(Boolean)
+        .join(",") +
+      "}";
+    linhas.push(
+      `tl.fromTo(${midia},${quadro(de)},${quadro(para).slice(0, -1)},duration:${num(dur)},ease:"${ease}"},${num(entrada)});`,
+    );
   }
 
   // A capa traz o título desde o quadro zero; as outras cenas preservam a animação.
