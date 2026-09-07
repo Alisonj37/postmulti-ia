@@ -25,6 +25,9 @@ import {
   RefreshCw,
   Trash2,
   ChevronDown,
+  ArrowUp,
+  ArrowDown,
+  Copy,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -51,7 +54,14 @@ import {
 import { MOVIMENTOS_DE_CAMERA } from "../../cf-shared/movimentoDeCamera";
 import { GRUPOS as GRUPOS_DE_CINEMA, sufixoDeCinema, type EscolhaDeCinema } from "../../cf-shared/cinema";
 import { ELENCO_VAZIO, sufixoDeContinuidade, type Elenco } from "../../cf-shared/continuidade";
-import { aprovada as cenaAprovada, cenasParaGerar, resumirStoryboard } from "../../cf-shared/storyboard";
+import {
+  aprovada as cenaAprovada,
+  cenasParaGerar,
+  duplicarCena,
+  moverCena,
+  removerCena,
+  resumirStoryboard,
+} from "../../cf-shared/storyboard";
 import { ehApenasPiso, estimarGasto } from "../../cf-shared/custoEmDinheiro";
 import PainelDeContinuidade from "@/components/PainelDeContinuidade";
 import { useIdioma } from "@/contexts/IdiomaContext";
@@ -827,18 +837,79 @@ export default function HyperframesStudio() {
                   <Label>Cenas do roteiro ({scenes.length})</Label>
                   <p className="text-xs text-muted-foreground">Edite texto, foto, layout e movimento antes do render.</p>
                 </div>
-                <Button type="button" variant="ghost" size="sm" onClick={() => setScenes([])} className="gap-1">
-                  <Trash2 className="w-3.5 h-3.5" /> Limpar
-                </Button>
+                <div className="flex flex-wrap justify-end gap-1">
+                  {scenes.some((scene) => !cenaAprovada(scene)) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        setScenes((current) => current.map((scene) => ({ ...scene, aprovada: true })))
+                      }
+                    >
+                      {t("storyboard.aprovarTodas")}
+                    </Button>
+                  )}
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setScenes([])} className="gap-1">
+                    <Trash2 className="w-3.5 h-3.5" /> Limpar
+                  </Button>
+                </div>
               </div>
 
               {scenes.map((scene, index) => (
                 <div key={index} className="space-y-3 rounded-lg bg-muted/35 p-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm font-semibold text-foreground">Cena {index + 1} · ~{segundosPorCenaPropria}s</span>
-                    <span className="text-xs text-muted-foreground">
-                      {index === 0 ? "Gancho" : index === scenes.length - 1 ? "Fechamento" : "Conteúdo"}
-                    </span>
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <span className="text-sm font-semibold text-foreground">Cena {index + 1} · ~{segundosPorCenaPropria}s</span>
+                      <p className="text-xs text-muted-foreground">
+                        {index === 0 ? "Gancho" : index === scenes.length - 1 ? "Fechamento" : "Conteúdo"}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 gap-1">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8"
+                        disabled={index === 0}
+                        aria-label="Mover cena para cima"
+                        onClick={() => setScenes((current) => moverCena(current, index, -1))}
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8"
+                        disabled={index === scenes.length - 1}
+                        aria-label="Mover cena para baixo"
+                        onClick={() => setScenes((current) => moverCena(current, index, 1))}
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8"
+                        disabled={scenes.length >= 10}
+                        aria-label="Duplicar cena"
+                        onClick={() => setScenes((current) => duplicarCena(current, index, 10))}
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="h-8 w-8 text-destructive"
+                        aria-label="Excluir cena"
+                        onClick={() => setScenes((current) => removerCena(current, index))}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
                   </div>
                   <Input
                     value={scene.headline || ""}
@@ -862,17 +933,42 @@ export default function HyperframesStudio() {
                     style={{ color: cenaAprovada(scene) ? "var(--accent-success)" : "var(--text-muted)" }}
                   >
                     {cenaAprovada(scene) ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
-                    {t(cenaAprovada(scene) ? "storyboard.aprovada" : "storyboard.recusada")}
+                    {t(
+                      !cenaAprovada(scene)
+                        ? "storyboard.recusada"
+                        : scene.mediaUrl
+                          ? "storyboard.reaproveitada"
+                          : "storyboard.aprovada",
+                    )}
                   </button>
 
                   {scene.mediaUrl && (
-                    <div className="overflow-hidden rounded-md bg-black/20 aspect-video">
-                      {scene.mediaType === "video" ? (
-                        <video src={scene.mediaUrl} className="h-full w-full object-cover" muted autoPlay loop playsInline />
-                      ) : (
-                        <img src={scene.mediaUrl} alt="" className="h-full w-full object-cover" />
-                      )}
-                    </div>
+                    <>
+                      <div className="overflow-hidden rounded-md bg-black/20 aspect-video">
+                        {scene.mediaType === "video" ? (
+                          <video src={scene.mediaUrl} className="h-full w-full object-cover" muted autoPlay loop playsInline />
+                        ) : (
+                          <img src={scene.mediaUrl} alt="" className="h-full w-full object-cover" />
+                        )}
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="w-full gap-1.5"
+                        onClick={() =>
+                          updateScene(index, {
+                            mediaUrl: "",
+                            credit: undefined,
+                            sourcePage: undefined,
+                            stored: undefined,
+                          })
+                        }
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        {t("storyboard.refazerMidia")}
+                      </Button>
+                    </>
                   )}
                   <div className="flex gap-2">
                     <Input
@@ -951,6 +1047,16 @@ export default function HyperframesStudio() {
               <div>
                 <p className="text-sm font-semibold text-foreground">{t("hf.avancados")}</p>
                 <p className="text-xs text-muted-foreground">{t("hf.avancadosDescricao")}</p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {[t("movimento.titulo"), t("continuidade.titulo"), t("cinema.titulo")].map((item) => (
+                    <span
+                      key={item}
+                      className="rounded-full border border-primary/20 bg-primary/5 px-2 py-0.5 text-[10px] font-medium text-primary"
+                    >
+                      {item}
+                    </span>
+                  ))}
+                </div>
               </div>
               <ChevronDown className={`h-4 w-4 text-muted-foreground transition-transform ${advancedOpen ? "rotate-180" : ""}`} />
             </button>
