@@ -282,6 +282,30 @@ export const en: Dicionario = {
   "cinema.camera.crane": "Crane",
   "cinema.camera.handheld": "Handheld",
 
+  // ── Continuity between scenes ─────────────────────────────────────────────
+  "continuidade.titulo": "Continuity between scenes",
+  "continuidade.ajuda": "Register who and what has to stay the same. The same description goes into every scene — the repetition is what keeps your character's face from changing.",
+  "continuidade.vazio": "Nothing registered. Without this, every scene generates a different person.",
+  "continuidade.adicionar": "Add",
+  "continuidade.remover": "Remove",
+  "continuidade.nome": "Name (just for you)",
+  "continuidade.descricao": "Description sent to the model (in English)",
+  "continuidade.descricaoDica": "e.g. a woman in her 30s with short dark hair and a red leather jacket",
+  "continuidade.semDescricao": "{quantos} with no description — they reach no prompt at all.",
+  "continuidade.tipo.personagem": "Character",
+  "continuidade.tipo.cenario": "Location",
+  "continuidade.tipo.objeto": "Prop",
+  "continuidade.tipo.estilo": "Visual style",
+  "continuidade.travas": "Lock",
+  "continuidade.trava.rosto": "Face",
+  "continuidade.trava.roupa": "Outfit",
+  "continuidade.trava.cenario": "Location",
+  "continuidade.trava.objetos": "Props",
+  "continuidade.trava.estilo": "Style",
+  "continuidade.trava.iluminacao": "Lighting",
+  "continuidade.nota": "Fixed rule for every scene (optional)",
+  "continuidade.notaDica": "e.g. no people in the background",
+
   // ── Language picker ───────────────────────────────────────────────────────
   "idioma.rotulo": "Language",
 };

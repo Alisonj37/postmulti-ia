@@ -292,6 +292,30 @@ export const pt = {
   "cinema.camera.crane": "Grua",
   "cinema.camera.handheld": "Câmera na mão",
 
+  // ── Continuidade entre cenas ──────────────────────────────────────────────
+  "continuidade.titulo": "Continuidade entre cenas",
+  "continuidade.ajuda": "Cadastre quem e o que precisa continuar igual. A mesma descrição entra em todas as cenas — é a repetição que faz o personagem não mudar de rosto.",
+  "continuidade.vazio": "Nada cadastrado. Sem isto, cada cena gera uma pessoa diferente.",
+  "continuidade.adicionar": "Adicionar",
+  "continuidade.remover": "Remover",
+  "continuidade.nome": "Nome (só para você)",
+  "continuidade.descricao": "Descrição que vai para o modelo (em inglês)",
+  "continuidade.descricaoDica": "Ex.: a woman in her 30s with short dark hair and a red leather jacket",
+  "continuidade.semDescricao": "{quantos} sem descrição — não entram em prompt nenhum.",
+  "continuidade.tipo.personagem": "Personagem",
+  "continuidade.tipo.cenario": "Cenário",
+  "continuidade.tipo.objeto": "Objeto",
+  "continuidade.tipo.estilo": "Estilo visual",
+  "continuidade.travas": "Travar",
+  "continuidade.trava.rosto": "Rosto",
+  "continuidade.trava.roupa": "Roupa",
+  "continuidade.trava.cenario": "Cenário",
+  "continuidade.trava.objetos": "Objetos",
+  "continuidade.trava.estilo": "Estilo",
+  "continuidade.trava.iluminacao": "Iluminação",
+  "continuidade.nota": "Regra fixa para todas as cenas (opcional)",
+  "continuidade.notaDica": "Ex.: no people in the background",
+
   // ── Seletor de idioma ─────────────────────────────────────────────────────
   "idioma.rotulo": "Idioma",
 } as const;
