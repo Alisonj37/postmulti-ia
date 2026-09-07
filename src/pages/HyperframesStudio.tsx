@@ -50,6 +50,8 @@ import {
 } from "../../cf-shared/hyperframesTemplates";
 import { MOVIMENTOS_DE_CAMERA } from "../../cf-shared/movimentoDeCamera";
 import { GRUPOS as GRUPOS_DE_CINEMA, sufixoDeCinema, type EscolhaDeCinema } from "../../cf-shared/cinema";
+import { ELENCO_VAZIO, sufixoDeContinuidade, type Elenco } from "../../cf-shared/continuidade";
+import PainelDeContinuidade from "@/components/PainelDeContinuidade";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import type { ChaveDeTexto } from "@/lib/i18n";
 import { estimarCusto, emMinutos } from "../../cf-shared/hyperframesCusto";
@@ -114,6 +116,8 @@ export default function HyperframesStudio() {
   // escolhe uma linguagem visual e a mantém — trocar de lente entre cenas é o
   // que faz um vídeo parecer colagem de fontes diferentes.
   const [cinema, setCinema] = useState<EscolhaDeCinema>({});
+  // O elenco do projeto: quem e o que precisa continuar igual entre as cenas.
+  const [elenco, setElenco] = useState<Elenco>(ELENCO_VAZIO);
   const [transition, setTransition] = useState<TransitionKind>("crossfade");
   const [logoUrl, setLogoUrl] = useState("");
   const [narrationUrl, setNarrationUrl] = useState("");
@@ -446,10 +450,16 @@ export default function HyperframesStudio() {
             // nenhuma, `sufixoDeCinema` devolve string vazia — e é de
             // propósito: uma vírgula solta no fim é lida pelo modelo como
             // instrução cortada.
+            // A ORDEM AQUI IMPORTA: conteúdo, depois QUEM/ONDE (continuidade),
+            // depois COMO é filmado (cinema). A continuidade descreve o sujeito
+            // e precisa ficar perto dele; a direção de cena é tratamento, e
+            // tratamento vem depois do que está sendo tratado.
             const prompt =
               [scene.headline, scene.body, scene.query, "cinematic realistic social media visual, no text, no watermark"]
                 .filter(Boolean)
-                .join(". ") + sufixoDeCinema(cinema);
+                .join(". ") +
+              sufixoDeContinuidade(elenco) +
+              sufixoDeCinema(cinema);
             let { job: generated } = await generateBytePlusMedia(kind, prompt, {
               ratio: aspectRatio,
               duration: kind === "video" ? secondsPerVideoScene : Math.max(2, Math.round(duracao / planned.length)),
@@ -834,6 +844,11 @@ export default function HyperframesStudio() {
               </SelectContent>
             </Select>
           </div>
+
+          {/* CONTINUIDADE. Fica antes da direção de cena porque responde uma
+              pergunta anterior: quem está na cena. A direção responde como ela
+              é filmada. */}
+          <PainelDeContinuidade elenco={elenco} aoMudar={setElenco} />
 
           {/* DIREÇÃO DE CENA. Só afeta imagem e vídeo gerados por modelo — a
               foto de banco de imagens vem pronta, e nenhuma palavra de prompt
