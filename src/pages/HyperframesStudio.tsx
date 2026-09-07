@@ -49,6 +49,7 @@ import {
   type TransitionKind,
 } from "../../cf-shared/hyperframesTemplates";
 import { MOVIMENTOS_DE_CAMERA } from "../../cf-shared/movimentoDeCamera";
+import { GRUPOS as GRUPOS_DE_CINEMA, sufixoDeCinema, type EscolhaDeCinema } from "../../cf-shared/cinema";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import type { ChaveDeTexto } from "@/lib/i18n";
 import { estimarCusto, emMinutos } from "../../cf-shared/hyperframesCusto";
@@ -109,6 +110,10 @@ export default function HyperframesStudio() {
   // "zoomIn" é o mesmo movimento que "zoomSlow" fazia — só passou a ter nome
   // na lista de câmera. Trocar o padrão aqui não muda nenhum vídeo.
   const [motion, setMotion] = useState<MotionEffect>("zoomIn");
+  // A direção de cena vale para o vídeo inteiro, e não por cena: quem dirige
+  // escolhe uma linguagem visual e a mantém — trocar de lente entre cenas é o
+  // que faz um vídeo parecer colagem de fontes diferentes.
+  const [cinema, setCinema] = useState<EscolhaDeCinema>({});
   const [transition, setTransition] = useState<TransitionKind>("crossfade");
   const [logoUrl, setLogoUrl] = useState("");
   const [narrationUrl, setNarrationUrl] = useState("");
@@ -435,9 +440,16 @@ export default function HyperframesStudio() {
         const secondsPerVideoScene = kind === "video" ? Math.max(4, Math.min(12, Math.round(duracao / planned.length))) : 0;
         const ready = await Promise.all(
           planned.map(async (scene) => {
-            const prompt = [scene.headline, scene.body, scene.query, "cinematic realistic social media visual, no text, no watermark"]
-              .filter(Boolean)
-              .join(". ");
+            // A direção de cena entra AQUI, no fim do prompt e antes de nada
+            // mais: são termos que descrevem COMO a imagem é feita, e o
+            // modelo os aplica ao que já foi descrito antes. Sem escolha
+            // nenhuma, `sufixoDeCinema` devolve string vazia — e é de
+            // propósito: uma vírgula solta no fim é lida pelo modelo como
+            // instrução cortada.
+            const prompt =
+              [scene.headline, scene.body, scene.query, "cinematic realistic social media visual, no text, no watermark"]
+                .filter(Boolean)
+                .join(". ") + sufixoDeCinema(cinema);
             let { job: generated } = await generateBytePlusMedia(kind, prompt, {
               ratio: aspectRatio,
               duration: kind === "video" ? secondsPerVideoScene : Math.max(2, Math.round(duracao / planned.length)),
@@ -821,6 +833,46 @@ export default function HyperframesStudio() {
                 {MOVIMENTOS_DE_CAMERA.map((item) => <SelectItem key={item.id} value={item.id}>{t(item.nome as ChaveDeTexto)}</SelectItem>)}
               </SelectContent>
             </Select>
+          </div>
+
+          {/* DIREÇÃO DE CENA. Só afeta imagem e vídeo gerados por modelo — a
+              foto de banco de imagens vem pronta, e nenhuma palavra de prompt
+              muda uma foto que já existe. Fica aqui, junto do movimento, porque
+              as duas perguntas são "como esta cena é filmada". */}
+          <div className="space-y-2">
+            <Label>{t("cinema.titulo")}</Label>
+            <p className="text-xs text-[var(--text-muted)]">{t("cinema.ajuda")}</p>
+            <div className="grid grid-cols-2 gap-2">
+              {GRUPOS_DE_CINEMA.map((grupo) => (
+                <Select
+                  key={grupo.grupo}
+                  value={cinema[grupo.grupo] || "__nenhum__"}
+                  onValueChange={(v) =>
+                    setCinema((atual) => {
+                      const proximo = { ...atual };
+                      if (v === "__nenhum__") delete proximo[grupo.grupo];
+                      else proximo[grupo.grupo] = v;
+                      return proximo;
+                    })
+                  }
+                >
+                  <SelectTrigger aria-label={t(grupo.titulo as ChaveDeTexto)}>
+                    <SelectValue placeholder={t(grupo.titulo as ChaveDeTexto)} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {/* Sair da escolha tem de ser possível: quem experimentou
+                        uma lente e não gostou precisa voltar ao padrão do
+                        modelo, e não ficar preso na primeira tentativa. */}
+                    <SelectItem value="__nenhum__">{t("cinema.nenhum")}</SelectItem>
+                    {grupo.opcoes.map((opcao) => (
+                      <SelectItem key={opcao.id} value={opcao.id}>
+                        {t(opcao.nome as ChaveDeTexto)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              ))}
+            </div>
           </div>
 
           <div className="space-y-2">
