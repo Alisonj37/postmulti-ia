@@ -306,6 +306,21 @@ export const en: Dicionario = {
   "continuidade.nota": "Fixed rule for every scene (optional)",
   "continuidade.notaDica": "e.g. no people in the background",
 
+  // ── Storyboard ────────────────────────────────────────────────────────────
+  "storyboard.nenhumaAprovada": "No scene approved. Approve at least one before generating.",
+  "storyboard.aprovada": "Approved — will be generated",
+  "storyboard.recusada": "Skipped — will not be generated",
+  "storyboard.resumo": "{aGerar} of {total} scenes will be generated.",
+  "storyboard.nadaAGerar": "Nothing to generate: the approved scenes already have images.",
+
+  // ── Spend estimate ────────────────────────────────────────────────────────
+  "gasto.previsao": "≈ {valor} on your own API key.",
+  "gasto.piso": "At least {valor} on your own API key — one model has no price in our table.",
+  "gasto.conferido": "Reference prices checked in {quando}; the provider may have changed them since.",
+
+  "cenas.imagem": "Images",
+  "cenas.video": "Videos",
+
   // ── Language picker ───────────────────────────────────────────────────────
   "idioma.rotulo": "Language",
 };

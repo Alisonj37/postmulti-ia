@@ -316,6 +316,21 @@ export const pt = {
   "continuidade.nota": "Regra fixa para todas as cenas (opcional)",
   "continuidade.notaDica": "Ex.: no people in the background",
 
+  // ── Storyboard ────────────────────────────────────────────────────────────
+  "storyboard.nenhumaAprovada": "Nenhuma cena aprovada. Aprove ao menos uma antes de gerar.",
+  "storyboard.aprovada": "Aprovada — vai ser gerada",
+  "storyboard.recusada": "Recusada — não vai ser gerada",
+  "storyboard.resumo": "{aGerar} de {total} cenas vão ser geradas.",
+  "storyboard.nadaAGerar": "Nada a gerar: as cenas aprovadas já têm imagem.",
+
+  // ── Estimativa de gasto ───────────────────────────────────────────────────
+  "gasto.previsao": "≈ {valor} com a sua chave de API.",
+  "gasto.piso": "Ao menos {valor} com a sua chave de API — há modelo sem preço na tabela.",
+  "gasto.conferido": "Preços de referência conferidos em {quando}; o provedor pode ter mudado desde então.",
+
+  "cenas.imagem": "Imagens",
+  "cenas.video": "Vídeos",
+
   // ── Seletor de idioma ─────────────────────────────────────────────────────
   "idioma.rotulo": "Idioma",
 } as const;
