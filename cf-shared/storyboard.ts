@@ -121,6 +121,29 @@ export function definirAprovacao(
 export const aprovarTodas = (cartoes: CartaoDoStoryboard[]): CartaoDoStoryboard[] =>
   cartoes.map((cartao) => ({ ...cartao, aprovada: true }));
 
+/** Move uma cena uma posição, sem mutar a lista usada pelo React. */
+export function moverCena<T>(cenas: T[], indice: number, direcao: -1 | 1): T[] {
+  const destino = indice + direcao;
+  if (indice < 0 || indice >= cenas.length || destino < 0 || destino >= cenas.length) return cenas;
+  const proxima = [...cenas];
+  [proxima[indice], proxima[destino]] = [proxima[destino], proxima[indice]];
+  return proxima;
+}
+
+/** Duplica logo depois da original, respeitando o limite visual do Studio. */
+export function duplicarCena<T extends object>(cenas: T[], indice: number, limite = 10): T[] {
+  if (indice < 0 || indice >= cenas.length || cenas.length >= limite) return cenas;
+  const proxima = [...cenas];
+  proxima.splice(indice + 1, 0, { ...cenas[indice] });
+  return proxima;
+}
+
+/** Remove somente a cena escolhida. O arquivo no R2 não é apagado. */
+export function removerCena<T>(cenas: T[], indice: number): T[] {
+  if (indice < 0 || indice >= cenas.length) return cenas;
+  return cenas.filter((_, atual) => atual !== indice);
+}
+
 /**
  * Dá para gerar alguma coisa agora?
  *

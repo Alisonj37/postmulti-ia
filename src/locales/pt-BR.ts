@@ -319,7 +319,10 @@ export const pt = {
   // ── Storyboard ────────────────────────────────────────────────────────────
   "storyboard.nenhumaAprovada": "Nenhuma cena aprovada. Aprove ao menos uma antes de gerar.",
   "storyboard.aprovada": "Aprovada — vai ser gerada",
+  "storyboard.reaproveitada": "Aprovada — mídia pronta será reutilizada",
   "storyboard.recusada": "Recusada — não vai ser gerada",
+  "storyboard.aprovarTodas": "Aprovar todas",
+  "storyboard.refazerMidia": "Refazer mídia",
   "storyboard.resumo": "{aGerar} de {total} cenas vão ser geradas.",
   "storyboard.nadaAGerar": "Nada a gerar: as cenas aprovadas já têm imagem.",
 
@@ -339,7 +342,7 @@ export const pt = {
   "hf.duracao": "Duração",
   "hf.modeloVideo": "Modelo de vídeo",
   "hf.avancados": "Ajustes avançados",
-  "hf.avancadosDescricao": "Template, marca, mídia, transições e legendas.",
+  "hf.avancadosDescricao": "Movimento, continuidade, cinema, template, marca e legendas.",
   "hf.transicao": "Transição",
   "hf.titulo": "Título",
   "hf.subtitulo": "Subtítulo",
