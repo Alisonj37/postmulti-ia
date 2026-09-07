@@ -30,6 +30,7 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import AccountSelector from "@/components/AccountSelector";
+import { CabecalhoDaPagina } from "@/components/CascaDaPagina";
 
 const TRIGGERS: { value: AutomationTrigger; label: string }[] = [
   { value: "post_published", label: "Post publicado agora" },
@@ -170,18 +171,19 @@ export default function Automations() {
 
   return (
     <div className="p-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">Automações</h1>
-          <p className="text-muted-foreground text-sm">Repost automático nativo, ou dispare fluxos do n8n ao publicar/agendar</p>
-        </div>
-        <button
-          onClick={() => setModalOpen(true)}
-          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors"
-        >
-          <Zap className="w-4 h-4" /> Novo Fluxo
-        </button>
-      </div>
+      <CabecalhoDaPagina
+        titulo="Automações"
+        subtitulo="Repost automático nativo, ou dispare fluxos do n8n ao publicar/agendar"
+        Icone={Zap}
+        acoes={
+          <button
+            onClick={() => setModalOpen(true)}
+            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors"
+          >
+            <Zap className="w-4 h-4" /> Novo Fluxo
+          </button>
+        }
+      />
 
       <div className="flex items-start gap-2 rounded-lg border border-border bg-accent/20 p-3 text-xs text-muted-foreground">
         <Info className="w-4 h-4 shrink-0 mt-0.5" />

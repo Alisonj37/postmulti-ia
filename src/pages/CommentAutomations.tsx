@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
+import { CabecalhoDaPagina } from "@/components/CascaDaPagina";
 
 function timeAgo(dateStr: string | null): string {
   if (!dateStr) return "Nunca disparou";
@@ -153,20 +154,19 @@ export default function CommentAutomations() {
 
   return (
     <div className="p-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">Comentário vira DM</h1>
-          <p className="text-muted-foreground text-sm">
-            Automação nativa: quando alguém comenta uma palavra-chave, o robô responde por DM no Instagram
-          </p>
-        </div>
-        <button
-          onClick={() => setModalOpen(true)}
-          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors"
-        >
-          <MessageSquareReply className="w-4 h-4" /> Nova Regra
-        </button>
-      </div>
+      <CabecalhoDaPagina
+        titulo="Comentário vira DM"
+        subtitulo="Automação nativa: quando alguém comenta uma palavra-chave, o robô responde por DM no Instagram"
+        Icone={MessageSquareReply}
+        acoes={
+          <button
+            onClick={() => setModalOpen(true)}
+            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors"
+          >
+            <MessageSquareReply className="w-4 h-4" /> Nova Regra
+          </button>
+        }
+      />
 
       <div className="flex items-start gap-2 rounded-lg border border-border bg-accent/20 p-3 text-xs text-muted-foreground">
         <Info className="w-4 h-4 shrink-0 mt-0.5" />

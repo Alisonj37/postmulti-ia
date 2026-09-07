@@ -32,6 +32,7 @@ import { fetchYouTubeAccounts } from "@/services/youtubeService";
 import { fetchLinkedInAccounts } from "@/services/linkedinService";
 import { fetchSites } from "@/services/wordpressService";
 import { fetchTikTokAccounts } from "@/services/tiktokService";
+import { CabecalhoDaPagina } from "@/components/CascaDaPagina";
 
 /**
  * One flat shape for accounts coming from all five backends, so the grid
@@ -203,20 +204,16 @@ export default function Profiles() {
 
   return (
     <div className="p-6 space-y-6 max-w-5xl">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-foreground flex items-center gap-2">
-            <Users2 className="w-7 h-7 text-primary" />
-            Perfis
-          </h1>
-          <p className="text-muted-foreground text-sm">
-            Separe as contas por cliente ou marca — e trabalhe em um perfil de cada vez
-          </p>
-        </div>
-        <Button onClick={() => setCreateOpen(true)} className="gap-2 shrink-0">
-          <Plus className="w-4 h-4" /> Novo perfil
-        </Button>
-      </div>
+      <CabecalhoDaPagina
+        titulo="Perfis"
+        subtitulo="Separe as contas por cliente ou marca — e trabalhe em um perfil de cada vez"
+        Icone={Users2}
+        acoes={
+          <Button onClick={() => setCreateOpen(true)} className="gap-2 shrink-0">
+            <Plus className="w-4 h-4" /> Novo perfil
+          </Button>
+        }
+      />
 
       <div className="flex items-start gap-2 rounded-lg border border-border bg-accent/20 p-3 text-xs text-muted-foreground">
         <Info className="w-4 h-4 shrink-0 mt-0.5" />

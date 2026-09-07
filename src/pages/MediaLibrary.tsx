@@ -27,6 +27,7 @@ import { suggestFileName, TITLE_MAX, FOLDER_MAX, listFolders } from "../../cf-sh
 import { formatBytes } from "../../cf-shared/mediaStore";
 import { reformatImage, SMART_CROP_FORMATS } from "@/services/smartCropService";
 import { uploadMedia } from "@/services/cloudinaryService";
+import { CabecalhoDaPagina } from "@/components/CascaDaPagina";
 
 /**
  * Acervo de tudo que o aplicativo gerou ou recebeu.
@@ -381,16 +382,12 @@ export default function MediaLibrary() {
 
   return (
     <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
-            <Images className="w-6 h-6 text-primary" />
-            Biblioteca de Mídia
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Tudo que você gerou ou enviou fica aqui para reaproveitar.
-          </p>
-        </div>
+      <CabecalhoDaPagina
+        titulo="Biblioteca de Mídia"
+        subtitulo="Tudo que você gerou ou enviou fica aqui para reaproveitar."
+        Icone={Images}
+      />
+      <div className="flex flex-wrap items-center justify-end gap-3">
         <div className="flex flex-wrap gap-2 items-center">
         <div className="relative">
           <FolderOpen className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />

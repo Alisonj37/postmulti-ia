@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { NavLink } from "react-router-dom";
-import { Check, Plus, ExternalLink, Loader2, RefreshCw, AlertCircle } from "lucide-react";
+import { Check, Plus, ExternalLink, Loader2, RefreshCw, AlertCircle, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { fetchAccounts, type ZernioAccount } from "@/services/lateService";
@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import PlatformIcon from "@/components/PlatformIcon";
 import EmptyState from "@/components/EmptyState";
 import { apiFetch } from "@/lib/apiClient";
+import { CabecalhoDaPagina } from "@/components/CascaDaPagina";
 
 /** As páginas de publicação direta, agrupadas onde essas contas são configuradas. */
 const DIRECT_PAGES = [
@@ -111,23 +112,24 @@ export default function Accounts() {
 
   return (
     <div className="p-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground">Contas Conectadas</h1>
-          <p className="text-muted-foreground text-sm">Gerencie suas redes sociais via Zernio API</p>
-        </div>
-        <div className="flex gap-2">
-          <Button variant="outline" onClick={load} disabled={loading}>
-            <RefreshCw className={`w-4 h-4 mr-2 ${loading ? "animate-spin" : ""}`} /> Atualizar
-          </Button>
-          <Button
-            className="bg-primary text-primary-foreground hover:bg-primary/90"
-            onClick={() => setShowConnectModal(true)}
-          >
-            <Plus className="w-4 h-4 mr-2" /> Conectar Conta
-          </Button>
-        </div>
-      </div>
+      <CabecalhoDaPagina
+        titulo="Contas Conectadas"
+        subtitulo="Gerencie suas redes sociais via Zernio API"
+        Icone={Users}
+        acoes={
+          <>
+            <Button variant="outline" onClick={load} disabled={loading}>
+              <RefreshCw className={`w-4 h-4 mr-2 ${loading ? "animate-spin" : ""}`} /> Atualizar
+            </Button>
+            <Button
+              className="bg-primary text-primary-foreground hover:bg-primary/90"
+              onClick={() => setShowConnectModal(true)}
+            >
+              <Plus className="w-4 h-4 mr-2" /> Conectar Conta
+            </Button>
+          </>
+        }
+      />
 
       {/* Connect platform modal */}
       <Dialog open={showConnectModal} onOpenChange={setShowConnectModal}>
