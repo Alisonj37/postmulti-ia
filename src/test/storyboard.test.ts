@@ -5,6 +5,9 @@ import {
   cenasParaGerar,
   definirAprovacao,
   motivoParaNaoGerar,
+  moverCena,
+  duplicarCena,
+  removerCena,
   resumirStoryboard,
   type CartaoDoStoryboard,
 } from "../../cf-shared/storyboard";
@@ -132,5 +135,38 @@ describe("o botão desabilitado tem MOTIVO", () => {
   it("havendo o que gerar, não há motivo para travar", () => {
     expect(motivoParaNaoGerar([cartao(0)])).toBeNull();
     expect(motivoParaNaoGerar([cartao(0, { mediaUrl: "https://x/1.jpg" })], { refazer: [0] })).toBeNull();
+  });
+});
+
+
+describe("controles do editor de cenas", () => {
+  it("move sem perder nenhuma cena e sem mutar a lista original", () => {
+    const cenas = ["gancho", "conteúdo", "fechamento"];
+    const depois = moverCena(cenas, 1, -1);
+    expect(depois).toEqual(["conteúdo", "gancho", "fechamento"]);
+    expect(cenas).toEqual(["gancho", "conteúdo", "fechamento"]);
+  });
+
+  it("não move para fora da timeline", () => {
+    const cenas = ["gancho", "fechamento"];
+    expect(moverCena(cenas, 0, -1)).toBe(cenas);
+    expect(moverCena(cenas, 1, 1)).toBe(cenas);
+  });
+
+  it("duplica a cena como objeto independente e respeita o limite", () => {
+    const cenas = [{ nome: "produto", aprovada: true }];
+    const depois = duplicarCena(cenas, 0, 2);
+    expect(depois).toEqual([
+      { nome: "produto", aprovada: true },
+      { nome: "produto", aprovada: true },
+    ]);
+    expect(depois[1]).not.toBe(cenas[0]);
+    expect(duplicarCena(depois, 0, 2)).toBe(depois);
+  });
+
+  it("remove somente a cena escolhida", () => {
+    const cenas = ["a", "b", "c"];
+    expect(removerCena(cenas, 1)).toEqual(["a", "c"]);
+    expect(removerCena(cenas, 99)).toBe(cenas);
   });
 });
