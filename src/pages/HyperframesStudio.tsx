@@ -51,7 +51,7 @@ import {
 import { MOVIMENTOS_DE_CAMERA } from "../../cf-shared/movimentoDeCamera";
 import { GRUPOS as GRUPOS_DE_CINEMA, sufixoDeCinema, type EscolhaDeCinema } from "../../cf-shared/cinema";
 import { ELENCO_VAZIO, sufixoDeContinuidade, type Elenco } from "../../cf-shared/continuidade";
-import { aprovada as cenaAprovada, resumirStoryboard } from "../../cf-shared/storyboard";
+import { aprovada as cenaAprovada, cenasParaGerar, resumirStoryboard } from "../../cf-shared/storyboard";
 import { ehApenasPiso, estimarGasto } from "../../cf-shared/custoEmDinheiro";
 import PainelDeContinuidade from "@/components/PainelDeContinuidade";
 import { useIdioma } from "@/contexts/IdiomaContext";
@@ -195,12 +195,12 @@ export default function HyperframesStudio() {
       resumirStoryboard(
         scenes.map((cena, i) => ({
           indice: i,
-          segundos: 0,
+          segundos: segundosPorCenaPropria,
           mediaUrl: cena.mediaUrl,
           aprovada: cena.aprovada,
         })),
       ),
-    [scenes],
+    [scenes, segundosPorCenaPropria],
   );
 
   // A composição é recalculada a cada tecla — é barato, é só string, e é a
@@ -225,7 +225,7 @@ export default function HyperframesStudio() {
         musicUrl,
         captions,
         timedCaptions: legendasCronometradas,
-        scenes: scenes.length >= 1 ? scenes : undefined,
+        scenes: scenes.length >= 1 ? scenes.filter(cenaAprovada) : undefined,
         width: formato.width,
         height: formato.height,
         durationSeconds: duracao,
@@ -489,14 +489,39 @@ export default function HyperframesStudio() {
         // A aprovação vem da lista JÁ NA TELA (`scenes`), casada por posição:
         // é ali que a pessoa recusou. Um roteiro ainda não montado não tem
         // recusa nenhuma, e aí tudo entra — que é o comportamento de sempre.
-        const planned = planejadas.filter((_, i) => (scenes[i] ? cenaAprovada(scenes[i]) : true));
-        if (planned.length < 1) {
+        const atuais = planejadas.map((planejada, i) =>
+          scenes[i] ? { ...planejada, ...scenes[i] } : planejada,
+               );
+        const aprovadas = atuais.filter(cenaAprovada);
+        if (aprovadas.length < 1) {
           toast.error(t("storyboard.nenhumaAprovada"));
           return;
         }
-        const secondsPerVideoScene = kind === "video" ? Math.max(4, Math.min(12, Math.round(duracao / planned.length))) : 0;
+
+        // Usa a mesma regra da estimativa exibida na tela. Assim, o número de
+        // chamadas cobradas nunca pode ser maior que o número informado antes
+        // do clique, e uma cena já pronta não é substituída silenciosamente.
+        const indicesAGerar = new Set(
+          cenasParaGerar(
+            atuais.map((cena, indice) => ({
+              ...cena,
+              indice,
+              segundos: duracao / aprovadas.length,
+            })),
+          ).map((cena) => cena.indice),
+        );
+        if (indicesAGerar.size < 1) {
+          toast.info(t("storyboard.nadaAGerar"));
+          return;
+        }
+
+        const secondsPerVideoScene =
+          kind === "video"
+            ? Math.max(4, Math.min(12, Math.round(duracao / aprovadas.length)))
+            : 0;
         const ready = await Promise.all(
-          planned.map(async (scene) => {
+          atuais.map(async (scene, index) => {
+            if (!indicesAGerar.has(index)) return scene;
             // A direção de cena entra AQUI, no fim do prompt e antes de nada
             // mais: são termos que descrevem COMO a imagem é feita, e o
             // modelo os aplica ao que já foi descrito antes. Sem escolha
@@ -515,7 +540,7 @@ export default function HyperframesStudio() {
               sufixoDeCinema(cinema);
             let { job: generated } = await generateBytePlusMedia(kind, prompt, {
               ratio: aspectRatio,
-              duration: kind === "video" ? secondsPerVideoScene : Math.max(2, Math.round(duracao / planned.length)),
+              duration: kind === "video" ? secondsPerVideoScene : Math.max(2, Math.round(duracao / aprovadas.length)),
               model: kind === "image" ? modeloImagem : modeloVideo,
             });
             if (kind === "video") {
@@ -531,16 +556,37 @@ export default function HyperframesStudio() {
           }),
         );
         setScenes(ready);
-        if (kind === "video") setDuracao(secondsPerVideoScene * ready.length);
+        const quantidadeAprovada = ready.filter(cenaAprovada).length;
+        if (kind === "video") setDuracao(secondsPerVideoScene * quantidadeAprovada);
         if (ready[0]?.headline) setTitle(ready[0].headline);
-        toast.success(kind === "video" ? `${ready.length} cenas de ${secondsPerVideoScene}s geradas. Vídeo final: ${secondsPerVideoScene * ready.length}s.` : `${ready.length} cenas realistas geradas com BytePlus.`);
+        toast.success(
+          kind === "video"
+            ? `${indicesAGerar.size} cenas de ${secondsPerVideoScene}s geradas. Vídeo final: ${secondsPerVideoScene * quantidadeAprovada}s.`
+            : `${indicesAGerar.size} cenas realistas geradas com BytePlus.`,
+        );
       } catch (error) {
         toast.error(error instanceof Error ? error.message : "Não foi possível gerar as cenas no BytePlus.");
       } finally {
         setGerandoBytePlus(null);
       }
     },
-    [script, duracao, brand, cta, logoUrl, layout, motion, transition, aspectRatio, modeloImagem, modeloVideo],
+    [
+      script,
+      duracao,
+      brand,
+      cta,
+      logoUrl,
+      layout,
+      motion,
+      transition,
+      aspectRatio,
+      modeloImagem,
+      modeloVideo,
+      scenes,
+      elenco,
+      cinema,
+      t,
+    ],
   );
 
   // Enquanto o render acontece no servidor, a tela volta para perguntar. Sair
