@@ -299,6 +299,53 @@ export default function HyperframesStudio() {
     setScenes((current) => current.map((scene, sceneIndex) => (sceneIndex === index ? { ...scene, ...patch } : scene)));
   }, []);
 
+  /**
+   * Salva a imagem gerada sem depender do render final. O fetch cria um Blob
+   * local, portanto o atributo download funciona mesmo quando a URL do R2 não
+   * envia Content-Disposition. Para uma URL externa que bloqueie CORS, abrimos
+   * a imagem para o usuário ainda conseguir salvá-la no navegador.
+   */
+  const baixarImagemCena = useCallback(async (scene: StudioScene, index: number) => {
+    const src = scene.mediaUrl?.trim();
+    if (!src) return;
+
+    const base = (scene.headline || scene.query || `cena-${index + 1}`)
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-zA-Z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .toLowerCase()
+      .slice(0, 60) || `cena-${index + 1}`;
+    const extensao = /\.(png|jpe?g|webp)(?:$|[?#])/i.exec(src)?.[1]?.toLowerCase() || "jpg";
+    const nome = `postmulti-${base}.${extensao === "jpeg" ? "jpg" : extensao}`;
+
+    try {
+      const resposta = await fetch(src);
+      if (!resposta.ok) throw new Error(`A imagem respondeu ${resposta.status}`);
+      const blob = await resposta.blob();
+      if (blob.size === 0) throw new Error("A imagem veio vazia");
+
+      const href = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = nome;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(href), 1_000);
+      toast.success(`Imagem baixada: ${nome}`);
+    } catch {
+      const link = document.createElement("a");
+      link.href = src;
+      link.target = "_blank";
+      link.rel = "noreferrer";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      toast.info("A imagem abriu em outra aba. Use o menu do navegador para salvá-la.");
+    }
+  }, []);
+
   const buscarFotoCena = useCallback(
     async (index: number, query: string) => {
       const clean = query.trim();
@@ -951,6 +998,18 @@ export default function HyperframesStudio() {
                           <img src={scene.mediaUrl} alt="" className="h-full w-full object-cover" />
                         )}
                       </div>
+                      {scene.mediaType === "image" && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="w-full gap-1.5"
+                          onClick={() => void baixarImagemCena(scene, index)}
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          Baixar imagem
+                        </Button>
+                      )}
                       <Button
                         type="button"
                         variant="outline"
