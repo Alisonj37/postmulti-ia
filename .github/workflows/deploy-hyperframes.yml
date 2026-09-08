@@ -45,25 +45,10 @@ jobs:
       # O plano manda não publicar sem smoke test, e a razão é concreta: uma
       # imagem que nem sobe seria publicada e só falharia no primeiro vídeo do
       # usuário. Construir e checar o /ready leva ~90s e evita isso.
-      - name: Portão — a imagem sobe e está pronta?
+      - name: Portão — render completo com vídeo e áudio
+        timeout-minutes: 20
         run: |
-          docker build --platform linux/amd64 -t hf-check .
-          docker run -d --rm --name hfcheck -p 8098:8080 hf-check
-          for i in $(seq 1 40); do
-            if curl -sf http://localhost:8098/ready > /tmp/ready.json; then
-              echo "### Portão: container pronto" >> "$GITHUB_STEP_SUMMARY"
-              echo '```json' >> "$GITHUB_STEP_SUMMARY"
-              cat /tmp/ready.json | tee -a "$GITHUB_STEP_SUMMARY"
-              echo '```' >> "$GITHUB_STEP_SUMMARY"
-              docker stop hfcheck > /dev/null
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "PORTÃO REPROVOU: o container não ficou pronto — deploy cancelado." | tee -a "$GITHUB_STEP_SUMMARY"
-          docker logs hfcheck || true
-          docker stop hfcheck || true
-          exit 1
+          bash smoke/run.sh
 
       # Os secrets chegam por env, e não interpolados no script: valor colado
       # direto no shell pode vazar em rastreamento de comando, e é justamente
