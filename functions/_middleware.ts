@@ -184,6 +184,7 @@ import {
 import { wordsFromSegments, type SubtitleSegment } from "../cf-shared/subtitles";
 import { startVideoEditJob, runVideoEditJobAndWait } from "../cf-shared/videoEditor";
 import { SMART_CROP_FORMATS, reformatImage } from "../cf-shared/smartCrop";
+import { buildComposition, TEMPLATES, type TemplateSceneInput } from "../cf-shared/hyperframesTemplates";
 
 interface StoredMetaAccount {
   id: string;
@@ -4243,6 +4244,72 @@ export const TOOLS = [
       additionalProperties: false,
     },
   },
+
+  {
+    name: "generate_hyperframes_narration",
+    description:
+      "Gera uma narração pt-BR gratuita pelo HyperFrames Studio, guarda o MP3 no R2 e devolve audio_url, duração real e legendas sincronizadas. Use o resultado em create_hyperframes_composition para montar e renderizar o vídeo completo.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "Texto exato que será falado (até 4.000 caracteres)." },
+        voice: { type: "string", enum: ["francisca", "antonio", "thalita"], description: "Voz pt-BR; padrão francisca." },
+      },
+      required: ["text"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "create_hyperframes_composition",
+    description:
+      "Monta um projeto pronto do HyperFrames Studio sem precisar escrever HTML. Para vídeo com voz e legenda, chame primeiro generate_hyperframes_narration e passe audio_url, narration_seconds e captions retornados. Depois use render_video com o project_id.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Título do vídeo/projeto." },
+        duration_seconds: { type: "number", minimum: 2, maximum: 120, description: "Duração planejada do vídeo." },
+        aspect_ratio: { type: "string", enum: ["9:16", "16:9", "1:1", "4:5"], description: "Padrão 9:16." },
+        template_id: { type: "string", enum: ["news-vertical-v1", "product-review-v1", "short-video-v1", "article-to-video-v1"], description: "Padrão short-video-v1." },
+        fps: { type: "number", enum: [24, 30], description: "Padrão 30." },
+        subtitle: { type: "string" },
+        brand: { type: "string" },
+        cta: { type: "string" },
+        narration_url: { type: "string", description: "audio_url devolvida por generate_hyperframes_narration." },
+        narration_seconds: { type: "number", description: "seconds devolvido por generate_hyperframes_narration." },
+        captions: {
+          type: "array",
+          description: "captions devolvidas por generate_hyperframes_narration; preserva a sincronia da fala.",
+          items: {
+            type: "object",
+            properties: { texto: { type: "string" }, inicio: { type: "number" }, fim: { type: "number" } },
+            required: ["texto", "inicio", "fim"],
+            additionalProperties: false,
+          },
+        },
+        music_url: { type: "string", description: "URL pública opcional de música. A música é mixada sob a narração." },
+        scenes: {
+          type: "array",
+          description: "Uma ou mais cenas. Use media_url gerada por generate_hyperframes_image ou enviada à Biblioteca.",
+          items: {
+            type: "object",
+            properties: {
+              headline: { type: "string" },
+              body: { type: "string" },
+              media_url: { type: "string" },
+              media_type: { type: "string", enum: ["image", "video"] },
+              media_fit: { type: "string", enum: ["cover", "contain"] },
+              layout: { type: "string", enum: ["media-fullscreen", "media-top", "split-media-text", "headline-overlay", "breaking-news", "closing-card"] },
+              motion: { type: "string", enum: ["fadeIn", "fadeOut", "slideUp", "slideLeft", "slideRight", "scaleIn", "zoomSlow", "panLeft", "panRight"] },
+              transition: { type: "string", enum: ["fade", "crossfade", "slide", "zoom"] },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["title", "duration_seconds", "scenes"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 async function toolHyperframes(env: Env, origin: string, path: string, method = "GET", body?: Record<string, unknown>) {
@@ -4269,6 +4336,107 @@ async function toolHyperframesBytePlus(env: Env, origin: string, body: Record<st
   return data;
 }
 
+
+/** O MCP usa a mesma rota do Studio, portanto voz, cortes de legenda e R2 são idênticos ao modo manual. */
+async function toolHyperframesNarration(env: Env, origin: string, body: Record<string, unknown>) {
+  if (!env.MCP_ACCESS_TOKEN) throw new Error("MCP_ACCESS_TOKEN não está configurado.");
+  const response = await fetch(`${origin}/api/hyperframes-tts`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${env.MCP_ACCESS_TOKEN}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data?.error || `A narração do HyperFrames respondeu ${response.status}`);
+  return data;
+}
+
+const MCP_HYPERFRAMES_LAYOUTS = new Set(["media-fullscreen", "media-top", "split-media-text", "headline-overlay", "breaking-news", "closing-card"]);
+const MCP_HYPERFRAMES_MOTIONS = new Set(["fadeIn", "fadeOut", "slideUp", "slideLeft", "slideRight", "scaleIn", "zoomSlow", "panLeft", "panRight"]);
+const MCP_HYPERFRAMES_TRANSITIONS = new Set(["fade", "crossfade", "slide", "zoom"]);
+
+function mcpText(value: unknown, max = 300): string | undefined {
+  const text = typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+  return text ? text.slice(0, max) : undefined;
+}
+
+function mcpScene(raw: unknown): TemplateSceneInput {
+  const source = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const layout = mcpText(source.layout, 40);
+  const motion = mcpText(source.motion, 40);
+  const transition = mcpText(source.transition, 40);
+  return {
+    headline: mcpText(source.headline),
+    body: mcpText(source.body, 1000),
+    mediaUrl: mcpText(source.media_url, 2000),
+    mediaType: source.media_type === "video" ? "video" : "image",
+    mediaFit: source.media_fit === "contain" ? "contain" : "cover",
+    layout: layout && MCP_HYPERFRAMES_LAYOUTS.has(layout) ? (layout as TemplateSceneInput["layout"]) : undefined,
+    motion: motion && MCP_HYPERFRAMES_MOTIONS.has(motion) ? (motion as TemplateSceneInput["motion"]) : undefined,
+    transition: transition && MCP_HYPERFRAMES_TRANSITIONS.has(transition) ? (transition as TemplateSceneInput["transition"]) : undefined,
+  };
+}
+
+function mcpTimedCaptions(value: unknown): Array<{ texto: string; inicio: number; fim: number }> {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((raw) => {
+    if (!raw || typeof raw !== "object") return [];
+    const item = raw as Record<string, unknown>;
+    const texto = mcpText(item.texto, 240);
+    const inicio = Number(item.inicio);
+    const fim = Number(item.fim);
+    return texto && Number.isFinite(inicio) && Number.isFinite(fim) && inicio >= 0 && fim > inicio
+      ? [{ texto, inicio, fim }]
+      : [];
+  }).slice(0, 160);
+}
+
+async function toolCreateHyperframesComposition(env: Env, origin: string, args: Record<string, unknown>) {
+  const title = mcpText(args.title, 160);
+  if (!title) throw new Error("Informe o título do vídeo.");
+  const durationSeconds = Number(args.duration_seconds);
+  if (!Number.isFinite(durationSeconds) || durationSeconds < 2 || durationSeconds > 120) {
+    throw new Error("duration_seconds deve estar entre 2 e 120.");
+  }
+  if (!Array.isArray(args.scenes) || args.scenes.length === 0) {
+    throw new Error("Informe ao menos uma cena.");
+  }
+
+  const aspectRatio = mcpText(args.aspect_ratio, 10) || "9:16";
+  const dimensions =
+    aspectRatio === "16:9" ? { width: 1920, height: 1080 } :
+    aspectRatio === "1:1" ? { width: 1080, height: 1080 } :
+    aspectRatio === "4:5" ? { width: 1080, height: 1350 } :
+    { width: 1080, height: 1920 };
+  const templateId = mcpText(args.template_id, 80) || "short-video-v1";
+  if (!TEMPLATES.some((template) => template.id === templateId)) {
+    throw new Error("template_id não é um template do HyperFrames Studio.");
+  }
+
+  const narrationSeconds = Number(args.narration_seconds);
+  const html = buildComposition(templateId, {
+    title,
+    subtitle: mcpText(args.subtitle),
+    brand: mcpText(args.brand),
+    cta: mcpText(args.cta),
+    narrationUrl: mcpText(args.narration_url, 2000),
+    narrationSeconds: Number.isFinite(narrationSeconds) && narrationSeconds > 0 ? narrationSeconds : undefined,
+    musicUrl: mcpText(args.music_url, 2000),
+    timedCaptions: mcpTimedCaptions(args.captions),
+    scenes: args.scenes.slice(0, 10).map(mcpScene),
+    width: dimensions.width,
+    height: dimensions.height,
+    durationSeconds: Math.round(durationSeconds * 10) / 10,
+  });
+
+  return toolHyperframes(env, origin, "projects", "POST", {
+    title,
+    templateId,
+    aspectRatio,
+    fps: Number(args.fps) === 24 ? 24 : 30,
+    html,
+  });
+}
+
 /** Executa uma ferramenta pelo nome. Compartilhada com o agente Max — ver TOOLS. */
 export async function callTool(env: Env, name: string, args: Record<string, unknown>, origin: string): Promise<unknown> {
   switch (name) {
@@ -4290,6 +4458,10 @@ export async function callTool(env: Env, name: string, args: Record<string, unkn
       return toolHyperframesBytePlus(env, origin, { kind: "video", prompt: args.prompt, ratio: args.ratio, duration: args.duration, model: args.model });
     case "get_hyperframes_media_status":
       return toolHyperframesBytePlus(env, origin, { action: "status", jobId: args.job_id });
+    case "generate_hyperframes_narration":
+      return toolHyperframesNarration(env, origin, { text: args.text, voice: args.voice });
+    case "create_hyperframes_composition":
+      return toolCreateHyperframesComposition(env, origin, args);
     case "list_accounts":
       return toolListAccounts(env, args);
     case "create_post":
