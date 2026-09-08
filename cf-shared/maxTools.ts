@@ -121,7 +121,11 @@ export function isHeavyTool(name: string): boolean {
   // Estas duas ações chamam o HyperFrames diretamente: imagem retorna o
   // resultado e vídeo só cria o job para polling. Portanto não prendem o Max
   // numa espera longa e devem permanecer disponíveis no MCP.
-  if (name === "generate_hyperframes_image" || name === "generate_hyperframes_video") return false;
+  if (
+    name === "generate_hyperframes_image" ||
+    name === "generate_hyperframes_video" ||
+    name === "generate_hyperframes_narration"
+  ) return false;
   return HEAVY_PREFIXES.some((p) => name === p || name.startsWith(p));
 }
 
