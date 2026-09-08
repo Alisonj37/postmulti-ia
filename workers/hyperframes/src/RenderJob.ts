@@ -52,7 +52,11 @@ const JOB_TTL_SECONDS = 60 * 60 * 24 * 7;
  * mensagem DELE, que diz o que travou. Este é a rede de baixo, para o caso de
  * o próprio container não responder mais.
  */
-// O container faz duas fases consecutivas: até 10 min de captura do\n// HyperFrames e até 3 min de mux de áudio. Com 12 min aqui, um render que\n// chegou normalmente a \"adicionando narração\" era abortado antes de o\n// FFmpeg poder terminar. A margem adicional cobre probe e preparação.\nconst CONTAINER_TIMEOUT_MS = 16 * 60 * 1000;
+// O container faz duas fases consecutivas: até 10 min de captura do
+// HyperFrames e até 3 min de mux de áudio. Com 12 min aqui, um render que
+// chegou normalmente a "adicionando narração" era abortado antes de o
+// FFmpeg poder terminar. A margem adicional cobre probe e preparação.
+const CONTAINER_TIMEOUT_MS = 16 * 60 * 1000;
 
 /** Falar uma frase leva segundos; um minuto é folga com sobra. */
 const TTS_TIMEOUT_MS = 60_000;
@@ -160,7 +164,8 @@ export class RenderJob extends Container<Env> {
   // vídeo: com sleepAfter menor que o teto do job, o Container dormia no meio
   // de um render longo e a requisição morria sem virar erro. Na tela isso vira
   // barra girando para sempre.
-  // Deve exceder o teto completo do job, inclusive a etapa de áudio.\n  sleepAfter = "26m";
+  // Deve exceder o teto completo do job, inclusive a etapa de áudio.
+  sleepAfter = "26m";
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
