@@ -27,6 +27,8 @@ interface R2Bucket {
 
 interface Env {
   APP_PASSWORD?: string;
+  /** Mesmo token que autentica o MCP; permite que a ferramenta use a rota sem cookie. */
+  MCP_ACCESS_TOKEN?: string;
   HYPERFRAMES_ENABLED?: string;
   HYPERFRAMES_WORKER_URL?: string;
   HYPERFRAMES_SECRET?: string;
@@ -73,7 +75,15 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
   if (request.method !== "POST") return json({ error: "Método não suportado" }, 405);
   if (!hyperframesEnabled(env.HYPERFRAMES_ENABLED)) return json({ error: "HyperFrames está desligado" }, 503);
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // A tela usa sessão; o MCP usa o mesmo bearer token que protege todas as
+  // demais ferramentas. Ambos passam pelo mesmo fluxo de TTS e R2.
+  const bearer = request.headers.get("authorization") || "";
+  const autorizadoPeloMcp =
+    Boolean(env.MCP_ACCESS_TOKEN) && bearer === `Bearer ${env.MCP_ACCESS_TOKEN}`;
+  if (!autorizadoPeloMcp && !(await requireSession(request, env))) {
+    return json({ error: "Não autorizado — faça login" }, 401);
+  }
 
   if (!env.HYPERFRAMES_WORKER_URL || !env.HYPERFRAMES_SECRET) {
     return json(
