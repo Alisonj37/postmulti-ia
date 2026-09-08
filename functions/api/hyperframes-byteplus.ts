@@ -4,6 +4,8 @@ import { copyToBucket, type R2Bucket } from "../../cf-shared/mediaStore";
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
 import { fetchWithTimeout, withTimeout } from "../../cf-shared/timeout";
+import { MEDIA_KEY, addItems, type MediaItem } from "../../cf-shared/mediaLibrary";
+import { readList, writeList } from "../../cf-shared/kvStore";
 
 interface KvNamespace {
   get(key: string): Promise<string | null>;
@@ -164,6 +166,40 @@ async function downloadToR2(env: Env, source: string, kind: MediaKind, origin: s
   return copied.url;
 }
 
+function titleForLibrary(job: BytePlusJob): string {
+  const provider = job.kind === "image" ? "Seedream" : "Seedance";
+  const summary = job.prompt.replace(/\s+/g, " ").trim().slice(0, 100);
+  return summary ? `${provider} — ${summary}` : `${provider} — geração do HyperFrames Studio`;
+}
+
+/**
+ * Uma geração BytePlus só fica reaproveitável quando também entra no acervo.
+ * O registro é idempotente por URL e falhar aqui nunca invalida a mídia já
+ * entregue ao usuário.
+ */
+async function registerCompletedMedia(env: Env, job: BytePlusJob, origin: string): Promise<void> {
+  if (!env.PMIA_KV || job.status !== "completed" || !job.url) return;
+  try {
+    const mediaPrefix = `${origin.replace(/\/$/, "")}/media/`;
+    const isStoredCopy = job.url.startsWith(mediaPrefix);
+    const current = await readList<MediaItem>(env.PMIA_KV, MEDIA_KEY);
+    const next = addItems(current, [{
+      url: job.url,
+      kind: job.kind,
+      title: titleForLibrary(job),
+      source: job.kind === "image" ? "BytePlus / Seedream" : "BytePlus / Seedance",
+      folder: "HyperFrames Studio",
+      storedUrl: isStoredCopy ? job.url : undefined,
+      storedKey: isStoredCopy ? job.url.slice(mediaPrefix.length) : undefined,
+    }]);
+    if (next !== current) await writeList(env.PMIA_KV, MEDIA_KEY, next);
+  } catch (error) {
+    // A Biblioteca é um passo de conveniência; não pode transformar uma geração
+    // válida em erro para quem está criando a mídia.
+    console.warn("Não foi possível registrar a mídia BytePlus na Biblioteca.", error);
+  }
+}
+
 async function createImage(env: Env, prompt: string, ratio: string, model?: string): Promise<BytePlusJob> {
   const size = ratio === "16:9" ? "2560x1440" : ratio === "1:1" ? "1920x1920" : ratio === "4:5" ? "1728x2160" : "1440x2560";
   const payload = await byteplus(env, "/images/generations", {
@@ -240,7 +276,9 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
     const id = String(body.jobId || "");
     const raw = await configuredEnv.PMIA_KV?.get(jobKey(id));
     if (!raw) return json({ error: "Geração não encontrada." }, 404);
-    const job = await refreshVideo(configuredEnv, JSON.parse(raw) as BytePlusJob, new URL(request.url).origin);
+    const origin = new URL(request.url).origin;
+    const job = await refreshVideo(configuredEnv, JSON.parse(raw) as BytePlusJob, origin);
+    await registerCompletedMedia(configuredEnv, job, origin);
     return json({ job });
   }
 
@@ -258,6 +296,7 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
     if (job.url) job.url = await downloadToR2(configuredEnv, job.url, kind, new URL(request.url).origin, job.id);
     job.updatedAt = Date.now();
     await save(configuredEnv, job);
+    await registerCompletedMedia(configuredEnv, job, new URL(request.url).origin);
     return json({ job }, kind === "video" ? 202 : 201);
   } catch (error) {
     return json({ error: error instanceof Error ? error.message : "Não foi possível gerar a mídia no BytePlus." }, 502);
