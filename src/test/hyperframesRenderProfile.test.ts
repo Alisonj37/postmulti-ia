@@ -43,7 +43,8 @@ describe("perfil de render HyperFrames", () => {
     expect(args).toEqual(expect.arrayContaining(["-q", "standard", "--crf", "18"]));
 
     const final = finalizeArgs(profile, "raw.mp4", "out.mp4");
-    expect(final).toEqual(expect.arrayContaining(["-c:v", "copy", "-c:a", "aac", "-ar", "48000", "-b:a", "160k", "+faststart"]));
+    expect(final).toEqual(expect.arrayContaining(["-nostdin", "-c:v", "copy", "-an", "+faststart"]));
+    expect(final.join(" ")).not.toContain("-c:a");
     expect(final.join(" ")).not.toContain("scale=720:1280");
   });
 });
