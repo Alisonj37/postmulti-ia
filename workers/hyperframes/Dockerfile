@@ -1,7 +1,7 @@
 # Renderer do HyperFrames Studio.
 #
 # ORIGEM: adaptado do Dockerfile.render OFICIAL que vem dentro do pacote
-# hyperframes (dist/docker/Dockerfile.render), lido da versão 0.8.17 — não de
+# hyperframes (dist/docker/Dockerfile.render), lido originalmente da versão 0.8.17 — não de
 # tutorial. O plano de implantação trazia um Dockerfile "conceitual" que
 # instalava só `chromium` e exportava CHROME_PATH; ele erraria em três pontos
 # que só apareceriam depois, na hora de renderizar:
@@ -23,7 +23,7 @@
 FROM --platform=linux/amd64 node:22-bookworm-slim
 
 # Versões fixas. O plano é explícito: nada de "latest" em produção.
-ARG HYPERFRAMES_VERSION=0.8.17
+ARG HYPERFRAMES_VERSION=0.8.31
 
 # Resolvido pelo smoke test #15. Versão fixa para que um novo release do canal
 # stable não altere Chromium e renderer no mesmo deploy sem revisão.

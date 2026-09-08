@@ -144,7 +144,7 @@ function progressFromOutput(text) {
 }
 
 /**
- * O HyperFrames 0.8.17 tem um defeito no mux interno quando a composição
+ * Versões anteriores do HyperFrames têm um defeito no mux interno quando a composição
  * contém <audio>: os quadros são capturados, mas a etapa final pode truncar ou
  * nunca terminar. A composição manda um manifesto JSON; capturamos vídeo puro
  * e criamos a única faixa AAC aqui, com FFmpeg.
