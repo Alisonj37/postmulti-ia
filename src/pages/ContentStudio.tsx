@@ -43,7 +43,6 @@ import { hasBlockers, runPreflight, type PreflightIssue } from "../../cf-shared/
 import { factsToNotes } from "../../cf-shared/productLookup";
 import { buildArticleJsonLd } from "../../cf-shared/schema";
 import {
-  LENGTH_LABELS,
   LENGTH_TARGETS,
   buildOutlinePrompt,
   buildSectionPrompt,
@@ -66,13 +65,31 @@ import { AffiliateLinksPanel } from "@/components/AffiliateLinksPanel";
 import { findInCatalog, ambiguousMatches, type AffiliateLink } from "../../cf-shared/affiliateCatalog";
 import { apiFetch } from "@/lib/apiClient";
 import { ContentAutomationPanel } from "@/components/content-studio/ContentAutomationPanel";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import { Destacado } from "@/components/Destacado";
+import type { ChaveDeTexto } from "@/lib/i18n";
 
 const AMAZON_TAG_KEY = "amazon_associate_tag";
 const DISCLOSURE_KEY = "affiliate_disclosure";
 
 const emptySite = { id: "", label: "", baseUrl: "", username: "", appPassword: "" };
 
+/**
+ * O rótulo de cada tamanho de artigo, por CHAVE de tradução.
+ *
+ * LENGTH_LABELS, no cf-shared, é texto fixo em português. Aqui só o nome da
+ * chave mora no módulo — a tradução acontece na renderização, onde o hook
+ * existe. Constante de módulo não pode chamar hook.
+ */
+const TAMANHOS = {
+  curto: "cs.tamanhoCurto",
+  padrao: "cs.tamanhoPadrao",
+  longo: "cs.tamanhoLongo",
+  completo: "cs.tamanhoCompleto",
+} as const satisfies Record<ArticleLength, ChaveDeTexto>;
+
 export default function ContentStudio() {
+  const { t } = useIdioma();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -205,15 +222,12 @@ export default function ContentStudio() {
       const tagSynced = await setApiKeyLocal(AMAZON_TAG_KEY, amazonTag.trim());
       const disclosureSynced = await setApiKeyLocal(DISCLOSURE_KEY, disclosure.trim());
       if (tagSynced && disclosureSynced) {
-        toast.success("Configuração de afiliado salva");
+        toast.success(t("cs.configSalva"));
       } else {
-        toast.error(
-          "⚠️ Salvo só neste navegador — não sincronizou com o servidor. create_article e a publicação automática ainda vão gerar links SEM a tag de afiliado. Verifique sua conexão e salve de novo.",
-          { duration: 14000 },
-        );
+        toast.error(t("cs.configNaoSincronizou"), { duration: 14000 });
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao salvar");
+      toast.error(err instanceof Error ? err.message : t("cs.erroSalvar"));
     } finally {
       setSavingConfig(false);
     }
@@ -221,7 +235,7 @@ export default function ContentStudio() {
 
   const handleSaveSite = async () => {
     if (!siteForm.label || !siteForm.baseUrl || !siteForm.username) {
-      toast.error("Preencha nome, endereço e usuário do site");
+      toast.error(t("cs.preenchaSite"));
       return;
     }
     setSavingSite(true);
@@ -236,12 +250,12 @@ export default function ContentStudio() {
       // Credencial que não conecta é salva assim mesmo, mas com o aviso na
       // cara: descobrir isso só na hora de publicar é pior.
       if (warning) toast.warning(warning, { duration: 12000 });
-      else toast.success("Site salvo e conectado!");
+      else toast.success(t("cs.siteSalvo"));
       setSiteForm(emptySite);
       setShowSiteForm(false);
       loadSites();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao salvar o site", { duration: 12000 });
+      toast.error(err instanceof Error ? err.message : t("cs.erroSalvarSite"), { duration: 12000 });
     } finally {
       setSavingSite(false);
     }
@@ -251,8 +265,8 @@ export default function ContentStudio() {
     setTestingSite(true);
     try {
       const r = await testSite(id);
-      if (r.ok) toast.success(`Conectado como ${r.user}`);
-      else toast.error(r.error || "Falha ao conectar", { duration: 12000 });
+      if (r.ok) toast.success(t("cs.conectadoComo", { usuario: r.user ?? "" }));
+      else toast.error(r.error || t("cs.falhaConectar"), { duration: 12000 });
     } finally {
       setTestingSite(false);
     }
@@ -261,7 +275,7 @@ export default function ContentStudio() {
   const handleReadProduct = async () => {
     const url = productUrl.trim();
     if (!url) {
-      toast.error("Cole o link do produto");
+      toast.error(t("cs.coleLinkProduto"));
       return;
     }
     setReading(true);
@@ -269,9 +283,9 @@ export default function ContentStudio() {
       const r = await extractFromUrl(url);
       setProductNotes(r.content.slice(0, 6000));
       if (r.title) setTopic((t) => t || r.title!);
-      toast.success("Página do produto lida. Revise as informações antes de gerar.");
+      toast.success(t("cs.paginaLida"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Não consegui ler a página do produto", { duration: 12000 });
+      toast.error(err instanceof Error ? err.message : t("cs.erroLerPagina"), { duration: 12000 });
     } finally {
       setReading(false);
     }
@@ -295,22 +309,22 @@ export default function ContentStudio() {
     setProductUrl(entry.productUrl);
     if (entry.affiliateUrl) setMlAffiliateUrl(entry.affiliateUrl);
     if (entry.notes && !productNotes.trim()) setProductNotes(entry.notes);
-    toast.success(`Link de "${entry.name}" carregado do seu catálogo.`);
+    toast.success(t("cs.linkCarregado", { nome: entry.name }));
   };
 
   const handleSearchProducts = async () => {
     const term = productQuery.trim();
     if (!term) {
-      toast.error("Digite o que você quer pesquisar");
+      toast.error(t("cs.digiteBusca"));
       return;
     }
     setSearching(true);
     try {
       const found = await searchProducts(term);
       setCandidates(found);
-      if (found.length === 0) toast.info("Nenhum produto encontrado para esse termo.");
+      if (found.length === 0) toast.info(t("cs.nadaEncontrado"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro na busca", { duration: 12000 });
+      toast.error(err instanceof Error ? err.message : t("cs.erroBusca"), { duration: 12000 });
     } finally {
       setSearching(false);
     }
@@ -330,19 +344,19 @@ export default function ContentStudio() {
     try {
       const details = await getProductDetails(c.externalId);
       setProductNotes(factsToNotes(details));
-      toast.success("Ficha técnica carregada. Revise antes de gerar.");
+      toast.success(t("cs.fichaCarregada"));
     } catch {
-      toast.info("Peguei o produto, mas não consegui a ficha completa — complete as informações à mão.");
+      toast.info(t("cs.fichaIncompleta"));
     }
   };
 
   const handleGenerate = async () => {
     if (!topic.trim()) {
-      toast.error(mode === "review" ? "Informe o produto" : "Informe o tema do artigo");
+      toast.error(mode === "review" ? t("cs.informeProduto") : t("cs.informeTema"));
       return;
     }
     if (mode === "comparativo" && comparadosLimpos.length < 2) {
-      toast.error("O comparativo precisa de pelo menos 2 produtos");
+      toast.error(t("cs.comparativoMinimo"));
       return;
     }
     setGenerating(true);
@@ -376,7 +390,7 @@ export default function ContentStudio() {
         // Pauta primeiro, seções depois: uma chamada só para 3.000 palavras é
         // cortada no meio e as últimas seções repetem as primeiras.
         const budget = planSectionBudget(LENGTH_TARGETS[length]);
-        setProgress("Montando a pauta...");
+        setProgress(t("cs.montandoPauta"));
         const plan = parseOutline(
           (await generateRaw(buildOutlinePrompt(brief, LENGTH_TARGETS[length], budget.count), modelId, OUTLINE_MAX_TOKENS)).content,
           budget.wordsEach,
@@ -386,21 +400,21 @@ export default function ContentStudio() {
         // não o que começou: com várias no ar ao mesmo tempo, "escrevendo a
         // seção 3" não quer mais dizer nada.
         let prontas = 0;
-        setProgress(`Escrevendo ${plan.sections.length} seções…`);
+        setProgress(t("cs.escrevendoSecoes", { quantas: plan.sections.length }));
         const partes = await writeSections(
           plan,
           async (i) => {
             const html = cleanSectionHtml(
               (await generateRaw(buildSectionPrompt(brief, plan, i), modelId, maxTokensForWords(plan.sections[i].targetWords))).content,
             );
-            setProgress(`${++prontas} de ${plan.sections.length} seções prontas`);
+            setProgress(t("cs.secoesProntas", { prontas: ++prontas, total: plan.sections.length }));
             return html;
           },
           // Uma seção que falha não derruba o artigo, mas some do texto —
           // então precisa aparecer, não sumir junto.
-          (heading, motivo) => toast.warning(`Seção "${heading}" falhou: ${motivo}`),
+          (heading, motivo) => toast.warning(t("cs.secaoFalhou", { titulo: heading, motivo })),
         );
-        if (partes.length === 0) throw new Error("Nenhuma seção foi escrita. Tente de novo ou troque o modelo.");
+        if (partes.length === 0) throw new Error(t("cs.nenhumaSecao"));
 
         parsed = {
           title: plan.title,
@@ -425,15 +439,12 @@ export default function ContentStudio() {
       const found = findFirsthandClaims(`${parsed.bodyHtml} ${parsed.quickAnswer}`, experience);
       setClaims(found);
       if (found.length > 0) {
-        toast.warning(
-          `O texto afirma teste pessoal (${found.join(", ")}), mas o modo é análise por pesquisa. Gere de novo ou corrija antes de publicar.`,
-          { duration: 14000 },
-        );
+        toast.warning(t("cs.avisoTestePessoal", { trechos: found.join(", ") }), { duration: 14000 });
       } else {
-        toast.success("Artigo gerado! Revise antes de publicar.");
+        toast.success(t("cs.artigoGerado"));
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao gerar o artigo", { duration: 12000 });
+      toast.error(err instanceof Error ? err.message : t("cs.erroGerar"), { duration: 12000 });
     } finally {
       setGenerating(false);
       setProgress("");
@@ -465,14 +476,14 @@ export default function ContentStudio() {
         engine: "workers-ai",
         ...apiKeys,
       });
-      if (error) throw new Error(edgeErrorMessage(error, "Erro ao gerar a capa"));
+      if (error) throw new Error(edgeErrorMessage(error, t("cs.erroGerarCapa")));
       if (data?.error) throw new Error(data.error);
       const url = data?.imageUrls?.[0];
-      if (!url) throw new Error("A geração não devolveu imagem.");
+      if (!url) throw new Error(t("cs.geracaoSemImagem"));
       setFeaturedImageUrl(url);
-      toast.success("Capa gerada. Ela vira a imagem destacada do post.");
+      toast.success(t("cs.capaGerada"));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Erro ao gerar a capa", { duration: 12000 });
+      toast.error(e instanceof Error ? e.message : t("cs.erroGerarCapa"), { duration: 12000 });
     } finally {
       setGeneratingCover(false);
     }
@@ -501,12 +512,14 @@ export default function ContentStudio() {
         // Link sem rastreio não vira botão: mandaria o leitor à loja sem pagar
         // comissão, que é o pior resultado num artigo monetizado.
         ctaUrl: r.problem ? undefined : r.url,
-        ctaLabel: r.marketplace === "amazon" ? "Ver na Amazon" : "Ver preço",
+        ctaLabel: r.marketplace === "amazon" ? t("cs.verNaAmazon") : t("cs.verPreco"),
         imageUrl: achado.entry.imageUrl,
       };
     }
     return mapa;
-  }, [mode, comparadosLimpos, catalog, amazonTag, disclosure]);
+    // `t` entra nas dependências porque o rótulo do botão de compra sai
+    // daqui: trocar de idioma tem que reescrever "Ver na Amazon" na prévia.
+  }, [mode, comparadosLimpos, catalog, amazonTag, disclosure, t]);
 
   const finalHtml = useMemo(() => {
     if (!content) return "";
@@ -517,7 +530,7 @@ export default function ContentStudio() {
     // qualquer caminho que não passe por esta tela.
     const html = assembleArticleHtml(content, {
       ctaUrl: affiliate?.url,
-      ctaLabel: affiliate?.marketplace === "amazon" ? "Ver preço atual na Amazon" : "Ver no Mercado Livre",
+      ctaLabel: affiliate?.marketplace === "amazon" ? t("cs.verPrecoAmazon") : t("cs.verNoMl"),
       ctaProblem: affiliate?.problem,
       videoHtml: videoEmbed?.html,
       videoPending: videoMode === "later",
@@ -551,7 +564,7 @@ export default function ContentStudio() {
       comparedLinks,
     });
     return mode === "review" || mode === "comparativo" ? ensureDisclosure(html, disclosure) : html;
-  }, [content, affiliate, mode, disclosure, videoEmbed, videoMode, siteId, productUrl, featuredImageUrl, sites, topic, comparedLinks]);
+  }, [content, affiliate, mode, disclosure, videoEmbed, videoMode, siteId, productUrl, featuredImageUrl, sites, topic, comparedLinks, t]);
 
 
   const preflight: PreflightIssue[] = useMemo(() => {
@@ -592,7 +605,7 @@ export default function ContentStudio() {
       const { content: raw } = await generateRaw(prompt, modelId);
       navigate("/publicar-direto", { state: { scrapedContent: trimToChannel(raw, socialChannel) } });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao gerar o post", { duration: 12000 });
+      toast.error(err instanceof Error ? err.message : t("cs.erroGerarPost"), { duration: 12000 });
     } finally {
       setSocialBusy(false);
     }
@@ -601,23 +614,23 @@ export default function ContentStudio() {
   const handlePublish = async () => {
     if (!content) return;
     if (!siteId) {
-      toast.error("Escolha o site de destino");
+      toast.error(t("cs.escolhaDestino"));
       return;
     }
     // O preflight não é decoração: com bloqueio pendente a publicação para
     // aqui, no cliente e de novo no servidor (que aplica a divulgação).
     if (blocked) {
-      toast.error("Resolva os bloqueios do preflight antes de publicar.");
+      toast.error(t("cs.resolvaBloqueios"));
       return;
     }
     if (publishStatus === "future") {
       const quando = new Date(scheduledAt);
       if (!scheduledAt || Number.isNaN(quando.getTime())) {
-        toast.error("Escolha a data e a hora do agendamento.");
+        toast.error(t("cs.escolhaDataHora"));
         return;
       }
       if (quando.getTime() < Date.now() + 60_000) {
-        toast.error("Agende com pelo menos um minuto de antecedência — antes disso o WordPress publica na hora.");
+        toast.error(t("cs.agendeComAntecedencia"));
         return;
       }
     }
@@ -645,15 +658,15 @@ export default function ContentStudio() {
         setResult({ url: r.url, status: r.status || publishStatus });
         toast.success(
           publishStatus === "draft"
-            ? "Rascunho criado no site!"
+            ? t("cs.rascunhoCriadoSite")
             : publishStatus === "future"
-              ? "Artigo agendado no site! 🗓️"
-              : "Artigo publicado!",
+              ? t("cs.artigoAgendado")
+              : t("cs.artigoPublicado"),
         );
       }
       (r.warnings || []).forEach((w) => toast.warning(w, { duration: 10000 }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao publicar", { duration: 14000 });
+      toast.error(err instanceof Error ? err.message : t("comum.erroPublicar"), { duration: 14000 });
     } finally {
       setPublishing(false);
     }
@@ -663,7 +676,7 @@ export default function ContentStudio() {
     <div className="p-4 sm:p-6 space-y-5 max-w-5xl">
       <CabecalhoDaPagina
         titulo="Content Studio"
-        subtitulo="Artigos de review com link de afiliado e artigos comuns para os seus sites — otimizados para busca (SEO), resposta direta (AEO) e citação por IA (GEO)."
+        subtitulo={t("cs.subtitulo")}
         Icone={Store}
       />
 
@@ -674,7 +687,7 @@ export default function ContentStudio() {
         <CollapsibleTrigger asChild>
           <Button variant="outline" size="sm" className="gap-2 text-xs">
             <Globe className="w-4 h-4 text-primary" />
-            Sites WordPress ({sites.length})
+            {t("cs.sitesWordpress", { quantos: sites.length })}
             <ChevronDown className={`w-4 h-4 transition-transform ${sitesOpen ? "rotate-180" : ""}`} />
           </Button>
         </CollapsibleTrigger>
@@ -695,7 +708,7 @@ export default function ContentStudio() {
                     variant="outline"
                     onClick={async () => {
                       await deleteSite(s.id);
-                      toast.success("Site removido");
+                      toast.success(t("cs.siteRemovido"));
                       loadSites();
                     }}
                   >
@@ -709,41 +722,39 @@ export default function ContentStudio() {
               <div className="rounded-lg border border-border p-3 space-y-2">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                   <div>
-                    <Label className="text-xs">Nome</Label>
-                    <Input value={siteForm.label} onChange={(e) => setSiteForm({ ...siteForm, label: e.target.value })} placeholder="Blog de Tecnologia" className="text-sm bg-accent/20 border-border" />
+                    <Label className="text-xs">{t("cs.nome")}</Label>
+                    <Input value={siteForm.label} onChange={(e) => setSiteForm({ ...siteForm, label: e.target.value })} placeholder={t("cs.exemploBlog")} className="text-sm bg-accent/20 border-border" />
                   </div>
                   <div>
-                    <Label className="text-xs">Endereço</Label>
+                    <Label className="text-xs">{t("cs.endereco")}</Label>
                     <Input value={siteForm.baseUrl} onChange={(e) => setSiteForm({ ...siteForm, baseUrl: e.target.value })} placeholder="https://meusite.com.br" className="text-sm bg-accent/20 border-border" />
                   </div>
                   <div>
-                    <Label className="text-xs">Usuário do WordPress (não o e-mail)</Label>
+                    <Label className="text-xs">{t("cs.usuarioWp")}</Label>
                     <Input value={siteForm.username} onChange={(e) => setSiteForm({ ...siteForm, username: e.target.value })} placeholder="admin" className="text-sm bg-accent/20 border-border" />
                   </div>
                   <div>
-                    <Label className="text-xs">Application Password</Label>
+                    <Label className="text-xs">{t("cs.senhaApp")}</Label>
                     <Input type="password" value={siteForm.appPassword} onChange={(e) => setSiteForm({ ...siteForm, appPassword: e.target.value })} placeholder="abcd EFGH ijkl MNOP" className="text-sm bg-accent/20 border-border" />
                   </div>
                 </div>
                 <p className="text-[11px] text-muted-foreground flex gap-1.5">
                   <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-blue-400" />
-                  No WordPress: Usuários → seu perfil → "Senhas de aplicativo". Use o <strong>nome de usuário</strong>, não o
-                  e-mail, e um usuário com papel de Autor ou superior. O endereço é sempre salvo em <code>https://</code> —
-                  em <code>http://</code> o servidor perde as credenciais no redirecionamento.
+                  <Destacado texto={t("cs.ajudaSenhaApp")} />
                 </p>
                 <div className="flex gap-2">
                   <Button size="sm" onClick={handleSaveSite} disabled={savingSite} className="gap-2">
                     {savingSite ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                    Salvar site
+                    {t("cs.salvarSite")}
                   </Button>
                   <Button size="sm" variant="outline" onClick={() => { setShowSiteForm(false); setSiteForm(emptySite); }}>
-                    Cancelar
+                    {t("comum.cancelar")}
                   </Button>
                 </div>
               </div>
             ) : (
               <Button size="sm" variant="outline" className="gap-1" onClick={() => setShowSiteForm(true)}>
-                <Plus className="w-4 h-4" /> Adicionar site
+                <Plus className="w-4 h-4" /> {t("cs.adicionarSite")}
               </Button>
             )}
           </div>
@@ -755,18 +766,18 @@ export default function ContentStudio() {
         <CollapsibleTrigger asChild>
           <Button variant="outline" size="sm" className="gap-2 text-xs">
             <Link2 className="w-4 h-4 text-primary" />
-            Configuração de afiliado
+            {t("cs.configAfiliado")}
             <ChevronDown className={`w-4 h-4 transition-transform ${configOpen ? "rotate-180" : ""}`} />
           </Button>
         </CollapsibleTrigger>
         <CollapsibleContent className="mt-2">
           <div className="glass rounded-xl p-4 space-y-3">
             <div>
-              <Label className="text-xs">Tag de associado da Amazon</Label>
+              <Label className="text-xs">{t("cs.tagAmazon")}</Label>
               <Input value={amazonTag} onChange={(e) => setAmazonTag(e.target.value)} placeholder="seusite-20" className="text-sm bg-accent/20 border-border" />
             </div>
             <div>
-              <Label className="text-xs">Texto de divulgação (obrigatório por lei e pelo programa)</Label>
+              <Label className="text-xs">{t("cs.textoDivulgacao")}</Label>
               <Textarea
                 value={disclosure}
                 onChange={(e) => setDisclosure(e.target.value)}
@@ -774,22 +785,18 @@ export default function ContentStudio() {
                 className="min-h-[70px] text-sm bg-accent/20 border-border"
               />
               <p className="text-[11px] text-muted-foreground mt-1">
-                Deixe vazio para usar o texto padrão. Ele é inserido no topo de todo artigo de review — não dá para
-                desligar, porque omitir é infração do programa de Associados e do CDC.
+                {t("cs.ajudaDivulgacao")}
               </p>
             </div>
             <div className="rounded-lg border border-border/60 p-2.5">
-              <p className="text-xs font-medium text-foreground mb-1">Mercado Livre</p>
+              <p className="text-xs font-medium text-foreground mb-1">{t("cs.mercadoLivre")}</p>
               <p className="text-[11px] text-muted-foreground">
-                Não existe campo de ID aqui porque o Mercado Livre não funciona como a Amazon. Na Amazon, a tag acima é
-                anexada a qualquer link de produto. No ML, <strong>cada produto tem seu próprio link de afiliado</strong>,
-                gerado na Central de Afiliados — não há parâmetro público que transforme a URL comum em link rastreado.
-                Por isso o campo do link fica junto do produto, no formulário abaixo, e não aqui.
+                <Destacado texto={t("cs.ajudaMercadoLivre")} />
               </p>
             </div>
             <Button size="sm" onClick={saveConfig} disabled={savingConfig} className="gap-2">
               {savingConfig ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-              Salvar configuração
+              {t("cs.salvarConfig")}
             </Button>
           </div>
         </CollapsibleContent>
@@ -806,39 +813,38 @@ export default function ContentStudio() {
         <CollapsibleTrigger asChild>
           <Button variant="outline" size="sm" className="gap-2 text-xs">
             <BarChart3 className="w-4 h-4 text-primary" />
-            Desempenho dos links
+            {t("cs.desempenhoLinks")}
             <ChevronDown className={`w-4 h-4 transition-transform ${statsOpen ? "rotate-180" : ""}`} />
           </Button>
         </CollapsibleTrigger>
         <CollapsibleContent className="mt-2">
           <div className="glass rounded-xl p-4 space-y-3">
             {!stats ? (
-              <p className="text-xs text-muted-foreground">Carregando…</p>
+              <p className="text-xs text-muted-foreground">{t("comum.carregando")}</p>
             ) : stats.summary.totalClicks === 0 ? (
               <p className="text-xs text-muted-foreground">
-                Nenhum clique registrado ainda. Os números começam a aparecer depois que um artigo publicado por aqui
-                receber visitas — o registro é feito pelo próprio artigo, sem mudar o destino do link.
+                {t("cs.semCliquesAinda")}
               </p>
             ) : (
               <>
                 <div className="flex flex-wrap gap-4">
                   <div>
                     <p className="text-2xl font-bold text-foreground">{stats.summary.totalClicks}</p>
-                    <p className="text-[11px] text-muted-foreground">cliques no total</p>
+                    <p className="text-[11px] text-muted-foreground">{t("cs.cliquesTotal")}</p>
                   </div>
                   <div>
                     <p className="text-2xl font-bold text-foreground">{stats.summary.clicksLast30Days}</p>
-                    <p className="text-[11px] text-muted-foreground">nos últimos 30 dias</p>
+                    <p className="text-[11px] text-muted-foreground">{t("cs.ultimos30")}</p>
                   </div>
                   <div>
                     <p className="text-2xl font-bold text-foreground">{stats.totalPublicados}</p>
-                    <p className="text-[11px] text-muted-foreground">artigos publicados</p>
+                    <p className="text-[11px] text-muted-foreground">{t("cs.artigosPublicados")}</p>
                   </div>
                 </div>
 
                 {stats.summary.byProduct.length > 0 && (
                   <div>
-                    <p className="text-xs font-medium text-foreground mb-1">Produtos com mais clique</p>
+                    <p className="text-xs font-medium text-foreground mb-1">{t("cs.produtosMaisClique")}</p>
                     {stats.summary.byProduct.slice(0, 5).map((p) => (
                       <p key={`${p.marketplace}:${p.productId}`} className="text-[11px] text-muted-foreground">
                         {p.productId} {p.marketplace ? `· ${p.marketplace}` : ""} — {p.clicks}
@@ -849,7 +855,7 @@ export default function ContentStudio() {
 
                 {stats.summary.byArticle.length > 0 && (
                   <div>
-                    <p className="text-xs font-medium text-foreground mb-1">Artigos com mais clique</p>
+                    <p className="text-xs font-medium text-foreground mb-1">{t("cs.artigosMaisClique")}</p>
                     {stats.summary.byArticle.slice(0, 5).map((a) => (
                       <p key={`${a.siteId}:${a.slug}`} className="text-[11px] text-muted-foreground">/{a.slug} — {a.clicks}</p>
                     ))}
@@ -860,14 +866,14 @@ export default function ContentStudio() {
 
             {stats && stats.semCliques.length > 0 && (
               <div>
-                <p className="text-xs font-medium text-amber-400 mb-1">Publicados sem nenhum clique</p>
+                <p className="text-xs font-medium text-amber-400 mb-1">{t("cs.publicadosSemClique")}</p>
                 {/* É a métrica mais acionável do painel: com visita e zero
                     clique, o problema é a CTA ou a escolha do produto. */}
                 {stats.semCliques.slice(0, 5).map((a) => (
                   <p key={a.slug} className="text-[11px] text-muted-foreground">{a.title || a.slug}</p>
                 ))}
                 <p className="text-[11px] text-muted-foreground mt-1">
-                  Se um deles tem visita e nenhum clique, o problema é a chamada ou o produto escolhido — não o texto.
+                  {t("cs.dicaSemClique")}
                 </p>
               </div>
             )}
@@ -884,7 +890,7 @@ export default function ContentStudio() {
               onClick={() => setMode(m)}
               className={`px-3 py-1.5 rounded-lg border text-xs transition ${mode === m ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground"}`}
             >
-              {m === "review" ? "Review de produto" : m === "comparativo" ? "Comparativo" : "Artigo comum"}
+              {m === "review" ? t("cs.modoReview") : m === "comparativo" ? t("cs.modoComparativo") : t("cs.modoArtigo")}
             </button>
           ))}
         </div>
@@ -896,31 +902,31 @@ export default function ContentStudio() {
                 ainda não foi cadastrado. */}
             <div className="rounded-lg border border-border p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <Label className="text-xs">Meus links de afiliado ({catalog.length} produto(s))</Label>
+                <Label className="text-xs">{t("cs.meusLinks", { quantos: catalog.length })}</Label>
                 <Button variant="ghost" size="sm" className="text-xs h-7" onClick={() => setCatalogOpen((v) => !v)}>
-                  {catalogOpen ? "Fechar" : "Gerenciar"}
+                  {catalogOpen ? t("cs.fechar") : t("cs.gerenciar")}
                 </Button>
               </div>
 
               {catalogHit ? (
                 <div className="flex items-center gap-2 rounded-lg border border-primary/40 bg-primary/5 p-2">
                   <p className="text-xs text-foreground flex-1 min-w-0 truncate">
-                    Achei no seu catálogo: <strong>{catalogHit.name}</strong>
-                    {catalogHit.marketplace === "mercadolivre" && !catalogHit.affiliateUrl ? " (sem link de afiliado)" : ""}
+                    {t("cs.acheiNoCatalogo")} <strong>{catalogHit.name}</strong>
+                    {catalogHit.marketplace === "mercadolivre" && !catalogHit.affiliateUrl ? t("cs.semLinkAfiliado") : ""}
                   </p>
                   <Button size="sm" className="h-7 text-xs shrink-0" onClick={() => usarDoCatalogo(catalogHit)}>
-                    Usar este link
+                    {t("cs.usarEsteLink")}
                   </Button>
                 </div>
               ) : topic.trim() && catalog.length > 0 ? (
                 <p className="text-[11px] text-muted-foreground">
                   {ambiguousMatches(catalog, topic).length > 0
-                    ? `"${topic}" pode ser: ${ambiguousMatches(catalog, topic).map((c) => c.name).join(", ")} — escreva o nome completo.`
-                    : `"${topic}" não está no catálogo. Cadastre em "Gerenciar" e nunca mais precise colar o link.`}
+                    ? t("cs.ambiguo", { termo: topic, opcoes: ambiguousMatches(catalog, topic).map((c) => c.name).join(", ") })
+                    : t("cs.foraDoCatalogo", { termo: topic })}
                 </p>
               ) : (
                 <p className="text-[11px] text-muted-foreground">
-                  Cadastre o produto uma vez e o link aparece sozinho ao digitar o nome — aqui e na automação por MCP.
+                  {t("cs.cadastreUmaVez")}
                 </p>
               )}
 
@@ -932,18 +938,18 @@ export default function ContentStudio() {
             </div>
 
             <div>
-              <Label className="text-xs">Pesquisar produto por palavra (usa sua chave do RapidAPI)</Label>
+              <Label className="text-xs">{t("cs.pesquisarProduto")}</Label>
               <div className="flex gap-2">
                 <Input
                   value={productQuery}
                   onChange={(e) => setProductQuery(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && handleSearchProducts()}
-                  placeholder="fone bluetooth com cancelamento de ruído"
+                  placeholder={t("cs.exemploBusca")}
                   className="text-sm bg-accent/20 border-border"
                 />
                 <Button onClick={handleSearchProducts} disabled={searching} variant="outline" className="gap-2 shrink-0">
                   {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-                  Buscar
+                  {t("cs.buscar")}
                 </Button>
               </div>
             </div>
@@ -962,7 +968,7 @@ export default function ContentStudio() {
                       <p className="text-[10px] text-muted-foreground">
                         {c.brand ? `${c.brand} · ` : ""}
                         {/* Preço aparece só para escolher — não entra no artigo. */}
-                        {c.priceLabel || "sem preço"}
+                        {c.priceLabel || t("cs.semPreco")}
                         {c.rating ? ` · ${c.rating}★` : ""}
                       </p>
                     </div>
@@ -972,12 +978,12 @@ export default function ContentStudio() {
             )}
 
             <div>
-              <Label className="text-xs">Ou cole o link do produto (Amazon ou Mercado Livre)</Label>
+              <Label className="text-xs">{t("cs.ouColeLink")}</Label>
               <div className="flex gap-2">
                 <Input value={productUrl} onChange={(e) => setProductUrl(e.target.value)} placeholder="https://www.amazon.com.br/dp/..." className="text-sm bg-accent/20 border-border" />
                 <Button onClick={handleReadProduct} disabled={reading} variant="outline" className="gap-2 shrink-0">
                   {reading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ScanSearch className="w-4 h-4" />}
-                  Ler página
+                  {t("cs.lerPagina")}
                 </Button>
               </div>
             </div>
@@ -987,11 +993,10 @@ export default function ContentStudio() {
                 aparece condicionalmente — e sai achando que a integração não
                 existe. */}
             <div>
-              <Label className="text-xs">Link de afiliado do Mercado Livre (só para produtos do ML)</Label>
+              <Label className="text-xs">{t("cs.linkAfiliadoMl")}</Label>
               <Input value={mlAffiliateUrl} onChange={(e) => setMlAffiliateUrl(e.target.value)} placeholder="https://mercadolivre.com/sec/..." className="text-sm bg-accent/20 border-border" />
               <p className="text-[11px] text-muted-foreground mt-1">
-                O Mercado Livre <strong>não tem um ID de afiliado global</strong> como a Amazon: o link é gerado por produto
-                na Central de Afiliados do ML e colado aqui. Deixe vazio se o produto for da Amazon.
+                <Destacado texto={t("cs.ajudaLinkMl")} />
               </p>
             </div>
 
@@ -1003,32 +1008,31 @@ export default function ContentStudio() {
             )}
 
             <div>
-              <Label className="text-xs mb-1 block">Tipo de análise</Label>
+              <Label className="text-xs mb-1 block">{t("cs.tipoAnalise")}</Label>
               <Select value={experience} onValueChange={(v) => setExperience(v as ExperienceType)}>
                 <SelectTrigger className="bg-accent/20 border-border"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="research">Análise baseada em pesquisa</SelectItem>
-                  <SelectItem value="hands_on">Produto testado por mim</SelectItem>
+                  <SelectItem value="research">{t("cs.analisePesquisa")}</SelectItem>
+                  <SelectItem value="hands_on">{t("cs.analiseTestado")}</SelectItem>
                 </SelectContent>
               </Select>
               <p className="text-[11px] text-muted-foreground mt-1">
-                Em "pesquisa", o texto é proibido de dizer que você testou — e isso é verificado no resultado.
+                {t("cs.ajudaTipoAnalise")}
               </p>
             </div>
 
             <div>
-              <Label className="text-xs">Informações do produto (revise antes de gerar — é o que vira fato no texto)</Label>
-              <Textarea value={productNotes} onChange={(e) => setProductNotes(e.target.value)} placeholder="Ficha técnica, o que a página diz, o que usuários relatam..." className="min-h-[100px] text-sm bg-accent/20 border-border" />
+              <Label className="text-xs">{t("cs.infoProduto")}</Label>
+              <Textarea value={productNotes} onChange={(e) => setProductNotes(e.target.value)} placeholder={t("cs.infoProdutoPlaceholder")} className="min-h-[100px] text-sm bg-accent/20 border-border" />
             </div>
           </>
         )}
 
         {mode === "comparativo" && (
           <div className="rounded-lg border border-border p-3 space-y-2">
-            <Label className="text-xs">Produtos a comparar (2 a 6) *</Label>
+            <Label className="text-xs">{t("cs.produtosComparar")}</Label>
             <p className="text-[11px] text-muted-foreground">
-              Cada nome é procurado no seu catálogo de links e depois na busca da Amazon — é assim que cada linha da
-              tabela sai com o link de afiliado do produto certo. Nome que não for encontrado entra sem botão.
+              {t("cs.ajudaComparativo")}
             </p>
             {comparedNames.map((nome, i) => (
               <div key={i} className="flex gap-2">
@@ -1037,14 +1041,14 @@ export default function ContentStudio() {
                   onChange={(e) =>
                     setComparedNames((prev) => prev.map((n, j) => (j === i ? e.target.value : n)))
                   }
-                  placeholder={`Produto ${i + 1}`}
+                  placeholder={t("cs.produtoN", { n: i + 1 })}
                   className="text-sm bg-accent/20 border-border"
                 />
                 {comparedNames.length > 2 && (
                   <button
                     onClick={() => setComparedNames((prev) => prev.filter((_, j) => j !== i))}
                     className="p-2 rounded text-muted-foreground hover:text-destructive shrink-0"
-                    title="Remover"
+                    title={t("comum.remover")}
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -1058,7 +1062,7 @@ export default function ContentStudio() {
                 className="gap-1.5 text-xs"
                 onClick={() => setComparedNames((prev) => [...prev, ""])}
               >
-                <Plus className="w-3.5 h-3.5" /> Adicionar produto
+                <Plus className="w-3.5 h-3.5" /> {t("cs.adicionarProduto")}
               </Button>
             )}
           </div>
@@ -1067,20 +1071,20 @@ export default function ContentStudio() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div>
             <Label className="text-xs">
-              {mode === "review" ? "Nome do produto *" : mode === "comparativo" ? "Tema da comparação *" : "Tema do artigo *"}
+              {mode === "review" ? t("cs.nomeProduto") : mode === "comparativo" ? t("cs.temaComparacao") : t("cs.temaArtigo")}
             </Label>
-            <Input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder={mode === "review" ? "Fone Bluetooth XYZ Pro" : mode === "comparativo" ? "melhor fone bluetooth até R$300" : "Como economizar energia em casa"} className="text-sm bg-accent/20 border-border" />
+            <Input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder={mode === "review" ? t("cs.exemploProduto") : mode === "comparativo" ? t("cs.exemploComparacao") : t("cs.exemploArtigo")} className="text-sm bg-accent/20 border-border" />
           </div>
           <div>
-            <Label className="text-xs">Palavra-chave principal</Label>
-            <Input value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder="fone bluetooth até 200 reais" className="text-sm bg-accent/20 border-border" />
+            <Label className="text-xs">{t("cs.palavraChave")}</Label>
+            <Input value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder={t("cs.exemploPalavraChave")} className="text-sm bg-accent/20 border-border" />
           </div>
           <div>
-            <Label className="text-xs">Público-alvo</Label>
-            <Input value={audience} onChange={(e) => setAudience(e.target.value)} placeholder="quem quer o primeiro fone sem fio" className="text-sm bg-accent/20 border-border" />
+            <Label className="text-xs">{t("cs.publicoAlvo")}</Label>
+            <Input value={audience} onChange={(e) => setAudience(e.target.value)} placeholder={t("cs.exemploPublico")} className="text-sm bg-accent/20 border-border" />
           </div>
           <div>
-            <Label className="text-xs mb-1 block">Modelo de IA</Label>
+            <Label className="text-xs mb-1 block">{t("cs.modeloIa")}</Label>
             <ModelSelector value={modelId} onChange={setModelId} />
           </div>
         </div>
@@ -1089,52 +1093,50 @@ export default function ContentStudio() {
             transcrição do vídeo, e um review também pode nascer de um vídeo. */}
         <div>
           <div>
-            <Label className="text-xs">Material de pesquisa (opcional — vem preenchido da Central de Scraping)</Label>
-            <Textarea value={sourceMaterial} onChange={(e) => setSourceMaterial(e.target.value)} placeholder="Cole aqui a pesquisa que embasa o artigo..." className="min-h-[90px] text-sm bg-accent/20 border-border" />
+            <Label className="text-xs">{t("cs.materialPesquisa")}</Label>
+            <Textarea value={sourceMaterial} onChange={(e) => setSourceMaterial(e.target.value)} placeholder={t("cs.materialPlaceholder")} className="min-h-[90px] text-sm bg-accent/20 border-border" />
           </div>
         </div>
 
         <div>
-          <Label className="text-xs mb-1 block">Tamanho do artigo</Label>
+          <Label className="text-xs mb-1 block">{t("cs.tamanhoArtigo")}</Label>
           <Select value={length} onValueChange={(v) => setLength(v as ArticleLength)}>
             <SelectTrigger className="bg-accent/20 border-border max-w-xs"><SelectValue /></SelectTrigger>
             <SelectContent>
-              {(Object.keys(LENGTH_LABELS) as ArticleLength[]).map((k) => (
-                <SelectItem key={k} value={k}>{LENGTH_LABELS[k]}</SelectItem>
+              {(Object.keys(TAMANHOS) as ArticleLength[]).map((k) => (
+                <SelectItem key={k} value={k}>{t(TAMANHOS[k])}</SelectItem>
               ))}
             </SelectContent>
           </Select>
           <p className="text-xs text-muted-foreground mt-1">
-            {length === "curto"
-              ? "Uma chamada só — mais rápido e mais barato."
-              : "Escrito por partes: pauta primeiro, depois cada seção. Demora mais e não corta no meio."}
+            {length === "curto" ? t("cs.ajudaCurto") : t("cs.ajudaLongo")}
           </p>
         </div>
 
         <div className="rounded-lg border border-border/60 p-3 space-y-2">
           <Label className="text-xs flex items-center gap-1.5">
             <Video className="w-3.5 h-3.5 text-primary" />
-            Vídeo dentro do artigo
+            {t("cs.videoNoArtigo")}
           </Label>
           <div className="flex flex-wrap gap-2">
             <button
               disabled
-              title="Ainda não disponível — a geração automática entra numa fase própria"
+              title={t("cs.emBreveTitulo")}
               className="px-3 py-1.5 rounded-lg border border-border text-xs text-muted-foreground opacity-50 cursor-not-allowed"
             >
-              Gerar automático (em breve)
+              {t("cs.gerarAutomatico")}
             </button>
             {([
-              ["link", "Colar link de um vídeo"],
-              ["later", "Gerar depois"],
-              ["none", "Sem vídeo"],
+              ["link", "cs.colarLinkVideo"],
+              ["later", "cs.gerarDepois"],
+              ["none", "cs.semVideo"],
             ] as const).map(([value, label]) => (
               <button
                 key={value}
                 onClick={() => setVideoMode(value)}
                 className={`px-3 py-1.5 rounded-lg border text-xs transition ${videoMode === value ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground"}`}
               >
-                {label}
+                {t(label)}
               </button>
             ))}
           </div>
@@ -1144,14 +1146,13 @@ export default function ContentStudio() {
               <Input
                 value={videoUrl}
                 onChange={(e) => setVideoUrl(e.target.value)}
-                placeholder="https://youtu.be/... ou https://vimeo.com/... ou um .mp4"
+                placeholder={t("cs.videoPlaceholder")}
                 className="text-sm bg-accent/20 border-border"
               />
               {videoUrl.trim() && !videoEmbed && <p className="text-[11px] text-amber-400 mt-1">{VIDEO_URL_HELP}</p>}
               {videoEmbed && (
                 <p className="text-[11px] text-emerald-400 mt-1">
-                  Vídeo do {videoEmbed.provider === "file" ? "arquivo" : videoEmbed.provider} reconhecido — vai entrar logo
-                  abaixo da resposta rápida, que é onde ele é visto sem rolagem.
+                  {t("cs.videoReconhecido", { provedor: videoEmbed.provider === "file" ? t("cs.arquivo") : videoEmbed.provider })}
                 </p>
               )}
             </div>
@@ -1159,40 +1160,38 @@ export default function ContentStudio() {
 
           {videoMode === "later" && (
             <p className="text-[11px] text-muted-foreground">
-              O artigo sai sem vídeo, com uma marcação invisível no HTML (<code>pmia:video-pendente</code>). Quando o vídeo
-              estiver pronto, procure por ela no editor do WordPress para achar onde encaixá-lo.
+              {t("cs.videoDepois")}
             </p>
           )}
         </div>
 
         <Button onClick={handleGenerate} disabled={generating} className="w-full gap-2">
           {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-          {generating ? "Escrevendo..." : "Gerar artigo"}
+          {generating ? t("cs.escrevendo") : t("cs.gerarArtigo")}
         </Button>
       </div>
 
       {/* ── Prévia e publicação */}
       {content && (
         <div className="glass rounded-xl p-5 space-y-4">
-          <h3 className="text-lg font-semibold text-foreground">Prévia</h3>
+          <h3 className="text-lg font-semibold text-foreground">{t("cs.previa")}</h3>
 
           {claims.length > 0 && (
             <div className="rounded-lg border border-red-500/40 p-3 flex gap-2">
               <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
               <p className="text-xs text-red-300">
-                O texto afirma teste pessoal ({claims.join(", ")}) mas o modo escolhido é análise por pesquisa. Isso é
-                conteúdo enganoso — gere de novo ou corrija antes de publicar.
+                {t("cs.blocoTestePessoal", { trechos: claims.join(", ") })}
               </p>
             </div>
           )}
 
           <div className="space-y-1 text-xs">
             <p className="text-foreground font-semibold text-sm">{content.title}</p>
-            <p className="text-muted-foreground">Título SEO: {content.metaTitle || "—"}</p>
-            <p className="text-muted-foreground">Meta: {content.metaDescription || "—"}</p>
-            <p className="text-muted-foreground">Palavra-chave: {content.focusKeyword || "—"}</p>
-            <p className="text-muted-foreground">Slug: /{content.slug}</p>
-            {content.tags.length > 0 && <p className="text-muted-foreground">Tags: {content.tags.join(", ")}</p>}
+            <p className="text-muted-foreground">{t("cs.tituloSeo", { valor: content.metaTitle || t("cs.vazio") })}</p>
+            <p className="text-muted-foreground">{t("cs.meta", { valor: content.metaDescription || t("cs.vazio") })}</p>
+            <p className="text-muted-foreground">{t("cs.palavraChaveValor", { valor: content.focusKeyword || t("cs.vazio") })}</p>
+            <p className="text-muted-foreground">{t("cs.slug", { valor: content.slug })}</p>
+            {content.tags.length > 0 && <p className="text-muted-foreground">{t("cs.tagsValor", { valor: content.tags.join(", ") })}</p>}
           </div>
 
           {/* Capa: sem ela o post sai com um retângulo cinza no Discover, no
@@ -1200,20 +1199,20 @@ export default function ContentStudio() {
           <div className="rounded-lg border border-border p-3 space-y-2">
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <div>
-                <p className="text-sm font-medium text-foreground">Imagem destacada</p>
+                <p className="text-sm font-medium text-foreground">{t("cs.imagemDestacada")}</p>
                 <p className="text-xs text-muted-foreground">
-                  {featuredImageUrl ? "Vai como capa do post." : "Nenhuma — o post sairá sem imagem destacada."}
+                  {featuredImageUrl ? t("cs.vaiComoCapa") : t("cs.semCapa")}
                 </p>
               </div>
               <Button variant="outline" size="sm" onClick={handleGenerateCover} disabled={generatingCover} className="gap-1.5">
                 {generatingCover ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImageIcon className="w-3.5 h-3.5" />}
-                {featuredImageUrl ? "Gerar outra" : "Gerar capa"}
+                {featuredImageUrl ? t("cs.gerarOutra") : t("cs.gerarCapa")}
               </Button>
             </div>
             <Input
               value={featuredImageUrl}
               onChange={(e) => setFeaturedImageUrl(e.target.value)}
-              placeholder="ou cole a URL de uma imagem sua"
+              placeholder={t("cs.ouColeImagem")}
               className="bg-accent/20 border-border text-xs"
             />
             {featuredImageUrl && (
@@ -1234,26 +1233,26 @@ export default function ContentStudio() {
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>
-              <Label className="text-xs mb-1 block">Site de destino</Label>
+              <Label className="text-xs mb-1 block">{t("cs.siteDestino")}</Label>
               <Select value={siteId} onValueChange={setSiteId}>
-                <SelectTrigger className="bg-accent/20 border-border"><SelectValue placeholder="Escolha um site" /></SelectTrigger>
+                <SelectTrigger className="bg-accent/20 border-border"><SelectValue placeholder={t("cs.escolhaSite")} /></SelectTrigger>
                 <SelectContent>
                   {sites.map((s) => <SelectItem key={s.id} value={s.id}>{s.label}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
             <div>
-              <Label className="text-xs">Categorias (separadas por vírgula)</Label>
-              <Input value={categories} onChange={(e) => setCategories(e.target.value)} placeholder="Reviews, Áudio" className="text-sm bg-accent/20 border-border" />
+              <Label className="text-xs">{t("cs.categorias")}</Label>
+              <Input value={categories} onChange={(e) => setCategories(e.target.value)} placeholder={t("cs.exemploCategorias")} className="text-sm bg-accent/20 border-border" />
             </div>
             <div>
-              <Label className="text-xs mb-1 block">Como publicar</Label>
+              <Label className="text-xs mb-1 block">{t("cs.comoPublicar")}</Label>
               <Select value={publishStatus} onValueChange={(v) => setPublishStatus(v as "draft" | "publish" | "future")}>
                 <SelectTrigger className="bg-accent/20 border-border"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="draft">Rascunho (revisar no site)</SelectItem>
-                  <SelectItem value="publish">Publicar agora</SelectItem>
-                  <SelectItem value="future">Agendar</SelectItem>
+                  <SelectItem value="draft">{t("cs.rascunho")}</SelectItem>
+                  <SelectItem value="publish">{t("cs.publicarAgora")}</SelectItem>
+                  <SelectItem value="future">{t("cs.agendar")}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -1261,7 +1260,7 @@ export default function ContentStudio() {
 
           {publishStatus === "future" && (
             <div>
-              <Label className="text-xs mb-1 block">Data e hora da publicação</Label>
+              <Label className="text-xs mb-1 block">{t("cs.dataHoraPublicacao")}</Label>
               <Input
                 type="datetime-local"
                 value={scheduledAt}
@@ -1272,7 +1271,7 @@ export default function ContentStudio() {
                   dizer isso aqui do que a pessoa descobrir com o post no ar. */}
               {scheduledAt && new Date(scheduledAt).getTime() < Date.now() + 60_000 && (
                 <p className="text-xs text-red-300 mt-1">
-                  Esse horário já passou (ou está a menos de um minuto). O WordPress publicaria na hora.
+                  {t("cs.horarioJaPassou")}
                 </p>
               )}
             </div>
@@ -1287,7 +1286,7 @@ export default function ContentStudio() {
                 >
                   <ShieldAlert className={`w-4 h-4 shrink-0 mt-0.5 ${issue.level === "block" ? "text-red-400" : "text-amber-400"}`} />
                   <p className={`text-xs ${issue.level === "block" ? "text-red-300" : "text-amber-300"}`}>
-                    {issue.level === "block" ? "Bloqueio: " : "Aviso: "}
+                    {issue.level === "block" ? t("cs.bloqueio") : t("cs.aviso")}
                     {issue.message}
                   </p>
                 </div>
@@ -1307,31 +1306,31 @@ export default function ContentStudio() {
             </select>
             <Button onClick={handleSocialPost} disabled={socialBusy} variant="outline" className="gap-2 flex-1">
               {socialBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Share2 className="w-4 h-4" />}
-              Gerar post desta rede e abrir no Publicar Direto
+              {t("cs.gerarPostRede")}
             </Button>
           </div>
 
           <Button onClick={handlePublish} disabled={publishing || sites.length === 0 || blocked} className="w-full gap-2">
             {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
             {publishStatus === "draft"
-              ? "Enviar rascunho para o site"
+              ? t("cs.enviarRascunho")
               : publishStatus === "future"
-                ? "Agendar no site"
-                : "Publicar no site"}
+                ? t("cs.agendarNoSite")
+                : t("cs.publicarNoSite")}
           </Button>
 
           {sites.length === 0 && (
             <p className="text-[11px] text-muted-foreground text-center">
-              Cadastre um site WordPress acima para poder publicar.
+              {t("cs.cadastreSite")}
             </p>
           )}
 
           {result && (
             <div className="rounded-lg border border-emerald-500/30 p-3">
               <p className="text-xs text-emerald-400">
-                {result.status === "draft" ? "Rascunho criado" : "Publicado"} —{" "}
+                {result.status === "draft" ? t("cs.rascunhoCriado") : t("cs.publicado")} —{" "}
                 <a href={result.url} target="_blank" rel="noreferrer" className="underline">
-                  abrir no site
+                  {t("cs.abrirNoSite")}
                 </a>
               </p>
             </div>
