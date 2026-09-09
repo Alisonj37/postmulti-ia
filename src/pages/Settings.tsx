@@ -17,6 +17,8 @@ import {
 } from "../../cf-shared/markupgoTemplates";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import type { ChaveDeTexto } from "@/lib/i18n";
+import { apiFetch } from "@/lib/apiClient";
+import { podeTestar } from "../../cf-shared/testarChave";
 
 // Rótulo e descrição são CHAVES de tradução. O `label` cru continua existindo
 // para nome próprio — "OpenAI" e "Firecrawl" não se traduzem, e criar uma chave
@@ -339,6 +341,12 @@ export default function Settings() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<Record<string, boolean>>({});
   const [validation, setValidation] = useState<Record<string, { valid: boolean; message: string } | null>>({});
+  // O teste da chave JÁ SALVA. É diferente da validação que roda ao salvar:
+  // aquela só acontece uma vez, no momento em que a pessoa cola a chave. Esta
+  // responde à pergunta que aparece semanas depois — "continua funcionando?" —
+  // quando a chave foi revogada, expirou ou o cartão do provedor recusou.
+  const [testando, setTestando] = useState<Record<string, boolean>>({});
+  const [teste, setTeste] = useState<Record<string, { ok: boolean; texto: string }>>({});
 
   useEffect(() => {
     (async () => {
@@ -391,6 +399,37 @@ export default function Settings() {
       toast.error(`Erro ao salvar chave ${cfg.label}`);
     } finally {
       setSaving((prev) => ({ ...prev, [id]: false }));
+    }
+  };
+
+  const handleTestar = async (cfg: (typeof API_KEYS_CONFIG)[number]) => {
+    setTestando((prev) => ({ ...prev, [cfg.id]: true }));
+    setTeste((prev) => ({ ...prev, [cfg.id]: undefined }));
+    try {
+      // Só o NOME do campo vai no corpo: a chave é lida do KV no servidor. O
+      // navegador só enxerga a versão mascarada de qualquer forma.
+      const resposta = await apiFetch("/api/testar-chave", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ nome: cfg.apiKeyName }),
+      });
+      const r = (await resposta.json()) as { ok?: boolean; motivo?: string };
+      const ehMeta = cfg.apiKeyName.startsWith("meta_app_");
+      const texto =
+        r.motivo === "ok"
+          ? t("apis.testeOk")
+          : r.motivo === "chave-recusada"
+            ? t("apis.testeRecusada")
+            : r.motivo === "demorou"
+              ? t("apis.testeDemorou")
+              : r.motivo === "sem-chave"
+                ? t(ehMeta ? "apis.testeSemChaveMeta" : "apis.testeSemChave")
+                : t("apis.testeForaDoAr");
+      setTeste((prev) => ({ ...prev, [cfg.id]: { ok: r.motivo === "ok", texto } }));
+    } catch {
+      setTeste((prev) => ({ ...prev, [cfg.id]: { ok: false, texto: t("apis.testeFalhou") } }));
+    } finally {
+      setTestando((prev) => ({ ...prev, [cfg.id]: false }));
     }
   };
 
@@ -500,6 +539,39 @@ export default function Settings() {
                   >
                     {visible[cfg.id] ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                   </button>
+                </div>
+              )}
+
+              {/* Testar a chave JÁ SALVA.
+                  Só aparece onde existe uma verificação gratuita e inequívoca —
+                  ver testarChave.ts. Botão em serviço que não sabemos testar
+                  daria um "funciona" falso, que é pior do que botão nenhum:
+                  manda a pessoa procurar o defeito no lugar errado. */}
+              {hasSaved && podeTestar(cfg.apiKeyName) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="gap-1.5 text-xs"
+                    disabled={testando[cfg.id]}
+                    onClick={() => handleTestar(cfg)}
+                  >
+                    {testando[cfg.id] ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <CheckCircle className="w-3.5 h-3.5" />
+                    )}
+                    {testando[cfg.id] ? t("apis.testando") : t("apis.testar")}
+                  </Button>
+                  {teste[cfg.id] && (
+                    <span
+                      className={`text-xs ${teste[cfg.id].ok ? "text-emerald-400" : "text-amber-400"}`}
+                      role="status"
+                    >
+                      {teste[cfg.id].ok ? "✅ " : "⚠️ "}
+                      {teste[cfg.id].texto}
+                    </span>
+                  )}
                 </div>
               )}
 
