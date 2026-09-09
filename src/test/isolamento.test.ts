@@ -167,6 +167,16 @@ const GLOBAIS_DE_PROPOSITO = [
   "minha-conta.ts", // a própria conta
   "status.ts", // saúde da instalação, não de um cliente
   "process-comment-queue.ts", // a amostra de disponibilidade é da instalação; a fila em si já é por conta
+
+  // Os dois avisos de pagamento. Aqui NÃO existe sessão — quem chama é o
+  // Stripe ou o Mercado Pago —, então não há `kvDoPedido` para usar: o dono do
+  // dado é descoberto DEPOIS, pela referência que veio com o pagamento.
+  //
+  // E o que eles escrevem é justamente o que mora no KV global: o registro da
+  // conta (`conta:<id>`) e a trava de crédito repetido. Nada de conteúdo de
+  // cliente passa por estas duas rotas.
+  "pagamento/mercadopago.ts",
+  "pagamento/stripe.ts",
 ];
 
 /**

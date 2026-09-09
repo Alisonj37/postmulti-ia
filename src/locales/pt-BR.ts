@@ -198,7 +198,6 @@ export const pt = {
   "planos.porMes": "/mês",
   "planos.cobradoAnual": "{total} cobrado anualmente",
   "planos.garantia": "Todos os planos incluem garantia de 7 dias. Pagamento seguro processado em moeda local.",
-  "planos.emBreve": "Em breve: assinatura do plano {plano}",
   "planos.gratuito": "Gratuito",
   "planos.ctaAtual": "Plano atual",
   "planos.ctaPro": "Assinar Pro →",
@@ -820,6 +819,21 @@ export const pt = {
 
   // ── Automação de conteúdo (erro genérico) ─────────────────────────────────
   "auto.erroAtualizarGenerico": "Erro ao atualizar",
+
+  // ── Pagamento ─────────────────────────────────────────────────────────────
+  "pagar.escolhaForma": "Como você quer pagar?",
+  "pagar.mercadopago": "Pix, boleto ou cartão",
+  "pagar.mercadopagoDetalhe": "Mercado Pago · em reais. O Pix cai na hora.",
+  "pagar.stripe": "Cartão internacional",
+  "pagar.stripeDetalhe": "Stripe · renova sozinho todo ano. Cancele quando quiser.",
+  "pagar.abrindo": "Abrindo o pagamento...",
+  "pagar.erro": "Não deu para iniciar o pagamento.",
+  "pagar.semFormaDePagamento": "O pagamento on-line ainda não está configurado nesta instalação. Fale com o suporte para liberar seu plano.",
+  "pagar.voltar": "Voltar",
+  "pagar.aprovado": "Pagamento aprovado! Seu acesso já está liberado.",
+  "pagar.pendente": "Pagamento registrado. Assim que o banco confirmar — boleto pode levar até 3 dias úteis — o acesso é liberado sozinho.",
+  "pagar.falhou": "O pagamento não foi concluído. Nada foi cobrado.",
+  "pagar.entreParaAssinar": "Entre na sua conta para assinar um plano.",
 
   // ── Seletor de idioma ─────────────────────────────────────────────────────
   "idioma.rotulo": "Idioma",

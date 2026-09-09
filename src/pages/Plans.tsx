@@ -1,8 +1,11 @@
-import { useState } from "react";
-import { Check, Zap } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowLeft, Check, CreditCard, Loader2, QrCode, Zap } from "lucide-react";
 import { toast } from "sonner";
 import { useIdioma } from "@/contexts/IdiomaContext";
+import { apiFetch } from "@/lib/apiClient";
 import type { ChaveDeTexto } from "@/lib/i18n";
+
+type Provedor = "stripe" | "mercadopago";
 
 type Billing = "monthly" | "yearly";
 
@@ -78,9 +81,74 @@ const PLANS: Plan[] = [
 export default function Plans() {
   const { t, preco } = useIdioma();
   const [billing, setBilling] = useState<Billing>("monthly");
+  // Quais formas de pagamento esta instalação consegue usar. Vem do servidor
+  // porque só ele sabe quais chaves estão configuradas — desenhar "Pagar com
+  // Pix" sem o Mercado Pago configurado manda o cliente para um erro, e ele
+  // não volta.
+  const [provedores, setProvedores] = useState<Provedor[] | null>(null);
+  const [escolhendo, setEscolhendo] = useState<string | null>(null);
+  const [indo, setIndo] = useState(false);
+
+  useEffect(() => {
+    apiFetch("/api/pagamento/criar")
+      .then((r) => (r.ok ? r.json() : { provedores: [] }))
+      .then((d) => setProvedores(Array.isArray(d.provedores) ? d.provedores : []))
+      .catch(() => setProvedores([]));
+  }, []);
+
+  // A volta do provedor cai nesta mesma tela, com um marcador na URL. O
+  // marcador é apagado logo em seguida para um F5 não repetir o aviso — e,
+  // principalmente, para "pago=1" não ficar preso na barra de endereços de
+  // quem só voltou para olhar os planos.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const aviso = params.has("pago")
+      ? { tipo: "sucesso" as const, chave: "pagar.aprovado" as ChaveDeTexto }
+      : params.has("pendente")
+        ? { tipo: "info" as const, chave: "pagar.pendente" as ChaveDeTexto }
+        : params.has("falhou")
+          ? { tipo: "erro" as const, chave: "pagar.falhou" as ChaveDeTexto }
+          : null;
+    if (!aviso) return;
+    window.history.replaceState({}, "", window.location.pathname);
+    // O boleto e o Pix demoram: a mensagem fica bem mais tempo que o padrão,
+    // porque é ela que explica por que o acesso ainda não abriu.
+    if (aviso.tipo === "sucesso") toast.success(t(aviso.chave), { duration: 10000 });
+    else if (aviso.tipo === "info") toast.info(t(aviso.chave), { duration: 14000 });
+    else toast.error(t(aviso.chave), { duration: 10000 });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const irPagar = async (planId: string, provedor: Provedor) => {
+    setIndo(true);
+    try {
+      const resposta = await apiFetch("/api/pagamento/criar", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        // O preço NÃO vai daqui: o servidor procura no catálogo dele. Mandar o
+        // valor da tela seria deixar o cliente digitar quanto quer pagar.
+        body: JSON.stringify({ plano: planId, ciclo: billing === "yearly" ? "anual" : "mensal", provedor }),
+      });
+      const dados = await resposta.json().catch(() => ({}));
+      if (!resposta.ok || !dados.url) throw new Error(dados.error || t("pagar.erro"));
+      window.location.href = dados.url;
+    } catch (erro) {
+      toast.error(erro instanceof Error ? erro.message : t("pagar.erro"), { duration: 12000 });
+      setIndo(false);
+    }
+  };
 
   const handleSubscribe = (planId: string) => {
-    toast.info(t("planos.emBreve", { plano: planId }));
+    if (!provedores || provedores.length === 0) {
+      // Sem forma de pagamento configurada, o caminho honesto é dizer isso e
+      // mandar falar com o suporte — e não abrir um checkout que vai falhar.
+      toast.error(t("pagar.semFormaDePagamento"), { duration: 12000 });
+      return;
+    }
+    // Com uma só, não faz sentido perguntar: um clique a mais entre a vontade
+    // de comprar e o pagamento é uma venda a menos.
+    if (provedores.length === 1) return void irPagar(planId, provedores[0]);
+    setEscolhendo(planId);
   };
 
   return (
@@ -189,17 +257,66 @@ export default function Plans() {
                 )}
               </div>
 
-              <button
-                onClick={() => !plan.disabled && handleSubscribe(plan.id)}
-                disabled={plan.disabled}
-                className={`w-full mb-6 ${isFeatured ? "btn-primary" : "btn-secondary"} ${
-                  plan.disabled ? "opacity-50 cursor-not-allowed" : ""
-                }`}
-                style={{ justifyContent: "center" }}
-              >
-                {isFeatured && <Zap className="w-4 h-4" />}
-                {t(plan.ctaKey)}
-              </button>
+              {/* O seletor toma o lugar do botão, no próprio cartão: um modal
+                  por cima esconderia justamente o plano que a pessoa acabou de
+                  escolher, e ela perderia a referência de quanto ia pagar. */}
+              {escolhendo === plan.id ? (
+                <div className="mb-6 space-y-2">
+                  <p className="text-xs font-semibold text-[var(--text-secondary)]">{t("pagar.escolhaForma")}</p>
+                  {provedores?.includes("mercadopago") && (
+                    <button
+                      onClick={() => irPagar(plan.id, "mercadopago")}
+                      disabled={indo}
+                      className="w-full btn-secondary text-left disabled:opacity-60"
+                      style={{ justifyContent: "flex-start" }}
+                    >
+                      <QrCode className="w-4 h-4 shrink-0" />
+                      <span className="min-w-0">
+                        <span className="block text-sm font-semibold">{t("pagar.mercadopago")}</span>
+                        <span className="block text-[11px] text-[var(--text-muted)]">{t("pagar.mercadopagoDetalhe")}</span>
+                      </span>
+                    </button>
+                  )}
+                  {provedores?.includes("stripe") && (
+                    <button
+                      onClick={() => irPagar(plan.id, "stripe")}
+                      disabled={indo}
+                      className="w-full btn-secondary text-left disabled:opacity-60"
+                      style={{ justifyContent: "flex-start" }}
+                    >
+                      <CreditCard className="w-4 h-4 shrink-0" />
+                      <span className="min-w-0">
+                        <span className="block text-sm font-semibold">{t("pagar.stripe")}</span>
+                        <span className="block text-[11px] text-[var(--text-muted)]">{t("pagar.stripeDetalhe")}</span>
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setEscolhendo(null)}
+                    disabled={indo}
+                    className="w-full text-xs text-[var(--text-muted)] hover:text-[var(--text-secondary)] flex items-center justify-center gap-1 py-1 disabled:opacity-60"
+                  >
+                    {indo ? <Loader2 className="w-3 h-3 animate-spin" /> : <ArrowLeft className="w-3 h-3" />}
+                    {indo ? t("pagar.abrindo") : t("pagar.voltar")}
+                  </button>
+                </div>
+              ) : (
+                <button
+                  onClick={() => !plan.disabled && handleSubscribe(plan.id)}
+                  disabled={plan.disabled || indo || provedores === null}
+                  className={`w-full mb-6 ${isFeatured ? "btn-primary" : "btn-secondary"} ${
+                    plan.disabled ? "opacity-50 cursor-not-allowed" : ""
+                  }`}
+                  style={{ justifyContent: "center" }}
+                >
+                  {indo ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    isFeatured && <Zap className="w-4 h-4" />
+                  )}
+                  {indo ? t("pagar.abrindo") : t(plan.ctaKey)}
+                </button>
+              )}
 
               <ul className="space-y-3">
                 {plan.features.map((feat, i) => (

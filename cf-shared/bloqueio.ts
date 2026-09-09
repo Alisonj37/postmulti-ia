@@ -41,6 +41,20 @@ export const ROTAS_SEMPRE_ABERTAS = [
   "/api/minha-conta", // ler o motivo do bloqueio, trocar a senha
   "/api/health", // saúde da instalação
   "/api/status", // idem
+
+  // Pagar é COMO SE SAI do bloqueio. Quem chega nestas rotas é, quase sempre,
+  // exatamente quem está bloqueado: a conta venceu ou nunca foi liberada. Se a
+  // trava pegasse aqui, a tela diria "seu plano venceu, renove" e o botão de
+  // renovar responderia 403 — o cliente não teria como pagar e o dono perderia
+  // a venda sem nunca saber que ela existiu.
+  "/api/pagamento/criar",
+
+  // Os dois avisos de pagamento. Eles chegam SEM sessão (quem chama é o
+  // provedor), e a trava já deixa passar requisição sem sessão — mas estão
+  // listados porque a regra "webhook não pode ser bloqueado" precisa estar
+  // escrita, e não depender de um detalhe de outra função continuar como está.
+  "/api/pagamento/mercadopago",
+  "/api/pagamento/stripe",
 ];
 
 /** O painel do dono: o dono nunca é bloqueado, mas a rota também não pode ser. */

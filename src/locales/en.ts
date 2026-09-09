@@ -188,7 +188,6 @@ export const en: Dicionario = {
   "planos.porMes": "/mo",
   "planos.cobradoAnual": "{total} billed annually",
   "planos.garantia": "Every plan comes with a 7-day guarantee. Secure payment processed in local currency.",
-  "planos.emBreve": "Coming soon: subscribing to the {plano} plan",
   "planos.gratuito": "Free",
   "planos.ctaAtual": "Current plan",
   "planos.ctaPro": "Get Pro →",
@@ -810,6 +809,21 @@ export const en: Dicionario = {
 
   // ── Content automation (generic error) ────────────────────────────────────
   "auto.erroAtualizarGenerico": "Could not refresh",
+
+  // ── Payment ───────────────────────────────────────────────────────────────
+  "pagar.escolhaForma": "How would you like to pay?",
+  "pagar.mercadopago": "Pix, bank slip or card",
+  "pagar.mercadopagoDetalhe": "Mercado Pago · in Brazilian reais. Pix clears instantly.",
+  "pagar.stripe": "International card",
+  "pagar.stripeDetalhe": "Stripe · renews automatically every year. Cancel anytime.",
+  "pagar.abrindo": "Opening checkout...",
+  "pagar.erro": "Could not start the payment.",
+  "pagar.semFormaDePagamento": "Online payment is not set up on this installation yet. Contact support to activate your plan.",
+  "pagar.voltar": "Back",
+  "pagar.aprovado": "Payment approved! Your access is already active.",
+  "pagar.pendente": "Payment registered. As soon as the bank confirms — a bank slip can take up to 3 business days — access is granted automatically.",
+  "pagar.falhou": "The payment was not completed. Nothing was charged.",
+  "pagar.entreParaAssinar": "Sign in to subscribe to a plan.",
 
   // ── Language picker ───────────────────────────────────────────────────────
   "idioma.rotulo": "Language",
