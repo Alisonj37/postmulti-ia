@@ -1,3 +1,5 @@
+import type { ChaveDeTexto } from "@/lib/i18n";
+
 // Um lugar só para os dados que aparecem nas páginas legais.
 //
 // Estão aqui, e não espalhados pelo texto, porque mudam juntos: trocar o
@@ -33,14 +35,21 @@ export const LEGAL = {
 } as const;
 
 /** Serviços de terceiros que processam dados — citados na Privacidade e nos Cookies. */
+/**
+ * Quem processa dado em nome do aplicativo, e para quê.
+ *
+ * `roleKey` e não `role`: esta tabela é o que um revisor da Meta ou do Google
+ * lê ao aprovar o app, e ele pode não ler português. O nome do serviço fica
+ * como texto porque nome de empresa não se traduz.
+ */
 export const SUBPROCESSORS = [
-  { name: "Cloudflare", role: "Hospedagem, banco de chave-valor (KV) e geração de imagens (Workers AI)", region: "Global" },
-  { name: "Zernio", role: "Publicação nas redes sociais e agendamento", region: "Global" },
-  { name: "Meta (Facebook/Instagram)", role: "Publicação e leitura de métricas das contas conectadas", region: "Global" },
-  { name: "Google (YouTube)", role: "Envio de vídeos e leitura de estatísticas do canal", region: "Global" },
-  { name: "LinkedIn", role: "Publicação e leitura de estatísticas de páginas", region: "Global" },
-  { name: "OpenAI", role: "Geração de texto, transcrição de áudio e narração", region: "EUA" },
-  { name: "OpenRouter", role: "Geração de texto (roteador de modelos)", region: "EUA" },
-  { name: "Kie.ai", role: "Geração de imagens e vídeos com IA", region: "Global" },
-  { name: "Cloudinary", role: "Hospedagem de mídia e queima de legendas em vídeo", region: "Global" },
-] as const;
+  { name: "Cloudflare", roleKey: "sub.cloudflare", region: "Global" },
+  { name: "Zernio", roleKey: "sub.zernio", region: "Global" },
+  { name: "Meta (Facebook/Instagram)", roleKey: "sub.meta", region: "Global" },
+  { name: "Google (YouTube)", roleKey: "sub.google", region: "Global" },
+  { name: "LinkedIn", roleKey: "sub.linkedin", region: "Global" },
+  { name: "OpenAI", roleKey: "sub.openai", region: "EUA" },
+  { name: "OpenRouter", roleKey: "sub.openrouter", region: "EUA" },
+  { name: "Kie.ai", roleKey: "sub.kieai", region: "Global" },
+  { name: "Cloudinary", roleKey: "sub.cloudinary", region: "Global" },
+] as const satisfies readonly { name: string; roleKey: ChaveDeTexto; region: string }[];
