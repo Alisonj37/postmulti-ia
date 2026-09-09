@@ -5,7 +5,12 @@ import {
   Video, Film, Subtitles, Repeat2, ScanSearch, MessageSquareReply, Bot,
   Palette, Activity, Shield, Gauge, Plug,
 } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
 import { LEGAL } from "@/config/legal";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import SeletorDeIdioma from "@/components/SeletorDeIdioma";
+import { Destacado } from "@/components/Destacado";
+import type { ChaveDeTexto } from "@/lib/i18n";
 import AppDemo from "@/components/landing/AppDemo";
 import ScreensCarousel from "@/components/landing/ScreensCarousel";
 import PlatformMarquee from "@/components/landing/PlatformMarquee";
@@ -25,12 +30,17 @@ import "@/styles/landing.css";
  *    índice do que está lá dentro, não como promessa do que virá.
  */
 
+// TODA CONSTANTE DESTE ARQUIVO GUARDA A CHAVE, E NÃO O TEXTO.
+//
+// `t()` vem de um hook, e hook não roda em constante de módulo. A tradução
+// acontece na renderização, onde o hook existe — foi a armadilha que já custou
+// caro em três telas antes desta.
 const NAV = [
-  { href: "#recursos", label: "Recursos" },
-  { href: "#como-funciona", label: "Como funciona" },
-  { href: "#redes", label: "Redes" },
-  { href: "#integracao", label: "Integração IA" },
-];
+  { href: "#recursos", label: "lp.nav.recursos" },
+  { href: "#como-funciona", label: "lp.nav.comoFunciona" },
+  { href: "#redes", label: "lp.nav.redes" },
+  { href: "#integracao", label: "lp.nav.integracao" },
+] as const satisfies readonly { href: string; label: ChaveDeTexto }[];
 
 /**
  * Assistentes que já conversam com o aplicativo.
@@ -41,89 +51,83 @@ const NAV = [
  * termina em "qualquer cliente MCP", que não é enfeite e sim o que de fato
  * acontece.
  */
-const ASSISTANTS = [
-  { name: "Claude.ai", color: "#D97757", note: "conector MCP no chat" },
-  { name: "Claude Code", color: "#D97757", note: "no terminal e no editor" },
-  { name: "ChatGPT", color: "#10A37F", note: "conector MCP" },
-  { name: "Codex", color: "#10A37F", note: "no fluxo de desenvolvimento" },
-  { name: "Qualquer cliente MCP", color: "#00C8FF", note: "mesmo protocolo aberto" },
+// Os quatro primeiros nomes são produtos e não se traduzem; o quinto é
+// descrição, e por isso é chave.
+// Sem `as const` aqui de propósito: com ele o TypeScript fecha cada item no seu
+// próprio formato literal, e a lista vira uma união em que `name` "não existe"
+// no item que só tem `nameKey`. A anotação explícita mantém os cinco com a
+// mesma forma.
+const ASSISTANTS: { name?: string; nameKey?: ChaveDeTexto; color: string; note: ChaveDeTexto }[] = [
+  { name: "Claude.ai", color: "#D97757", note: "lp.nota.claudeAi" },
+  { name: "Claude Code", color: "#D97757", note: "lp.nota.claudeCode" },
+  { name: "ChatGPT", color: "#10A37F", note: "lp.nota.chatgpt" },
+  { name: "Codex", color: "#10A37F", note: "lp.nota.codex" },
+  { nameKey: "lp.assistente.qualquer", color: "#00C8FF", note: "lp.nota.qualquer" },
 ];
 
 const PILLARS = [
-  {
-    icon: Sparkles,
-    title: "Criar",
-    text: "Texto, imagem, vídeo, narração e legenda gerados por IA dentro da própria ferramenta.",
-  },
-  {
-    icon: Layers,
-    title: "Publicar",
-    text: "Seis redes a partir de um único editor — agora ou agendado, com o formato certo para cada uma.",
-  },
-  {
-    icon: BarChart3,
-    title: "Medir",
-    text: "Métricas lidas direto das APIs das redes: seguidores, alcance, curtidas e comentários por post.",
-  },
-  {
-    icon: Users2,
-    title: "Organizar",
-    text: "Cada cliente ou marca em seu próprio perfil, com as contas separadas e um seletor global.",
-  },
-];
+  { icon: Sparkles, title: "lp.pilar.criar", text: "lp.pilar.criarTexto" },
+  { icon: Layers, title: "lp.pilar.publicar", text: "lp.pilar.publicarTexto" },
+  { icon: BarChart3, title: "lp.pilar.medir", text: "lp.pilar.medirTexto" },
+  { icon: Users2, title: "lp.pilar.organizar", text: "lp.pilar.organizarTexto" },
+] as const satisfies readonly { icon: LucideIcon; title: ChaveDeTexto; text: ChaveDeTexto }[];
 
 const FEATURE_GROUPS = [
   {
-    title: "Criação de conteúdo",
+    title: "lp.grupo.criacao",
     features: [
-      { icon: Sparkles, name: "Criar Post", desc: "Editor único com texto otimizado por rede, hashtags automáticas e artigo SEO/GEO." },
-      { icon: Bot, name: "MAX — Agente IA", desc: "Assistente que escreve, sugere pauta e ajuda a montar a estratégia de conteúdo." },
-      { icon: Palette, name: "Design Tools", desc: "Carrosséis, capas e artes prontas para publicar, montadas a partir do seu texto." },
+      { icon: Sparkles, name: "lp.f.criarPost", desc: "lp.f.criarPostDesc" },
+      { icon: Bot, name: "lp.f.max", desc: "lp.f.maxDesc" },
+      { icon: Palette, name: "lp.f.design", desc: "lp.f.designDesc" },
     ],
   },
   {
-    title: "Vídeo",
+    title: "lp.grupo.video",
     features: [
-      { icon: Film, name: "Vídeo com IA", desc: "Geração de vídeo a partir de um prompt ou de uma imagem de referência." },
-      { icon: Video, name: "Talking Objects", desc: "Personagem ou produto que fala, combinando imagem e narração com lip-sync." },
-      { icon: Subtitles, name: "Legendar Vídeo", desc: "Transcrição automática e legenda queimada no vídeo — essencial para Reels, Shorts e TikTok." },
-      { icon: Repeat2, name: "Republicar Vídeo", desc: "Recorta, espelha e ajusta um vídeo existente para publicar de novo sem repetir o arquivo." },
+      { icon: Film, name: "lp.f.videoIa", desc: "lp.f.videoIaDesc" },
+      { icon: Video, name: "lp.f.talking", desc: "lp.f.talkingDesc" },
+      { icon: Subtitles, name: "lp.f.legendar", desc: "lp.f.legendarDesc" },
+      { icon: Repeat2, name: "lp.f.republicar", desc: "lp.f.republicarDesc" },
     ],
   },
   {
-    title: "Publicação e alcance",
+    title: "lp.grupo.publicacao",
     features: [
-      { icon: Layers, name: "Publicar Direto", desc: "Uma publicação disparada para várias contas ao mesmo tempo." },
-      { icon: Plug, name: "Conexões diretas", desc: "Meta Business, YouTube e LinkedIn ligados às APIs oficiais, sem intermediário." },
-      { icon: ScanSearch, name: "Central de Scraping", desc: "Pesquisa na web e extração de páginas para virar pauta e conteúdo original." },
+      { icon: Layers, name: "lp.f.publicarDireto", desc: "lp.f.publicarDiretoDesc" },
+      { icon: Plug, name: "lp.f.conexoes", desc: "lp.f.conexoesDesc" },
+      { icon: ScanSearch, name: "lp.f.scraping", desc: "lp.f.scrapingDesc" },
     ],
   },
   {
-    title: "Automação e controle",
+    title: "lp.grupo.automacao",
     features: [
-      { icon: MessageSquareReply, name: "Comentário vira DM", desc: "Palavra-chave num comentário dispara mensagem direta automática, com atraso configurável." },
-      { icon: Zap, name: "Automações", desc: "Repost automático ao publicar e integrações via webhook com outras ferramentas." },
-      { icon: BarChart3, name: "Analytics", desc: "Desempenho por rede, por conta e por post, com histórico e comparação de período." },
-      { icon: Activity, name: "Painel de Status", desc: "Saúde de cada integração e registro de falhas, para saber na hora se algo parou." },
+      { icon: MessageSquareReply, name: "lp.f.comentarioDm", desc: "lp.f.comentarioDmDesc" },
+      { icon: Zap, name: "lp.f.automacoes", desc: "lp.f.automacoesDesc" },
+      { icon: BarChart3, name: "lp.f.analytics", desc: "lp.f.analyticsDesc" },
+      { icon: Activity, name: "lp.f.status", desc: "lp.f.statusDesc" },
     ],
   },
-];
+] as const satisfies readonly {
+  title: ChaveDeTexto;
+  features: readonly { icon: LucideIcon; name: ChaveDeTexto; desc: ChaveDeTexto }[];
+}[];
 
 const STEPS = [
-  { n: "01", title: "Conecte suas contas", text: "Instagram, Facebook, TikTok, YouTube, LinkedIn e Pinterest. As três principais têm também conexão direta pela API oficial." },
-  { n: "02", title: "Organize por perfil", text: "Um perfil por cliente ou marca. O seletor no topo troca o contexto do aplicativo inteiro de uma vez." },
-  { n: "03", title: "Crie com IA", text: "Descreva a ideia e a ferramenta gera o texto, a imagem, o vídeo e a legenda — tudo revisável antes de sair." },
-  { n: "04", title: "Publique e acompanhe", text: "Dispare para todas as redes de uma vez, ou agende. Depois acompanhe o desempenho real de cada post." },
-];
+  { n: "01", title: "lp.passo1", text: "lp.passo1Texto" },
+  { n: "02", title: "lp.passo2", text: "lp.passo2Texto" },
+  { n: "03", title: "lp.passo3", text: "lp.passo3Texto" },
+  { n: "04", title: "lp.passo4", text: "lp.passo4Texto" },
+] as const satisfies readonly { n: string; title: ChaveDeTexto; text: ChaveDeTexto }[];
 
 const DIFFERENTIALS = [
-  { icon: Gauge, title: "Geração de imagem gratuita", text: "Cota diária inclusa, sem cadastrar cartão nem chave de API. Três modelos disponíveis, do mais rápido ao de maior qualidade." },
-  { icon: Shield, title: "Seus dados continuam seus", text: "Nada é vendido, nada vira perfil de publicidade e nada alimenta treinamento de modelos. Os tokens ficam no servidor, nunca no navegador." },
-  { icon: Users2, title: "Feito para atender vários clientes", text: "Perfis separados evitam o erro mais caro de quem trabalha com agência: publicar no lugar errado." },
-];
+  { icon: Gauge, title: "lp.dif1", text: "lp.dif1Texto" },
+  { icon: Shield, title: "lp.dif2", text: "lp.dif2Texto" },
+  { icon: Users2, title: "lp.dif3", text: "lp.dif3Texto" },
+] as const satisfies readonly { icon: LucideIcon; title: ChaveDeTexto; text: ChaveDeTexto }[];
 
 function Header() {
   const [open, setOpen] = useState(false);
+  const { t } = useIdioma();
   return (
     <header
       className="sticky top-0 z-50 border-b backdrop-blur-xl"
@@ -145,28 +149,32 @@ function Header() {
         <nav className="hidden md:flex items-center gap-6 flex-1">
           {NAV.map((l) => (
             <a key={l.href} href={l.href} className="text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition">
-              {l.label}
+              {t(l.label)}
             </a>
           ))}
           <Link to="/faq" className="text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition">
             FAQ
           </Link>
           <Link to="/sobre" className="text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition">
-            Sobre
+            {t("lp.nav.sobre")}
           </Link>
         </nav>
 
         <div className="flex-1 md:hidden" />
+
+        <div className="hidden sm:block shrink-0">
+          <SeletorDeIdioma />
+        </div>
 
         <Link
           to="/login"
           className="hidden sm:inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-sm font-semibold text-white transition hover:opacity-90 shrink-0"
           style={{ background: "var(--gradient-accent)" }}
         >
-          Entrar <ArrowRight className="w-3.5 h-3.5" />
+          {t("lp.entrar")} <ArrowRight className="w-3.5 h-3.5" />
         </Link>
 
-        <button className="md:hidden p-2 -mr-2" onClick={() => setOpen((v) => !v)} aria-label="Menu">
+        <button className="md:hidden p-2 -mr-2" onClick={() => setOpen((v) => !v)} aria-label={t("lp.menu")}>
           {open ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
         </button>
       </div>
@@ -175,17 +183,18 @@ function Header() {
         <nav className="md:hidden border-t px-4 py-3 space-y-1" style={{ borderColor: "var(--border-subtle)" }}>
           {NAV.map((l) => (
             <a key={l.href} href={l.href} onClick={() => setOpen(false)} className="block py-2 text-sm text-[var(--text-secondary)]">
-              {l.label}
+              {t(l.label)}
             </a>
           ))}
           <Link to="/faq" className="block py-2 text-sm text-[var(--text-secondary)]">FAQ</Link>
-          <Link to="/sobre" className="block py-2 text-sm text-[var(--text-secondary)]">Sobre</Link>
+          <Link to="/sobre" className="block py-2 text-sm text-[var(--text-secondary)]">{t("lp.nav.sobre")}</Link>
+          <div className="py-2"><SeletorDeIdioma /></div>
           <Link
             to="/login"
             className="mt-2 flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-lg text-sm font-semibold text-white"
             style={{ background: "var(--gradient-accent)" }}
           >
-            Entrar <ArrowRight className="w-3.5 h-3.5" />
+            {t("lp.entrar")} <ArrowRight className="w-3.5 h-3.5" />
           </Link>
         </nav>
       )}
@@ -194,16 +203,17 @@ function Header() {
 }
 
 const FOOTER_LINKS = [
-  { to: "/sobre", label: "Sobre nós" },
-  { to: "/faq", label: "Perguntas frequentes" },
-  { to: "/contato", label: "Contato" },
-  { to: "/privacidade", label: "Política de Privacidade" },
-  { to: "/termos", label: "Termos de Uso" },
-  { to: "/cookies", label: "Política de Cookies" },
-  { to: "/exclusao-de-dados", label: "Exclusão de Dados" },
-];
+  { to: "/sobre", label: "lp.rodape.sobreNos" },
+  { to: "/faq", label: "lp.rodape.faq" },
+  { to: "/contato", label: "lp.rodape.contato" },
+  { to: "/privacidade", label: "lp.rodape.privacidade" },
+  { to: "/termos", label: "lp.rodape.termos" },
+  { to: "/cookies", label: "lp.rodape.cookies" },
+  { to: "/exclusao-de-dados", label: "lp.rodape.exclusao" },
+] as const satisfies readonly { to: string; label: ChaveDeTexto }[];
 
 function Footer() {
+  const { t } = useIdioma();
   return (
     <footer className="border-t" style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface)" }}>
       <div className="max-w-6xl mx-auto px-4 sm:px-6 py-12">
@@ -218,39 +228,39 @@ function Footer() {
               </span>
             </div>
             <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-              Crie, publique e acompanhe o conteúdo de todas as suas redes sociais em um só lugar.
+              {t("lp.rodapeTexto")}
             </p>
           </div>
 
           <div className="flex-1 grid grid-cols-2 sm:grid-cols-3 gap-8">
             <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-primary)] mb-3">Produto</h3>
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-primary)] mb-3">{t("lp.rodape.produto")}</h3>
               <ul className="space-y-2">
-                <li><a href="#recursos" className="text-sm text-[var(--text-secondary)] hover:text-[var(--accent-primary)] transition">Recursos</a></li>
-                <li><a href="#como-funciona" className="text-sm text-[var(--text-secondary)] hover:text-[var(--accent-primary)] transition">Como funciona</a></li>
-                <li><a href="#redes" className="text-sm text-[var(--text-secondary)] hover:text-[var(--accent-primary)] transition">Redes suportadas</a></li>
-                <li><Link to="/login" className="text-sm text-[var(--text-secondary)] hover:text-[var(--accent-primary)] transition">Entrar</Link></li>
+                <li><a href="#recursos" className="text-sm text-[var(--text-secondary)] hover:text-[var(--accent-primary)] transition">{t("lp.nav.recursos")}</a></li>
+                <li><a href="#como-funciona" className="text-sm text-[var(--text-secondary)] hover:text-[var(--accent-primary)] transition">{t("lp.nav.comoFunciona")}</a></li>
+                <li><a href="#redes" className="text-sm text-[var(--text-secondary)] hover:text-[var(--accent-primary)] transition">{t("lp.rodape.redesSuportadas")}</a></li>
+                <li><Link to="/login" className="text-sm text-[var(--text-secondary)] hover:text-[var(--accent-primary)] transition">{t("lp.entrar")}</Link></li>
               </ul>
             </div>
             <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-primary)] mb-3">Empresa</h3>
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-primary)] mb-3">{t("lp.rodape.empresa")}</h3>
               <ul className="space-y-2">
                 {FOOTER_LINKS.slice(0, 3).map((l) => (
                   <li key={l.to}>
                     <Link to={l.to} className="text-sm text-[var(--text-secondary)] hover:text-[var(--accent-primary)] transition">
-                      {l.label}
+                      {t(l.label)}
                     </Link>
                   </li>
                 ))}
               </ul>
             </div>
             <div>
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-primary)] mb-3">Legal</h3>
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-primary)] mb-3">{t("lp.rodape.legal")}</h3>
               <ul className="space-y-2">
                 {FOOTER_LINKS.slice(3).map((l) => (
                   <li key={l.to}>
                     <Link to={l.to} className="text-sm text-[var(--text-secondary)] hover:text-[var(--accent-primary)] transition">
-                      {l.label}
+                      {t(l.label)}
                     </Link>
                   </li>
                 ))}
@@ -262,7 +272,7 @@ function Footer() {
         <div className="mt-10 pt-6 border-t flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between" style={{ borderColor: "var(--border-subtle)" }}>
           <p className="text-xs text-[var(--text-muted)]">
             © {new Date().getFullYear()} {LEGAL.legalEntity}
-            {LEGAL.taxId && ` · ${LEGAL.taxId}`} · Todos os direitos reservados.
+            {LEGAL.taxId && ` · ${LEGAL.taxId}`} · {t("lp.direitos")}
           </p>
           <a href={`mailto:${LEGAL.contactEmail}`} className="text-xs text-[var(--text-muted)] hover:text-[var(--accent-primary)] transition">
             {LEGAL.contactEmail}
@@ -274,6 +284,7 @@ function Footer() {
 }
 
 export default function Landing() {
+  const { t } = useIdioma();
   return (
     <div className="min-h-screen" style={{ background: "var(--bg-base)" }}>
       <Header />
@@ -290,17 +301,17 @@ export default function Landing() {
             style={{ background: "var(--accent-glow)", color: "var(--accent-primary)", border: "1px solid var(--border-accent)" }}
           >
             <Sparkles className="w-3.5 h-3.5" />
-            Conteúdo com IA, publicação e métricas no mesmo lugar
+            {t("lp.selo")}
           </span>
 
           <h1
             className="text-4xl sm:text-5xl font-extrabold tracking-tight leading-[1.08] text-[var(--text-primary)]"
             style={{ fontFamily: "var(--font-display)" }}
           >
-            <span style={{ color: "#00C8FF" }}>Crie</span>,{" "}
-            <span style={{ color: "#7B61FF" }}>publique</span> e{" "}
-            <span style={{ color: "#00E5A0" }}>meça</span>{" "}
-            todas as suas redes
+            <span style={{ color: "#00C8FF" }}>{t("lp.h1.crie")}</span>,{" "}
+            <span style={{ color: "#7B61FF" }}>{t("lp.h1.publique")}</span>{" · "}
+            <span style={{ color: "#00E5A0" }}>{t("lp.h1.meca")}</span>{" "}
+            {t("lp.h1.todasRedes")}
             <br />
             <span
               style={{
@@ -310,15 +321,12 @@ export default function Landing() {
                 backgroundClip: "text",
               }}
             >
-              em um só lugar
+              {t("lp.h1.umLugar")}
             </span>
           </h1>
 
           <p className="mt-6 text-lg text-[var(--text-secondary)] max-w-xl mx-auto lg:mx-0 leading-relaxed">
-            Escreva com <span className="text-[var(--accent-primary)] font-medium">inteligência artificial</span>,
-            gere <span style={{ color: "#7B61FF" }} className="font-medium">imagem e vídeo</span>, legende,
-            publique em <span style={{ color: "#00E5A0" }} className="font-medium">seis redes</span> de uma vez
-            e acompanhe o desempenho real de cada post — sem pular entre cinco ferramentas diferentes.
+            {t("lp.hero.texto")}
           </p>
 
           <div className="mt-9 flex flex-col sm:flex-row gap-3 justify-center lg:justify-start">
@@ -327,21 +335,21 @@ export default function Landing() {
               className="inline-flex items-center justify-center gap-2 px-7 py-3.5 rounded-xl font-semibold text-white transition hover:opacity-90"
               style={{ background: "var(--gradient-accent)", boxShadow: "var(--shadow-glow)" }}
             >
-              Acessar a plataforma <ArrowRight className="w-4 h-4" />
+              {t("lp.acessar")} <ArrowRight className="w-4 h-4" />
             </Link>
             <a
               href="#recursos"
               className="inline-flex items-center justify-center gap-2 px-7 py-3.5 rounded-xl font-semibold border transition hover:bg-[var(--bg-hover)] text-[var(--text-primary)]"
               style={{ borderColor: "var(--border-subtle)" }}
             >
-              Ver todos os recursos
+              {t("lp.verRecursos")}
             </a>
           </div>
 
           <div className="mt-8 flex flex-wrap justify-center lg:justify-start gap-x-6 gap-y-2 text-sm text-[var(--text-secondary)]">
-            {["Geração de imagem gratuita", "Seis redes suportadas", "Métricas reais das APIs"].map((t) => (
-              <span key={t} className="inline-flex items-center gap-1.5">
-                <Check className="w-4 h-4 text-[var(--accent-success)]" /> {t}
+            {(["lp.selo1", "lp.selo2", "lp.selo3"] as const).map((chave) => (
+              <span key={chave} className="inline-flex items-center gap-1.5">
+                <Check className="w-4 h-4 text-[var(--accent-success)]" /> {t(chave)}
               </span>
             ))}
           </div>
@@ -375,9 +383,9 @@ export default function Landing() {
                 <p.icon className="w-5 h-5 text-[var(--accent-primary)]" />
               </div>
               <h3 className="font-bold text-[var(--text-primary)] mb-2" style={{ fontFamily: "var(--font-display)" }}>
-                {p.title}
+                {t(p.title)}
               </h3>
-              <p className="text-sm text-[var(--text-secondary)] leading-relaxed">{p.text}</p>
+              <p className="text-sm text-[var(--text-secondary)] leading-relaxed">{t(p.text)}</p>
             </div>
           ))}
         </div>
@@ -390,18 +398,17 @@ export default function Landing() {
             <div>
               <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium mb-5"
                 style={{ background: "rgba(0,229,160,0.12)", color: "#00E5A0" }}>
-                <Layers className="w-3.5 h-3.5" /> Por dentro da plataforma
+                <Layers className="w-3.5 h-3.5" /> {t("lp.porDentro")}
               </span>
               <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--text-primary)]" style={{ fontFamily: "var(--font-display)" }}>
-                Um sistema inteiro,{" "}
-                <span style={{ color: "#7B61FF" }}>não telas soltas</span>
+                {t("lp.sistemaInteiro")}{" "}
+                <span style={{ color: "#7B61FF" }}>{t("lp.naoTelasSoltas")}</span>
               </h2>
               <p className="mt-5 text-[var(--text-secondary)] leading-relaxed">
-                Dashboard, criação, métricas, perfis e vídeo — pensados para funcionar juntos. O que você
-                escolhe num lugar vale em todos os outros.
+                {t("lp.sistemaTexto")}
               </p>
               <p className="mt-4 text-sm text-[var(--text-muted)]">
-                Passe o mouse para pausar, ou use as setas para navegar.
+                {t("lp.carrosselDica")}
               </p>
             </div>
             <ScreensCarousel />
@@ -414,10 +421,10 @@ export default function Landing() {
         <div className="max-w-6xl mx-auto px-4 sm:px-6">
           <div className="max-w-2xl">
             <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--text-primary)]" style={{ fontFamily: "var(--font-display)" }}>
-              Tudo que existe <span style={{ color: "#00E5A0" }}>dentro da plataforma</span>
+              {t("lp.tudoQueExiste")} <span style={{ color: "#00E5A0" }}>{t("lp.dentroDaPlataforma")}</span>
             </h2>
             <p className="mt-4 text-[var(--text-secondary)] leading-relaxed">
-              Nada aqui é promessa futura — cada item abaixo é uma tela que já funciona.
+              {t("lp.nadaPromessa")}
             </p>
           </div>
 
@@ -425,7 +432,7 @@ export default function Landing() {
             {FEATURE_GROUPS.map((group) => (
               <div key={group.title}>
                 <h3 className="text-sm font-semibold uppercase tracking-wider text-[var(--accent-primary)] mb-5">
-                  {group.title}
+                  {t(group.title)}
                 </h3>
                 <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
                   {group.features.map((f) => (
@@ -435,8 +442,8 @@ export default function Landing() {
                       style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface)" }}
                     >
                       <f.icon className="w-5 h-5 text-[var(--accent-primary)] mb-3" />
-                      <h4 className="font-semibold text-[var(--text-primary)] mb-1.5">{f.name}</h4>
-                      <p className="text-sm text-[var(--text-secondary)] leading-relaxed">{f.desc}</p>
+                      <h4 className="font-semibold text-[var(--text-primary)] mb-1.5">{t(f.name)}</h4>
+                      <p className="text-sm text-[var(--text-secondary)] leading-relaxed">{t(f.desc)}</p>
                     </div>
                   ))}
                 </div>
@@ -450,7 +457,7 @@ export default function Landing() {
       <section id="como-funciona" className="scroll-mt-20 border-t py-20" style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface)" }}>
         <div className="max-w-6xl mx-auto px-4 sm:px-6">
           <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--text-primary)] max-w-2xl" style={{ fontFamily: "var(--font-display)" }}>
-            Do zero ao primeiro post em <span style={{ color: "#FFB020" }}>quatro passos</span>
+            {t("lp.doZero")} <span style={{ color: "#FFB020" }}>{t("lp.quatroPassos")}</span>
           </h2>
 
           <div className="mt-12 grid sm:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -468,8 +475,8 @@ export default function Landing() {
                 >
                   {s.n}
                 </div>
-                <h3 className="font-bold text-[var(--text-primary)] mb-2">{s.title}</h3>
-                <p className="text-sm text-[var(--text-secondary)] leading-relaxed">{s.text}</p>
+                <h3 className="font-bold text-[var(--text-primary)] mb-2">{t(s.title)}</h3>
+                <p className="text-sm text-[var(--text-secondary)] leading-relaxed">{t(s.text)}</p>
               </div>
             ))}
           </div>
@@ -480,11 +487,10 @@ export default function Landing() {
       <section id="redes" className="scroll-mt-20 border-t py-20" style={{ borderColor: "var(--border-subtle)" }}>
         <div className="max-w-6xl mx-auto px-4 sm:px-6 text-center">
           <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--text-primary)]" style={{ fontFamily: "var(--font-display)" }}>
-            Seis redes, <span style={{ color: "#00C8FF" }}>um único fluxo</span>
+            {t("lp.seisRedes")} <span style={{ color: "#00C8FF" }}>{t("lp.umFluxo")}</span>
           </h2>
           <p className="mt-4 text-[var(--text-secondary)] max-w-2xl mx-auto leading-relaxed">
-            Escreva uma vez e publique em todas. Facebook, Instagram, YouTube e LinkedIn contam ainda com
-            conexão direta pelas APIs oficiais, sem intermediário.
+            {t("lp.redesTexto")}
           </p>
 
           <div className="mt-10 flex flex-wrap justify-center gap-3">
@@ -511,8 +517,8 @@ export default function Landing() {
                 style={{ borderColor: "var(--border-subtle)", background: "var(--gradient-card)" }}
               >
                 <d.icon className="w-5 h-5 text-[var(--accent-primary)] mb-3" />
-                <h3 className="font-bold text-[var(--text-primary)] mb-2">{d.title}</h3>
-                <p className="text-sm text-[var(--text-secondary)] leading-relaxed">{d.text}</p>
+                <h3 className="font-bold text-[var(--text-primary)] mb-2">{t(d.title)}</h3>
+                <p className="text-sm text-[var(--text-secondary)] leading-relaxed">{t(d.text)}</p>
               </div>
             ))}
           </div>
@@ -526,45 +532,37 @@ export default function Landing() {
             <div>
               <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium mb-5"
                 style={{ background: "var(--accent-glow)", color: "var(--accent-primary)" }}>
-                <Plug className="w-3.5 h-3.5" /> Diferencial
+                <Plug className="w-3.5 h-3.5" /> {t("lp.diferencial")}
               </span>
               <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--text-primary)]" style={{ fontFamily: "var(--font-display)" }}>
-                Conecte{" "}
+                {t("lp.conecte")}{" "}
                 <span style={{ background: "linear-gradient(135deg, #D97757, #10A37F)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent", backgroundClip: "text" }}>
-                  Claude e ChatGPT
+                  {t("lp.claudeChatgpt")}
                 </span>{" "}
-                direto à plataforma
+                {t("lp.diretoPlataforma")}
               </h2>
               <p className="mt-5 text-[var(--text-secondary)] leading-relaxed">
-                O aplicativo tem seu próprio <strong className="text-[var(--text-primary)]">servidor MCP</strong>{" "}
-                (Model Context Protocol). Você conecta o assistente uma vez e pede em linguagem
-                natural: "crie um post sobre o lançamento e publique no Instagram e no LinkedIn" —
-                e ele executa, usando exatamente as mesmas funções da interface.
+                <Destacado texto={t("lp.mcpTexto")} />
               </p>
 
               <div className="mt-6 flex flex-wrap gap-2">
                 {ASSISTANTS.map((a) => (
                   <span
-                    key={a.name}
-                    title={a.note}
+                    key={a.name ?? a.nameKey}
+                    title={t(a.note)}
                     className="px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap"
                     style={{ background: `${a.color}1A`, color: a.color, border: `1px solid ${a.color}55` }}
                   >
-                    {a.name}
+                    {a.name ?? t(a.nameKey!)}
                   </span>
                 ))}
               </div>
 
               <ul className="mt-6 space-y-3">
-                {[
-                  "Publicar, agendar e despublicar",
-                  "Gerar imagem, vídeo, narração e legenda",
-                  "Consultar métricas e listar contas",
-                  "Criar e ativar automações",
-                ].map((t) => (
-                  <li key={t} className="flex items-start gap-2.5 text-sm text-[var(--text-secondary)]">
+                {(["lp.mcp1", "lp.mcp2", "lp.mcp3", "lp.mcp4"] as const).map((chave) => (
+                  <li key={chave} className="flex items-start gap-2.5 text-sm text-[var(--text-secondary)]">
                     <Check className="w-4 h-4 text-[var(--accent-success)] shrink-0 mt-0.5" />
-                    {t}
+                    {t(chave)}
                   </li>
                 ))}
               </ul>
@@ -575,19 +573,19 @@ export default function Landing() {
               style={{ borderColor: "var(--border-subtle)", background: "var(--bg-base)" }}
             >
               <p className="text-xs uppercase tracking-wider text-[var(--text-muted)] mb-4">
-                Exemplo de uso — no chat do assistente
+                {t("lp.exemploUso")}
               </p>
               <div className="space-y-4 text-sm" style={{ fontFamily: "var(--font-mono)" }}>
                 <div className="rounded-lg p-3.5" style={{ background: "var(--bg-elevated)" }}>
-                  <span className="text-[var(--accent-primary)]">você →</span>{" "}
+                  <span className="text-[var(--accent-primary)]">{t("lp.voce")}</span>{" "}
                   <span className="text-[var(--text-primary)]">
-                    gere um vídeo curto sobre o novo produto, coloque legenda e publique no TikTok
+                    {t("lp.exemploPedido")}
                   </span>
                 </div>
                 <div className="rounded-lg p-3.5" style={{ background: "var(--bg-elevated)" }}>
-                  <span className="text-[var(--accent-secondary)]">assistente →</span>{" "}
+                  <span className="text-[var(--accent-secondary)]">{t("lp.assistente")}</span>{" "}
                   <span className="text-[var(--text-secondary)]">
-                    vídeo gerado · legenda transcrita e aplicada · publicado em @suaconta
+                    {t("lp.exemploResposta")}
                   </span>
                 </div>
               </div>
@@ -600,23 +598,23 @@ export default function Landing() {
       <section className="border-t py-20" style={{ borderColor: "var(--border-subtle)" }}>
         <div className="max-w-3xl mx-auto px-4 sm:px-6 text-center">
           <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--text-primary)]" style={{ fontFamily: "var(--font-display)" }}>
-            Pronto para começar?
+            {t("lp.pronto")}
           </h2>
           <p className="mt-4 text-[var(--text-secondary)] leading-relaxed">
-            Entre na plataforma, conecte suas contas e publique o primeiro post hoje mesmo.
+            {t("lp.prontoTexto")}
           </p>
           <Link
             to="/login"
             className="mt-8 inline-flex items-center justify-center gap-2 px-8 py-4 rounded-xl font-semibold text-white transition hover:opacity-90"
             style={{ background: "var(--gradient-accent)", boxShadow: "var(--shadow-glow)" }}
           >
-            Acessar a plataforma <ArrowRight className="w-4 h-4" />
+            {t("lp.acessar")} <ArrowRight className="w-4 h-4" />
           </Link>
           <p className="mt-5 text-sm text-[var(--text-secondary)]">
-            Dúvidas? Veja as{" "}
-            <Link to="/faq" className="text-[var(--accent-primary)] hover:underline">perguntas frequentes</Link>{" "}
-            ou fale{" "}
-            <Link to="/contato" className="text-[var(--accent-primary)] hover:underline">com a gente</Link>.
+            {t("lp.duvidas")}{" "}
+            <Link to="/faq" className="text-[var(--accent-primary)] hover:underline">{t("lp.perguntasFrequentes")}</Link>{" "}
+            {t("lp.ouFale")}{" "}
+            <Link to="/contato" className="text-[var(--accent-primary)] hover:underline">{t("lp.comAGente")}</Link>.
           </p>
         </div>
       </section>

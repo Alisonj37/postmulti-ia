@@ -1,6 +1,10 @@
 import { useEffect, useState, useCallback } from "react";
 import { ChevronLeft, ChevronRight, BarChart3, Users2, Film, Zap, PenSquare, Calendar } from "lucide-react";
 import { BRANDS } from "./brands";
+import type { LucideIcon } from "lucide-react";
+import type { ReactNode } from "react";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import type { ChaveDeTexto } from "@/lib/i18n";
 
 /**
  * Carrossel das telas do aplicativo, deslizando de um lado para o outro.
@@ -22,22 +26,23 @@ function Bar({ h, color }: { h: number; color: string }) {
 }
 
 function DashboardMock() {
+  const { t } = useIdioma();
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-3 gap-2">
         {[
-          { label: "Publicados", value: "128", color: "#00C8FF" },
-          { label: "Agendados", value: "34", color: "#7B61FF" },
-          { label: "Engajamento", value: "9.2k", color: "#00E5A0" },
+          { label: "demo.publicados", value: "128", color: "#00C8FF" },
+          { label: "demo.agendados", value: "34", color: "#7B61FF" },
+          { label: "demo.engajamento", value: "9.2k", color: "#00E5A0" },
         ].map((k) => (
           <div key={k.label} className="rounded-lg p-2.5" style={{ background: "var(--bg-elevated)" }}>
-            <p className="text-[10px] text-[var(--text-muted)]">{k.label}</p>
+            <p className="text-[10px] text-[var(--text-muted)]">{t(k.label as ChaveDeTexto)}</p>
             <p className="text-lg font-bold" style={{ color: k.color }}>{k.value}</p>
           </div>
         ))}
       </div>
       <div className="rounded-lg p-3" style={{ background: "var(--bg-elevated)" }}>
-        <p className="text-[10px] text-[var(--text-muted)] mb-2">Desempenho — 7 dias</p>
+        <p className="text-[10px] text-[var(--text-muted)] mb-2">{t("demo.desempenho7")}</p>
         <div className="flex items-end gap-1.5 h-20">
           {[45, 62, 38, 78, 55, 90, 72].map((h, i) => (
             <Bar key={i} h={h} color={i % 2 ? "#7B61FF" : "#00C8FF"} />
@@ -46,18 +51,19 @@ function DashboardMock() {
       </div>
       <div className="rounded-lg p-3 flex items-center gap-2" style={{ background: "var(--bg-elevated)" }}>
         <Calendar className="w-3.5 h-3.5" style={{ color: "#7B61FF" }} />
-        <span className="text-[10px] text-[var(--text-secondary)]">Próximo agendamento</span>
-        <span className="text-[10px] ml-auto" style={{ color: "#7B61FF" }}>hoje, 18:30</span>
+        <span className="text-[10px] text-[var(--text-secondary)]">{t("demo.proximoAgendamento")}</span>
+        <span className="text-[10px] ml-auto" style={{ color: "#7B61FF" }}>{t("demo.hojeAs")}</span>
       </div>
     </div>
   );
 }
 
 function ComposeMock() {
+  const { t } = useIdioma();
   return (
     <div className="space-y-3">
       <div className="rounded-lg p-3" style={{ background: "var(--bg-elevated)" }}>
-        <p className="text-[10px] text-[var(--text-muted)] mb-1.5">Conteúdo</p>
+        <p className="text-[10px] text-[var(--text-muted)] mb-1.5">{t("demo.conteudo")}</p>
         <div className="space-y-1.5">
           <div className="h-2 rounded" style={{ width: "92%", background: "var(--bg-hover)" }} />
           <div className="h-2 rounded" style={{ width: "76%", background: "var(--bg-hover)" }} />
@@ -80,13 +86,13 @@ function ComposeMock() {
           className="flex-1 rounded-lg px-3 py-2 text-[10px] flex items-center gap-2"
           style={{ background: "var(--bg-elevated)", color: "var(--text-muted)" }}
         >
-          <Calendar className="w-3 h-3" /> Hoje, 18:30
+          <Calendar className="w-3 h-3" /> {t("demo.hojeData")}
         </div>
         <div
           className="rounded-lg px-4 py-2 text-[10px] font-semibold text-white"
           style={{ background: "var(--gradient-accent)" }}
         >
-          Publicar
+          {t("demo.publicar")}
         </div>
       </div>
     </div>
@@ -94,10 +100,11 @@ function ComposeMock() {
 }
 
 function AnalyticsMock() {
+  const { t } = useIdioma();
   return (
     <div className="space-y-3">
       <div className="rounded-lg p-3" style={{ background: "var(--bg-elevated)" }}>
-        <p className="text-[10px] text-[var(--text-muted)] mb-2.5">Alcance por rede</p>
+        <p className="text-[10px] text-[var(--text-muted)] mb-2.5">{t("demo.alcancePorRede")}</p>
         <div className="space-y-2">
           {BRANDS.slice(0, 4).map((b, i) => (
             <div key={b.name} className="flex items-center gap-2">
@@ -114,11 +121,11 @@ function AnalyticsMock() {
       </div>
       <div className="grid grid-cols-2 gap-2">
         {[
-          { l: "Seguidores", v: "12.4k", c: "#00E5A0" },
-          { l: "Impressões", v: "84.1k", c: "#FFB020" },
+          { l: "demo.seguidores", v: "12.4k", c: "#00E5A0" },
+          { l: "demo.impressoes", v: "84.1k", c: "#FFB020" },
         ].map((k) => (
           <div key={k.l} className="rounded-lg p-2.5" style={{ background: "var(--bg-elevated)" }}>
-            <p className="text-[10px] text-[var(--text-muted)]">{k.l}</p>
+            <p className="text-[10px] text-[var(--text-muted)]">{t(k.l as ChaveDeTexto)}</p>
             <p className="text-base font-bold" style={{ color: k.c }}>{k.v}</p>
           </div>
         ))}
@@ -128,10 +135,11 @@ function AnalyticsMock() {
 }
 
 function ProfilesMock() {
+  const { t } = useIdioma();
   const profiles = [
-    { name: "Cliente A", color: "#00C8FF", count: 4 },
-    { name: "Cliente B", color: "#7B61FF", count: 3 },
-    { name: "Minha marca", color: "#00E5A0", count: 5 },
+    { name: t("demo.clienteA"), color: "#00C8FF", count: 4 },
+    { name: t("demo.clienteB"), color: "#7B61FF", count: 3 },
+    { name: t("demo.minhaMarca"), color: "#00E5A0", count: 5 },
   ];
   return (
     <div className="space-y-2">
@@ -140,7 +148,7 @@ function ProfilesMock() {
           <div className="flex items-center gap-2 mb-2">
             <span className="w-2.5 h-2.5 rounded-full" style={{ background: p.color }} />
             <span className="text-xs font-semibold text-[var(--text-primary)]">{p.name}</span>
-            <span className="text-[10px] text-[var(--text-muted)] ml-auto">{p.count} contas</span>
+            <span className="text-[10px] text-[var(--text-muted)] ml-auto">{t("demo.nContas", { n: p.count })}</span>
           </div>
           <div className="flex gap-1.5">
             {BRANDS.slice(0, p.count).map((b) => (
@@ -154,6 +162,7 @@ function ProfilesMock() {
 }
 
 function VideoMock() {
+  const { t } = useIdioma();
   return (
     <div className="space-y-3">
       <div
@@ -162,7 +171,7 @@ function VideoMock() {
       >
         <Film className="w-8 h-8 text-white/80" />
         <div className="absolute bottom-2 left-2 right-2 rounded px-2 py-1 text-[10px] text-white text-center" style={{ background: "rgba(0,0,0,0.55)" }}>
-          legenda queimada automaticamente
+          {t("demo.legendaQueimada")}
         </div>
       </div>
       <div className="grid grid-cols-3 gap-2">
@@ -184,15 +193,18 @@ function VideoMock() {
   );
 }
 
+// Título e descrição guardam a CHAVE: esta é constante de módulo e não pode
+// chamar hook.
 const SLIDES = [
-  { id: "dash", icon: BarChart3, title: "Dashboard", desc: "Tudo que importa numa tela só", node: <DashboardMock /> },
-  { id: "compose", icon: PenSquare, title: "Criar Post", desc: "Um editor, seis redes", node: <ComposeMock /> },
-  { id: "analytics", icon: Zap, title: "Analytics", desc: "Desempenho real por rede", node: <AnalyticsMock /> },
-  { id: "profiles", icon: Users2, title: "Perfis", desc: "Cada cliente no seu lugar", node: <ProfilesMock /> },
-  { id: "video", icon: Film, title: "Vídeo com IA", desc: "Gere, legende e publique", node: <VideoMock /> },
-];
+  { id: "dash", icon: BarChart3, title: "demo.slide.dashboard", desc: "demo.slide.dashboardDesc", node: <DashboardMock /> },
+  { id: "compose", icon: PenSquare, title: "demo.slide.criarPost", desc: "demo.slide.criarPostDesc", node: <ComposeMock /> },
+  { id: "analytics", icon: Zap, title: "demo.slide.analytics", desc: "demo.slide.analyticsDesc", node: <AnalyticsMock /> },
+  { id: "profiles", icon: Users2, title: "demo.slide.perfis", desc: "demo.slide.perfisDesc", node: <ProfilesMock /> },
+  { id: "video", icon: Film, title: "demo.slide.video", desc: "demo.slide.videoDesc", node: <VideoMock /> },
+] as const satisfies readonly { id: string; icon: LucideIcon; title: ChaveDeTexto; desc: ChaveDeTexto; node: ReactNode }[];
 
 export default function ScreensCarousel() {
+  const { t } = useIdioma();
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
 
@@ -228,8 +240,8 @@ export default function ScreensCarousel() {
                   <s.icon className="w-4 h-4" style={{ color: ACCENT }} />
                 </div>
                 <div className="min-w-0">
-                  <p className="font-bold text-[var(--text-primary)] leading-tight">{s.title}</p>
-                  <p className="text-xs text-[var(--text-secondary)]">{s.desc}</p>
+                  <p className="font-bold text-[var(--text-primary)] leading-tight">{t(s.title)}</p>
+                  <p className="text-xs text-[var(--text-secondary)]">{t(s.desc)}</p>
                 </div>
               </div>
               {s.node}
@@ -239,7 +251,7 @@ export default function ScreensCarousel() {
 
         <button
           onClick={() => go(-1)}
-          aria-label="Anterior"
+          aria-label={t("demo.anterior")}
           className="absolute left-2 top-1/2 -translate-y-1/2 p-2 rounded-full border transition hover:bg-[var(--bg-hover)]"
           style={{ borderColor: "var(--border-subtle)", background: "rgba(8,11,18,0.75)" }}
         >
@@ -247,7 +259,7 @@ export default function ScreensCarousel() {
         </button>
         <button
           onClick={() => go(1)}
-          aria-label="Próximo"
+          aria-label={t("demo.proximo")}
           className="absolute right-2 top-1/2 -translate-y-1/2 p-2 rounded-full border transition hover:bg-[var(--bg-hover)]"
           style={{ borderColor: "var(--border-subtle)", background: "rgba(8,11,18,0.75)" }}
         >
@@ -260,7 +272,7 @@ export default function ScreensCarousel() {
           <button
             key={s.id}
             onClick={() => setIndex(i)}
-            aria-label={`Ir para ${s.title}`}
+            aria-label={t(s.title)}
             className="h-1.5 rounded-full transition-all"
             style={{
               width: i === index ? 28 : 8,

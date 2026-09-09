@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Sparkles, Check, Loader2, Image as ImageIcon, Send } from "lucide-react";
 import { BRANDS } from "./brands";
+import { useIdioma } from "@/contexts/IdiomaContext";
 
 /**
  * Simulação animada da interface, em loop.
@@ -15,7 +16,9 @@ import { BRANDS } from "./brands";
  * final, completo, sem a sequência.
  */
 
-const PROMPT = "post sobre o lançamento do nosso app, tom empolgante";
+// O prompt da demonstração é TEXTO NA TELA, não configuração — então ele
+// também é traduzido. Deixou de ser constante de módulo porque `t()` vem de um
+// hook: agora é lido dentro do componente.
 
 type Phase = "typing" | "generating" | "result" | "publishing" | "done";
 
@@ -23,6 +26,8 @@ const prefersReducedMotion = () =>
   typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 export default function AppDemo() {
+  const { t } = useIdioma();
+  const PROMPT = t("demo.prompt");
   const reduced = useRef(prefersReducedMotion());
   const [typed, setTyped] = useState(reduced.current ? PROMPT : "");
   const [phase, setPhase] = useState<Phase>(reduced.current ? "done" : "typing");
@@ -73,7 +78,7 @@ export default function AppDemo() {
     <div
       className="rounded-2xl border overflow-hidden shadow-2xl"
       style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface)" }}
-      aria-label="Demonstração animada da interface"
+      aria-label={t("demo.rotulo")}
     >
       {/* Barra da janela */}
       <div
@@ -84,14 +89,14 @@ export default function AppDemo() {
         <span className="w-2.5 h-2.5 rounded-full" style={{ background: "#FEBC2E" }} />
         <span className="w-2.5 h-2.5 rounded-full" style={{ background: "#28C840" }} />
         <span className="ml-3 text-[11px] text-[var(--text-muted)]" style={{ fontFamily: "var(--font-mono)" }}>
-          postmulti-ia · criar post
+          {t("demo.barra")}
         </span>
       </div>
 
       <div className="p-5 space-y-4 min-h-[420px]">
         {/* Campo do prompt */}
         <div>
-          <p className="text-[11px] uppercase tracking-wider text-[var(--text-muted)] mb-2">Descreva o post</p>
+          <p className="text-[11px] uppercase tracking-wider text-[var(--text-muted)] mb-2">{t("demo.descreva")}</p>
           <div
             className="rounded-lg border px-3.5 py-3 text-sm min-h-[46px] flex items-center"
             style={{ borderColor: "var(--border-accent)", background: "var(--bg-base)" }}
@@ -108,11 +113,11 @@ export default function AppDemo() {
         >
           {phase === "generating" ? (
             <>
-              <Loader2 className="w-4 h-4 animate-spin" /> Gerando com IA...
+              <Loader2 className="w-4 h-4 animate-spin" /> {t("demo.gerando")}
             </>
           ) : (
             <>
-              <Sparkles className="w-4 h-4" /> Gerar com IA
+              <Sparkles className="w-4 h-4" /> {t("demo.gerar")}
             </>
           )}
         </div>
@@ -138,10 +143,10 @@ export default function AppDemo() {
               </div>
               <div className="flex-1 space-y-1.5 min-w-0">
                 <p className="text-sm text-[var(--text-primary)] leading-snug">
-                  🚀 Chegou o dia! Nosso app está no ar — e ele muda a forma como você cuida das suas redes.
+                  {t("demo.postGerado")}
                 </p>
                 <p className="text-xs text-[var(--accent-primary)]">
-                  #lançamento #produtividade #marketingdigital
+                  {t("demo.hashtags")}
                 </p>
               </div>
             </div>
@@ -156,7 +161,7 @@ export default function AppDemo() {
           <div className="flex items-center gap-2 mb-2.5">
             <Send className="w-3.5 h-3.5 text-[var(--text-muted)]" />
             <p className="text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-              Publicando em {BRANDS.length} redes
+              {t("demo.publicandoEm", { quantas: BRANDS.length })}
             </p>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
