@@ -100,6 +100,20 @@ export function diasDoCiclo(ciclo: Ciclo): number {
   return ciclo === "anual" ? 365 : 30;
 }
 
+/**
+ * Para onde o cliente volta depois de pagar.
+ *
+ * É UMA CONSTANTE, e não texto solto em cada `back_url`, porque já custou caro:
+ * a primeira versão mandava para "/plans", que NÃO É UMA ROTA deste aplicativo
+ * — a rota é "/planos". Quem pagasse cairia num "página não encontrada" logo
+ * depois de passar o cartão, que é o pior momento possível para o produto
+ * parecer quebrado.
+ *
+ * O teste `pagamento.test.ts` confere este valor contra as rotas declaradas em
+ * `App.tsx`, para nenhuma renomeação de rota voltar a quebrar o retorno.
+ */
+export const CAMINHO_DOS_PLANOS = "/planos";
+
 // ─────────────────────── Conferência de assinatura ───────────────────────
 
 const te = new TextEncoder();

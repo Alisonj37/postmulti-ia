@@ -16,7 +16,14 @@
 // Mercado Pago só aceita cartão, e Pix é o motivo de ele estar aqui.
 
 import { lerConta, liberarConta, type Conta } from "./contas";
-import { diasDoCiclo, marcarPagamentoCreditado, pagamentoJaCreditado, planoPago, type PedidoDeCompra } from "./pagamento";
+import {
+  CAMINHO_DOS_PLANOS,
+  diasDoCiclo,
+  marcarPagamentoCreditado,
+  pagamentoJaCreditado,
+  planoPago,
+  type PedidoDeCompra,
+} from "./pagamento";
 import { type KVNamespace } from "./kvStore";
 
 interface KVDePagamento extends KVNamespace {
@@ -101,9 +108,9 @@ export async function criarCheckoutMercadoPago(
       external_reference: dados.referencia,
       payer: { email: dados.email },
       back_urls: {
-        success: `${dados.origem}/plans?pago=1`,
-        pending: `${dados.origem}/plans?pendente=1`,
-        failure: `${dados.origem}/plans?falhou=1`,
+        success: `${dados.origem}${CAMINHO_DOS_PLANOS}?pago=1`,
+        pending: `${dados.origem}${CAMINHO_DOS_PLANOS}?pendente=1`,
+        failure: `${dados.origem}${CAMINHO_DOS_PLANOS}?falhou=1`,
       },
       auto_return: "approved",
       notification_url: `${dados.origem}/api/pagamento/mercadopago`,
@@ -210,8 +217,8 @@ export async function criarCheckoutStripe(
       mode: "subscription",
       "line_items[0][price]": preco,
       "line_items[0][quantity]": 1,
-      success_url: `${dados.origem}/plans?pago=1`,
-      cancel_url: `${dados.origem}/plans?falhou=1`,
+      success_url: `${dados.origem}${CAMINHO_DOS_PLANOS}?pago=1`,
+      cancel_url: `${dados.origem}${CAMINHO_DOS_PLANOS}?falhou=1`,
       customer_email: dados.email,
       client_reference_id: dados.referencia,
       // A referência vai TAMBÉM nos metadados da assinatura porque é ela que

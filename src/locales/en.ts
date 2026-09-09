@@ -825,6 +825,10 @@ export const en: Dicionario = {
   "pagar.falhou": "The payment was not completed. Nothing was charged.",
   "pagar.entreParaAssinar": "Sign in to subscribe to a plan.",
 
+  // ── Blocked screen: the way out is paying ─────────────────────────────────
+  "bloqueio.verPlanos": "See plans and pay",
+  "bloqueio.renovar": "Renew my plan",
+
   // ── Language picker ───────────────────────────────────────────────────────
   "idioma.rotulo": "Language",
 };
