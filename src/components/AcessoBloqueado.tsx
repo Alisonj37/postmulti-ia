@@ -5,12 +5,14 @@
 // e como falar com alguém. Uma tela de bloqueio sem saída é o que transforma
 // cliente em ex-cliente.
 
-import { Clock, CalendarX, Ban, LogOut, RefreshCw } from "lucide-react";
+import { Clock, CalendarX, Ban, LogOut, RefreshCw, CreditCard } from "lucide-react";
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { type Veredicto } from "@/lib/contasClient";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import SeletorDeIdioma from "@/components/SeletorDeIdioma";
 import type { ChaveDeTexto } from "@/lib/i18n";
+import { CAMINHO_DOS_PLANOS } from "../../cf-shared/pagamento";
 
 interface Props {
   veredito: Veredicto;
@@ -127,6 +129,23 @@ export default function AcessoBloqueado({ veredito, nome, expiraEm, aoRecarregar
           </p>
         )}
 
+        {/* A SAÍDA DO BLOQUEIO.
+            Uma tela que diz "seu plano venceu" e não oferece como pagar não é
+            um aviso, é um beco: a pessoa sai do produto para procurar o
+            suporte, e boa parte não volta. Só aparece para quem PODE resolver
+            pagando — numa conta suspensa pelo dono, pagar não destrava nada, e
+            o botão ali só faria a pessoa gastar dinheiro à toa. */}
+        {(veredito.motivo === "vencida" || veredito.motivo === "aguardando-liberacao") && (
+          <Link
+            to={CAMINHO_DOS_PLANOS}
+            className="w-full flex items-center justify-center gap-2 rounded-[var(--radius-md)] py-2.5 text-sm font-semibold"
+            style={{ background: "var(--gradient-accent)", color: "#fff" }}
+          >
+            <CreditCard className="w-4 h-4" />
+            {t(veredito.motivo === "vencida" ? "bloqueio.renovar" : "bloqueio.verPlanos")}
+          </Link>
+        )}
+
         <div className="flex gap-2 pt-1">
           {/* Depois que o dono libera, nada avisa a tela: é este botão que
               evita a pessoa ter de descobrir sozinha que precisa recarregar. */}
@@ -134,7 +153,7 @@ export default function AcessoBloqueado({ veredito, nome, expiraEm, aoRecarregar
             onClick={conferir}
             disabled={conferindo}
             className="flex-1 flex items-center justify-center gap-2 rounded-[var(--radius-md)] py-2.5 text-sm font-medium disabled:opacity-60"
-            style={{ background: "var(--gradient-accent)", color: "#fff" }}
+            style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-subtle)", color: "var(--text-secondary)" }}
           >
             <RefreshCw className={`w-4 h-4 ${conferindo ? "animate-spin" : ""}`} />
             {t(conferindo ? "bloqueio.conferindo" : "bloqueio.conferir")}

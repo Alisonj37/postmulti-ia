@@ -1,5 +1,7 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import {
+  CAMINHO_DOS_PLANOS,
   PLANOS_PAGOS,
   assinaturaMercadoPagoConfere,
   assinaturaStripeConfere,
@@ -68,6 +70,32 @@ describe("o catálogo de planos", () => {
     expect(ehCiclo("anual")).toBe(true);
     expect(ehCiclo("semanal")).toBe(false);
     expect(ehCiclo(undefined)).toBe(false);
+  });
+});
+
+describe("para onde o cliente volta depois de pagar", () => {
+  // ESTE TESTE EXISTE POR UM DEFEITO REAL. A primeira versão mandava o cliente
+  // de volta para "/plans", que não é uma rota deste aplicativo — a rota é
+  // "/planos". Quem pagasse cairia num "página não encontrada" logo depois de
+  // passar o cartão, e os testes de unidade não pegariam nunca: eles conferiam
+  // a URL que o código escreveu contra a URL que o próprio código escreveu.
+  const app = readFileSync("src/App.tsx", "utf-8");
+
+  it("O CAMINHO DE VOLTA É UMA ROTA QUE EXISTE DE VERDADE", () => {
+    expect(app, `App.tsx não declara a rota ${CAMINHO_DOS_PLANOS}`).toContain(`path="${CAMINHO_DOS_PLANOS}"`);
+  });
+
+  it("e a tela de bloqueio leva até ela — senão a rota liberada não serve de nada", () => {
+    // Abrir a rota de pagamento no servidor foi necessário e insuficiente: quem
+    // está bloqueado vê a tela de bloqueio NO LUGAR de todas as rotas. Sem um
+    // botão ali, o cliente com plano vencido não tem por onde pagar.
+    const bloqueio = readFileSync("src/components/AcessoBloqueado.tsx", "utf-8");
+    expect(bloqueio).toContain("CAMINHO_DOS_PLANOS");
+  });
+
+  it("e o guarda das rotas deixa ela passar mesmo com a conta bloqueada", () => {
+    const guarda = readFileSync("src/components/ProtectedRoute.tsx", "utf-8");
+    expect(guarda).toContain("CAMINHO_DOS_PLANOS");
   });
 });
 

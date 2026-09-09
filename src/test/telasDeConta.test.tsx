@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render as renderCru, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import type { ReactElement } from "react";
 import AcessoBloqueado from "../components/AcessoBloqueado";
 import { podeUsar, precisaCriarConta, type EstadoDaConta } from "../hooks/useConta";
 import { lerMinhaConta, emData } from "../lib/contasClient";
@@ -7,6 +9,9 @@ import { lerMinhaConta, emData } from "../lib/contasClient";
 // A parte visível do regime de contas. O que estes testes guardam é que a
 // pessoa bloqueada NUNCA fique olhando para uma tela sem explicação — foi por
 // isso que o servidor passou a devolver o motivo em vez de um erro seco.
+
+// A tela de bloqueio agora tem um link para os planos — ela precisa do Router.
+const render = (ui: ReactElement) => renderCru(<MemoryRouter>{ui}</MemoryRouter>);
 
 const base: EstadoDaConta = {
   contas: true,
@@ -45,6 +50,35 @@ describe("a tela de acesso bloqueado", () => {
   beforeEach(() => {
     props.aoRecarregar.mockClear();
     props.aoSair.mockClear();
+  });
+
+  it("PLANO VENCIDO OFERECE COMO PAGAR — uma tela sem saída é um beco", () => {
+    // Este teste existe por um defeito real: a rota de pagamento foi aberta no
+    // servidor, mas esta tela substitui TODAS as rotas quando a conta está
+    // bloqueada. Sem um caminho aqui, o cliente com plano vencido lia "renove"
+    // e não tinha por onde. Sair do produto para procurar o suporte é onde boa
+    // parte não volta.
+    render(
+      <AcessoBloqueado {...props} veredito={{ liberado: false, motivo: "vencida", texto: "Seu plano venceu." }} />,
+    );
+    const link = screen.getByRole("link", { name: /Renovar meu plano/i });
+    expect(link.getAttribute("href")).toBe("/planos");
+  });
+
+  it("quem ainda nem foi liberado também consegue chegar nos planos", () => {
+    render(
+      <AcessoBloqueado {...props} veredito={{ liberado: false, motivo: "aguardando-liberacao", texto: "Aguardando." }} />,
+    );
+    expect(screen.getByRole("link", { name: /Ver planos e pagar/i }).getAttribute("href")).toBe("/planos");
+  });
+
+  it("CONTA SUSPENSA NÃO GANHA BOTÃO DE PAGAR — pagar não destrava suspensão", () => {
+    // Suspensa é o dono travando por algum motivo (atraso, abuso). Oferecer
+    // pagamento ali faria a pessoa gastar dinheiro sem destravar nada.
+    render(
+      <AcessoBloqueado {...props} veredito={{ liberado: false, motivo: "suspensa", texto: "Conta suspensa." }} />,
+    );
+    expect(screen.queryByRole("link")).toBeNull();
   });
 
   it("aguardando liberação: diz que está quase pronto, e não que deu erro", () => {

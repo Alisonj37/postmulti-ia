@@ -835,6 +835,10 @@ export const pt = {
   "pagar.falhou": "O pagamento não foi concluído. Nada foi cobrado.",
   "pagar.entreParaAssinar": "Entre na sua conta para assinar um plano.",
 
+  // ── Bloqueio: saída pelo pagamento ────────────────────────────────────────
+  "bloqueio.verPlanos": "Ver planos e pagar",
+  "bloqueio.renovar": "Renovar meu plano",
+
   // ── Seletor de idioma ─────────────────────────────────────────────────────
   "idioma.rotulo": "Idioma",
 } as const;
