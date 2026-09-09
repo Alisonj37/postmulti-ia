@@ -223,10 +223,91 @@ precise saber que contas existem.
 | `PMIA_DONO_EMAIL` | quem é o dono. **Sem ela, ninguém é.** |
 | `APP_PASSWORD` | continua sendo a chave que assina as sessões, e a entrada do dono. |
 
+## Pagamento
+
+O dono continua podendo liberar na mão pelo painel. O que mudou é que **o
+cliente também consegue se liberar sozinho, pagando** — que é o que torna
+possível anunciar o produto sem alguém de plantão para liberar cada venda.
+
+### O modelo é um só
+
+O aplicativo já sabia liberar conta por N dias, e o vencimento é **calculado** a
+partir de `expiraEm`. Isso continua sendo a única verdade sobre quem pode usar o
+produto. Os dois provedores alimentam esse mesmo campo — nenhum deles vira dono
+da resposta "esta conta pode usar?", porque duas fontes de verdade sobre acesso
+é como se acaba com um cliente que pagou e está trancado.
+
+| provedor | como cobra | por que está aqui |
+|---|---|---|
+| **Mercado Pago** | Checkout Pro **avulso**: Pix, boleto e cartão. Soma um ciclo de dias. | Pix converte no Brasil e cai na hora. A assinatura do Mercado Pago (*preapproval*) só aceita cartão — e Pix é o motivo de ele estar aqui. |
+| **Stripe** | Assinatura de verdade: cobra o cartão sozinho a cada ciclo. Cada `invoice.paid` soma um ciclo. | Cartão do mundo todo e renovação automática. É o que atende o anúncio para fora do Brasil. |
+
+### As três rotas
+
+| rota | quem chama |
+|---|---|
+| `POST /api/pagamento/criar` | a tela de planos. **Está em `ROTAS_SEMPRE_ABERTAS`**: quem chega aqui é quase sempre quem está bloqueado, e uma trava nesta rota deixaria o cliente sem como pagar. |
+| `POST /api/pagamento/mercadopago` | o Mercado Pago. Confere a assinatura (quando há segredo) **e sempre consulta a API** para saber o status de verdade. |
+| `POST /api/pagamento/stripe` | o Stripe. Confere a assinatura, **obrigatoriamente**. |
+
+### Variáveis do pagamento
+
+Configurar só um dos dois é suportado: a tela pergunta ao servidor o que existe
+e desenha apenas os botões que funcionam.
+
+| variável | o que faz |
+|---|---|
+| `MERCADOPAGO_ACCESS_TOKEN` | credencial de produção do Mercado Pago. **Sem ela, o Mercado Pago não aparece na tela.** |
+| `MERCADOPAGO_WEBHOOK_SECRET` | a chave secreta do webhook, no painel do Mercado Pago. Opcional, mas **recomendada** — ver abaixo. |
+| `STRIPE_SECRET_KEY` | `sk_live_...` (ou `sk_test_...`). Sem ela, o Stripe não aparece na tela. |
+| `STRIPE_WEBHOOK_SECRET` | `whsec_...`. **Obrigatória** para o Stripe funcionar: sem ela a rota recusa tudo. |
+| `STRIPE_PRECO_PRO_MENSAL` | o `price_...` do plano Pro mensal, criado no painel do Stripe. |
+| `STRIPE_PRECO_PRO_ANUAL` | idem, anual. |
+| `STRIPE_PRECO_AGENCY_MENSAL` | idem, Agency mensal. |
+| `STRIPE_PRECO_AGENCY_ANUAL` | idem, Agency anual. |
+
+Os identificadores de preço do Stripe moram em variável, e não no código,
+porque o mesmo código roda contra a conta de teste e a de produção — e os
+identificadores são diferentes nas duas.
+
+**No painel do Stripe**, aponte o webhook para `/api/pagamento/stripe` e assine
+o evento `invoice.paid`. **No Mercado Pago** não é preciso configurar o
+endereço: ele vai junto de cada preferência criada, então uma instalação nova
+avisa o endereço certo sem ninguém lembrar de mexer no painel.
+
+### Por que isso não é um buraco de segurança
+
+As rotas de aviso são **públicas** — o Stripe e o Mercado Pago não têm sessão no
+aplicativo. Quatro coisas seguram a porta:
+
+1. **O preço nunca vem da tela.** A tela manda o id do plano e o ciclo; o valor
+   é procurado no catálogo do servidor. Aceitar o valor do navegador é deixar o
+   cliente digitar quanto quer pagar.
+2. **A assinatura criptográfica é conferida** (HMAC-SHA256 nos dois). No Stripe
+   ela é obrigatória: o corpo do evento *é* a resposta, e não há segunda
+   consulta barata. Sem `STRIPE_WEBHOOK_SECRET`, a rota recusa tudo.
+3. **No Mercado Pago, o status é sempre reconsultado na API dele.** O aviso traz
+   só um número; a verdade vem da consulta com o nosso token. É o que torna
+   inútil um aviso inventado — mesmo numa instalação sem o segredo configurado.
+4. **Um pagamento só credita uma vez.** Os dois provedores reenviam o mesmo
+   aviso: o Mercado Pago manda várias notificações, o Stripe repete até receber
+   2xx. Sem a trava, quem pagasse um ano ganharia cinco — e ninguém reclamaria,
+   então o defeito viveria para sempre.
+
+Só `invoice.paid` credita no Stripe, e nunca `checkout.session.completed`: a
+primeira cobrança dispara **os dois**, com identificadores diferentes, e
+creditar em ambos passaria por baixo da trava de repetição. `invoice.paid` foi o
+escolhido por ser também o que chega na renovação do ano seguinte.
+
 ## O que ainda não existe e vai precisar de decisão
 
 - **Recuperar senha** exige enviar e-mail, e isso exige um serviço de e-mail
   (Resend, Postmark, MailChannels). Enquanto não houver, quem esquece a senha
   depende do dono trocar.
-- **Pagamento automático** (Mercado Pago, Stripe). Hoje o dono libera na mão,
-  que é o que ele pediu para o começo.
+- **Cancelar a assinatura pela tela.** Hoje o cliente cancela no portal do
+  Stripe (ou simplesmente não paga de novo, no Mercado Pago) e o acesso vence
+  sozinho na data. Um botão de cancelar dentro do aplicativo exige o Customer
+  Portal do Stripe, que é outra entrega.
+- **Aviso de vencimento por e-mail**, pelo mesmo motivo de recuperar senha:
+  depende de um serviço de e-mail.
+- **Nota fiscal.** Nenhum dos dois provedores emite sozinho.
