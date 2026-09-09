@@ -1111,6 +1111,17 @@ export const pt = {
   "del.s6p1": "Qualquer pergunta sobre este processo pode ser enviada para",
   "del.s6p2": ". Veja também a",
 
+  // ── Central de APIs: testar a chave ───────────────────────────────────────
+  "apis.testar": "Testar",
+  "apis.testando": "Testando...",
+  "apis.testeOk": "Funcionando",
+  "apis.testeRecusada": "O provedor recusou esta chave",
+  "apis.testeForaDoAr": "Não deu para confirmar — o provedor não respondeu direito. A chave pode estar certa; tente de novo em alguns minutos.",
+  "apis.testeDemorou": "O provedor não respondeu a tempo. A chave pode estar certa; tente de novo.",
+  "apis.testeSemChave": "Salve a chave antes de testar.",
+  "apis.testeSemChaveMeta": "A Meta precisa do App ID e do App Secret salvos para poder testar.",
+  "apis.testeFalhou": "Não deu para testar agora.",
+
   // ── Seletor de idioma ─────────────────────────────────────────────────────
   "idioma.rotulo": "Idioma",
 } as const;

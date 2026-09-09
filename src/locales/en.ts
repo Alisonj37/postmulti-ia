@@ -1101,6 +1101,17 @@ export const en: Dicionario = {
   "del.s6p1": "Any question about this process can be sent to",
   "del.s6p2": ". See also the",
 
+  // ── API hub: testing the key ──────────────────────────────────────────────
+  "apis.testar": "Test",
+  "apis.testando": "Testing...",
+  "apis.testeOk": "Working",
+  "apis.testeRecusada": "The provider rejected this key",
+  "apis.testeForaDoAr": "Could not confirm — the provider did not answer properly. The key may well be fine; try again in a few minutes.",
+  "apis.testeDemorou": "The provider did not answer in time. The key may well be fine; try again.",
+  "apis.testeSemChave": "Save the key before testing it.",
+  "apis.testeSemChaveMeta": "Meta needs both the App ID and the App Secret saved before it can be tested.",
+  "apis.testeFalhou": "Could not run the test right now.",
+
   // ── Language picker ───────────────────────────────────────────────────────
   "idioma.rotulo": "Language",
 };
