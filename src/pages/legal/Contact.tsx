@@ -1,66 +1,59 @@
 import LegalPage, { Section } from "@/components/LegalPage";
+import { Destacado } from "@/components/Destacado";
 import { LEGAL } from "@/config/legal";
+import { useIdioma } from "@/contexts/IdiomaContext";
 import { Link } from "react-router-dom";
 import { Mail, ShieldCheck, Trash2, LifeBuoy } from "lucide-react";
+import type { ChaveDeTexto } from "@/lib/i18n";
 
 /**
  * Sem formulário, e de propósito: um formulário exigiria um serviço de envio
  * de e-mail que o app não tem, e um botão que parece funcionar mas descarta a
  * mensagem é pior do que nenhum botão. O mailto entrega de verdade.
+ *
+ * Guarda as CHAVES, e não os textos: constante de módulo é avaliada antes de
+ * existir idioma escolhido. O assunto do e-mail vai traduzido junto — quem
+ * escreve em inglês espera ver o assunto em inglês na própria caixa de saída.
  */
-const CHANNELS = [
-  {
-    icon: LifeBuoy,
-    title: "Suporte e dúvidas",
-    text: "Problemas de uso, erros no aplicativo ou dúvidas sobre alguma função.",
-    subject: "Suporte — PostMulti IA",
-  },
-  {
-    icon: ShieldCheck,
-    title: "Privacidade e LGPD",
-    text: "Acesso, correção ou portabilidade dos seus dados, e revogação de consentimento.",
-    subject: "Privacidade — solicitação LGPD",
-  },
-  {
-    icon: Trash2,
-    title: "Exclusão de dados",
-    text: "Remoção completa das suas informações da plataforma.",
-    subject: "Solicitação de exclusão de dados",
-  },
-  {
-    icon: Mail,
-    title: "Parcerias e comercial",
-    text: "Propostas, integrações e uso da ferramenta por agências.",
-    subject: "Contato comercial — PostMulti IA",
-  },
-];
+const CANAIS = [
+  { icon: LifeBuoy, titulo: "contato.suporte", texto: "contato.suporteTexto", assunto: "contato.suporteAssunto" },
+  { icon: ShieldCheck, titulo: "contato.privacidade", texto: "contato.privacidadeTexto", assunto: "contato.privacidadeAssunto" },
+  { icon: Trash2, titulo: "contato.exclusao", texto: "contato.exclusaoTexto", assunto: "contato.exclusaoAssunto" },
+  { icon: Mail, titulo: "contato.comercial", texto: "contato.comercialTexto", assunto: "contato.comercialAssunto" },
+] as const satisfies readonly {
+  icon: unknown;
+  titulo: ChaveDeTexto;
+  texto: ChaveDeTexto;
+  assunto: ChaveDeTexto;
+}[];
 
 export default function Contact() {
+  const { t } = useIdioma();
+
   return (
-    <LegalPage
-      title="Contato"
-      subtitle="Escolha o assunto e escreva direto — respondemos todos os e-mails."
-    >
+    <LegalPage title={t("contato.titulo")} subtitle={t("contato.subtitulo")}>
       <div className="grid sm:grid-cols-2 gap-4 not-prose">
-        {CHANNELS.map((c) => (
+        {CANAIS.map((canal) => (
           <a
-            key={c.title}
-            href={`mailto:${LEGAL.contactEmail}?subject=${encodeURIComponent(c.subject)}`}
+            key={canal.titulo}
+            href={`mailto:${LEGAL.contactEmail}?subject=${encodeURIComponent(
+              t(canal.assunto, { app: LEGAL.appName }),
+            )}`}
             className="rounded-xl border p-4 transition hover:border-[var(--accent-primary)] group"
             style={{ borderColor: "var(--border-subtle)", background: "var(--bg-surface)" }}
           >
-            <c.icon className="w-5 h-5 text-[var(--accent-primary)] mb-2.5" />
+            <canal.icon className="w-5 h-5 text-[var(--accent-primary)] mb-2.5" />
             <h3 className="font-semibold text-[var(--text-primary)] mb-1.5 group-hover:text-[var(--accent-primary)] transition">
-              {c.title}
+              {t(canal.titulo)}
             </h3>
-            <p className="text-sm leading-relaxed">{c.text}</p>
+            <p className="text-sm leading-relaxed">{t(canal.texto)}</p>
           </a>
         ))}
       </div>
 
-      <Section id="email" title="E-mail">
+      <Section id="email" title={t("contato.email")}>
         <p>
-          Se preferir escrever direto, o endereço é{" "}
+          {t("contato.emailP")}{" "}
           <a
             href={`mailto:${LEGAL.contactEmail}`}
             className="text-[var(--accent-primary)] hover:underline font-medium"
@@ -71,39 +64,32 @@ export default function Contact() {
         </p>
       </Section>
 
-      <Section id="prazos" title="Prazos de resposta">
+      <Section id="prazos" title={t("contato.prazos")}>
         <p>
-          Suporte e assuntos comerciais: até <strong className="text-[var(--text-primary)]">2 dias
-          úteis</strong>.
+          <Destacado texto={t("contato.prazosP1")} />
         </p>
         <p>
-          Solicitações de privacidade previstas na LGPD: até{" "}
-          <strong className="text-[var(--text-primary)]">15 dias</strong>. Exclusão completa de dados:
-          concluída em até <strong className="text-[var(--text-primary)]">30 dias</strong>, conforme
-          descrito na página de{" "}
+          <Destacado texto={t("contato.prazosP2a")} />{" "}
           <Link to="/exclusao-de-dados" className="text-[var(--accent-primary)] hover:underline">
-            Exclusão de Dados
+            {t("contato.exclusaoLink")}
           </Link>
           .
         </p>
       </Section>
 
-      <Section id="ajuda-rapida" title="Antes de escrever, talvez isto resolva">
+      <Section id="ajuda-rapida" title={t("contato.ajuda")}>
         <p>
-          Muita dúvida se resolve em segundos: o{" "}
+          {t("contato.ajudaA")}{" "}
           <Link to="/status" className="text-[var(--accent-primary)] hover:underline">
-            Painel de Status
+            {t("contato.statusLink")}
           </Link>{" "}
-          mostra se alguma integração está com problema, e a página de{" "}
+          {t("contato.ajudaB")}{" "}
           <Link to="/settings" className="text-[var(--accent-primary)] hover:underline">
-            Configurações
+            {t("contato.configLink")}
           </Link>{" "}
-          indica quais chaves de API ainda faltam cadastrar.
+          {t("contato.ajudaC")}
         </p>
-        <p>
-          Se for reportar um erro, ajuda muito incluir: o que você estava fazendo, a mensagem exata que
-          apareceu e um print da tela.
-        </p>
+        <p>{t("contato.ajudaErro")}</p>
       </Section>
     </LegalPage>
   );

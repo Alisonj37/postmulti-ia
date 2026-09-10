@@ -19,6 +19,9 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { toast } from "sonner";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import { TextoRico } from "@/components/TextoRico";
+import { formatarData, type ChaveDeTexto } from "@/lib/i18n";
 import MediaLibraryPicker from "@/components/MediaLibraryPicker";
 import { clientKeyWarning } from "../../cf-shared/tiktokApi";
 import {
@@ -32,17 +35,19 @@ import {
   type TikTokPrivacy,
 } from "@/services/tiktokService";
 
-const PRIVACIDADES: { value: TikTokPrivacy; label: string }[] = [
-  { value: "SELF_ONLY", label: "Só eu (privado)" },
-  { value: "FOLLOWER_OF_CREATOR", label: "Meus seguidores" },
-  { value: "MUTUAL_FOLLOW_FRIENDS", label: "Amigos (seguimos um ao outro)" },
-  { value: "PUBLIC_TO_EVERYONE", label: "Público" },
+// Guarda a CHAVE: constante de módulo roda antes de existir idioma escolhido.
+const PRIVACIDADES: { value: TikTokPrivacy; label: ChaveDeTexto }[] = [
+  { value: "SELF_ONLY", label: "tiktok.soEu" },
+  { value: "FOLLOWER_OF_CREATOR", label: "tiktok.seguidores" },
+  { value: "MUTUAL_FOLLOW_FRIENDS", label: "tiktok.amigos" },
+  { value: "PUBLIC_TO_EVERYONE", label: "tiktok.publico" },
 ];
 
 /** Guardados entre o clique em "conectar" e a volta do TikTok. */
 const PENDING_KEY = "pmia_tiktok_pending";
 
 export default function TikTokDirect() {
+  const { t, idioma } = useIdioma();
   const [accounts, setAccounts] = useState<TikTokAccountView[]>([]);
   const [loading, setLoading] = useState(true);
   const [connecting, setConnecting] = useState(false);
@@ -86,7 +91,7 @@ export default function TikTokDirect() {
     const erro = params.get("error");
 
     if (erro) {
-      toast.error(`O TikTok recusou a autorização: ${params.get("error_description") || erro}`, { duration: 12000 });
+      toast.error(t("tiktok.recusouAutorizacao", { motivo: params.get("error_description") || erro }), { duration: 12000 });
       window.history.replaceState({}, "", redirectUri);
       return;
     }
@@ -95,7 +100,7 @@ export default function TikTokDirect() {
     const pendenteBruto = sessionStorage.getItem(PENDING_KEY);
     window.history.replaceState({}, "", redirectUri);
     if (!pendenteBruto) {
-      toast.error("Não achei os dados desta conexão. Comece o login de novo nesta aba.", { duration: 12000 });
+      toast.error(t("tiktok.semDadosConexao"), { duration: 12000 });
       return;
     }
 
@@ -103,25 +108,25 @@ export default function TikTokDirect() {
     sessionStorage.removeItem(PENDING_KEY);
     // Conferir o state é o que impede alguém de forjar este retorno.
     if (state !== pendente.state) {
-      toast.error("O retorno do TikTok não confere com o pedido feito aqui. Por segurança, refaça o login.", { duration: 12000 });
+      toast.error(t("tiktok.stateNaoConfere"), { duration: 12000 });
       return;
     }
 
     setConnecting(true);
     exchangeTikTokCode({ clientKey: pendente.clientKey, clientSecret: pendente.clientSecret, code, redirectUri })
       .then((r) => {
-        toast.success(`Conta ${r.account.displayName || r.account.label} conectada!`);
+        toast.success(t("tiktok.contaConectada", { nome: r.account.displayName || r.account.label }));
         if (r.creatorProblem) toast.warning(r.creatorProblem, { duration: 12000 });
         void load();
       })
-      .catch((e) => toast.error(e instanceof Error ? e.message : "Erro ao conectar", { duration: 12000 }))
+      .catch((e) => toast.error(e instanceof Error ? e.message : t("tiktok.erroConectar"), { duration: 12000 }))
       .finally(() => setConnecting(false));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const conectar = async () => {
     if (!clientKey.trim() || !clientSecret.trim()) {
-      toast.error("Informe o Client Key e o Client Secret do seu app TikTok");
+      toast.error(t("tiktok.informeChaves"));
       return;
     }
     setConnecting(true);
@@ -131,15 +136,15 @@ export default function TikTokDirect() {
       sessionStorage.setItem(PENDING_KEY, JSON.stringify({ state, clientKey: clientKey.trim(), clientSecret: clientSecret.trim() }));
       window.location.href = url;
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Erro ao iniciar o login");
+      toast.error(e instanceof Error ? e.message : t("tiktok.erroLogin"));
       setConnecting(false);
     }
   };
 
   const publicar = async () => {
-    if (!accountId) return toast.error("Escolha a conta");
-    if (!videoUrl.trim()) return toast.error("Escolha o vídeo");
-    if (!title.trim()) return toast.error("Escreva a legenda");
+    if (!accountId) return toast.error(t("tiktok.escolhaConta"));
+    if (!videoUrl.trim()) return toast.error(t("tiktok.escolhaVideo"));
+    if (!title.trim()) return toast.error(t("tiktok.escrevaLegenda"));
 
     setPublishing(true);
     setPublishId(null);
@@ -148,7 +153,7 @@ export default function TikTokDirect() {
       const r = await publishToTikTok({ accountId, videoUrl: videoUrl.trim(), title: title.trim(), privacy });
       setPublishId(r.publishId);
       r.warnings?.forEach((w) => toast.warning(w, { duration: 12000 }));
-      toast.success("Vídeo enviado! O TikTok está processando.");
+      toast.success(t("tiktok.videoEnviado"));
 
       // O TikTok processa depois do envio; sem acompanhar, a tela diria
       // "enviado" para um vídeo que o TikTok recusou por formato.
@@ -157,17 +162,17 @@ export default function TikTokDirect() {
         const s = await fetchTikTokPublishStatus(accountId, r.publishId);
         setStatus(s.status);
         if (s.done) {
-          toast.success("Publicado no TikTok! ✨");
+          toast.success(t("tiktok.publicado"));
           return;
         }
         if (s.failed) {
-          toast.error(`O TikTok recusou o vídeo: ${s.failReason || "sem detalhe"}`, { duration: 14000 });
+          toast.error(t("tiktok.recusouVideo", { motivo: s.failReason || t("tiktok.semDetalhe") }), { duration: 14000 });
           return;
         }
       }
-      setStatus("ainda processando — confira no app do TikTok em alguns minutos");
+      setStatus(t("tiktok.aindaProcessando"));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Erro ao publicar", { duration: 12000 });
+      toast.error(e instanceof Error ? e.message : t("tiktok.erroPublicar"), { duration: 12000 });
     } finally {
       setPublishing(false);
     }
@@ -178,10 +183,10 @@ export default function TikTokDirect() {
       <div>
         <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
           <Music2 className="w-6 h-6 text-primary" />
-          TikTok Direto
+          {t("tiktok.titulo")}
         </h1>
         <p className="text-muted-foreground text-sm mt-1">
-          Publique com a sua própria conta de desenvolvedor do TikTok, sem depender da Zernio nem do limite do plano dela.
+          {t("tiktok.subtitulo")}
         </p>
       </div>
 
@@ -189,31 +194,28 @@ export default function TikTokDirect() {
       <div className="rounded-lg border border-amber-500/30 p-3 flex gap-2">
         <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
         <p className="text-xs text-amber-300">
-          Enquanto o seu app TikTok não passar pela <strong>auditoria do próprio TikTok</strong>, todo vídeo publicado pela
-          API fica <strong>privado (só você vê)</strong> — é regra deles, não do app. Para publicar público, envie o app
-          para auditoria no portal de desenvolvedores.
+          <TextoRico texto={t("tiktok.avisoAuditoria")} />
         </p>
       </div>
 
       {/* ── Conectar */}
       <div className="glass rounded-xl p-5 space-y-4">
-        <h2 className="font-semibold text-foreground">Conectar uma conta</h2>
+        <h2 className="font-semibold text-foreground">{t("tiktok.conectar")}</h2>
 
         <div className="rounded-lg p-3 space-y-1.5" style={{ background: "var(--bg-elevated)" }}>
           <p className="text-xs text-muted-foreground flex items-center gap-1.5">
-            <Info className="w-3.5 h-3.5 shrink-0" /> Antes de conectar, no portal do TikTok:
+            <Info className="w-3.5 h-3.5 shrink-0" /> {t("tiktok.antesDeConectar")}
           </p>
           <ol className="text-[11px] text-muted-foreground list-decimal list-inside space-y-0.5">
-            <li>Crie um app e ative os produtos <strong>Login Kit</strong> e <strong>Content Posting API</strong>.</li>
-            <li>Marque os escopos <code>user.info.basic</code> e <code>video.publish</code>.</li>
+            <li><TextoRico texto={t("tiktok.passo1")} /></li>
+            <li><TextoRico texto={t("tiktok.passo2")} /></li>
             <li>
-              Cadastre esta URL de retorno, exatamente assim: <code className="break-all">{redirectUri}</code>
+              {t("tiktok.passo3")} <code className="break-all">{redirectUri}</code>
             </li>
             <li>
-              Se o TikTok pedir para verificar o site, o arquivo dele já é servido aqui — confira abrindo{" "}
-              <code className="break-all">{window.location.origin}/</code> + o nome do arquivo .txt que o portal deu.
+              {t("tiktok.passo4a")}{" "} <code className="break-all">{window.location.origin}/</code> {t("tiktok.passo4b")}
             </li>
-            <li>Copie o Client Key e o Client Secret e cole abaixo.</li>
+            <li>{t("tiktok.passo5")}</li>
           </ol>
           <a
             href="https://developers.tiktok.com/apps"
@@ -227,7 +229,7 @@ export default function TikTokDirect() {
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <Label className="text-xs">Client Key</Label>
+            <Label className="text-xs">{t("tiktok.clientKey")}</Label>
             <Input value={clientKey} onChange={(e) => setClientKey(e.target.value)} placeholder="aw1234567890abcdef" className="text-sm bg-accent/20 border-border" />
             {/* O erro "client_key" acontece na tela do TikTok, então o app nunca
                 fica sabendo. Conferir o formato aqui é a única chance de avisar. */}
@@ -236,7 +238,7 @@ export default function TikTokDirect() {
             )}
           </div>
           <div>
-            <Label className="text-xs">Client Secret</Label>
+            <Label className="text-xs">{t("tiktok.clientSecret")}</Label>
             <Input
               type="password"
               value={clientSecret}
@@ -249,17 +251,17 @@ export default function TikTokDirect() {
 
         <Button onClick={conectar} disabled={connecting} className="gap-2">
           {connecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Music2 className="w-4 h-4" />}
-          Conectar conta do TikTok
+          {t("tiktok.conectarBotao")}
         </Button>
       </div>
 
       {/* ── Contas conectadas */}
       <div className="glass rounded-xl p-5 space-y-3">
-        <h2 className="font-semibold text-foreground">Contas conectadas</h2>
+        <h2 className="font-semibold text-foreground">{t("tiktok.contasConectadas")}</h2>
         {loading ? (
-          <p className="text-xs text-muted-foreground py-2">Carregando...</p>
+          <p className="text-xs text-muted-foreground py-2">{t("comum.carregando")}</p>
         ) : accounts.length === 0 ? (
-          <p className="text-xs text-muted-foreground py-2">Nenhuma conta conectada ainda.</p>
+          <p className="text-xs text-muted-foreground py-2">{t("tiktok.semConta")}</p>
         ) : (
           accounts.map((a) => (
             <div key={a.id} className="flex items-center gap-3 rounded-lg border border-border p-2">
@@ -272,8 +274,8 @@ export default function TikTokDirect() {
                 <p className="text-sm text-foreground truncate">{a.displayName || a.label}</p>
                 <p className="text-[10px] text-muted-foreground">
                   {a.refreshExpiresAt
-                    ? `acesso válido até ${new Date(a.refreshExpiresAt).toLocaleDateString("pt-BR")}`
-                    : "conectada"}
+                    ? t("tiktok.validoAte", { quando: formatarData(idioma, new Date(a.refreshExpiresAt)) })
+                    : t("tiktok.conectada")}
                 </p>
               </div>
               <Button
@@ -295,11 +297,11 @@ export default function TikTokDirect() {
       {/* ── Publicar */}
       {accounts.length > 0 && (
         <div className="glass rounded-xl p-5 space-y-4">
-          <h2 className="font-semibold text-foreground">Publicar um vídeo</h2>
+          <h2 className="font-semibold text-foreground">{t("tiktok.publicarVideo")}</h2>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <Label className="text-xs mb-1 block">Conta</Label>
+              <Label className="text-xs mb-1 block">{t("comum.conta")}</Label>
               <Select value={accountId} onValueChange={setAccountId}>
                 <SelectTrigger className="bg-accent/20 border-border"><SelectValue /></SelectTrigger>
                 <SelectContent>
@@ -310,12 +312,12 @@ export default function TikTokDirect() {
               </Select>
             </div>
             <div>
-              <Label className="text-xs mb-1 block">Quem pode ver</Label>
+              <Label className="text-xs mb-1 block">{t("tiktok.quemPodeVer")}</Label>
               <Select value={privacy} onValueChange={(v) => setPrivacy(v as TikTokPrivacy)}>
                 <SelectTrigger className="bg-accent/20 border-border"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {PRIVACIDADES.map((p) => (
-                    <SelectItem key={p.value} value={p.value}>{p.label}</SelectItem>
+                    <SelectItem key={p.value} value={p.value}>{t(p.label)}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -323,33 +325,33 @@ export default function TikTokDirect() {
           </div>
 
           <div>
-            <Label className="text-xs">Vídeo</Label>
+            <Label className="text-xs">{t("hf.video")}</Label>
             <div className="flex gap-2">
               <Input
                 value={videoUrl}
                 onChange={(e) => setVideoUrl(e.target.value)}
-                placeholder="URL do vídeo (ou escolha da biblioteca)"
+                placeholder={t("tiktok.urlVideo")}
                 className="text-sm bg-accent/20 border-border"
               />
               <Button variant="outline" onClick={() => setLibraryOpen(true)} className="shrink-0">
-                Biblioteca
+                {t("tiktok.biblioteca")}
               </Button>
             </div>
           </div>
 
           <div>
-            <Label className="text-xs">Legenda</Label>
+            <Label className="text-xs">{t("tiktok.legenda")}</Label>
             <Textarea
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="A legenda do vídeo, com as hashtags"
+              placeholder={t("tiktok.legendaPlaceholder")}
               className="min-h-[90px] text-sm bg-accent/20 border-border"
             />
           </div>
 
           <Button onClick={publicar} disabled={publishing} className="w-full gap-2">
             {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-            {publishing ? "Enviando..." : "Publicar no TikTok"}
+            {publishing ? t("comum.enviando") : t("tiktok.publicarBotao")}
           </Button>
 
           {publishId && (
@@ -359,7 +361,7 @@ export default function TikTokDirect() {
               ) : (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               )}
-              <span>{status || "enviado, aguardando o TikTok processar"}</span>
+              <span>{status || t("tiktok.aguardando")}</span>
             </div>
           )}
         </div>
@@ -370,7 +372,7 @@ export default function TikTokDirect() {
           open={libraryOpen}
           onOpenChange={setLibraryOpen}
           accept={["video"]}
-          title="Escolher o vídeo"
+          title={t("tiktok.escolherVideo")}
           onPick={(url) => setVideoUrl(url)}
         />
       )}

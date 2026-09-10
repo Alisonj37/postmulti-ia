@@ -1266,8 +1266,8 @@ export default function HyperframesStudio() {
               <Select value={mediaType} onValueChange={(v) => setMediaType(v as MediaType)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="image">Imagem</SelectItem>
-                  <SelectItem value="video">Vídeo</SelectItem>
+                  <SelectItem value="image">{t("hf.imagem")}</SelectItem>
+                  <SelectItem value="video">{t("hf.video")}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -1488,7 +1488,7 @@ function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
             usuário baixaria o arquivo por não saber que ele foi guardado. */}
         <div className="flex items-start gap-2 text-xs text-muted-foreground">
           <Images className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-          <span>Salvo na Biblioteca de Mídia, na pasta <strong>HyperFrames</strong>.</span>
+          <span>{t("hf.salvoNaBiblioteca")} <strong>HyperFrames</strong>.</span>
         </div>
 
         {job.outputProbe && (

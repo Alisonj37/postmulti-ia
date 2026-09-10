@@ -172,3 +172,24 @@ export function formatarPreco(idioma: Idioma, valor: number, moeda = "BRL"): str
  * português é lida em voz alta com sotaque errado, palavra por palavra.
  */
 export const codigoDoDocumento = (idioma: Idioma): string => idioma;
+
+/**
+ * A linha que diz à IA em que idioma escrever.
+ *
+ * Traduzir a tela e deixar o conteúdo sair sempre em português seria meia
+ * tradução — a pessoa leria "Generate carousel" e receberia cinco slides em
+ * português. Como os prompts são escritos em português (é a língua em que
+ * foram pensados e afinados), a instrução de saída vai SEPARADA e no fim: o
+ * modelo entende o pedido na língua do prompt e responde na língua pedida.
+ *
+ * Fica aqui, e não copiada em cada tela, porque acrescentar um idioma tem que
+ * ser acrescentar uma linha — do mesmo jeito que em IDIOMAS.
+ */
+const COMO_ESCREVER: Record<Idioma, string> = {
+  "pt-BR": "Escreva todo o texto da resposta em português do Brasil.",
+  en: "Write all of the response text in English.",
+};
+
+export function instrucaoDeIdioma(idioma: Idioma): string {
+  return COMO_ESCREVER[idioma] ?? COMO_ESCREVER[IDIOMA_PADRAO];
+}

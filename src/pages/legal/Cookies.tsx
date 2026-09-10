@@ -1,107 +1,83 @@
 import LegalPage, { Section, Bullets } from "@/components/LegalPage";
+import { Destacado } from "@/components/Destacado";
 import { LEGAL } from "@/config/legal";
+import { useIdioma } from "@/contexts/IdiomaContext";
 import { Link } from "react-router-dom";
 
 export default function Cookies() {
+  const { t } = useIdioma();
+
+  // As três linhas da tabela ficam aqui, e não escritas no JSX, porque a
+  // tabela é a mesma coisa repetida três vezes — e assim acrescentar um item
+  // guardado é acrescentar uma linha, não copiar um bloco de <td>.
+  const guardados = [
+    { item: "cookies.sessao", tipo: "cookies.cookieEssencial", paraQue: "cookies.sessaoParaQue" },
+    { item: "cookies.preferencias", tipo: "localStorage", paraQue: "cookies.preferenciasParaQue" },
+    { item: "cookies.chaves", tipo: "localStorage", paraQue: "cookies.chavesParaQue" },
+  ] as const;
+
   return (
-    <LegalPage
-      title="Política de Cookies"
-      subtitle="O que guardamos no seu navegador, para quê, e como remover."
-    >
+    <LegalPage title={t("cookies.titulo")} subtitle={t("cookies.subtitulo")}>
       <p>
-        Esta política complementa a{" "}
+        {t("cookies.introA")}{" "}
         <Link to="/privacidade" className="text-[var(--accent-primary)] hover:underline">
-          Política de Privacidade
+          {t("cookies.introLink")}
         </Link>{" "}
-        e trata especificamente do que o {LEGAL.appName} armazena no seu navegador.
+        {t("cookies.introB", { app: LEGAL.appName })}
       </p>
 
-      <Section id="resumo" title="1. Resumo honesto">
+      <Section id="resumo" title={t("cookies.s1")}>
         <p>
-          O {LEGAL.appName} <strong className="text-[var(--text-primary)]">não usa cookies de
-          publicidade, nem de rastreamento, nem de análise comportamental</strong>. Não há Google
-          Analytics, pixel do Facebook ou qualquer rastreador de terceiros.
+          <Destacado texto={t("cookies.s1p1", { app: LEGAL.appName })} />
         </p>
-        <p>
-          Tudo que guardamos é o mínimo para você continuar logado e para o app lembrar das suas
-          preferências. É por isso que você não vê um banner de consentimento: não há nada para
-          consentir além do estritamente necessário, que a LGPD dispensa de consentimento prévio.
-        </p>
+        <p>{t("cookies.s1p2")}</p>
       </Section>
 
-      <Section id="quais" title="2. O que exatamente é guardado">
+      <Section id="quais" title={t("cookies.s2")}>
         <div className="overflow-x-auto rounded-lg border" style={{ borderColor: "var(--border-subtle)" }}>
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b" style={{ borderColor: "var(--border-subtle)" }}>
-                <th className="text-left p-3 font-semibold text-[var(--text-primary)]">Item</th>
-                <th className="text-left p-3 font-semibold text-[var(--text-primary)]">Tipo</th>
-                <th className="text-left p-3 font-semibold text-[var(--text-primary)]">Para quê</th>
+                <th className="text-left p-3 font-semibold text-[var(--text-primary)]">{t("cookies.colItem")}</th>
+                <th className="text-left p-3 font-semibold text-[var(--text-primary)]">{t("cookies.colTipo")}</th>
+                <th className="text-left p-3 font-semibold text-[var(--text-primary)]">{t("cookies.colParaQue")}</th>
               </tr>
             </thead>
             <tbody className="align-top">
-              <tr className="border-b" style={{ borderColor: "var(--border-subtle)" }}>
-                <td className="p-3 text-[var(--text-primary)] whitespace-nowrap">Sessão de acesso</td>
-                <td className="p-3 whitespace-nowrap">Cookie essencial</td>
-                <td className="p-3">
-                  Manter você autenticado entre as páginas. Sem ele, seria preciso digitar a senha a
-                  cada clique.
-                </td>
-              </tr>
-              <tr className="border-b" style={{ borderColor: "var(--border-subtle)" }}>
-                <td className="p-3 text-[var(--text-primary)] whitespace-nowrap">Preferências</td>
-                <td className="p-3 whitespace-nowrap">localStorage</td>
-                <td className="p-3">
-                  Lembrar escolhas suas, como o modelo de IA selecionado e se as hashtags automáticas
-                  estão ligadas.
-                </td>
-              </tr>
-              <tr>
-                <td className="p-3 text-[var(--text-primary)] whitespace-nowrap">Chaves de API</td>
-                <td className="p-3 whitespace-nowrap">localStorage</td>
-                <td className="p-3">
-                  Guardar localmente as chaves que você cadastra em Configurações, para reenviá-las ao
-                  servidor quando necessário.
-                </td>
-              </tr>
+              {guardados.map((linha, indice) => (
+                <tr
+                  key={linha.item}
+                  className={indice < guardados.length - 1 ? "border-b" : undefined}
+                  style={{ borderColor: "var(--border-subtle)" }}
+                >
+                  <td className="p-3 text-[var(--text-primary)] whitespace-nowrap">{t(linha.item)}</td>
+                  {/* localStorage é nome próprio de tecnologia: não traduz. */}
+                  <td className="p-3 whitespace-nowrap">
+                    {linha.tipo === "localStorage" ? linha.tipo : t(linha.tipo)}
+                  </td>
+                  <td className="p-3">{t(linha.paraQue)}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
       </Section>
 
-      <Section id="remover" title="3. Como remover">
+      <Section id="remover" title={t("cookies.s3")}>
         <Bullets
-          items={[
-            <>
-              <strong className="text-[var(--text-primary)]">Sair da conta</strong> encerra a sessão e
-              descarta o cookie de acesso.
-            </>,
-            <>
-              <strong className="text-[var(--text-primary)]">Limpar os dados do site</strong> no navegador
-              apaga também as preferências e as chaves guardadas localmente. No Chrome: Configurações →
-              Privacidade e segurança → Cookies e outros dados do site.
-            </>,
-            <>
-              <strong className="text-[var(--text-primary)]">Bloquear cookies</strong> é possível nas
-              configurações do navegador, mas o cookie de sessão é essencial — sem ele, não há como
-              fazer login.
-            </>,
-          ]}
+          items={(["cookies.s3b1", "cookies.s3b2", "cookies.s3b3"] as const).map((chave) => (
+            <Destacado key={chave} texto={t(chave)} />
+          ))}
         />
       </Section>
 
-      <Section id="terceiros" title="4. Cookies de terceiros">
-        <p>
-          Ao conectar uma rede social, o processo de autorização acontece no site da própria rede
-          (Facebook, Google, LinkedIn), e essas empresas podem definir os próprios cookies durante o
-          login. Isso ocorre no domínio delas e é regido pelas políticas delas, não por esta.
-        </p>
+      <Section id="terceiros" title={t("cookies.s4")}>
+        <p>{t("cookies.s4p")}</p>
       </Section>
 
-      <Section id="mudancas" title="5. Alterações">
+      <Section id="mudancas" title={t("cookies.s5")}>
         <p>
-          Se passarmos a usar qualquer cookie além dos essenciais, esta página será atualizada e um
-          aviso de consentimento será exibido antes de qualquer coleta. Dúvidas:{" "}
+          {t("cookies.s5p")}{" "}
           <a href={`mailto:${LEGAL.contactEmail}`} className="text-[var(--accent-primary)] hover:underline">
             {LEGAL.contactEmail}
           </a>
