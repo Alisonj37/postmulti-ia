@@ -85,7 +85,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   const identidade = await identificar(request, env);
   if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
-  if (!identidade.veredito.liberado) return json({ error: identidade.veredito.text }, 403);
+  if (!identidade.veredito.liberado) return json({ error: identidade.veredito.texto }, 403);
 
   const kv = kvDoPedido(env, identidade);
   if (!kv) return json({ error: "Armazenamento (KV) não configurado no Cloudflare." }, 503);
