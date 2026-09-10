@@ -25,6 +25,7 @@ export const en: Dicionario = {
   "nav.agenda": "Weekly Planner",
   "nav.contentStudio": "Content Studio",
   "nav.scraping": "Scraping Hub",
+  "nav.viralIntelligence": "Viral Intelligence",
   "nav.biblioteca": "Media Library",
   "nav.designTools": "Design Tools",
   "nav.videoStudio": "Video Studio",
