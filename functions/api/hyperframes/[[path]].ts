@@ -60,7 +60,7 @@ const cors: Record<string, string> = {
 };
 
 function json(payload: unknown, status = 200): Response {
-  return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
+  return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "no-store" } });
 }
 
 /** Guarda o projeto e mantém o índice da listagem. */
