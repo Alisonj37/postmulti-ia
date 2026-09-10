@@ -1,5 +1,5 @@
-import { useState, useEffect } from "react";
-import { Film, Loader2, AlertTriangle } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { Loader2, AlertTriangle, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -7,10 +7,14 @@ import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
 import {
   generateAIVideo,
+  listKieGenerations,
+  resumeKieGeneration,
+  cancelKieGeneration,
   isKieConfigured,
   VIDEO_MODELS as MODELS,
   DEFAULT_VIDEO_MODEL,
   type VideoAspectRatio,
+  type KieGenerationJob,
 } from "@/services/kieai";
 import VideoActions from "@/components/VideoActions";
 import { ReferenceImages } from "@/components/ReferenceImages";
@@ -38,9 +42,35 @@ export default function KieAiVideoSection() {
   const [resultUrl, setResultUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [configured, setConfigured] = useState<boolean | null>(null);
+  const [activeJob, setActiveJob] = useState<KieGenerationJob | null>(null);
+  const [history, setHistory] = useState<KieGenerationJob[]>([]);
+  const resumingRef = useRef(false);
 
   useEffect(() => {
     isKieConfigured().then(setConfigured);
+    if (resumingRef.current) return;
+    resumingRef.current = true;
+    void listKieGenerations().then(async (jobs) => {
+      const videos = jobs.filter((job) => job.kind === "video");
+      setHistory(videos);
+      const completed = videos.find((job) => job.status === "completed" && job.url);
+      if (completed?.url) setResultUrl(completed.url);
+      const pending = videos.find((job) => ["queued", "processing"].includes(job.status));
+      if (!pending) return;
+      setActiveJob(pending);
+      setGenerating(true);
+      try {
+        const url = await resumeKieGeneration(pending, setActiveJob);
+        setResultUrl(url);
+        setHistory((await listKieGenerations()).filter((job) => job.kind === "video"));
+        toast.success("A geração anterior foi retomada e concluída.");
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Não foi possível retomar o vídeo.");
+      } finally {
+        setGenerating(false);
+        setActiveJob(null);
+      }
+    }).catch(() => undefined);
   }, []);
 
   const handleGenerate = async () => {
@@ -60,8 +90,9 @@ export default function KieAiVideoSection() {
         aspectRatio,
         duration,
         imageUrls: imageUrls.length > 0 ? imageUrls : undefined,
-      });
+      }, setActiveJob);
       setResultUrl(url);
+      setHistory((await listKieGenerations()).filter((job) => job.kind === "video"));
       toast.success("Vídeo gerado com sucesso!");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Erro ao gerar vídeo";
@@ -69,6 +100,20 @@ export default function KieAiVideoSection() {
       toast.error(msg);
     } finally {
       setGenerating(false);
+      setActiveJob(null);
+    }
+  };
+
+  const handleCancel = async () => {
+    if (!activeJob) return;
+    try {
+      const cancelled = await cancelKieGeneration(activeJob.id);
+      setActiveJob(cancelled);
+      setGenerating(false);
+      setError(cancelled.error || "Geração cancelada.");
+      setHistory((await listKieGenerations()).filter((job) => job.kind === "video"));
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Não foi possível cancelar.");
     }
   };
 
@@ -196,6 +241,11 @@ export default function KieAiVideoSection() {
           </span>
         )}
       </Button>
+      {generating && activeJob && (
+        <Button type="button" variant="destructive" className="w-full gap-2" onClick={() => void handleCancel()}>
+          <XCircle className="h-4 w-4" /> Cancelar geração
+        </Button>
+      )}
 
       {/* Progress — Kie.ai doesn't report a percentage, so this is an
           indeterminate "still working" indicator rather than a fake bar. */}
@@ -203,7 +253,7 @@ export default function KieAiVideoSection() {
         <div className="glass rounded-xl p-4 space-y-2">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            <span>Gerando o vídeo… isso costuma levar de 1 a 3 minutos. Mantenha esta aba aberta.</span>
+            <span>Gerando o vídeo… você pode sair desta tela e retomar depois sem iniciar outra cobrança.</span>
           </div>
           <Progress value={undefined} className="h-2" />
         </div>
@@ -227,6 +277,19 @@ export default function KieAiVideoSection() {
             <video src={resultUrl} controls className="w-full h-full object-contain" />
           </div>
           <VideoActions videoUrl={resultUrl} />
+        </div>
+      )}
+
+      {history.some((item) => item.status === "completed" && item.url && item.url !== resultUrl) && (
+        <div className="glass rounded-xl p-4 space-y-3">
+          <h3 className="font-semibold text-foreground">Vídeos anteriores</h3>
+          {history.filter((item) => item.status === "completed" && item.url && item.url !== resultUrl).slice(0, 5).map((item) => (
+            <div key={item.id} className="space-y-2 rounded-lg border border-border p-3">
+              <p className="line-clamp-2 text-xs text-muted-foreground">{item.prompt}</p>
+              <video src={item.url} controls className="w-full rounded-md bg-black" />
+              <VideoActions videoUrl={item.url!} />
+            </div>
+          ))}
         </div>
       )}
     </div>

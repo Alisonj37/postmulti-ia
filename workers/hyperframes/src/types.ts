@@ -31,6 +31,7 @@ export const PROGRESS: Record<Exclude<RenderStatus, "draft" | "failed" | "cancel
 
 export interface RenderJobRecord {
   jobId: string;
+  tenantId?: string;
   projectId?: string;
   status: RenderStatus;
   progress: number;
@@ -118,6 +119,8 @@ export function renderProbeFromHeaders(headers: Headers): RenderProbe | undefine
 }
 
 export const jobKey = (jobId: string) => `hf_job:${jobId}`;
+export const scopedKey = (tenantId: string | undefined, key: string) => tenantId ? `c:${tenantId}:${key}` : key;
+export const scopedJobKey = (tenantId: string | undefined, jobId: string) => scopedKey(tenantId, jobKey(jobId));
 
 /**
  * O tamanho declarado por uma resposta, ou null quando não dá para confiar.

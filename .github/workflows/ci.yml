@@ -81,3 +81,7 @@ jobs:
 
       - name: Typecheck
         run: npm run typecheck
+
+      - name: Smoke real — vídeo vertical, narração e AAC
+        timeout-minutes: 20
+        run: bash smoke/run.sh

@@ -3,8 +3,9 @@
 // talks to api.kie.ai directly, so the API key stays server-side and the
 // request shape lives in one place (cf-shared/kieai.ts).
 //
-// The Cloudflare function blocks until the media is ready and returns the
-// final URL, so there is no task id / polling loop on this side anymore.
+// O backend devolve um job imediatamente. O navegador consulta o estado sem
+// manter uma requisição aberta por minutos; se a aba fechar, o ID continua no
+// KV e pode ser retomado depois.
 
 import { apiFetch } from "@/lib/apiClient";
 
@@ -50,7 +51,18 @@ export const VIDEO_MODELS: KieModelOption[] = [
 export const DEFAULT_IMAGE_MODEL = FREE_IMAGE_MODEL;
 export const DEFAULT_VIDEO_MODEL = "veo3_fast";
 
-async function kieGenerate(body: Record<string, unknown>): Promise<string> {
+export interface KieGenerationJob {
+  id: string;
+  kind: "image" | "video" | "talking";
+  status: "queued" | "processing" | "completed" | "failed" | "cancelled";
+  prompt: string;
+  url?: string;
+  error?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+async function kieRequest(body: Record<string, unknown>): Promise<Record<string, unknown>> {
   const res = await apiFetch("/api/kie-generate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -60,8 +72,46 @@ async function kieGenerate(body: Record<string, unknown>): Promise<string> {
   if (!res.ok || data.error) {
     throw new Error(data.error || `Erro ${res.status} ao falar com o Kie.ai`);
   }
-  if (!data.url) throw new Error("O Kie.ai não retornou nenhuma mídia.");
-  return data.url as string;
+  return data as Record<string, unknown>;
+}
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function resumeKieGeneration(
+  initial: KieGenerationJob,
+  onProgress?: (job: KieGenerationJob) => void,
+): Promise<string> {
+  let job = initial;
+  onProgress?.(job);
+  for (let attempt = 0; attempt < 100 && ["queued", "processing"].includes(job.status); attempt += 1) {
+    await wait(3000);
+    const data = await kieRequest({ action: "status", jobId: job.id });
+    job = data.job as KieGenerationJob;
+    onProgress?.(job);
+  }
+  if (job.status === "completed" && job.url) return job.url;
+  if (job.status === "queued" || job.status === "processing") {
+    throw new Error("A geração continua no Kie.ai. Você pode sair e retomar pelo histórico sem iniciar outra cobrança.");
+  }
+  throw new Error(job.error || (job.status === "cancelled" ? "Geração cancelada." : "O Kie.ai não concluiu a mídia."));
+}
+
+async function kieGenerate(body: Record<string, unknown>, onProgress?: (job: KieGenerationJob) => void): Promise<string> {
+  const data = await kieRequest(body);
+  if (typeof data.url === "string" && data.url) return data.url;
+  const job = data.job as KieGenerationJob | undefined;
+  if (!job?.id) throw new Error("O Kie.ai não retornou uma mídia nem um identificador de geração.");
+  return resumeKieGeneration(job, onProgress);
+}
+
+export async function listKieGenerations(): Promise<KieGenerationJob[]> {
+  const data = await kieRequest({ action: "list" });
+  return Array.isArray(data.jobs) ? data.jobs as KieGenerationJob[] : [];
+}
+
+export async function cancelKieGeneration(jobId: string): Promise<KieGenerationJob> {
+  const data = await kieRequest({ action: "cancel", jobId });
+  return data.job as KieGenerationJob;
 }
 
 export interface AIImagePayload {
@@ -72,7 +122,7 @@ export interface AIImagePayload {
 }
 
 /** Generates an image and resolves with its hosted URL (may take up to ~2 min). */
-export async function generateAIImage(payload: AIImagePayload): Promise<string> {
+export async function generateAIImage(payload: AIImagePayload, onProgress?: (job: KieGenerationJob) => void): Promise<string> {
   // A "@cf/" id belongs to the Workers AI binding, not to Kie.ai, so the
   // server needs `engine` to know which renderer to reach for. Reference
   // images are Kie.ai-only.
@@ -84,7 +134,7 @@ export async function generateAIImage(payload: AIImagePayload): Promise<string> 
     model: payload.model,
     aspectRatio: payload.aspectRatio,
     inputImage: free ? undefined : payload.inputImage,
-  });
+  }, onProgress);
 }
 
 export interface AIVideoPayload {
@@ -96,7 +146,7 @@ export interface AIVideoPayload {
 }
 
 /** Generates a video and resolves with its hosted URL (may take 1-3 min). */
-export async function generateAIVideo(payload: AIVideoPayload): Promise<string> {
+export async function generateAIVideo(payload: AIVideoPayload, onProgress?: (job: KieGenerationJob) => void): Promise<string> {
   return kieGenerate({
     kind: "video",
     prompt: payload.prompt,
@@ -104,7 +154,7 @@ export async function generateAIVideo(payload: AIVideoPayload): Promise<string> 
     aspectRatio: payload.aspectRatio,
     imageUrls: payload.imageUrls,
     duration: payload.duration,
-  });
+  }, onProgress);
 }
 
 export interface TalkingVideoPayload {
@@ -114,20 +164,20 @@ export interface TalkingVideoPayload {
 }
 
 /** Combines a portrait + audio into a lip-synced video (may take 1-3 min). */
-export async function generateTalkingVideo(payload: TalkingVideoPayload): Promise<string> {
+export async function generateTalkingVideo(payload: TalkingVideoPayload, onProgress?: (job: KieGenerationJob) => void): Promise<string> {
   return kieGenerate({
     kind: "talking",
     imageUrl: payload.imageUrl,
     audioUrl: payload.audioUrl,
     prompt: payload.prompt,
-  });
+  }, onProgress);
 }
 
 /** True when a Kie.ai key is saved in Settings (the server holds the real value). */
 export async function isKieConfigured(): Promise<boolean> {
   try {
-    const { getApiKey } = await import("@/services/apiKeyService");
-    return !!(await getApiKey("kieai"));
+    const { hasApiKey } = await import("@/services/apiKeyService");
+    return await hasApiKey("kieai");
   } catch {
     return false;
   }

@@ -64,6 +64,7 @@ export interface HyperframesProject {
 
 export const projectKey = (id: string) => `hf_project:${id}`;
 export const PROJECTS_INDEX = "hf_projects";
+export const JOBS_INDEX = "hf_jobs";
 export const jobKey = (id: string) => `hf_job:${id}`;
 export const idempotencyKey = (hash: string) => `hf_idem:${hash}`;
 

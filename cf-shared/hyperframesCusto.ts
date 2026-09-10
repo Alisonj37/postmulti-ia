@@ -8,8 +8,8 @@
 // vídeo comprido, e um vídeo comprido são milhares de capturas de tela do
 // Chrome.
 //
-// O container derruba o render aos dez minutos. Antes disto, um vídeo grande
-// demais simplesmente morria lá: sem erro que explicasse, depois de dez minutos
+// O container derruba o render aos quatorze minutos. Antes disto, um vídeo grande
+// demais simplesmente morria lá: sem erro que explicasse, perto do fim
 // de barra girando. Não havia como saber que o pedido era impossível ANTES de
 // fazê-lo. A escolha foi avisar, e não cortar — quem escreve o roteiro decide
 // se encurta, se aceita esperar, ou se tenta assim mesmo.
@@ -41,9 +41,9 @@
 // por não estourar a memória.
 //
 // Existe um ponto real de produção: um vídeo de ~55s passou dos 600s e morreu
-// no teto. A reta do runner prevê 246s para essa duração. Logo, a produção é
-// pelo menos 2,4x mais lenta. Os números abaixo usam fator 2,5, e o teto que
-// eles preveem — ~53s de vídeo — bate com o vídeo que de fato falhou.
+// no teto antigo. A reta do runner prevê 246s para essa duração. Logo, a
+// produção é pelo menos 2,4x mais lenta. Os números abaixo usam fator 2,5; o
+// teto operacional foi elevado para que o limite de 60s da interface caiba.
 //
 // Isto é um ajuste com UM ponto de produção. Serve para avisar, não para
 // prometer. Quando houver medição feita na Cloudflare, troque as duas
@@ -56,7 +56,7 @@ export const CUSTO_FIXO_S = 214;
 export const CUSTO_POR_SEGUNDO_S = 7.3;
 
 /** O container desiste aqui. Espelha RENDER_TIMEOUT_MS do server.mjs. */
-export const PRAZO_DO_RENDER_S = 10 * 60;
+export const PRAZO_DO_RENDER_S = 14 * 60;
 
 /**
  * O rascunho encolhe a imagem e usa preset rápido, então o custo POR SEGUNDO

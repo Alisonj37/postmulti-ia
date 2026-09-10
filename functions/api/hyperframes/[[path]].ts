@@ -15,12 +15,14 @@
 //   GET    /api/hyperframes/render/:jobId       estado
 //   GET    /api/hyperframes/formats             formatos disponíveis
 
-import { identificar, kvDoPedido, type AcessoEnv } from "../../../cf-shared/acesso";
+import { contaDaIdentidade, identificar, kvDoPedido, type AcessoEnv } from "../../../cf-shared/acesso";
+import { kvDaConta } from "../../../cf-shared/kvDaConta";
 import { readList, readRecord, writeList, type KVNamespace } from "../../../cf-shared/kvStore";
 import { MEDIA_KEY, addItems, type MediaItem } from "../../../cf-shared/mediaLibrary";
 import { fetchWithTimeout } from "../../../cf-shared/timeout";
 import {
   FORMATOS,
+  JOBS_INDEX,
   PROJECTS_INDEX,
   applyEdit,
   emAndamento,
@@ -47,6 +49,8 @@ interface Env extends AcessoEnv {
   HYPERFRAMES_WORKER_URL?: string;
   /** Segredo compartilhado com o Worker — ele recusa qualquer chamada sem ele. */
   HYPERFRAMES_SECRET?: string;
+  /** Fila de admissão do renderer. Obrigatória em produção; fallback direto apenas para preview local. */
+  HYPERFRAMES_QUEUE?: { send(message: unknown): Promise<void> };
 }
 
 const cors: Record<string, string> = {
@@ -95,10 +99,13 @@ export const onRequest = async (context: {
   const identidade = await identificar(request, env);
   if (!peloMcp && !identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
-  // Projetos e renders de vídeo são do cliente. Pelo token do MCP ainda não há
-  // conta — o MCP por cliente é a fase seguinte, e até lá esse caminho enxerga
-  // o KV inteiro, como sempre enxergou.
-  const kv = kvDoPedido(env, identidade);
+  const internalSecret = request.headers.get("x-pmia-internal-secret") || "";
+  const requestedScope = request.headers.get("x-pmia-account-scope") || "";
+  const internalScope = peloMcp && !!env.HYPERFRAMES_SECRET && internalSecret === env.HYPERFRAMES_SECRET
+    ? requestedScope.trim()
+    : "";
+  const tenantId = internalScope || contaDaIdentidade(identidade) || undefined;
+  const kv = tenantId ? kvDaConta(env.PMIA_KV, tenantId, { herdarGlobais: identidade?.dono }) : kvDoPedido(env, identidade);
   if (!kv) return json({ error: "Armazenamento (KV) não configurado no Cloudflare" }, 503);
 
   const partes = (Array.isArray(context.params.path) ? context.params.path : [context.params.path || ""]).filter(
@@ -158,11 +165,11 @@ export const onRequest = async (context: {
       if (!projeto.html.trim()) {
         return json({ error: "Este projeto ainda não tem composição — escreva o conteúdo antes de renderizar." }, 400);
       }
-      if (!env.HYPERFRAMES_WORKER_URL || !env.HYPERFRAMES_SECRET) {
+      if ((!env.HYPERFRAMES_QUEUE && !env.HYPERFRAMES_WORKER_URL) || !env.HYPERFRAMES_SECRET) {
         return json(
           {
             error: "O renderer não está configurado.",
-            comoLigar: "Defina HYPERFRAMES_WORKER_URL e HYPERFRAMES_SECRET nas variáveis do projeto Pages.",
+            comoLigar: "Ligue HYPERFRAMES_QUEUE e HYPERFRAMES_SECRET (ou HYPERFRAMES_WORKER_URL somente em preview).",
           },
           503,
         );
@@ -177,14 +184,14 @@ export const onRequest = async (context: {
       // Clicar duas vezes em "Renderizar" é o comportamento NORMAL de quem não
       // vê resposta imediata — e cada clique custa um container. Se já existe
       // um trabalho igual em andamento, devolvemos ele em vez de abrir outro.
-      const identidade = await renderIdentity(projeto.id, projeto.compositionVersion, {
+      const renderHash = await renderIdentity(projeto.id, projeto.compositionVersion, {
         quality,
         fps: projeto.fps,
         width: projeto.width,
         height: projeto.height,
       });
 
-      const jobExistente = await kv.get(idempotencyKey(identidade));
+      const jobExistente = await kv.get(idempotencyKey(renderHash));
       if (jobExistente) {
         const job = await readRecord<{ status: string }>(kv, jobKey(jobExistente));
         if (job && emAndamento(job.status as never)) {
@@ -193,16 +200,10 @@ export const onRequest = async (context: {
       }
 
       const jobId = crypto.randomUUID();
-      const resposta = await fetchWithTimeout(
-        `${env.HYPERFRAMES_WORKER_URL.replace(/\/$/, "")}/render`,
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            authorization: `Bearer ${env.HYPERFRAMES_SECRET}`,
-          },
-          body: JSON.stringify({
+      const renderPayload = {
             jobId,
+            tenantId,
+            publicOrigin: new URL(request.url).origin,
             projectId: projeto.id,
             templateId: projeto.templateId,
             title: projeto.title,
@@ -212,19 +213,39 @@ export const onRequest = async (context: {
             width: projeto.width,
             height: projeto.height,
             quality,
-          }),
-        },
-        20_000,
-      );
+      };
+      const agora = Date.now();
+      await kv.put(jobKey(jobId), JSON.stringify({
+        jobId, tenantId, projectId: projeto.id, templateId: projeto.templateId, title: projeto.title,
+        status: "queued", progress: 0, stage: "na fila", width: projeto.width, height: projeto.height,
+        fps: projeto.fps, quality, retryCount: 0, createdAt: agora, updatedAt: agora,
+      }), { expirationTtl: 60 * 60 * 24 * 7 });
+      const jobs = await readList<string>(kv, JOBS_INDEX);
+      await writeList(kv, JOBS_INDEX, [jobId, ...jobs.filter((id) => id !== jobId)].slice(0, 100));
 
-      if (!resposta.ok) {
-        const detalhe = await resposta.text().catch(() => "");
-        return json({ error: `O renderer recusou o pedido (${resposta.status}): ${detalhe.slice(0, 300)}` }, 502);
+      try {
+        if (env.HYPERFRAMES_QUEUE) {
+          await env.HYPERFRAMES_QUEUE.send(renderPayload);
+        } else {
+          const resposta = await fetchWithTimeout(
+            `${env.HYPERFRAMES_WORKER_URL!.replace(/\/$/, "")}/render`,
+            { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${env.HYPERFRAMES_SECRET}` }, body: JSON.stringify(renderPayload) },
+            20_000,
+          );
+          if (!resposta.ok) throw new Error(`renderer ${resposta.status}: ${(await resposta.text().catch(() => "")).slice(0, 300)}`);
+        }
+      } catch (error) {
+        await kv.put(jobKey(jobId), JSON.stringify({
+          jobId, tenantId, projectId: projeto.id, title: projeto.title, status: "failed", progress: 0,
+          stage: "falhou ao entrar na fila", failedStage: "queued", retryCount: 0,
+          errorMessage: error instanceof Error ? error.message : "Falha ao enfileirar", createdAt: agora, updatedAt: Date.now(),
+        }), { expirationTtl: 60 * 60 * 24 * 7 });
+        return json({ error: "Não foi possível colocar a renderização na fila. Tente novamente." }, 503);
       }
 
       // A chave de idempotência expira: um trabalho abandonado não pode
       // bloquear para sempre um pedido igual feito amanhã.
-      await kv.put(idempotencyKey(identidade), jobId, { expirationTtl: 60 * 60 });
+      await kv.put(idempotencyKey(renderHash), jobId, { expirationTtl: 60 * 60 });
 
       return json({ ok: true, jobId, status: "queued" }, 202);
     }
@@ -238,11 +259,22 @@ export const onRequest = async (context: {
   // Object e interrompe a chamada ao Container. Marcar no KV antes evita que
   // um progresso atrasado ressuscite o job na tela.
   if (request.method === "POST" && recurso === "render" && id && acao === "cancel") {
-    if (!env.HYPERFRAMES_WORKER_URL || !env.HYPERFRAMES_SECRET) {
-      return json({ error: "O renderer não está configurado para cancelar trabalhos." }, 503);
-    }
     const job = await readRecord<Record<string, unknown>>(kv, jobKey(id));
     if (!job) return json({ error: "Renderização não encontrada" }, 404);
+    const cancelado = {
+      ...job,
+      status: "cancelled",
+      stage: "cancelado pelo usuário",
+      updatedAt: Date.now(),
+    };
+    await kv.put(jobKey(id), JSON.stringify(cancelado), { expirationTtl: 60 * 60 * 24 * 7 });
+
+    // Se ainda estava apenas na Queue, a marca acima basta: o Durable Object
+    // lê o KV antes de iniciar. A URL direta é usada para interromper também
+    // um Container que já esteja ativo.
+    if (!env.HYPERFRAMES_WORKER_URL || !env.HYPERFRAMES_SECRET) {
+      return json({ job: cancelado });
+    }
 
     const resposta = await fetchWithTimeout(
       `${env.HYPERFRAMES_WORKER_URL.replace(/\/$/, "")}/jobs/${encodeURIComponent(id)}/cancel`,
@@ -252,13 +284,20 @@ export const onRequest = async (context: {
           "content-type": "application/json",
           authorization: `Bearer ${env.HYPERFRAMES_SECRET}`,
         },
-        body: "{}",
+        body: JSON.stringify({ tenantId }),
       },
       15_000,
     );
     const body = (await resposta.json().catch(() => ({}))) as { error?: string; job?: Record<string, unknown> };
-    if (!resposta.ok) return json({ error: body.error || `Não foi possível cancelar o render (${resposta.status}).` }, 502);
-    return json({ job: body.job || job });
+    if (!resposta.ok) return json({ error: body.error || `O job foi marcado como cancelado, mas o Container não confirmou (${resposta.status}).` }, 502);
+    return json({ job: body.job || cancelado });
+  }
+
+  if (request.method === "GET" && recurso === "render" && !id) {
+    const ids = await readList<string>(kv, JOBS_INDEX);
+    const jobs = (await Promise.all(ids.map((jobId) => readRecord<Record<string, unknown>>(kv, jobKey(jobId)))))
+      .filter((job): job is Record<string, unknown> => Boolean(job));
+    return json({ jobs });
   }
 
   // ── Estado da renderização.

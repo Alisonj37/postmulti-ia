@@ -30,6 +30,7 @@ import {
   ArrowUp,
   ArrowDown,
   Copy,
+  Save,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -68,7 +69,7 @@ import { ehApenasPiso, estimarGasto } from "../../cf-shared/custoEmDinheiro";
 import PainelDeContinuidade from "@/components/PainelDeContinuidade";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import type { ChaveDeTexto } from "@/lib/i18n";
-import { estimarCusto, emMinutos } from "../../cf-shared/hyperframesCusto";
+import { estimarCusto, emMinutos, PRAZO_DO_RENDER_S } from "../../cf-shared/hyperframesCusto";
 import { planScriptScenes } from "../../cf-shared/hyperframesScenes";
 import {
   ModuloDesligado,
@@ -82,16 +83,22 @@ import {
   findFreeSceneAssets,
   generateBytePlusMedia,
   getBytePlusMediaStatus,
+  cancelBytePlusMedia,
   getRenderStatus,
+  listRenderJobs,
+  listProjects,
+  getProject,
   cancelRender,
   requestRender,
   updateProject,
   type RenderJob,
+  type ProjectSummary,
 } from "@/services/hyperframesService";
 import { useHistorico } from "@/hooks/useHistorico";
 
 /** De quanto em quanto tempo a tela pergunta como vai o render. */
 const POLL_MS = 3000;
+const RECOVERY_KEY = "pmia_hyperframes_recovery";
 
 /** Estados em que ainda faz sentido continuar perguntando. */
 const VIVOS = ["queued", "preparing", "rendering", "uploading"];
@@ -105,6 +112,10 @@ type StudioScene = TemplateSceneInput & {
   stored?: boolean;
   /** Aprovada para gerar. Ausente conta como sim — ver cf-shared/storyboard.ts. */
   aprovada?: boolean;
+  /** Job persistente da geração desta cena; permite sair e continuar depois. */
+  generationJobId?: string;
+  generationStatus?: "queued" | "processing" | "completed" | "failed" | "cancelled";
+  generationError?: string;
 };
 
 export default function HyperframesStudio() {
@@ -168,10 +179,14 @@ export default function HyperframesStudio() {
   const [bibliotecaCenaIndex, setBibliotecaCenaIndex] = useState<number | null>(null);
 
   const [projectId, setProjectId] = useState<string | null>(null);
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [loadingProject, setLoadingProject] = useState(false);
   const [job, setJob] = useState<RenderJob | null>(null);
   const [enviando, setEnviando] = useState(false);
   const [desligado, setDesligado] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const bytePlusCancelRef = useRef(false);
+  const bytePlusResumeRef = useRef(new Set<string>());
 
   const formato = FORMATOS[aspectRatio];
   // A linha do tempo aceita no máximo dez cenas. Para 60 segundos, o padrão
@@ -275,6 +290,18 @@ export default function HyperframesStudio() {
     ],
   );
 
+  const studioSnapshot = useMemo(() => ({
+    version: 1, templateId, aspectRatio, duracao, script, scriptTopic, scriptProvider, researchScript,
+    title, subtitle, brand, cta, imageUrl, mediaType, mediaFit, layout, motion, transition, logoUrl,
+    narrationUrl, narrationSeconds, musicUrl, climaMusica, voz, legendasCronometradas, captions, scenes,
+    duracaoPorCena, modeloImagem, modeloVideo, cinema, elenco,
+  }), [
+    templateId, aspectRatio, duracao, script, scriptTopic, scriptProvider, researchScript, title, subtitle,
+    brand, cta, imageUrl, mediaType, mediaFit, layout, motion, transition, logoUrl, narrationUrl,
+    narrationSeconds, musicUrl, climaMusica, voz, legendasCronometradas, captions, scenes, duracaoPorCena,
+    modeloImagem, modeloVideo, cinema, elenco,
+  ]);
+
   useEffect(() => {
     setAssetWarning(null);
     const src = imageUrl.trim();
@@ -308,6 +335,10 @@ export default function HyperframesStudio() {
 
   const updateScene = useCallback((index: number, patch: Partial<StudioScene>) => {
     setScenes((current) => current.map((scene, sceneIndex) => (sceneIndex === index ? { ...scene, ...patch } : scene)));
+  }, [setScenes]);
+
+  const updateSceneByJobId = useCallback((jobId: string, patch: Partial<StudioScene>) => {
+    setScenes((current) => current.map((scene) => (scene.generationJobId === jobId ? { ...scene, ...patch } : scene)));
   }, [setScenes]);
 
   /**
@@ -356,6 +387,101 @@ export default function HyperframesStudio() {
       toast.info("A imagem abriu em outra aba. Use o menu do navegador para salvá-la.");
     }
   }, []);
+
+  const aplicarSnapshot = useCallback((value: Record<string, unknown>) => {
+    if (typeof value.templateId === "string") setTemplateId(value.templateId);
+    if (typeof value.aspectRatio === "string" && value.aspectRatio in FORMATOS) setAspectRatio(value.aspectRatio as AspectRatio);
+    if (typeof value.duracao === "number") setDuracao(Math.min(60, Math.max(2, value.duracao)));
+    if (typeof value.script === "string") setScript(value.script);
+    if (typeof value.scriptTopic === "string") setScriptTopic(value.scriptTopic);
+    if (value.scriptProvider === "openai" || value.scriptProvider === "openrouter") setScriptProvider(value.scriptProvider);
+    if (typeof value.researchScript === "boolean") setResearchScript(value.researchScript);
+    if (typeof value.title === "string") setTitle(value.title);
+    if (typeof value.subtitle === "string") setSubtitle(value.subtitle);
+    if (typeof value.brand === "string") setBrand(value.brand);
+    if (typeof value.cta === "string") setCta(value.cta);
+    if (typeof value.imageUrl === "string") setImageUrl(value.imageUrl);
+    if (value.mediaType === "image" || value.mediaType === "video") setMediaType(value.mediaType);
+    if (value.mediaFit === "cover" || value.mediaFit === "contain") setMediaFit(value.mediaFit);
+    if (typeof value.layout === "string") setLayout(value.layout as SceneLayout);
+    if (typeof value.motion === "string") setMotion(value.motion as MotionEffect);
+    if (typeof value.transition === "string") setTransition(value.transition as TransitionKind);
+    if (typeof value.logoUrl === "string") setLogoUrl(value.logoUrl);
+    if (typeof value.narrationUrl === "string") setNarrationUrl(value.narrationUrl);
+    if (typeof value.narrationSeconds === "number") setNarrationSeconds(value.narrationSeconds);
+    if (typeof value.musicUrl === "string") setMusicUrl(value.musicUrl);
+    if (typeof value.climaMusica === "string") setClimaMusica(value.climaMusica);
+    if (typeof value.voz === "string") setVoz(value.voz);
+    if (Array.isArray(value.legendasCronometradas)) setLegendasCronometradas(value.legendasCronometradas as TimedCaption[]);
+    if (typeof value.captions === "string") setCaptions(value.captions);
+    if (Array.isArray(value.scenes)) setScenes(value.scenes as StudioScene[]);
+    if (typeof value.duracaoPorCena === "number") setDuracaoPorCena(value.duracaoPorCena);
+    if (typeof value.modeloImagem === "string") setModeloImagem(value.modeloImagem);
+    if (typeof value.modeloVideo === "string") setModeloVideo(value.modeloVideo);
+    if (value.cinema && typeof value.cinema === "object") setCinema(value.cinema as EscolhaDeCinema);
+    if (value.elenco && typeof value.elenco === "object") setElenco(value.elenco as Elenco);
+  }, [setScenes]);
+
+  const carregarProjeto = useCallback(async (id: string) => {
+    setLoadingProject(true);
+    try {
+      const { project } = await getProject(id);
+      setProjectId(project.id);
+      setTitle(project.title);
+      setTemplateId(project.templateId);
+      setAspectRatio(project.aspectRatio);
+      const raw = project.files?.["studio-state.json"];
+      if (raw) aplicarSnapshot(JSON.parse(raw) as Record<string, unknown>);
+      localStorage.setItem(RECOVERY_KEY, JSON.stringify({ projectId: project.id }));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível abrir o projeto.");
+    } finally {
+      setLoadingProject(false);
+    }
+  }, [aplicarSnapshot]);
+
+  const salvarProjeto = useCallback(async (silencioso = false) => {
+    const dados = { title: title || "Novo vídeo", templateId, aspectRatio, fps: 30, html: composicao, files: { "studio-state.json": JSON.stringify(studioSnapshot) } };
+    const { project } = projectId ? await updateProject(projectId, dados) : await createProject(dados);
+    setProjectId(project.id);
+    setProjects((current) => [{ id: project.id, title: project.title, templateId: project.templateId, aspectRatio: project.aspectRatio, compositionVersion: project.compositionVersion, updatedAt: project.updatedAt }, ...current.filter((item) => item.id !== project.id)]);
+    let recovery: { jobId?: string } = {};
+    try { recovery = JSON.parse(localStorage.getItem(RECOVERY_KEY) || "{}"); } catch { /* vazio */ }
+    localStorage.setItem(RECOVERY_KEY, JSON.stringify({ projectId: project.id, jobId: recovery.jobId }));
+    if (!silencioso) toast.success("Projeto salvo.");
+    return project;
+  }, [title, templateId, aspectRatio, composicao, studioSnapshot, projectId]);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const [{ projects: saved }, { jobs }] = await Promise.all([listProjects(), listRenderJobs()]);
+        if (!active) return;
+        setProjects(saved);
+        let recovery: { projectId?: string; jobId?: string } = {};
+        try { recovery = JSON.parse(localStorage.getItem(RECOVERY_KEY) || "{}"); } catch { /* vazio */ }
+        if (recovery.projectId && saved.some((item) => item.id === recovery.projectId)) void carregarProjeto(recovery.projectId);
+        const candidate = recovery.jobId ? await getRenderStatus(recovery.jobId).catch(() => null) : null;
+        if (candidate?.job) setJob(candidate.job);
+        else if (jobs[0]) setJob(jobs[0]);
+      } catch (error) {
+        if (error instanceof ModuloDesligado) setDesligado(error.comoLigar);
+      }
+    })();
+    return () => { active = false; };
+  }, [carregarProjeto]);
+
+  useEffect(() => {
+    if (!projectId) return;
+    const timer = window.setTimeout(() => { void salvarProjeto(true).catch(() => undefined); }, 1800);
+    return () => window.clearTimeout(timer);
+  }, [projectId, studioSnapshot, salvarProjeto]);
+
+  useEffect(() => {
+    if (!projectId && !job) return;
+    localStorage.setItem(RECOVERY_KEY, JSON.stringify({ projectId: projectId || undefined, jobId: job?.jobId }));
+  }, [projectId, job]);
 
   const buscarFotoCena = useCallback(
     async (index: number, query: string) => {
@@ -545,6 +671,7 @@ export default function HyperframesStudio() {
         toast.error("Escreva o roteiro ou tema antes de gerar as cenas.");
         return;
       }
+      bytePlusCancelRef.current = false;
       setGerandoBytePlus(kind);
       try {
         const planejadas = planScriptScenes(script, duracao, { brand, cta, logoUrl });
@@ -589,9 +716,13 @@ export default function HyperframesStudio() {
           kind === "video"
             ? Math.max(4, Math.min(12, Math.round(duracao / aprovadas.length)))
             : 0;
-        const ready = await Promise.all(
+        // Mostra e salva o storyboard ANTES das chamadas. Cada resultado é
+        // aplicado individualmente; uma cena com erro não apaga as que já
+        // terminaram nem obriga a pagar por elas de novo.
+        setScenes(atuais);
+        const results = await Promise.allSettled(
           atuais.map(async (scene, index) => {
-            if (!indicesAGerar.has(index)) return scene;
+            if (!indicesAGerar.has(index)) return "reused" as const;
             // A direção de cena entra AQUI, no fim do prompt e antes de nada
             // mais: são termos que descrevem COMO a imagem é feita, e o
             // modelo os aplica ao que já foi descrito antes. Sem escolha
@@ -608,32 +739,91 @@ export default function HyperframesStudio() {
                 .join(". ") +
               sufixoDeContinuidade(elenco) +
               sufixoDeCinema(cinema);
-            let { job: generated } = await generateBytePlusMedia(kind, prompt, {
-              ratio: aspectRatio,
-              duration: kind === "video" ? secondsPerVideoScene : Math.max(2, Math.round(duracao / aprovadas.length)),
-              model: kind === "image" ? modeloImagem : modeloVideo,
-            });
-            if (kind === "video") {
-              for (let i = 0; i < 100 && (generated.status === "queued" || generated.status === "processing"); i += 1) {
-                await new Promise((resolve) => setTimeout(resolve, 3000));
-                ({ job: generated } = await getBytePlusMediaStatus(generated.id));
+            let generatedJobId = "";
+            try {
+              let { job: generated } = await generateBytePlusMedia(kind, prompt, {
+                ratio: aspectRatio,
+                duration: kind === "video" ? secondsPerVideoScene : Math.max(2, Math.round(duracao / aprovadas.length)),
+                model: kind === "image" ? modeloImagem : modeloVideo,
+              });
+              generatedJobId = generated.id;
+              bytePlusResumeRef.current.add(generated.id);
+              updateScene(index, {
+                generationJobId: generated.id,
+                generationStatus: generated.status,
+                generationError: generated.error,
+              });
+              if (bytePlusCancelRef.current && ["queued", "processing"].includes(generated.status)) {
+                ({ job: generated } = await cancelBytePlusMedia(generated.id));
               }
+              if (kind === "video") {
+                let networkFailures = 0;
+                for (let i = 0; i < 100 && !bytePlusCancelRef.current && (generated.status === "queued" || generated.status === "processing"); i += 1) {
+                  await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+                  try {
+                    ({ job: generated } = await getBytePlusMediaStatus(generated.id));
+                    networkFailures = 0;
+                  } catch (error) {
+                    networkFailures += 1;
+                    updateSceneByJobId(generated.id, {
+                      generationError: `Consulta temporariamente indisponível (${networkFailures}/3). A geração continua no servidor.`,
+                    });
+                    // Depois de três falhas de transporte, deixa o projeto
+                    // retomar o mesmo job em segundo plano. Nunca cria outra
+                    // cobrança nem declara falha de modelo sem confirmação.
+                    if (networkFailures >= 3) {
+                      bytePlusResumeRef.current.delete(generated.id);
+                      return "pending" as const;
+                    }
+                    continue;
+                  }
+                  updateSceneByJobId(generated.id, {
+                    generationStatus: generated.status,
+                    generationError: generated.error,
+                  });
+                }
+              }
+              if ((generated.status === "queued" || generated.status === "processing") && !bytePlusCancelRef.current) {
+                // Não declara falha: o ID persistido permite continuar ao
+                // reabrir o projeto mesmo depois do limite de espera da tela.
+                bytePlusResumeRef.current.delete(generated.id);
+                return "pending" as const;
+              }
+              if (generated.status !== "completed" || !generated.url) {
+                throw new Error(generated.error || (generated.status === "cancelled" ? "Geração cancelada." : "O BytePlus não concluiu esta cena."));
+              }
+              updateSceneByJobId(generated.id, {
+                mediaUrl: generated.url,
+                mediaType: kind,
+                mediaFit: "cover",
+                credit: kind === "image" ? "Seedream · BytePlus" : "Seedance · BytePlus",
+                stored: true,
+                generationStatus: "completed",
+                generationError: undefined,
+              });
+              bytePlusResumeRef.current.delete(generated.id);
+              return "completed" as const;
+            } catch (error) {
+              const message = error instanceof Error ? error.message : "O BytePlus não concluiu esta cena.";
+              const patch = {
+                generationStatus: bytePlusCancelRef.current ? "cancelled" : "failed",
+                generationError: message,
+              } as const;
+              if (generatedJobId) updateSceneByJobId(generatedJobId, patch);
+              else updateScene(index, patch);
+              if (generatedJobId) bytePlusResumeRef.current.delete(generatedJobId);
+              throw error;
             }
-            if (generated.status !== "completed" || !generated.url) {
-              throw new Error(generated.error || "O BytePlus não concluiu esta cena.");
-            }
-            return { ...scene, mediaUrl: generated.url, mediaType: kind, mediaFit: "cover" as const, credit: kind === "image" ? "Seedream · BytePlus" : "Seedance · BytePlus", stored: true };
           }),
         );
-        setScenes(ready);
-        const quantidadeAprovada = ready.filter(cenaAprovada).length;
-        if (kind === "video") setDuracao(secondsPerVideoScene * quantidadeAprovada);
-        if (ready[0]?.headline) setTitle(ready[0].headline);
-        toast.success(
-          kind === "video"
-            ? `${indicesAGerar.size} cenas de ${secondsPerVideoScene}s geradas. Vídeo final: ${secondsPerVideoScene * quantidadeAprovada}s.`
-            : `${indicesAGerar.size} cenas realistas geradas com BytePlus.`,
-        );
+        if (atuais[0]?.headline) setTitle(atuais[0].headline);
+        const completed = results.filter((result) => result.status === "fulfilled" && result.value === "completed").length;
+        const pending = results.filter((result) => result.status === "fulfilled" && result.value === "pending").length;
+        const failed = results.filter((result) => result.status === "rejected").length;
+        if (bytePlusCancelRef.current) toast.info(`Geração cancelada. ${completed} cena(s) concluída(s) foram preservadas.`);
+        else if (failed > 0) toast.warning(`${completed} cena(s) concluída(s), ${failed} falharam. As concluídas foram preservadas; use Refazer mídia apenas nas que falharam.`);
+        else if (pending > 0) toast.info(`${completed} cena(s) prontas e ${pending} ainda processando. Você pode sair e voltar: o projeto continuará acompanhando.`);
+        else toast.success(kind === "video" ? `${completed} cenas Seedance prontas para o vídeo de ${duracao}s.` : `${completed} cenas realistas geradas com BytePlus.`);
       } catch (error) {
         toast.error(error instanceof Error ? error.message : "Não foi possível gerar as cenas no BytePlus.");
       } finally {
@@ -654,8 +844,70 @@ export default function HyperframesStudio() {
       cinema,
       t,
       setScenes,
+      updateScene,
+      updateSceneByJobId,
     ],
   );
+
+  const cancelarGeracaoBytePlus = useCallback(async () => {
+    bytePlusCancelRef.current = true;
+    const pending = scenes.filter((scene) => scene.generationJobId && ["queued", "processing"].includes(scene.generationStatus || ""));
+    await Promise.allSettled(pending.map((scene) => cancelBytePlusMedia(scene.generationJobId!)));
+    setScenes((current) => current.map((scene) =>
+      scene.generationJobId && ["queued", "processing"].includes(scene.generationStatus || "")
+        ? { ...scene, generationStatus: "cancelled", generationError: "Geração cancelada pelo usuário." }
+        : scene,
+    ));
+    setGerandoBytePlus(null);
+  }, [scenes, setScenes]);
+
+  // Retoma jobs Seedance que estavam em andamento quando a pessoa saiu da
+  // página. O ID está no snapshot do projeto, portanto atualizar/reabrir não
+  // perde a geração nem cria uma segunda cobrança.
+  useEffect(() => {
+    scenes.forEach((scene) => {
+      const id = scene.generationJobId;
+      if (!id || !["queued", "processing"].includes(scene.generationStatus || "") || bytePlusResumeRef.current.has(id)) return;
+      bytePlusResumeRef.current.add(id);
+      void (async () => {
+        try {
+          for (let attempt = 0; attempt < 100; attempt += 1) {
+            let generated: Awaited<ReturnType<typeof getBytePlusMediaStatus>>["job"];
+            try {
+              ({ job: generated } = await getBytePlusMediaStatus(id));
+            } catch (error) {
+              updateSceneByJobId(id, {
+                generationError: error instanceof Error
+                  ? `Falha temporária ao consultar: ${error.message}`
+                  : "Falha temporária ao consultar. A geração continua no servidor.",
+              });
+              await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+              continue;
+            }
+            updateSceneByJobId(id, { generationStatus: generated.status, generationError: generated.error });
+            if (generated.status === "completed" && generated.url) {
+              updateSceneByJobId(id, {
+                mediaUrl: generated.url,
+                mediaType: generated.kind,
+                mediaFit: "cover",
+                credit: generated.kind === "image" ? "Seedream · BytePlus" : "Seedance · BytePlus",
+                stored: true,
+                generationStatus: "completed",
+                generationError: undefined,
+              });
+              return;
+            }
+            if (["failed", "cancelled"].includes(generated.status)) return;
+            await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+          }
+        } catch (error) {
+          updateSceneByJobId(id, { generationError: error instanceof Error ? error.message : "Não foi possível consultar a geração." });
+        } finally {
+          bytePlusResumeRef.current.delete(id);
+        }
+      })();
+    });
+  }, [scenes, updateSceneByJobId]);
 
   // Enquanto o render acontece no servidor, a tela volta para perguntar. Sair
   // da página e voltar não perde nada: o estado mora no KV, não aqui.
@@ -692,19 +944,8 @@ export default function HyperframesStudio() {
       setEnviando(true);
       setJob(null);
       try {
-        // Salva antes de renderizar: o que vai para o container é o projeto
-        // GUARDADO, e é a versão dele que dá identidade ao trabalho.
-        const dados = {
-          title: title || "Novo vídeo",
-          templateId,
-          aspectRatio,
-          fps: 30,
-          html: composicao,
-        };
-        const { project } = projectId
-          ? await updateProject(projectId, dados)
-          : await createProject(dados);
-        setProjectId(project.id);
+        // Salva composição e estado editável antes de renderizar.
+        const project = await salvarProjeto(true);
 
         const r = await requestRender(project.id, quality);
         if (r.reaproveitado) {
@@ -718,7 +959,7 @@ export default function HyperframesStudio() {
         setEnviando(false);
       }
     },
-    [title, templateId, aspectRatio, composicao, projectId],
+    [salvarProjeto],
   );
 
   if (desligado) {
@@ -747,6 +988,25 @@ export default function HyperframesStudio() {
           <div className="flex items-center gap-2">
             <Film className="w-5 h-5 text-primary" />
             <h1 className="font-bold text-foreground">HyperFrames Studio</h1>
+          </div>
+
+          <div className="grid grid-cols-[1fr_auto] gap-2">
+            <Select
+              value={projectId || "new"}
+              onValueChange={(value) => {
+                if (value === "new") { setProjectId(null); setJob(null); return; }
+                void carregarProjeto(value);
+              }}
+            >
+              <SelectTrigger disabled={loadingProject}><SelectValue placeholder="Meus projetos" /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="new">+ Novo projeto</SelectItem>
+                {projects.map((project) => <SelectItem key={project.id} value={project.id}>{project.title}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <Button type="button" variant="outline" size="icon" title="Salvar projeto" disabled={loadingProject || enviando} onClick={() => void salvarProjeto(false)}>
+              {loadingProject ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
+            </Button>
           </div>
 
           <div className="grid grid-cols-[1fr_108px] gap-3">
@@ -882,6 +1142,11 @@ export default function HyperframesStudio() {
                   {gerandoBytePlus === "video" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
                   {gerandoBytePlus === "video" ? "Gerando vídeos realistas..." : "Criar vídeos com Seedance"}
                 </Button>
+                {gerandoBytePlus && (
+                  <Button type="button" variant="destructive" className="w-full gap-2" onClick={() => void cancelarGeracaoBytePlus()}>
+                    <XCircle className="w-4 h-4" /> Cancelar geração BytePlus
+                  </Button>
+                )}
                 <Button variant="ghost" className="w-full gap-2 text-muted-foreground" onClick={() => void montarCenasDoRoteiro()} disabled={montandoCenas || !!gerandoBytePlus}>
                   {montandoCenas ? <Loader2 className="w-4 h-4 animate-spin" /> : <Images className="w-4 h-4" />}
                   Usar fotos gratuitas
@@ -1027,6 +1292,28 @@ export default function HyperframesStudio() {
                     )}
                   </button>
 
+                  {scene.generationStatus && scene.generationStatus !== "completed" && (
+                    <div
+                      className={`rounded-md border px-3 py-2 text-xs ${
+                        scene.generationStatus === "failed" || scene.generationStatus === "cancelled"
+                          ? "border-destructive/40 bg-destructive/10 text-destructive"
+                          : "border-primary/30 bg-primary/5 text-foreground"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 font-medium">
+                        {["queued", "processing"].includes(scene.generationStatus) && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                        {scene.generationStatus === "queued"
+                          ? "Geração na fila"
+                          : scene.generationStatus === "processing"
+                            ? "BytePlus processando esta cena"
+                            : scene.generationStatus === "cancelled"
+                              ? "Geração cancelada"
+                              : "Esta cena falhou"}
+                      </div>
+                      {scene.generationError && <p className="mt-1 break-words opacity-90">{scene.generationError}</p>}
+                    </div>
+                  )}
+
                   {scene.mediaUrl && (
                     <>
                       <div className="overflow-hidden rounded-md bg-black/20 aspect-video">
@@ -1059,6 +1346,9 @@ export default function HyperframesStudio() {
                             credit: undefined,
                             sourcePage: undefined,
                             stored: undefined,
+                            generationJobId: undefined,
+                            generationStatus: undefined,
+                            generationError: undefined,
                           })
                         }
                       >
@@ -1407,7 +1697,7 @@ export default function HyperframesStudio() {
                 {custoDoRender.passaDoPrazo ? (
                   <>
                     Este vídeo tem <strong>{emMinutos(custoDoRender.duracaoS)}</strong> e o render deve levar cerca
-                    de <strong>{emMinutos(custoDoRender.estimativaS)}</strong> — acima do limite de 10 minutos do
+                    de <strong>{emMinutos(custoDoRender.estimativaS)}</strong> — acima do limite de {emMinutos(PRAZO_DO_RENDER_S)} do
                     servidor. Ele provavelmente vai morrer no fim, sem entregar nada. Encurte o roteiro até uns{" "}
                     <strong>{emMinutos(custoDoRender.duracaoQueCabeS)}</strong> de vídeo, ou use o Rascunho, que
                     aguenta o dobro.

@@ -10,7 +10,7 @@
 
 export { RenderJob } from "./RenderJob.js";
 
-import { PROGRESS, jobKey, type RenderJobRecord } from "./types.js";
+import { PROGRESS, scopedJobKey, scopedKey, type RenderJobRecord } from "./types.js";
 
 export interface Env {
   RENDER_JOB: DurableObjectNamespace;
@@ -41,7 +41,7 @@ function autorizado(request: Request, env: Env): boolean {
   return tempoConstante(enviado, `Bearer ${env.HYPERFRAMES_SECRET}`);
 }
 
-export default {
+const worker = {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
 
@@ -85,6 +85,7 @@ export default {
         height?: number;
         quality?: "draft" | "standard" | "high";
         jobId?: string;
+        tenantId?: string;
       };
 
       if (!body.html || body.html.trim() === "") {
@@ -95,10 +96,12 @@ export default {
       // Worker precisar conhecer a regra — quem calcula o hash do projeto é a
       // camada de cima, que sabe o que é "a mesma renderização".
       const jobId = body.jobId || crypto.randomUUID();
+      const tenantId = typeof body.tenantId === "string" && body.tenantId.trim() ? body.tenantId.trim() : undefined;
       const agora = Date.now();
 
       const registro: RenderJobRecord = {
         jobId,
+        tenantId,
         projectId: body.projectId,
         templateId: body.templateId,
         title: body.title,
@@ -113,9 +116,10 @@ export default {
         createdAt: agora,
         updatedAt: agora,
       };
-      await env.PMIA_KV.put(jobKey(jobId), JSON.stringify(registro), { expirationTtl: 60 * 60 * 24 * 7 });
+      await env.PMIA_KV.put(scopedJobKey(tenantId, jobId), JSON.stringify(registro), { expirationTtl: 60 * 60 * 24 * 7 });
+      await env.PMIA_KV.put(scopedKey(tenantId, `hf_payload:${jobId}`), JSON.stringify({ ...body, jobId, tenantId }), { expirationTtl: 60 * 60 * 24 * 7 });
 
-      const stub = env.RENDER_JOB.get(env.RENDER_JOB.idFromName(jobId));
+      const stub = env.RENDER_JOB.get(env.RENDER_JOB.idFromName(`${tenantId || "owner"}:${jobId}`));
       await stub.fetch("https://render-job/start", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -131,7 +135,10 @@ export default {
     const cancelamento = url.pathname.match(/^\/jobs\/([^/]+)\/cancel$/);
     if (request.method === "POST" && cancelamento) {
       const jobId = cancelamento[1];
-      const raw = await env.PMIA_KV.get(jobKey(jobId));
+      const body = (await request.json().catch(() => ({}))) as { tenantId?: string };
+      const tenantId = typeof body.tenantId === "string" && body.tenantId.trim() ? body.tenantId.trim() : undefined;
+      const key = scopedJobKey(tenantId, jobId);
+      const raw = await env.PMIA_KV.get(key);
       if (!raw) return json({ error: "Renderização não encontrada" }, 404);
       const atual = JSON.parse(raw) as RenderJobRecord;
       if (atual.status === "completed" || atual.status === "failed" || atual.status === "cancelled") {
@@ -145,8 +152,8 @@ export default {
         errorMessage: undefined,
         updatedAt: Date.now(),
       };
-      await env.PMIA_KV.put(jobKey(jobId), JSON.stringify(cancelado), { expirationTtl: 60 * 60 * 24 * 7 });
-      const stub = env.RENDER_JOB.get(env.RENDER_JOB.idFromName(jobId));
+      await env.PMIA_KV.put(key, JSON.stringify(cancelado), { expirationTtl: 60 * 60 * 24 * 7 });
+      const stub = env.RENDER_JOB.get(env.RENDER_JOB.idFromName(`${tenantId || "owner"}:${jobId}`));
       await stub.fetch("https://render-job/cancel", { method: "POST" });
       return json({ ok: true, job: cancelado });
     }
@@ -156,8 +163,10 @@ export default {
     const progresso = url.pathname.match(/^\/jobs\/([^/]+)\/progress$/);
     if (request.method === "POST" && progresso) {
       const jobId = progresso[1];
+      const tenantId = url.searchParams.get("tenantId") || undefined;
       const { step, stage, progress } = (await request.json()) as { step?: string; stage?: string; progress?: number };
-      const raw = await env.PMIA_KV.get(jobKey(jobId));
+      const key = scopedJobKey(tenantId, jobId);
+      const raw = await env.PMIA_KV.get(key);
       if (raw) {
         const atual = JSON.parse(raw) as RenderJobRecord;
         // Só enriquece o texto da etapa: o STATUS quem manda é o Durable
@@ -165,7 +174,7 @@ export default {
         // que já falhou ou foi cancelado.
         if (atual.status === "preparing" || atual.status === "rendering") {
           await env.PMIA_KV.put(
-            jobKey(jobId),
+            key,
             JSON.stringify({
               ...atual,
               stage: step || atual.stage,
@@ -184,4 +193,21 @@ export default {
 
     return json({ error: "not found" }, 404);
   },
+  async queue(batch: MessageBatch<Record<string, unknown>>, env: Env): Promise<void> {
+    for (const message of batch.messages) {
+      try {
+        const response = await worker.fetch(new Request("https://queue.internal/render", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: "Bearer " + (env.HYPERFRAMES_SECRET || "") },
+          body: JSON.stringify(message.body),
+        }), env);
+        if (!response.ok) throw new Error("O Worker recusou a mensagem da fila (" + response.status + ").");
+        message.ack();
+      } catch {
+        message.retry();
+      }
+    }
+  },
 };
+
+export default worker;
