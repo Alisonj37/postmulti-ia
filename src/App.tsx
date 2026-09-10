@@ -33,6 +33,7 @@ const TikTokDirect = lazy(() => import("@/pages/TikTokDirect"));
 const LinkedInDirect = lazy(() => import("@/pages/LinkedInDirect"));
 const DirectCompose = lazy(() => import("@/pages/DirectCompose"));
 const ScrapingHub = lazy(() => import("@/pages/ScrapingHub"));
+const ViralIntelligence = lazy(() => import("@/pages/ViralIntelligence"));
 const ContentStudio = lazy(() => import("@/pages/ContentStudio"));
 const MaxAgent = lazy(() => import("@/pages/MaxAgent"));
 const DesignTools = lazy(() => import("@/pages/DesignTools"));
@@ -122,6 +123,7 @@ export default function App() {
                   <Route path="/tiktok-direto" element={<TikTokDirect />} />
                   <Route path="/linkedin-direto" element={<LinkedInDirect />} />
                   <Route path="/scraping" element={<ScrapingHub />} />
+                  <Route path="/inteligencia-viral" element={<ViralIntelligence />} />
                   <Route path="/estudio" element={<ContentStudio />} />
                   <Route path="/automations" element={<Automations />} />
                   <Route path="/comment-automations" element={<CommentAutomations />} />

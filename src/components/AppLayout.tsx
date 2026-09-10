@@ -26,6 +26,7 @@ import {
   Repeat2,
   ScanSearch,
   Settings,
+  Sparkles,
   Store,
   UserCog,
   Users,
@@ -73,6 +74,7 @@ const navSections: { title: ChaveDeTexto; items: { to: string; icon: typeof Layo
     items: [
       { to: "/estudio", icon: Store, label: "nav.contentStudio" },
       { to: "/scraping", icon: ScanSearch, label: "nav.scraping" },
+      { to: "/inteligencia-viral", icon: Sparkles, label: "nav.viralIntelligence" },
       { to: "/biblioteca", icon: Images, label: "nav.biblioteca" },
       { to: "/design-tools", icon: Palette, label: "nav.designTools" },
       { to: "/criativos", icon: ImagePlus, label: "nav.criativos" },

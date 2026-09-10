@@ -28,6 +28,7 @@ export const pt = {
   "nav.agenda": "Agenda da Semana",
   "nav.contentStudio": "Content Studio",
   "nav.scraping": "Central de Scraping",
+  "nav.viralIntelligence": "Inteligência Viral",
   "nav.biblioteca": "Biblioteca de Mídia",
   "nav.designTools": "Design Tools",
   "nav.videoStudio": "Estúdio de Vídeo",

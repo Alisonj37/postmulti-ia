@@ -1,0 +1,44 @@
+export type ViralSignals = {
+  growth: number;
+  competition: number;
+  freshness: number;
+  formatFit: number;
+  evidenceQuality: number;
+};
+
+export type ViralIdea = {
+  title: string;
+  hook: string;
+  angle: string;
+  outline: string[];
+  cta: string;
+};
+
+export type ViralAnalysis = {
+  score: number;
+  band: "alta" | "media" | "baixa";
+  confidence: number;
+  recommendation: string;
+  factors: Array<{ label: string; value: number; weight: number; contribution: number }>;
+  ideas: ViralIdea[];
+  source: "manual";
+  sourceUrls: string[];
+};
+
+export async function analyzeViralOpportunity(input: {
+  topic: string;
+  niche: string;
+  country: string;
+  platform: string;
+  signals: ViralSignals;
+  sourceUrls?: string[];
+}): Promise<ViralAnalysis> {
+  const response = await fetch("/api/viral-intelligence", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(String(payload.error || "Não foi possível analisar a oportunidade."));
+  return payload as ViralAnalysis;
+}
