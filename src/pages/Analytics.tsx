@@ -317,7 +317,7 @@ export default function Analytics({ embedded = false }: AnalyticsProps) {
         <div className="flex items-start gap-3 rounded-lg border border-yellow-500/30 bg-yellow-500/10 p-3">
           <AlertTriangle className="w-5 h-5 text-yellow-400 shrink-0 mt-0.5" />
           <div className="text-sm text-yellow-200">
-            <p className="font-semibold mb-0.5">Os zeros abaixo significam "sem dados", não "sem desempenho"</p>
+            <p className="font-semibold mb-0.5">{t("analytics.zeros")}</p>
             <p className="text-yellow-200/80 text-xs leading-relaxed">
               {data.metricsNote ||
                 "As publicações voltaram da API, mas sem nenhum campo de métrica. Verifique se as contas têm permissão de insights concedida na rede de origem."}
@@ -407,21 +407,21 @@ export default function Analytics({ embedded = false }: AnalyticsProps) {
           <>
             <KpiCard
               icon={Eye}
-              label="Impressões"
+              label={t("painel.impressoes")}
               value={formatNumber(activeData.impressions)}
               change={activeData.changes?.impressions ?? 0}
               color="hsl(193, 100%, 50%)"
             />
             <KpiCard
               icon={MousePointerClick}
-              label="Alcance"
+              label={t("painel.alcance")}
               value={formatNumber(activeData.reach)}
               change={activeData.changes?.reach ?? 0}
               color="hsl(24, 100%, 50%)"
             />
             <KpiCard
               icon={Heart}
-              label="Engajamento"
+              label={t("painel.engajamento")}
               value={formatNumber(activeData.engagement)}
               change={activeData.changes?.engagement ?? 0}
               subtitle={activeData.reach > 0 ? `Taxa: ${((activeData.engagement / activeData.reach) * 100).toFixed(1)}%` : undefined}
@@ -429,7 +429,7 @@ export default function Analytics({ embedded = false }: AnalyticsProps) {
             />
             <KpiCard
               icon={UserPlus}
-              label="Seguidores"
+              label={t("painel.seguidores")}
               value={formatNumber(activeData.followers)}
               subtitle={activeData.followersGained !== 0 ? `${activeData.followersGained >= 0 ? "+" : ""}${formatNumber(activeData.followersGained)} no período` : undefined}
               color="hsl(145, 63%, 49%)"
@@ -486,9 +486,9 @@ export default function Analytics({ embedded = false }: AnalyticsProps) {
                 labelFormatter={(label) => `Dia ${label}`}
               />
               <Legend wrapperStyle={{ color: "hsl(210, 20%, 90%)", fontSize: 12 }} />
-              <Line type="monotone" dataKey="reach" name="Alcance" stroke="hsl(193, 100%, 50%)" strokeWidth={2.5} dot={false} />
-              <Line type="monotone" dataKey="engagement" name="Engajamento" stroke="hsl(330, 80%, 55%)" strokeWidth={2.5} dot={false} />
-              <Line type="monotone" dataKey="impressions" name="Impressões" stroke="hsl(24, 100%, 50%)" strokeWidth={2} dot={false} strokeDasharray="5 5" />
+              <Line type="monotone" dataKey="reach" name={t("painel.alcance")} stroke="hsl(193, 100%, 50%)" strokeWidth={2.5} dot={false} />
+              <Line type="monotone" dataKey="engagement" name={t("painel.engajamento")} stroke="hsl(330, 80%, 55%)" strokeWidth={2.5} dot={false} />
+              <Line type="monotone" dataKey="impressions" name={t("painel.impressoes")} stroke="hsl(24, 100%, 50%)" strokeWidth={2} dot={false} strokeDasharray="5 5" />
             </LineChart>
           </ResponsiveContainer>
         </div>

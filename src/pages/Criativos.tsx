@@ -156,7 +156,7 @@ export default function Criativos() {
       await saveMedia(imagens.map((url) => ({ url, type: "image" as const, title: detalhe.slice(0, 60) || "Criativo" })));
       toast.success(t("criativos.salvos"));
     } catch (erro) {
-      toast.error(erro instanceof Error ? erro.message : t("comum.erroSalvar" as ChaveDeTexto), { duration: 9000 });
+      toast.error(erro instanceof Error ? erro.message : t("criativos.erroSalvar"), { duration: 9000 });
     } finally {
       setSalvando(false);
     }

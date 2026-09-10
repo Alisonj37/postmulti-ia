@@ -70,7 +70,11 @@ export default function AppDemo() {
       cancelled = true;
       timers.forEach(clearTimeout);
     };
-  }, []);
+    // `PROMPT` entra aqui porque ele é TEXTO TRADUZIDO. Com a lista vazia, um
+    // visitante que trocasse para inglês veria a animação continuar digitando
+    // em português até recarregar a página — meia tradução, que é pior que
+    // nenhuma. A limpeza acima é completa, então reiniciar é seguro.
+  }, [PROMPT]);
 
   const showResult = phase === "result" || phase === "publishing" || phase === "done";
 

@@ -272,18 +272,18 @@ export default function Dashboard({ embedded = false }: DashboardProps) {
         <>
           {/* METRIC CARDS (real) */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <MetricCard icon={Eye} label="Impressões" value={fmt(totals?.impressions)} change={changes?.impressions ?? 0} color="#00C8FF" sparkData={sparkImpr} />
-            <MetricCard icon={Heart} label="Engajamento" value={fmt(totals?.engagement)} change={changes?.engagement ?? 0} color="#E1306C" sparkData={sparkEng} />
+            <MetricCard icon={Eye} label={t("painel.impressoes")} value={fmt(totals?.impressions)} change={changes?.impressions ?? 0} color="#00C8FF" sparkData={sparkImpr} />
+            <MetricCard icon={Heart} label={t("painel.engajamento")} value={fmt(totals?.engagement)} change={changes?.engagement ?? 0} color="#E1306C" sparkData={sparkEng} />
             {/* Nenhuma API grátis de rede (Meta, YouTube, LinkedIn) expõe
                 clique de verdade sem permissões de anúncios — mas curtida
                 sim. Mostrar "Cliques" zerado nas contas diretas parecia o
                 aplicativo quebrado; "Curtidas" aqui é um número real. */}
             {source === "direct" ? (
-              <MetricCard icon={ThumbsUp} label="Curtidas" value={fmt(totals?.likes)} change={0} color="#3B82F6" sparkData={sparkReach} />
+              <MetricCard icon={ThumbsUp} label={t("painel.curtidas")} value={fmt(totals?.likes)} change={0} color="#3B82F6" sparkData={sparkReach} />
             ) : (
-              <MetricCard icon={MousePointerClick} label="Cliques" value={fmt(totals?.clicks)} change={changes?.clicks ?? 0} color="#3B82F6" sparkData={sparkReach} />
+              <MetricCard icon={MousePointerClick} label={t("painel.cliques")} value={fmt(totals?.clicks)} change={changes?.clicks ?? 0} color="#3B82F6" sparkData={sparkReach} />
             )}
-            <MetricCard icon={Users} label="Seguidores" value={fmt(totals?.followers)} change={0} color="#8B5CF6" sparkData={sparkReach} />
+            <MetricCard icon={Users} label={t("painel.seguidores")} value={fmt(totals?.followers)} change={0} color="#8B5CF6" sparkData={sparkReach} />
           </div>
 
           {/* AREA CHART (real daily) */}
@@ -308,7 +308,7 @@ export default function Dashboard({ embedded = false }: DashboardProps) {
               </div>
             </div>
             {chartData.length === 0 ? (
-              <p className="text-sm text-muted-foreground py-16 text-center">Sem dados de desempenho ainda. Publique posts para começar a ver números aqui.</p>
+              <p className="text-sm text-muted-foreground py-16 text-center">{t("painel.semDesempenho")}</p>
             ) : (
               <ChartContainer config={chartConfig} className="h-[280px] w-full">
                 <AreaChart data={chartData} margin={{ top: 5, right: 10, left: -10, bottom: 0 }}>

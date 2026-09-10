@@ -338,6 +338,7 @@ export const en: Dicionario = {
   "hf.cta": "Call to action",
   "hf.tipoMidia": "Media type",
   "hf.video": "Video",
+  "hf.imagem": "Image",
   "hf.midiaPrincipal": "Main media (URL)",
   "hf.audioDescricao": "Narration, music and synced captions.",
   "hf.narracao": "Narration (URL)",
@@ -365,6 +366,11 @@ export const en: Dicionario = {
   "painel.proximosAgendamentos": "Upcoming Scheduled Posts",
   "painel.conecteParaVer": "Connect your social networks under Channels to see your real impressions, engagement and posts here.",
   "painel.impressoes": "Impressions",
+  "painel.engajamento": "Engagement",
+  "painel.curtidas": "Likes",
+  "painel.cliques": "Clicks",
+  "painel.seguidores": "Followers",
+  "painel.alcance": "Reach",
   "analytics.subtitulo": "Performance metrics by social network",
   "analytics.zeros": "The zeros below mean \u0022no data\u0022, not \u0022no performance\u0022",
   "analytics.conteudo": "Content",
@@ -379,10 +385,8 @@ export const en: Dicionario = {
 
   // ── Vocabulary shared across screens ──────────────────────────────────────
   "comum.carregando": "Loading...",
-  "comum.salvar": "Save",
   "comum.cancelar": "Cancel",
   "comum.remover": "Remove",
-  "comum.editar": "Edit",
   "comum.importar": "Import",
   "comum.enviando": "Uploading...",
   "comum.salvando": "Saving...",
@@ -404,7 +408,6 @@ export const en: Dicionario = {
   "comum.erroSalvarConta": "Could not save the account",
   "comum.erroRemoverConta": "Could not remove the account",
   "comum.contaRemovida": "Account removed",
-  "comum.contaSalva": "Account saved!",
   "comum.contaAtualizada": "Account updated!",
   "comum.midiaEnviada": "Media uploaded!",
   "comum.erroEnviarMidia": "Could not upload the media",
@@ -821,7 +824,6 @@ export const en: Dicionario = {
   "pagar.aprovado": "Payment approved! Your access is already active.",
   "pagar.pendente": "Payment registered. As soon as the bank confirms — a bank slip can take up to 3 business days — access is granted automatically.",
   "pagar.falhou": "The payment was not completed. Nothing was charged.",
-  "pagar.entreParaAssinar": "Sign in to subscribe to a plan.",
 
   // ── Blocked screen: the way out is paying ─────────────────────────────────
   "bloqueio.verPlanos": "See plans and pay",
@@ -1161,6 +1163,7 @@ export const en: Dicionario = {
   "criativos.resultado": "Generated ads",
   "criativos.salvarBiblioteca": "Save to Library",
   "criativos.salvos": "Saved to the Library.",
+  "criativos.erroSalvar": "Could not save to the Library.",
   "criativos.custoAviso": "Each image uses your Kie.ai key and spends your credit.",
   "criativos.comoFunciona": "How it works: the AI looks at the photo and identifies the product, who buys it and the ideal setting. Then it writes an ad prompt for each image, in the style you chose.",
 

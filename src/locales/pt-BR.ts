@@ -348,6 +348,7 @@ export const pt = {
   "hf.cta": "Chamada para ação",
   "hf.tipoMidia": "Tipo de mídia",
   "hf.video": "Vídeo",
+  "hf.imagem": "Imagem",
   "hf.midiaPrincipal": "Mídia principal (URL)",
   "hf.audioDescricao": "Narração, música e legendas sincronizadas.",
   "hf.narracao": "Narração (URL)",
@@ -375,6 +376,11 @@ export const pt = {
   "painel.proximosAgendamentos": "Próximos Agendamentos",
   "painel.conecteParaVer": "Conecte suas redes sociais em Contas para ver seus dados reais de impressões, engajamento e posts aqui.",
   "painel.impressoes": "Impressões",
+  "painel.engajamento": "Engajamento",
+  "painel.curtidas": "Curtidas",
+  "painel.cliques": "Cliques",
+  "painel.seguidores": "Seguidores",
+  "painel.alcance": "Alcance",
   "analytics.subtitulo": "Métricas de desempenho por rede social",
   "analytics.zeros": "Os zeros abaixo significam \u0022sem dados\u0022, não \u0022sem desempenho\u0022",
   "analytics.conteudo": "Conteúdo",
@@ -389,10 +395,8 @@ export const pt = {
 
   // ── Vocabulário comum a várias telas ──────────────────────────────────────
   "comum.carregando": "Carregando...",
-  "comum.salvar": "Salvar",
   "comum.cancelar": "Cancelar",
   "comum.remover": "Remover",
-  "comum.editar": "Editar",
   "comum.importar": "Importar",
   "comum.enviando": "Enviando...",
   "comum.salvando": "Salvando...",
@@ -414,7 +418,6 @@ export const pt = {
   "comum.erroSalvarConta": "Erro ao salvar conta",
   "comum.erroRemoverConta": "Erro ao remover conta",
   "comum.contaRemovida": "Conta removida",
-  "comum.contaSalva": "Conta salva!",
   "comum.contaAtualizada": "Conta atualizada!",
   "comum.midiaEnviada": "Mídia enviada!",
   "comum.erroEnviarMidia": "Erro ao enviar mídia",
@@ -831,7 +834,6 @@ export const pt = {
   "pagar.aprovado": "Pagamento aprovado! Seu acesso já está liberado.",
   "pagar.pendente": "Pagamento registrado. Assim que o banco confirmar — boleto pode levar até 3 dias úteis — o acesso é liberado sozinho.",
   "pagar.falhou": "O pagamento não foi concluído. Nada foi cobrado.",
-  "pagar.entreParaAssinar": "Entre na sua conta para assinar um plano.",
 
   // ── Bloqueio: saída pelo pagamento ────────────────────────────────────────
   "bloqueio.verPlanos": "Ver planos e pagar",
@@ -1171,6 +1173,7 @@ export const pt = {
   "criativos.resultado": "Anúncios gerados",
   "criativos.salvarBiblioteca": "Salvar na Biblioteca",
   "criativos.salvos": "Salvo na Biblioteca.",
+  "criativos.erroSalvar": "Não deu para salvar na Biblioteca.",
   "criativos.custoAviso": "Cada imagem usa a sua chave do Kie.ai e gasta crédito seu.",
   "criativos.comoFunciona": "Como funciona: a IA olha a foto e identifica o produto, quem compra e o cenário ideal. Depois escreve um prompt de anúncio para cada imagem, no estilo que você escolheu.",
 
