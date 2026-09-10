@@ -222,6 +222,10 @@ describe("o código não chama texto que não existe", () => {
         const valor = achado[1];
         if (!/^[a-z][a-zA-Z0-9]*\.[a-zA-Z][\w.]*$/.test(valor)) continue;
         if (!grupos.has(valor.split(".")[0])) continue;
+        // Um domínio tem a mesma forma de uma chave: "tiktok.com" e
+        // "tiktok.legenda" são indistinguíveis pela estrutura. O que separa os
+        // dois é o fim — chave termina em palavra, domínio termina em TLD.
+        if (/\.(com|br|net|org|io|ai|dev|co|app|me)$/.test(valor)) continue;
         if (!existentes.has(valor)) erradas.push(`${arquivo}: ${valor}`);
       }
     }

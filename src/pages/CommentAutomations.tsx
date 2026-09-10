@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import { MessageSquareReply, Clock, Trash2, Loader2, Plus, Info } from "lucide-react";
 import EmptyState from "@/components/EmptyState";
 import { toast } from "sonner";
+import { useIdioma, type Traduzir } from "@/contexts/IdiomaContext";
+import { TextoRico } from "@/components/TextoRico";
 import {
   loadCommentRules,
   setCommentRuleActive,
@@ -32,24 +34,25 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { CabecalhoDaPagina } from "@/components/CascaDaPagina";
 
-function timeAgo(dateStr: string | null): string {
-  if (!dateStr) return "Nunca disparou";
+function timeAgo(t: Traduzir, dateStr: string | null): string {
+  if (!dateStr) return t("dm.nuncaDisparou");
   const diff = Date.now() - new Date(dateStr).getTime();
   const mins = Math.floor(diff / 60000);
-  if (mins < 60) return `Há ${mins}min`;
+  if (mins < 60) return t("dm.haMinutos", { quantos: mins });
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `Há ${hours}h`;
+  if (hours < 24) return t("dm.haHoras", { quantas: hours });
   const days = Math.floor(hours / 24);
-  return `Há ${days}d`;
+  return t("dm.haDias", { quantos: days });
 }
 
-function ruleSummary(rule: CommentRule): string {
+function ruleSummary(t: Traduzir, rule: CommentRule): string {
   const kw = rule.keywords.slice(0, 3).join(", ") + (rule.keywords.length > 3 ? "…" : "");
-  const delay = rule.delayMinutes > 0 ? `após ${rule.delayMinutes}min` : "na hora";
-  return `Comentário com "${kw}" → DM ${delay}`;
+  const delay = rule.delayMinutes > 0 ? t("dm.apos", { quantos: rule.delayMinutes }) : t("dm.naHora");
+  return t("dm.resumo", { palavras: kw, quando: delay });
 }
 
 export default function CommentAutomations() {
+  const { t } = useIdioma();
   const [rules, setRules] = useState<CommentRule[]>([]);
   const [metaAccounts, setMetaAccounts] = useState<MetaAccount[]>([]);
   const [loading, setLoading] = useState(true);
@@ -72,18 +75,18 @@ export default function CommentAutomations() {
         setRules(r);
         setMetaAccounts(m.accounts.filter((a) => a.igUserId));
       })
-      .catch(() => toast.error("Erro ao carregar regras"))
+      .catch(() => toast.error(t("dm.erroCarregar")))
       .finally(() => setLoading(false));
-  }, []);
+  }, [t]);
 
   const toggleActive = async (rule: CommentRule) => {
     setToggling(rule.id);
     const newActive = !rule.is_active;
     try {
       setRules(await setCommentRuleActive(rule.id, newActive));
-      toast.success(newActive ? `${rule.name} ativada` : `${rule.name} pausada`);
+      toast.success(newActive ? t("dm.ativada", { nome: rule.name }) : t("dm.pausada", { nome: rule.name }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao atualizar regra");
+      toast.error(err instanceof Error ? err.message : t("dm.erroAtualizar"));
     } finally {
       setToggling(null);
     }
@@ -93,9 +96,9 @@ export default function CommentAutomations() {
     try {
       await deleteCommentRule(rule.id);
       setRules((prev) => prev.filter((r) => r.id !== rule.id));
-      toast.success(`Regra "${rule.name}" removida`);
+      toast.success(t("dm.removida", { nome: rule.name }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao excluir regra");
+      toast.error(err instanceof Error ? err.message : t("dm.erroExcluir"));
     }
   };
 
@@ -111,21 +114,21 @@ export default function CommentAutomations() {
 
   const handleCreate = async () => {
     if (!newName.trim()) {
-      toast.error("Dê um nome à regra");
+      toast.error(t("dm.dêNome"));
       return;
     }
     const account = metaAccounts.find((a) => a.id === newMetaAccountId);
     if (!account?.igUserId) {
-      toast.error("Selecione a conta do Instagram");
+      toast.error(t("dm.selecioneContaErro"));
       return;
     }
     const keywords = newKeywords.split(",").map((k) => k.trim()).filter(Boolean);
     if (keywords.length === 0) {
-      toast.error("Informe ao menos uma palavra-chave (separadas por vírgula)");
+      toast.error(t("dm.informePalavras"));
       return;
     }
     if (!newDmMessage.trim()) {
-      toast.error("Escreva a mensagem que será enviada por DM");
+      toast.error(t("dm.escrevaMensagem"));
       return;
     }
 
@@ -155,15 +158,15 @@ export default function CommentAutomations() {
   return (
     <div className="p-6 space-y-6">
       <CabecalhoDaPagina
-        titulo="Comentário vira DM"
-        subtitulo="Automação nativa: quando alguém comenta uma palavra-chave, o robô responde por DM no Instagram"
+        titulo={t("dm.titulo")}
+        subtitulo={t("dm.subtitulo")}
         Icone={MessageSquareReply}
         acoes={
           <button
             onClick={() => setModalOpen(true)}
             className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors"
           >
-            <MessageSquareReply className="w-4 h-4" /> Nova Regra
+            <MessageSquareReply className="w-4 h-4" /> {t("dm.novaRegra")}
           </button>
         }
       />
@@ -171,11 +174,7 @@ export default function CommentAutomations() {
       <div className="flex items-start gap-2 rounded-lg border border-border bg-accent/20 p-3 text-xs text-muted-foreground">
         <Info className="w-4 h-4 shrink-0 mt-0.5" />
         <p>
-          100% nativo, sem ManyChat/n8n/VPS. Requer duas coisas configuradas fora do app: (1) conectar a conta em{" "}
-          <strong>Meta Business Direto</strong> com o Instagram Business Account ID e o Page Access Token; (2) no
-          painel de apps da Meta, assinar o webhook de <strong>comments</strong> do Instagram apontando para{" "}
-          <code>/api/instagram-webhook</code> deste app. Respostas imediatas (delay = 0) saem na hora; respostas com
-          atraso ficam na fila e são enviadas por um job agendado (a cada ~5min), sem precisar de nenhuma aba aberta.
+          <TextoRico texto={t("dm.comoFunciona")} />
         </p>
       </div>
 
@@ -185,8 +184,8 @@ export default function CommentAutomations() {
         </div>
       ) : rules.length === 0 ? (
         <EmptyState
-          title="Nenhuma regra ainda"
-          description="Crie uma regra: comentário com uma palavra-chave dispara uma DM automática."
+          title={t("dm.semRegra")}
+          description={t("dm.semRegraDescricao")}
         />
       ) : (
         <div className="space-y-3">
@@ -201,15 +200,15 @@ export default function CommentAutomations() {
                 </div>
                 <div className="min-w-0">
                   <h3 className="font-semibold text-foreground truncate">{rule.name}</h3>
-                  <p className="text-sm text-muted-foreground truncate">{ruleSummary(rule)}</p>
+                  <p className="text-sm text-muted-foreground truncate">{ruleSummary(t, rule)}</p>
                 </div>
               </div>
 
               <div className="flex items-center gap-6 shrink-0">
                 <div className="text-right hidden sm:block">
-                  <p className="text-sm font-medium text-foreground">{rule.runs} execuções</p>
+                  <p className="text-sm font-medium text-foreground">{t("dm.execucoes", { quantas: rule.runs })}</p>
                   <p className="text-xs text-muted-foreground flex items-center gap-1 justify-end">
-                    <Clock className="w-3 h-3" /> {timeAgo(rule.last_run)}
+                    <Clock className="w-3 h-3" /> {timeAgo(t, rule.last_run)}
                   </p>
                 </div>
 
@@ -232,7 +231,7 @@ export default function CommentAutomations() {
                 <button
                   onClick={() => handleDelete(rule)}
                   className="text-muted-foreground hover:text-destructive transition-colors"
-                  title="Excluir regra"
+                  title={t("dm.excluirRegra")}
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -245,32 +244,31 @@ export default function CommentAutomations() {
       <Dialog open={modalOpen} onOpenChange={(open) => { setModalOpen(open); if (!open) resetForm(); }}>
         <DialogContent className="sm:max-w-md max-h-[85vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Nova Regra</DialogTitle>
-            <DialogDescription>Comentário com a palavra-chave → resposta automática por DM.</DialogDescription>
+            <DialogTitle>{t("dm.novaRegra")}</DialogTitle>
+            <DialogDescription>{t("dm.novaRegraDescricao")}</DialogDescription>
           </DialogHeader>
 
           <div className="space-y-4 py-2">
             <div className="space-y-2">
-              <Label htmlFor="rule-name">Nome da regra</Label>
+              <Label htmlFor="rule-name">{t("dm.nomeRegra")}</Label>
               <Input
                 id="rule-name"
-                placeholder="Ex: Enviar link do produto"
+                placeholder={t("dm.exemploNome")}
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
               />
             </div>
 
             <div className="space-y-2">
-              <Label>Conta do Instagram</Label>
+              <Label>{t("dm.contaInstagram")}</Label>
               {metaAccounts.length === 0 ? (
                 <p className="text-xs text-muted-foreground">
-                  Nenhuma conta com Instagram Business Account ID encontrada. Conecte uma em "Meta Business Direto"
-                  primeiro.
+                  {t("dm.semContaIg")}
                 </p>
               ) : (
                 <Select value={newMetaAccountId} onValueChange={setNewMetaAccountId}>
                   <SelectTrigger>
-                    <SelectValue placeholder="Selecione a conta" />
+                    <SelectValue placeholder={t("dm.selecioneConta")} />
                   </SelectTrigger>
                   <SelectContent>
                     {metaAccounts.map((a) => (
@@ -282,10 +280,10 @@ export default function CommentAutomations() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="rule-keywords">Palavras-chave (separadas por vírgula)</Label>
+              <Label htmlFor="rule-keywords">{t("dm.palavrasChave")}</Label>
               <Input
                 id="rule-keywords"
-                placeholder="Ex: quero, preço, link"
+                placeholder={t("dm.exemploPalavras")}
                 value={newKeywords}
                 onChange={(e) => setNewKeywords(e.target.value)}
               />
@@ -293,24 +291,24 @@ export default function CommentAutomations() {
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
-                <Label>Tipo de correspondência</Label>
+                <Label>{t("dm.tipoCorrespondencia")}</Label>
                 <Select value={newMatchType} onValueChange={(v) => setNewMatchType(v as CommentMatchType)}>
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="contains">Contém a palavra</SelectItem>
-                    <SelectItem value="exact">Comentário exato</SelectItem>
+                    <SelectItem value="contains">{t("dm.contem")}</SelectItem>
+                    <SelectItem value="exact">{t("dm.exato")}</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label htmlFor="rule-delay">Atraso (minutos)</Label>
+                <Label htmlFor="rule-delay">{t("dm.atraso")}</Label>
                 <Input
                   id="rule-delay"
                   type="number"
                   min={0}
-                  placeholder="0 = na hora"
+                  placeholder={t("dm.atrasoPlaceholder")}
                   value={newDelayMinutes}
                   onChange={(e) => setNewDelayMinutes(e.target.value)}
                 />
@@ -318,10 +316,10 @@ export default function CommentAutomations() {
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="rule-dm">Mensagem da DM</Label>
+              <Label htmlFor="rule-dm">{t("dm.mensagemDm")}</Label>
               <Textarea
                 id="rule-dm"
-                placeholder="Ex: Oi! Aqui está o link que você pediu: ..."
+                placeholder={t("dm.exemploMensagem")}
                 value={newDmMessage}
                 onChange={(e) => setNewDmMessage(e.target.value)}
                 rows={4}
@@ -329,7 +327,7 @@ export default function CommentAutomations() {
             </div>
 
             <div className="flex items-center justify-between rounded-lg border border-border p-3">
-              <Label htmlFor="activate-now" className="cursor-pointer">Ativar imediatamente</Label>
+              <Label htmlFor="activate-now" className="cursor-pointer">{t("dm.ativarJa")}</Label>
               <Switch
                 id="activate-now"
                 checked={activateNow}
@@ -343,7 +341,7 @@ export default function CommentAutomations() {
               onClick={() => { setModalOpen(false); resetForm(); }}
               className="px-4 py-2 rounded-lg text-sm font-medium text-muted-foreground hover:text-foreground transition-colors"
             >
-              Cancelar
+              {t("comum.cancelar")}
             </button>
             <button
               onClick={handleCreate}
@@ -351,7 +349,7 @@ export default function CommentAutomations() {
               className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50"
             >
               {creating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
-              Criar Regra
+              {t("dm.criarRegra")}
             </button>
           </DialogFooter>
         </DialogContent>

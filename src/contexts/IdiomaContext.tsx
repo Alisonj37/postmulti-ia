@@ -20,11 +20,21 @@ import {
   type Idioma,
 } from "@/lib/i18n";
 
+/**
+ * O tradutor, como tipo próprio.
+ *
+ * Existe porque nem todo texto é montado dentro de um componente: funções
+ * auxiliares fora do render — "há 3min", "comentário com X → DM na hora" —
+ * também escrevem frase, e elas não podem chamar hook. Recebendo o tradutor
+ * de quem as chama, continuam puras e passam a falar o idioma de quem lê.
+ */
+export type Traduzir = (chave: ChaveDeTexto, valores?: Record<string, string | number>) => string;
+
 export interface EstadoDoIdioma {
   idioma: Idioma;
   definirIdioma: (novo: Idioma) => void;
   /** O texto de uma chave. Só chaves que existem em português são aceitas. */
-  t: (chave: ChaveDeTexto, valores?: Record<string, string | number>) => string;
+  t: Traduzir;
   data: (quando: Date | number) => string;
   /** Data com hora — histórico, agendamento, "publicado em". */
   dataHora: (quando: Date | number | string) => string;

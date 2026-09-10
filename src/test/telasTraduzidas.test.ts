@@ -34,11 +34,14 @@ const JA_TRADUZIDOS = [
   "src/components/video-editor/OperationInspector.tsx",
   "src/contexts/IdiomaContext.tsx",
   "src/pages/Auth.tsx",
+  "src/pages/CommentAutomations.tsx",
   "src/pages/Criativos.tsx",
   "src/pages/DashboardHub.tsx",
+  "src/pages/DirectCompose.tsx",
   "src/pages/Landing.tsx",
   "src/pages/MediaLibrary.tsx",
   "src/pages/Plans.tsx",
+  "src/pages/TikTokDirect.tsx",
   "src/pages/legal/About.tsx",
   "src/pages/legal/Contact.tsx",
   "src/pages/legal/Cookies.tsx",
@@ -82,7 +85,7 @@ describe("as telas já traduzidas continuam traduzidas", () => {
   it("a lista de telas prontas não encolheu", () => {
     // Se alguém apagar um arquivo da lista para "consertar" o teste, isto
     // acusa. A lista só deve crescer.
-    expect(JA_TRADUZIDOS.length).toBeGreaterThanOrEqual(23);
+    expect(JA_TRADUZIDOS.length).toBeGreaterThanOrEqual(26);
   });
 
   it.each(JA_TRADUZIDOS)("%s não tem texto de tela escrito à mão", (arquivo) => {

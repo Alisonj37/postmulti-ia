@@ -167,7 +167,7 @@ export default function DirectCompose() {
 
   const handlePublish = async () => {
     if (selected.size === 0) {
-      toast.error("Selecione ao menos uma conta");
+      toast.error(t("direto.selecioneConta"));
       return;
     }
     // Vários itens podem estar na fila; o YouTube só publica um vídeo por
@@ -228,9 +228,9 @@ export default function DirectCompose() {
     setProgress("");
     setPublishing(false);
     const failCount = rows.filter((r) => !r.ok).length;
-    if (failCount === 0) toast.success("Publicado em todas as contas selecionadas! 🚀");
-    else if (failCount === rows.length) toast.error("Falhou em todas as contas — veja os detalhes abaixo.");
-    else toast.warning(`Publicado com ${failCount} falha(s) — veja os detalhes abaixo.`);
+    if (failCount === 0) toast.success(t("direto.todasOk"));
+    else if (failCount === rows.length) toast.error(t("direto.todasFalharam"));
+    else toast.warning(t("direto.parcial", { quantas: failCount }));
   };
 
   return (
