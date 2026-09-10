@@ -4,8 +4,8 @@
 //
 //   1. a pessoa envia a foto          → uploadMedia (Cloudinary), o mesmo de sempre
 //   2. o modelo OLHA a foto           → /api/analisar-produto (a única peça nova)
-//   3. o modelo escreve os anúncios   → generateRaw, o mesmo do Content Studio
-//   4. Nano Banana gera as imagens    → generateAIImage com a foto de referência
+//   3. o modelo escreve os anúncios   → generateRaw, com o modelo que a pessoa escolheu
+//   4. o modelo gera as imagens       → generateAIImage COM a foto de referência
 //   5. vai para a Biblioteca          → saveMedia, o mesmo de todo o resto
 //
 // A engenharia de prompt está em cf-shared/criativos.ts, testada lá.
@@ -26,8 +26,10 @@ import { generateRaw } from "@/services/aiService";
 import { generateAIImage, type ImageAspectRatio } from "@/services/kieai";
 import { saveMedia } from "@/services/mediaLibraryService";
 import { getApiKey } from "@/services/apiKeyService";
+import ModelSelector from "@/components/ModelSelector";
 import {
   ESTILOS_DE_CRIATIVO,
+  MODELOS_COM_REFERENCIA,
   MAXIMO_DE_IMAGENS,
   lerAnaliseDoProduto,
   lerPromptsGerados,
@@ -48,6 +50,11 @@ export default function Criativos() {
   const [formato, setFormato] = useState<ImageAspectRatio>("1:1");
   const [quantidade, setQuantidade] = useState(3);
   const [instrucao, setInstrucao] = useState("");
+  // Os dois modelos, escolhidos por quem paga a conta. Antes estavam cravados:
+  // o de texto caía no primeiro da lista (OpenRouter Auto) e o de imagem era
+  // sempre Nano Banana — nenhum dos dois era decisão de ninguém.
+  const [modeloTexto, setModeloTexto] = useState("");
+  const [modeloImagem, setModeloImagem] = useState<string>(MODELOS_COM_REFERENCIA[0].id);
   const [passo, setPasso] = useState("");
   const [gerando, setGerando] = useState(false);
   const [imagens, setImagens] = useState<string[]>([]);
@@ -100,7 +107,7 @@ export default function Criativos() {
           estilo,
           instrucaoPropria: instrucao,
         }),
-        "",
+        modeloTexto,
         2000,
       );
       const prompts = lerPromptsGerados(bruto.content, quantos);
@@ -115,7 +122,7 @@ export default function Criativos() {
         try {
           const url = await generateAIImage({
             prompt: prompts[i].prompt,
-            model: "google/nano-banana",
+            model: modeloImagem,
             aspectRatio: formato,
             inputImage: fotoUrl,
           });
@@ -239,6 +246,26 @@ export default function Criativos() {
               onChange={(e) => setQuantidade(quantidadeValida(e.target.value))}
               className="text-sm bg-accent/20 border-border"
             />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <Label className="text-xs mb-1 block">{t("criativos.modeloTexto")}</Label>
+            <ModelSelector value={modeloTexto} onChange={setModeloTexto} />
+          </div>
+          <div>
+            <Label className="text-xs mb-1 block">{t("criativos.modeloImagem")}</Label>
+            <Select value={modeloImagem} onValueChange={setModeloImagem}>
+              <SelectTrigger className="bg-accent/20 border-border"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {MODELOS_COM_REFERENCIA.map((m) => (
+                  <SelectItem key={m.id} value={m.id}>{m.nome}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {/* Por que a lista é curta: só estes recebem a foto do produto. */}
+            <p className="text-[11px] text-muted-foreground mt-1">{t("criativos.seedreamNota")}</p>
           </div>
         </div>
 

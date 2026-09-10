@@ -1167,6 +1167,11 @@ export const en: Dicionario = {
   // ── Menu: Creative Robot ──────────────────────────────────────────────────
   "nav.criativos": "Creative Robot",
 
+  // ── Creative Robot: model choice ──────────────────────────────────────────
+  "criativos.modeloTexto": "Model that writes the ads",
+  "criativos.modeloImagem": "Model that generates the images",
+  "criativos.seedreamNota": "Seedream uses your BytePlus key. Nano Banana and GPT Image use your Kie.ai one.",
+
   // ── Language picker ───────────────────────────────────────────────────────
   "idioma.rotulo": "Language",
 };

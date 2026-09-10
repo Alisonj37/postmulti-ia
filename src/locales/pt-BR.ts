@@ -1177,6 +1177,11 @@ export const pt = {
   // ── Menu: Robô de Criativos ───────────────────────────────────────────────
   "nav.criativos": "Robô de Criativos",
 
+  // ── Robô de Criativos: escolha de modelo ──────────────────────────────────
+  "criativos.modeloTexto": "Modelo que escreve os anúncios",
+  "criativos.modeloImagem": "Modelo que gera as imagens",
+  "criativos.seedreamNota": "Seedream usa a sua chave da BytePlus. Nano Banana e GPT Image usam a do Kie.ai.",
+
   // ── Seletor de idioma ─────────────────────────────────────────────────────
   "idioma.rotulo": "Idioma",
 } as const;

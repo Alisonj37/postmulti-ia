@@ -248,6 +248,32 @@ export function lerPromptsGerados(cru: string, quantidade: number): PromptDeImag
 }
 
 /**
+ * Os modelos de imagem que servem AQUI.
+ *
+ * NÃO É A LISTA INTEIRA DO APLICATIVO, e a diferença é o recurso todo: só
+ * entram os que aceitam a foto do produto como REFERÊNCIA — os que têm
+ * `editId` no catálogo do Kie.ai.
+ *
+ * Quem fica de fora, e por quê:
+ *
+ *   Nano Banana Pro / 2 .... geram imagem a partir de texto, sem referência
+ *   Seedream (BytePlus) .... a rota é texto→imagem; não recebe imagem nenhuma
+ *   FLUX / Lucid / Phoenix . grátis, mas Workers AI, também sem referência
+ *
+ * Oferecer qualquer um deles aqui geraria um produto GENÉRICO parecido com o
+ * do cliente, em vez do produto dele — o anúncio ficaria bonito e errado, e
+ * ninguém perceberia olhando a tela.
+ */
+export const MODELOS_COM_REFERENCIA = [
+  { id: "google/nano-banana", nome: "Nano Banana" },
+  { id: "gpt-image-2-text-to-image", nome: "GPT Image 2" },
+] as const;
+
+export function modeloComReferencia(id: string): boolean {
+  return MODELOS_COM_REFERENCIA.some((m) => m.id === id);
+}
+
+/**
  * O que falta para gerar, na ordem em que a pessoa resolve.
  *
  * Devolve a CHAVE do aviso, e não o texto: quem monta a frase é a tela, que

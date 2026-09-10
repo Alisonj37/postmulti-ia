@@ -6,7 +6,9 @@ import {
   MINIMO_DE_IMAGENS,
   PROMPT_ANALISE_DO_PRODUTO,
   estiloDeCriativo,
+  MODELOS_COM_REFERENCIA,
   lerAnaliseDoProduto,
+  modeloComReferencia,
   lerPromptsGerados,
   oQueFalta,
   promptDosCriativos,
@@ -181,6 +183,41 @@ describe("a quantidade", () => {
   });
 });
 
+describe("quais modelos de imagem servem aqui", () => {
+  it("SÓ OS QUE ACEITAM A FOTO COMO REFERÊNCIA", () => {
+    // Esta é a regra que faz o recurso existir. Um modelo texto→imagem geraria
+    // um produto GENÉRICO parecido com o do cliente, em vez do produto dele —
+    // bonito e errado, e ninguém perceberia olhando a tela.
+    expect(MODELOS_COM_REFERENCIA.map((m) => m.id)).toEqual([
+      "google/nano-banana",
+      "gpt-image-2-text-to-image",
+    ]);
+  });
+
+  it("os que NÃO recebem referência ficam de fora, e cada um por um motivo", () => {
+    // Nano Banana Pro/2: texto→imagem, sem editId no catálogo do Kie.ai.
+    // Seedream: a rota da BytePlus manda só {model, prompt, size} — nunca imagem.
+    // FLUX/Lucid/Phoenix: Workers AI, grátis, também sem referência.
+    for (const fora of [
+      "nano-banana-pro",
+      "nano-banana-2",
+      "seedream-4-5-251128",
+      "@cf/black-forest-labs/flux-1-schnell",
+      "bytedance/seedance-2",
+    ]) {
+      expect(modeloComReferencia(fora), fora).toBe(false);
+    }
+  });
+
+  it("e a lista bate com quem tem editId no catálogo do Kie.ai", async () => {
+    // Guarda contra as duas listas divergirem: se alguém acrescentar um editId
+    // lá e esquecer daqui, o modelo novo nunca apareceria nesta tela.
+    const { KIE_IMAGE_MODELS } = await import("../../cf-shared/kieai");
+    const comEdit = KIE_IMAGE_MODELS.filter((m) => m.editId).map((m) => m.id).sort();
+    expect(MODELOS_COM_REFERENCIA.map((m) => m.id).sort()).toEqual(comEdit);
+  });
+});
+
 describe("o que falta antes de gerar", () => {
   it("diz na ordem em que a pessoa resolve", () => {
     expect(oQueFalta({ fotoUrl: "", chaveOpenai: true })).toBe("criativos.faltaFoto");
@@ -211,8 +248,16 @@ describe("o robô está ligado na tela, e não só no módulo", () => {
     expect(tela()).toContain("inputImage: fotoUrl");
   });
 
-  it("usa o Nano Banana, que é o modelo que edita a partir de uma imagem", () => {
-    expect(tela()).toContain('model: "google/nano-banana"');
+  it("O MODELO DE IMAGEM É ESCOLHIDO, não cravado", () => {
+    expect(tela()).toContain("model: modeloImagem");
+    expect(tela()).toContain("MODELOS_COM_REFERENCIA");
+  });
+
+  it("E O MODELO DE TEXTO TAMBÉM — antes caía no primeiro da lista", () => {
+    // Passar id vazio para generateRaw faz cair em AI_MODELS[0], que é o
+    // OpenRouter Auto. Ninguém tinha escolhido isso.
+    expect(tela()).toContain("ModelSelector");
+    expect(tela()).toContain("modeloTexto,");
   });
 
   it("o formato e o estilo escolhidos chegam na geração", () => {
