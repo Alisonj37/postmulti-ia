@@ -559,7 +559,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
               {COVER_TEMPLATES.map((capa) => (
                 <button
                   key={capa.id}
-                  onClick={() => setCoverTemplate(t)}
+                  onClick={() => setCoverTemplate(capa)}
                   className={cn(
                     "flex flex-col items-center gap-1 p-2.5 rounded-lg border transition-all text-center",
                     coverTemplate.id === capa.id ? "bg-primary/10 border-primary/50" : "bg-accent/30 border-border hover:border-primary/20"
