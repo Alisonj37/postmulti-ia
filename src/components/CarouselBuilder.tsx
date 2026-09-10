@@ -10,6 +10,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Progress } from "@/components/ui/progress";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import { Destacado } from "@/components/Destacado";
+import { formatarNumero, instrucaoDeIdioma } from "@/lib/i18n";
 import {
   CAROUSEL_TEMPLATES,
   getCarouselTemplate,
@@ -83,6 +86,7 @@ export default function CarouselBuilder({
   onImageUrlsChange,
   uploadedImages = [],
 }: CarouselBuilderProps) {
+  const { t, idioma } = useIdioma();
   const [mode, setMode] = useState<"ai" | "photos">("ai");
 
   // Config
@@ -143,16 +147,16 @@ export default function CarouselBuilder({
   // ─── Photos mode: build carousel from uploaded photos + 1 AI cover ───
   const handleGeneratePhotoCarousel = useCallback(async () => {
     if (uploadedImages.length === 0) {
-      toast.error("Envie suas fotos na seção Mídia primeiro");
+      toast.error(t("carrossel.envieFotosPrimeiro"));
       return;
     }
     const baseContent = transcript.trim() || content.trim() || topic.trim();
     if (!baseContent) {
-      toast.error("Escreva o conteúdo do post ou o tema primeiro (a capa é gerada de acordo com ele)");
+      toast.error(t("carrossel.escrevaConteudoParaCapa"));
       return;
     }
     if (!(await isMarkupGoConfigured())) {
-      toast.error("Configure sua MarkupGo API key em Configurações para gerar a capa");
+      toast.error(t("carrossel.configureMarkupGo"));
       return;
     }
 
@@ -186,13 +190,13 @@ export default function CarouselBuilder({
     } finally {
       setGeneratingCover(false);
     }
-  }, [uploadedImages, content, topic, transcript, coverPosition, coverTemplate, ctaText, onSlidesReady, onImageUrlsChange]);
+  }, [uploadedImages, content, topic, transcript, coverPosition, coverTemplate, ctaText, onSlidesReady, onImageUrlsChange, t]);
 
   // ─── AI Content Splitting ───
   const splitContentWithAI = useCallback(async (totalSlides: number): Promise<{ title: string; body?: string }[]> => {
     const rawTranscript = transcript.trim();
     const baseContent = rawTranscript || content.trim() || topic.trim();
-    if (!baseContent) throw new Error("Escreva o conteúdo, o tema ou cole uma transcrição primeiro");
+    if (!baseContent) throw new Error(t("carrossel.escrevaConteudo"));
 
     const isTranscript = !!rawTranscript;
     const truncated = baseContent.length > MAX_TRANSCRIPT_CHARS;
@@ -226,12 +230,21 @@ Conteúdo base: "${source}"
 
 Responda APENAS o JSON array, sem markdown, sem explicações.`;
 
-    const result = await generateContent(prompt, "Instagram", modelId);
+    // O prompt continua em português — é a língua em que ele foi escrito e
+    // afinado, e reescrevê-lo por idioma seria manter dois textos em vez de um.
+    // O que muda é a instrução de SAÍDA: sem ela, quem usa o aplicativo em
+    // inglês leria "Generate carousel" na tela e receberia cinco slides em
+    // português, que é a mesma meia-tradução de sempre.
+    const result = await generateContent(
+      `${prompt}\n\n${instrucaoDeIdioma(idioma)}`,
+      "Instagram",
+      modelId,
+    );
     // Parse JSON from response
     const jsonMatch = result.content.match(/\[[\s\S]*\]/);
-    if (!jsonMatch) throw new Error("IA não retornou JSON válido");
+    if (!jsonMatch) throw new Error(t("carrossel.jsonInvalido"));
     return JSON.parse(jsonMatch[0]);
-  }, [content, topic, transcript, modelId]);
+  }, [content, topic, transcript, modelId, idioma, t]);
 
   // ─── Diagnóstico: quais variáveis os templates hospedados realmente usam ───
   const [inspecting, setInspecting] = useState(false);
@@ -245,11 +258,11 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       if (!res.ok) throw new Error(data?.error || `Erro ${res.status}`);
       setInspection(data.templates);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Não consegui ler os templates");
+      toast.error(err instanceof Error ? err.message : t("carrossel.erroLerTemplates"));
     } finally {
       setInspecting(false);
     }
-  }, []);
+  }, [t]);
 
   /** Foto da seção Mídia que vai neste slide (1-indexado), ciclando se houver menos fotos que slides. */
   const photoForSlide = useCallback((slideNum: number): string | undefined => {
@@ -353,7 +366,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
     if (!canRender) return;
     const baseContent = transcript.trim() || content.trim() || topic.trim();
     if (!baseContent) {
-      toast.error("Escreva o conteúdo do post, o tema, ou cole uma transcrição de vídeo");
+      toast.error(t("carrossel.escrevaOuCole"));
       return;
     }
 
@@ -363,7 +376,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
 
     try {
       // Step 1: AI splits content
-      setGeneratingProgress({ current: 0, total: slideCount, label: "IA dividindo conteúdo..." });
+      setGeneratingProgress({ current: 0, total: slideCount, label: t("carrossel.dividindo") });
       const parts = await splitContentWithAI(slideCount);
 
       // Build slide objects
@@ -407,7 +420,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       setGenerating(false);
       setGeneratingProgress({ current: 0, total: 0, label: "" });
     }
-  }, [canRender, template, content, topic, transcript, slideCount, splitContentWithAI, generateSlideImage, onSlidesReady, onImageUrlsChange]);
+  }, [canRender, template, content, topic, transcript, slideCount, splitContentWithAI, generateSlideImage, onSlidesReady, onImageUrlsChange, t]);
 
   // ─── Regenerate single slide ───
   const handleRegenerateSlide = useCallback(async (idx: number) => {
@@ -479,7 +492,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
 
   // ─── Add / Remove slides ───
   const addSlide = () => {
-    if (slides.length >= 10) { toast.error("Máximo 10 slides"); return; }
+    if (slides.length >= 10) { toast.error(t("carrossel.maximoSlides")); return; }
     const idx = slides.length - 1; // before CTA
     const updated = [...slides];
     updated.splice(idx, 0, { type: "content", title: "Novo slide", body: "" });
@@ -488,7 +501,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
   };
 
   const removeSlide = (idx: number) => {
-    if (slides.length <= 3) { toast.error("Mínimo 3 slides"); return; }
+    if (slides.length <= 3) { toast.error(t("carrossel.minimoSlides")); return; }
     const updated = slides.filter((_, i) => i !== idx);
     setSlides(updated);
     if (previewIdx >= updated.length) setPreviewIdx(updated.length - 1);
@@ -523,12 +536,12 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       {mode === "photos" ? (
         <div className="space-y-4">
           <p className="text-xs text-muted-foreground">
-            Use suas próprias fotos (enviadas na seção Mídia acima) como slides do carrossel, e gere só a capa com IA — de acordo com o conteúdo do post.
+            {t("carrossel.usarMinhasFotos")}
           </p>
 
           {uploadedImages.length === 0 ? (
             <div className="rounded-lg border border-dashed border-border p-4 text-center text-sm text-muted-foreground">
-              Nenhuma foto enviada ainda. Envie suas fotos na seção <strong>Mídia</strong>, acima, para usá-las aqui.
+              <Destacado texto={t("carrossel.semFotos")} />
             </div>
           ) : (
             <div className="flex gap-2 overflow-x-auto pb-1">
@@ -560,14 +573,14 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
           </div>
 
           <div>
-            <label className="text-xs text-muted-foreground mb-1 block">Posição da capa gerada</label>
+            <label className="text-xs text-muted-foreground mb-1 block">{t("carrossel.posicaoCapa")}</label>
             <Select value={coverPosition} onValueChange={(v) => setCoverPosition(v as "start" | "end")}>
               <SelectTrigger className="bg-accent/30 border-border">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="start">No início — Destaque (capa do carrossel)</SelectItem>
-                <SelectItem value="end">No final — Chamada de atenção (CTA)</SelectItem>
+                <SelectItem value="start">{t("carrossel.capaNoInicio")}</SelectItem>
+                <SelectItem value="end">{t("carrossel.capaNoFinal")}</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -656,17 +669,15 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       <div>
         <h3 className="text-sm font-semibold text-foreground mb-1 flex items-center gap-2">
           <Wand2 className="w-4 h-4 text-primary" />
-          Transformar transcrição de vídeo em carrossel
+          {t("carrossel.transcricaoTitulo")}
         </h3>
         <p className="text-xs text-muted-foreground mb-2">
-          Cole aqui a transcrição de um vídeo (no YouTube: abra a descrição do vídeo → "Mostrar
-          transcrição" → selecione tudo → copie) e a IA identifica os pontos-chave e monta os slides
-          — sem precisar de nenhum site externo.
+          {t("carrossel.transcricaoAjuda")}
         </p>
         <Textarea
           value={transcript}
           onChange={(e) => setTranscript(e.target.value)}
-          placeholder="Cole aqui a transcrição do vídeo..."
+          placeholder={t("carrossel.transcricaoPlaceholder")}
           rows={6}
           className="bg-accent/30 border-border text-sm resize-y"
         />
@@ -675,9 +686,9 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
             "text-[11px] mt-1",
             transcript.trim().length > MAX_TRANSCRIPT_CHARS ? "text-amber-400" : "text-muted-foreground",
           )}>
-            {transcript.trim().length.toLocaleString("pt-BR")} caracteres
+            {t("carrossel.caracteres", { quantos: formatarNumero(idioma, transcript.trim().length) })}
             {transcript.trim().length > MAX_TRANSCRIPT_CHARS &&
-              ` — só os primeiros ${MAX_TRANSCRIPT_CHARS.toLocaleString("pt-BR")} serão usados`}
+              t("carrossel.transcricaoCorte", { quantos: formatarNumero(idioma, MAX_TRANSCRIPT_CHARS) })}
           </p>
         )}
       </div>
@@ -689,8 +700,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
           Design do Carrossel
         </h3>
         <p className="text-xs text-muted-foreground mb-3">
-          Cada slide recebe uma composição diferente — capa monumental, registro numerado, prancha
-          fotográfica, intervalo e fecho. O tema define a paleta e a tipografia de toda a sequência.
+          {t("carrossel.designDescricao")}
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {temasVisiveis.map((th) => {
@@ -714,7 +724,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
                     className="text-sm font-black uppercase tracking-tight truncate"
                     style={{ color: th.ink, fontFamily: "var(--font-display)" }}
                   >
-                    Título
+                    {t("hf.titulo")}
                   </span>
                   <span className="ml-auto w-8 h-1 rounded-full shrink-0" style={{ background: th.accent }} />
                 </div>
@@ -731,7 +741,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
         </div>
 
         <p className="text-xs text-muted-foreground mt-5 mb-2 font-medium text-foreground">
-          Didático 4:5 — passo a passo, com selo, pincelada e caixa de conclusão
+          {t("carrossel.didatico")}
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {HIGHLIGHT_THEMES.map((th) => {
@@ -771,24 +781,22 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
 
         {usingHighlight && (
           <p className="mt-2 text-xs text-muted-foreground">
-            Peças em <strong>1080×1350 (4:5)</strong>. Envolva palavras em <code>*asteriscos*</code> no
-            conteúdo para pintá-las com a cor de destaque. A última frase de cada slide vira a caixa de
-            conclusão do rodapé.
+            <Destacado texto={t("carrossel.didaticoDescricao")} />
           </p>
         )}
 
         <details className="mt-4 group">
           <summary className="text-xs text-muted-foreground cursor-pointer select-none hover:text-foreground">
-            Outros modos — layouts simples e templates do MarkupGo
+            {t("carrossel.outrosModos")}
           </summary>
           <div className="grid grid-cols-2 gap-3 mt-3">
-          {CAROUSEL_TEMPLATES.map((t) => (
+          {CAROUSEL_TEMPLATES.map((modelo) => (
             <button
-              key={t.id}
-              onClick={() => setTemplateId(t.id)}
+              key={modelo.id}
+              onClick={() => setTemplateId(modelo.id)}
               className={cn(
                 "relative rounded-xl p-4 border-2 text-left transition-all",
-                templateId === t.id
+                templateId === modelo.id
                   ? "border-primary bg-primary/10"
                   : "border-border bg-accent/20 hover:border-primary/40"
               )}
@@ -796,19 +804,19 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
               {/* Mini preview */}
               <div
                 className="w-full h-16 rounded-lg mb-3 flex items-center justify-center overflow-hidden"
-                style={{ background: t.previewColors.bg }}
+                style={{ background: modelo.previewColors.bg }}
               >
-                <span className="text-2xl">{t.emoji}</span>
+                <span className="text-2xl">{modelo.emoji}</span>
                 <span
                   className="text-xs font-bold ml-2"
-                  style={{ color: t.previewColors.text }}
+                  style={{ color: modelo.previewColors.text }}
                 >
-                  Título
+                  {t("hf.titulo")}
                 </span>
               </div>
-              <p className="text-sm font-semibold text-foreground">{t.name}</p>
-              <p className="text-xs text-muted-foreground mt-0.5">{t.description}</p>
-              {templateId === t.id && (
+              <p className="text-sm font-semibold text-foreground">{modelo.name}</p>
+              <p className="text-xs text-muted-foreground mt-0.5">{modelo.description}</p>
+              {templateId === modelo.id && (
                 <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-primary flex items-center justify-center">
                   <span className="text-primary-foreground text-xs">✓</span>
                 </div>
@@ -828,11 +836,11 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
           >
             <div className="w-full h-16 rounded-lg mb-3 flex items-center justify-center gap-2 overflow-hidden bg-gradient-to-r from-primary/20 via-secondary/20 to-primary/20">
               <span className="text-2xl">🎨</span>
-              <span className="text-xs font-bold text-foreground">Capa · Conteúdo · CTA</span>
+              <span className="text-xs font-bold text-foreground">{t("carrossel.capaConteudoCta")}</span>
             </div>
-            <p className="text-sm font-semibold text-foreground">Meus templates (MarkupGo)</p>
+            <p className="text-sm font-semibold text-foreground">{t("carrossel.meusTemplates")}</p>
             <p className="text-xs text-muted-foreground mt-0.5">
-              Usa os três templates da sua conta MarkupGo — o layout é o que você desenhou lá. Edite os IDs em Configurações.
+              {t("carrossel.meusTemplatesDescricao")}
             </p>
             {usingMarkupGo && (
               <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-primary flex items-center justify-center">
@@ -846,16 +854,14 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
         {usingMarkupGo && (
           <div className="mt-2 space-y-2">
             <p className="text-xs text-muted-foreground">
-              Cada slide é renderizado pelo template do seu papel: o 1º pela <strong>capa</strong>, os do
-              meio por <strong>conteúdo</strong> e o último pelo <strong>CTA</strong>. Cor de destaque e logo
-              abaixo só têm efeito se o seu template usar essas variáveis.
+              <Destacado texto={t("carrossel.papelDosTemplates")} />
             </p>
             <div className="flex items-center gap-2">
               <Button variant="outline" size="sm" className="text-xs" onClick={inspectTemplates} disabled={inspecting}>
                 {inspecting ? (
-                  <><Loader2 className="w-3 h-3 mr-1 animate-spin" /> Lendo templates...</>
+                  <><Loader2 className="w-3 h-3 mr-1 animate-spin" /> {t("carrossel.lendoTemplates")}</>
                 ) : (
-                  <><ScanSearch className="w-3 h-3 mr-1" /> Ver variáveis dos meus templates</>
+                  <><ScanSearch className="w-3 h-3 mr-1" /> {t("carrossel.verVariaveis")}</>
                 )}
               </Button>
             </div>
@@ -863,29 +869,32 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
             {inspection && (
               <div className="rounded-lg border border-border bg-accent/20 p-3 space-y-2 text-xs">
                 {SLIDE_KINDS.map((kind) => {
-                  const t = inspection[kind];
-                  if (!t) return null;
+                  const modelo = inspection[kind];
+                  if (!modelo) return null;
                   return (
                     <div key={kind}>
                       <p className="font-semibold text-foreground">{SLIDE_KIND_LABELS[kind]}</p>
-                      {!t.found ? (
+                      {!modelo.found ? (
                         <p className="text-muted-foreground">
-                          Não consegui ler este template ({t.attempts.map((a) => a.status).join(", ")}).
+                          {t("carrossel.templateIlegivel", { motivos: modelo.attempts.map((a) => a.status).join(", ") })}
                         </p>
                       ) : (
                         <>
                           <p className="text-muted-foreground break-words">
-                            Variáveis: {t.variables.length ? t.variables.join(", ") : "nenhuma encontrada"}
+                            {t("carrossel.variaveis", {
+                              lista: modelo.variables.length
+                                ? modelo.variables.join(", ")
+                                : t("carrossel.nenhumaVariavel"),
+                            })}
                           </p>
-                          {t.imageVariables.length > 0 && (
+                          {modelo.imageVariables.length > 0 && (
                             <p className="text-emerald-500 break-words">
-                              Imagem: {t.imageVariables.join(", ")}
+                              {t("hf.imagem")}: {modelo.imageVariables.join(", ")}
                             </p>
                           )}
-                          {t.imageVariables.length === 0 && t.hardcodedImages.length > 0 && (
+                          {modelo.imageVariables.length === 0 && modelo.hardcodedImages.length > 0 && (
                             <p className="text-amber-500 break-words">
-                              A imagem está fixa na arte ({t.hardcodedImages.length} URL(s)) — troque por uma
-                              variável no editor do MarkupGo para o app poder substituí-la.
+                              {t("carrossel.imagemFixa", { quantas: modelo.hardcodedImages.length })}
                             </p>
                           )}
                         </>
@@ -894,22 +903,18 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
                   );
                 })}
                 <p className="text-muted-foreground">
-                  Se aparecer um nome de imagem que o app ainda não envia, me avise para incluí-lo.
+                  {t("carrossel.avisoNomeDeImagem")}
                 </p>
               </div>
             )}
 
             {uploadedImages.length > 0 ? (
               <p className="text-xs text-muted-foreground">
-                🖼️ As <strong>{uploadedImages.length} imagem(ns) da seção Mídia</strong> entram nos slides na
-                mesma ordem
-                {uploadedImages.length === 1 ? " (a mesma em todos)" : ""}. Se houver menos imagens que
-                slides, elas se repetem.
+                <Destacado texto={t(uploadedImages.length === 1 ? "carrossel.imagensEntramUma" : "carrossel.imagensEntram", { quantas: uploadedImages.length })} />
               </p>
             ) : (
               <p className="text-xs text-amber-500">
-                ⚠️ Nenhuma imagem na seção <strong>Mídia</strong>. Sem elas, o template usa a foto de exemplo
-                do próprio desenho — que não tem relação com o post. Gere ou envie as imagens antes.
+                <Destacado texto={t("carrossel.semImagens")} />
               </p>
             )}
           </div>
@@ -920,12 +925,12 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       <div className="space-y-3">
         <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
           <Hash className="w-4 h-4 text-primary" />
-          Configuração
+          {t("carrossel.configuracao")}
         </h3>
 
         {(usingDesign || usingHighlight) && (
           <div>
-            <label className="text-xs text-muted-foreground mb-1 block">Formato de exportação</label>
+            <label className="text-xs text-muted-foreground mb-1 block">{t("carrossel.formatoExportacao")}</label>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               {SLIDE_FORMATS.map((f) => (
                 <button
@@ -960,7 +965,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
               <SelectContent>
                 {SLIDE_COUNTS.map((n) => (
                   <SelectItem key={n} value={String(n)}>
-                    {n} slides (1 capa + {n - 2} conteúdo + 1 CTA)
+                    {t("carrossel.contagemSlides", { n, meio: n - 2 })}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -987,7 +992,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
         </div>
 
         <div>
-          <label className="text-xs text-muted-foreground mb-1 block">Tema / Assunto (opcional se já colou uma transcrição ou tem conteúdo)</label>
+          <label className="text-xs text-muted-foreground mb-1 block">{t("carrossel.tema")}</label>
           <Input
             value={topic}
             onChange={(e) => setTopic(e.target.value)}
@@ -1009,7 +1014,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
         {usingDesign && (
           <div>
             <label className="text-xs text-muted-foreground mb-1 block">
-              Assinatura no rodapé (opcional) — aparece discreta em todos os slides
+              {t("carrossel.assinatura")}
             </label>
             <Input
               value={brandHandle}
@@ -1187,7 +1192,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
               <Input
                 value={slides[editingIdx].title}
                 onChange={(e) => updateSlideText(editingIdx, "title", e.target.value)}
-                placeholder="Título"
+                placeholder={t("hf.titulo")}
                 className="bg-accent/30 border-border"
               />
               {slides[editingIdx].type !== "cta" && (
