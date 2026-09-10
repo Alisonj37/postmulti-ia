@@ -7,13 +7,11 @@
 // EXECUTA — com as ferramentas do MCP, memória e várias conversas — está em
 // max-agent.ts.
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { chatCompletionBody } from "../../cf-shared/openaiChat";
 import { DEFAULT_SERVER_MODEL } from "../../cf-shared/aiModels";
 
-interface Env {
-  APP_PASSWORD?: string;
-}
+type Env = AcessoEnv;
 
 const cors: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -30,14 +28,17 @@ function json(payload: unknown, status = 200): Response {
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
   try {
-    const { messages, openaiApiKey } = await request.json();
+    const { messages } = await request.json();
     if (!messages || !Array.isArray(messages) || messages.length === 0) {
       return json({ error: "Mensagens são obrigatórias" }, 400);
     }
-    const key = (openaiApiKey || "").trim();
+    const kv = kvDoPedido(env, identidade);
+    const blob = await kv?.get("api_keys");
+    const key = blob ? String((JSON.parse(blob) as Record<string, string>).openai || "").trim() : "";
     if (!key) return json({ error: "Chave OpenAI não configurada. Vá em Configurações para cadastrar." }, 400);
 
     const response = await fetch("https://api.openai.com/v1/chat/completions", {

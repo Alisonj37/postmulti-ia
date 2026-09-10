@@ -48,13 +48,10 @@ export default function MaxFloatingChat() {
     try {
       const apiMessages = allMsgs.map(m => ({ role: m.role, content: m.content }));
       const { apiFetch } = await import("@/lib/apiClient");
-      const { getApiKey } = await import("@/services/apiKeyService");
-      const openaiApiKey = await getApiKey("openai");
-
       const resp = await apiFetch("/api/max-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: apiMessages, openaiApiKey }),
+        body: JSON.stringify({ messages: apiMessages }),
       });
 
       if (!resp.ok) {

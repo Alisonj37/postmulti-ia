@@ -4,11 +4,9 @@
 //
 // Returns the raw MP3 bytes (audio/mpeg) on success, or a JSON error.
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 
-interface Env {
-  APP_PASSWORD?: string;
-}
+type Env = AcessoEnv;
 
 const cors: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -32,7 +30,8 @@ const MAX_CHARS = 3000;
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
   try {
     const b = await request.json();
@@ -40,7 +39,9 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     if (!text) return json({ error: "Digite o texto que deve ser falado" }, 400);
     if (text.length > MAX_CHARS) return json({ error: `Texto muito longo (máximo ${MAX_CHARS} caracteres)` }, 400);
 
-    const openaiKey = (b.openaiApiKey || "").trim();
+    const kv = kvDoPedido(env, identidade);
+    const blob = await kv?.get("api_keys");
+    const openaiKey = blob ? String((JSON.parse(blob) as Record<string, string>).openai || "").trim() : "";
     if (!openaiKey) return json({ error: "Chave OpenAI não configurada. Adicione em Configurações." }, 400);
 
     const instructions = EMOTION_INSTRUCTIONS[b.emotion] || undefined;

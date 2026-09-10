@@ -1,5 +1,5 @@
-import { useState, useEffect } from "react";
-import { Loader2, AlertTriangle, Upload, Link as LinkIcon, Sparkles, ImagePlus, Mic } from "lucide-react";
+import { useState, useEffect, useRef } from "react";
+import { Loader2, AlertTriangle, Upload, Link as LinkIcon, Sparkles, ImagePlus, Mic, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -7,13 +7,15 @@ import { Label } from "@/components/ui/label";
 import { Progress } from "@/components/ui/progress";
 import { toast } from "sonner";
 import { Link } from "react-router-dom";
-import { generateTalkingVideo, isKieConfigured } from "@/services/kieai";
 import {
-  edgeErrorMessage,
-  fetchApiKeysForEdge,
-  invokeEdgeFunction,
-  type GenerateImageResponse,
-} from "@/services/edgeFunctionDebug";
+  generateTalkingVideo,
+  isKieConfigured,
+  listKieGenerations,
+  resumeKieGeneration,
+  cancelKieGeneration,
+  generateAIImage,
+  type KieGenerationJob,
+} from "@/services/kieai";
 import { apiFetch } from "@/lib/apiClient";
 import { uploadMedia } from "@/services/lateService";
 import { dataUrlToBlob } from "@/lib/dataUrl";
@@ -84,9 +86,31 @@ export default function KieAiTalkingSection() {
   const [resultUrl, setResultUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [configured, setConfigured] = useState<boolean | null>(null);
+  const [activeJob, setActiveJob] = useState<KieGenerationJob | null>(null);
+  const resumingRef = useRef(false);
 
   useEffect(() => {
     isKieConfigured().then(setConfigured);
+    if (resumingRef.current) return;
+    resumingRef.current = true;
+    void listKieGenerations().then(async (jobs) => {
+      const previous = jobs.find((job) => job.kind === "talking" && job.status === "completed" && job.url);
+      if (previous?.url) setResultUrl(previous.url);
+      const pending = jobs.find((job) => job.kind === "talking" && ["queued", "processing"].includes(job.status));
+      if (!pending) return;
+      setActiveJob(pending);
+      setGenerating(true);
+      try {
+        const url = await resumeKieGeneration(pending, setActiveJob);
+        setResultUrl(url);
+        toast.success("O Talking Video anterior foi retomado e concluído.");
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Não foi possível retomar o Talking Video.");
+      } finally {
+        setGenerating(false);
+        setActiveJob(null);
+      }
+    }).catch(() => undefined);
   }, []);
 
   const hasImage = imageMode === "url" ? !!imageUrl.trim() : imageMode === "file" ? !!imageFile : !!aiImageUrl;
@@ -100,16 +124,10 @@ export default function KieAiTalkingSection() {
     setGeneratingImage(true);
     setAiImageUrl(null);
     try {
-      const apiKeys = await fetchApiKeysForEdge();
-      const { data, error: err } = await invokeEdgeFunction<GenerateImageResponse>("generate-image", {
+      const raw = await generateAIImage({
         prompt: getStylePrompt(objectDesc, style, emotion),
-        rawPrompt: true,
-        quantity: 1,
         aspectRatio: "1:1",
-        ...apiKeys,
       });
-      if (err) throw new Error(edgeErrorMessage(err, "Falha ao gerar imagem"));
-      const raw = data?.imageUrl || data?.images?.[0];
       if (!raw) throw new Error("Nenhuma imagem foi retornada. Configure sua API Key do Kie.ai em Configurações.");
       const hosted = await ensureHostedUrl(raw, `talking-object-${Date.now()}.png`);
       setAiImageUrl(hosted);
@@ -129,14 +147,10 @@ export default function KieAiTalkingSection() {
     setGeneratingAudio(true);
     setAiAudioUrl(null);
     try {
-      const apiKeys = await fetchApiKeysForEdge();
-      if (!apiKeys.openaiApiKey) {
-        throw new Error("Configure sua chave OpenAI em Configurações para gerar a narração.");
-      }
       const res = await apiFetch("/api/text-to-speech", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: speechText.trim(), emotion, openaiApiKey: apiKeys.openaiApiKey }),
+        body: JSON.stringify({ text: speechText.trim(), emotion }),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
@@ -175,7 +189,10 @@ export default function KieAiTalkingSection() {
         audioMode === "url" ? audioUrl.trim() : audioMode === "ai" ? aiAudioUrl! : await uploadMedia(audioFile!);
 
       // The server waits for the whole generation and returns the final URL.
-      const url = await generateTalkingVideo({ imageUrl: imgSrc, audioUrl: audSrc, prompt: prompt.trim() || undefined });
+      const url = await generateTalkingVideo(
+        { imageUrl: imgSrc, audioUrl: audSrc, prompt: prompt.trim() || undefined },
+        setActiveJob,
+      );
       setResultUrl(url);
       toast.success("Talking video gerado com sucesso!");
     } catch (err) {
@@ -184,6 +201,19 @@ export default function KieAiTalkingSection() {
       toast.error(msg);
     } finally {
       setGenerating(false);
+      setActiveJob(null);
+    }
+  };
+
+  const handleCancel = async () => {
+    if (!activeJob) return;
+    try {
+      const cancelled = await cancelKieGeneration(activeJob.id);
+      setActiveJob(cancelled);
+      setGenerating(false);
+      setError(cancelled.error || "Geração cancelada.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Não foi possível cancelar.");
     }
   };
 
@@ -391,6 +421,11 @@ export default function KieAiTalkingSection() {
           </span>
         )}
       </Button>
+      {generating && activeJob && (
+        <Button type="button" variant="destructive" className="w-full gap-2" onClick={() => void handleCancel()}>
+          <XCircle className="h-4 w-4" /> Cancelar geração
+        </Button>
+      )}
 
       <p className="text-[10px] text-muted-foreground text-center">
         Powered by Kie.ai · InfiniteTalk API {speechText || aiAudioUrl || objectDesc || aiImageUrl ? "+ OpenAI (imagem/narração)" : ""}
@@ -401,7 +436,7 @@ export default function KieAiTalkingSection() {
       {generating && (
         <div className="glass rounded-xl p-4 space-y-2">
           <p className="text-xs text-muted-foreground">
-            Gerando o talking video… costuma levar de 1 a 3 minutos. Mantenha esta aba aberta.
+            Gerando o talking video… você pode sair desta tela e retomar depois sem iniciar outra cobrança.
           </p>
           <Progress value={undefined} className="h-2" />
         </div>

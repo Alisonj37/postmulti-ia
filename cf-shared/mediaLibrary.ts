@@ -50,6 +50,7 @@ export function withoutCopy(items: MediaItem[]): MediaItem[] {
 }
 
 export const MEDIA_KEY = "media_library";
+export const MEDIA_JOURNAL_PREFIX = "media_journal:";
 
 /**
  * Teto de itens guardados.

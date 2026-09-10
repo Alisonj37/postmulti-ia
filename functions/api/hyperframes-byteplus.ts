@@ -1,10 +1,11 @@
 import { hyperframesEnabled } from "../../cf-shared/hyperframes";
 import { mediaSegura } from "../../cf-shared/hyperframesTemplates";
 import { copyToBucket, type R2Bucket } from "../../cf-shared/mediaStore";
-import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { contaDaIdentidade, identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { kvDaConta } from "../../cf-shared/kvDaConta";
 import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
 import { fetchWithTimeout, withTimeout } from "../../cf-shared/timeout";
-import { MEDIA_KEY, addItems, type MediaItem } from "../../cf-shared/mediaLibrary";
+import { MEDIA_JOURNAL_PREFIX, MEDIA_KEY, addItems, type MediaItem } from "../../cf-shared/mediaLibrary";
 import { readList, writeList } from "../../cf-shared/kvStore";
 
 interface KvNamespace {
@@ -15,6 +16,7 @@ interface KvNamespace {
 interface Env extends AcessoEnv {
   HYPERFRAMES_ENABLED?: string;
   MCP_ACCESS_TOKEN?: string;
+  HYPERFRAMES_SECRET?: string;
   BYTEPLUS_API_KEY?: string;
   BYTEPLUS_API_BASE_URL?: string;
   BYTEPLUS_IMAGE_MODEL?: string;
@@ -27,10 +29,11 @@ type BytePlusJob = {
   id: string;
   kind: MediaKind;
   providerTaskId?: string;
-  status: "queued" | "processing" | "completed" | "failed";
+  status: "queued" | "processing" | "completed" | "failed" | "cancelled";
   prompt: string;
   url?: string;
   error?: string;
+  pollFailures?: number;
   createdAt: number;
   updatedAt: number;
 };
@@ -182,6 +185,12 @@ async function registerCompletedMedia(env: Env, job: BytePlusJob, origin: string
   try {
     const mediaPrefix = `${origin.replace(/\/$/, "")}/media/`;
     const isStoredCopy = job.url.startsWith(mediaPrefix);
+    await env.PMIA_KV.put(`${MEDIA_JOURNAL_PREFIX}${job.id}`, JSON.stringify({
+      id: job.id, url: job.url, kind: job.kind, title: job.prompt.slice(0, 120), source: "byteplus",
+      folder: "HyperFrames Studio", createdAt: new Date(job.createdAt).toISOString(),
+      storedKey: isStoredCopy ? job.url.slice(mediaPrefix.length) : undefined,
+      storedUrl: isStoredCopy ? job.url : undefined,
+    }), { expirationTtl: JOB_TTL });
     const current = await readList<MediaItem>(env.PMIA_KV, MEDIA_KEY);
     const next = addItems(current, [{
       url: job.url,
@@ -227,7 +236,7 @@ async function createVideo(env: Env, prompt: string, ratio: string, duration: nu
 }
 
 async function refreshVideo(env: Env, job: BytePlusJob, origin: string): Promise<BytePlusJob> {
-  if (!job.providerTaskId || job.status === "completed" || job.status === "failed") return job;
+  if (!job.providerTaskId || ["completed", "failed", "cancelled"].includes(job.status)) return job;
   try {
     const payload = await byteplus(env, `/contents/generations/tasks/${encodeURIComponent(job.providerTaskId)}`, { method: "GET" });
     const status = providerStatus(payload);
@@ -241,9 +250,22 @@ async function refreshVideo(env: Env, job: BytePlusJob, origin: string): Promise
     } else {
       job.status = "processing";
     }
+    job.pollFailures = 0;
   } catch (error) {
-    job.status = "failed";
-    job.error = error instanceof Error ? error.message : "Falha ao consultar o BytePlus.";
+    const message = error instanceof Error ? error.message : "Falha ao consultar o BytePlus.";
+    const transient = /timeout|tempo limite|\b408\b|\b409\b|\b425\b|\b429\b|\b5\d\d\b|network|fetch/i.test(message);
+    job.pollFailures = (job.pollFailures || 0) + 1;
+    // Uma oscilação da BytePlus ou da rede não pode destruir um vídeo que
+    // continua sendo processado no provedor. Só encerramos erros transitórios
+    // depois de três consultas consecutivas; erros de parâmetro/acesso são
+    // definitivos e aparecem imediatamente.
+    if (!transient || job.pollFailures >= 3) {
+      job.status = "failed";
+      job.error = message;
+    } else {
+      job.status = "processing";
+      job.error = `Consulta temporariamente indisponível (${job.pollFailures}/3). Tentando novamente.`;
+    }
   }
   job.updatedAt = Date.now();
   await save(env, job);
@@ -259,19 +281,32 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   const identidade = await identificar(request, env);
   if (!peloMcp && !identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
-  // A chave da BytePlus e os trabalhos de geração são do cliente. Tudo aqui
-  // dentro recebe `env`, então o escopo é aplicado UMA vez, no env que segue
-  // adiante — em vez de em cada função que ele atravessa.
-  //
-  // Pelo token do MCP ainda não há conta: o MCP por cliente é a fase seguinte,
-  // e até lá esse caminho continua vendo o KV inteiro, como sempre viu.
-  const envDaConta: Env = { ...env, PMIA_KV: kvDoPedido(env, identidade) };
-  const configuredEnv = await appBytePlusConfig(envDaConta, podeHerdarChaveDoDono(env, identidade));
-  const missing = configured(configuredEnv);
-  if (missing) return json({ error: missing }, 503);
-
+  const internalSecret = request.headers.get("x-pmia-internal-secret") || "";
+  const requestedScope = request.headers.get("x-pmia-account-scope") || "";
+  const internalScope = peloMcp && !!env.HYPERFRAMES_SECRET && internalSecret === env.HYPERFRAMES_SECRET
+    ? requestedScope.trim()
+    : "";
+  const tenantId = internalScope || contaDaIdentidade(identidade) || undefined;
+  const scopedKv = tenantId ? kvDaConta(env.PMIA_KV, tenantId, { herdarGlobais: identidade?.dono }) : kvDoPedido(env, identidade);
+  const envDaConta: Env = { ...env, PMIA_KV: scopedKv };
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const action = String(body.action || "create");
+  const configuredEnv = await appBytePlusConfig(envDaConta, podeHerdarChaveDoDono(env, identidade));
+
+  if (action === "cancel") {
+    const id = String(body.jobId || "");
+    const raw = await configuredEnv.PMIA_KV?.get(jobKey(id));
+    if (!raw) return json({ error: "Geração não encontrada." }, 404);
+    const job = JSON.parse(raw) as BytePlusJob;
+    if (!["completed", "failed", "cancelled"].includes(job.status)) {
+      job.status = "cancelled";
+      job.error = "Geração cancelada pelo usuário.";
+      job.updatedAt = Date.now();
+      await save(configuredEnv, job);
+    }
+    return json({ job });
+  }
+
   if (action === "status") {
     const id = String(body.jobId || "");
     const raw = await configuredEnv.PMIA_KV?.get(jobKey(id));
@@ -281,6 +316,9 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
     await registerCompletedMedia(configuredEnv, job, origin);
     return json({ job });
   }
+
+  const missing = configured(configuredEnv);
+  if (missing) return json({ error: missing }, 503);
 
   const kind = body.kind === "video" ? "video" : "image";
   const prompt = String(body.prompt || "").trim().slice(0, 1800);

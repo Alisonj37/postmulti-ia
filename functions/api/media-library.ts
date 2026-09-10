@@ -14,6 +14,7 @@ import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso"
 import { readList, writeList, type KVNamespace } from "../../cf-shared/kvStore";
 import {
   MEDIA_KEY,
+  MEDIA_JOURNAL_PREFIX,
   addItems,
   attachCopy,
   moveToFolder,
@@ -59,6 +60,57 @@ function usableUrl(url: unknown): url is string {
  */
 const MAX_COPIES_PER_REQUEST = 6;
 
+/**
+ * Consolida gravações independentes feitas por jobs concorrentes.
+ *
+ * Um único JSON lido/modificado/escrito perde itens quando dois renders
+ * terminam juntos. Cada produtor escreve primeiro uma entrada de journal; a
+ * biblioteca as agrega de forma idempotente e só então as remove.
+ */
+async function compactJournal(kv: KVNamespace): Promise<MediaItem[]> {
+  const journalKv = kv as KVNamespace & {
+    list?(options: { prefix: string }): Promise<{ keys: Array<{ name: string }> }>;
+    delete?(key: string): Promise<void>;
+  };
+  let current = await readList<MediaItem>(kv, MEDIA_KEY);
+  if (!journalKv.list) return current;
+  const { keys } = await journalKv.list({ prefix: MEDIA_JOURNAL_PREFIX });
+  if (keys.length === 0) return current;
+  const entries: MediaInput[] = [];
+  const consumed: string[] = [];
+  for (const { name } of keys.slice(0, 200)) {
+    try {
+      const raw = await kv.get(name);
+      if (!raw) continue;
+      const value = JSON.parse(raw) as Partial<MediaItem>;
+      if (!usableUrl(value.url)) continue;
+      entries.push({
+        url: value.url,
+        kind: value.kind,
+        title: value.title,
+        source: value.source,
+        folder: value.folder,
+        width: value.width,
+        height: value.height,
+        storedKey: value.storedKey,
+        storedUrl: value.storedUrl,
+        bytes: value.bytes,
+        thumbnailUrl: value.thumbnailUrl,
+      });
+      consumed.push(name);
+    } catch {
+      // Entrada parcial permanece para uma próxima leitura/inspeção.
+    }
+  }
+  const next = addItems(current, entries);
+  if (next !== current) {
+    await writeList(kv, MEDIA_KEY, next);
+    current = next;
+  }
+  if (journalKv.delete) await Promise.all(consumed.map((name) => journalKv.delete!(name)));
+  return current;
+}
+
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
@@ -70,7 +122,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   if (!kv) return json({ items: [], storageReady: false, reason: "KV não configurado" });
   const bucket = env.PMIA_MEDIA;
   const origin = new URL(request.url).origin;
-  const current = await readList<MediaItem>(kv, MEDIA_KEY);
+  const current = await compactJournal(kv);
 
   if (request.method === "GET") {
     return json({ items: sortByNewest(current), storageReady: !!bucket });

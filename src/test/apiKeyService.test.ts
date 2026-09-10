@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { setApiKeyLocal, removeApiKeyLocal, getAllApiKeys } from "../services/apiKeyService";
+import { setApiKeyLocal, removeApiKeyLocal, getAllApiKeys, invalidateApiKeyCache } from "../services/apiKeyService";
 
 /**
  * setApiKeyLocal/removeApiKeyLocal precisam dizer se a gravação no SERVIDOR
@@ -17,23 +17,22 @@ function stubFetch(ok: boolean, throwError = false) {
   );
 }
 
-beforeEach(() => localStorage.clear());
+beforeEach(() => invalidateApiKeyCache());
 afterEach(() => vi.unstubAllGlobals());
 
 describe("setApiKeyLocal", () => {
-  it("devolve true e atualiza o cache local quando o servidor aceita", async () => {
+  it("devolve true e guarda somente a indicação mascarada quando o servidor aceita", async () => {
     stubFetch(true);
     const ok = await setApiKeyLocal("amazon_associate_tag", "meusite-20");
     expect(ok).toBe(true);
-    expect(getAllApiKeys().amazon_associate_tag).toBe("meusite-20");
+    expect(getAllApiKeys().amazon_associate_tag).toBe("__configured_on_server__");
   });
 
-  it("devolve false quando o servidor recusa — mas o cache local ainda é atualizado", async () => {
+  it("devolve false e não guarda a chave quando o servidor recusa", async () => {
     stubFetch(false);
     const ok = await setApiKeyLocal("amazon_associate_tag", "meusite-20");
     expect(ok).toBe(false);
-    // A tela deve avisar do problema, mas não perder o que a pessoa digitou.
-    expect(getAllApiKeys().amazon_associate_tag).toBe("meusite-20");
+    expect(getAllApiKeys().amazon_associate_tag).toBeUndefined();
   });
 
   it("devolve false (não lança) quando a rede falha", async () => {
@@ -52,12 +51,12 @@ describe("removeApiKeyLocal", () => {
     expect(getAllApiKeys().amazon_associate_tag).toBeUndefined();
   });
 
-  it("devolve false quando o servidor não confirma, mesmo removendo do cache local", async () => {
+  it("devolve false e mantém o estado quando o servidor não confirma a remoção", async () => {
     stubFetch(true);
     await setApiKeyLocal("amazon_associate_tag", "x");
     stubFetch(false);
     const ok = await removeApiKeyLocal("amazon_associate_tag");
     expect(ok).toBe(false);
-    expect(getAllApiKeys().amazon_associate_tag).toBeUndefined();
+    expect(getAllApiKeys().amazon_associate_tag).toBe("__configured_on_server__");
   });
 });
