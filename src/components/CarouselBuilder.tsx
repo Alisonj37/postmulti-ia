@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useMemo } from "react";
 import {
   Loader2, RefreshCw, Palette, Type, Hash, ImagePlus, Wand2,
   ChevronLeft, ChevronRight, GripVertical, Trash2, Plus, X, Images, Sparkles, ScanSearch
@@ -35,6 +35,7 @@ import {
 } from "../../cf-shared/markupgoTemplates";
 import type { TemplateInspection } from "../../cf-shared/markupgoInspect";
 import { DESIGN_THEMES, buildDesignSlide, getDesignTheme } from "../../cf-shared/carouselDesign";
+import { temaDaMarca, type KitDeMarca } from "../../cf-shared/kitDeMarca";
 import { HIGHLIGHT_THEMES, buildHighlightSlide, getHighlightTheme, splitTakeaway } from "../../cf-shared/carouselHighlight";
 import { SLIDE_FORMATS, getSlideFormat, buildFormatWrapper } from "../../cf-shared/carouselFormats";
 
@@ -115,6 +116,22 @@ export default function CarouselBuilder({
   //   <id>           → os quatro layouts clássicos embutidos
   // Nos dois primeiros getCarouselTemplate devolve undefined, então os guards
   // precisam aceitar os três caminhos.
+  // O kit de marca do perfil ativo. Vira um tema a mais na lista — e, quando
+  // existe, é o PRIMEIRO: quem cadastrou a marca quer as peças com a cara dela,
+  // não com a cara do aplicativo.
+  const [kit, setKit] = useState<KitDeMarca | null>(null);
+  useEffect(() => {
+    apiFetch("/api/kit-de-marca")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setKit(d?.kit ?? null))
+      .catch(() => setKit(null));
+  }, []);
+  const temaDoKit = useMemo(() => temaDaMarca(kit), [kit]);
+  const temasVisiveis = useMemo(
+    () => (temaDoKit ? [temaDoKit, ...DESIGN_THEMES] : DESIGN_THEMES),
+    [temaDoKit],
+  );
+
   const usingDesign = templateId.startsWith(DESIGN_PREFIX);
   const designThemeId = usingDesign ? templateId.slice(DESIGN_PREFIX.length) : undefined;
   const usingHighlight = templateId.startsWith(HIGHLIGHT_PREFIX);
@@ -308,9 +325,10 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
         ctaText: slide.type === "cta" ? ctaText : undefined,
         brand: brandHandle || undefined,
         themeId: designThemeId,
+        temaExtra: temaDoKit,
       });
       const nativeUrl = await renderAndUploadSlide(html, slideNum, SLIDE_SIZE.width, SLIDE_SIZE.height);
-      return await applyFormat(nativeUrl, SLIDE_SIZE, getDesignTheme(designThemeId).bg);
+      return await applyFormat(nativeUrl, SLIDE_SIZE, getDesignTheme(designThemeId, temaDoKit).bg);
     }
 
     if (!tmpl) {
@@ -325,7 +343,10 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
     }
     const html = tmpl.buildSlideHtml(opts);
     return await renderAndUploadSlide(html, slideNum, SLIDE_SIZE.width, SLIDE_SIZE.height);
-  }, [accentColor, logoUrl, ctaText, photoForSlide, usingDesign, designThemeId, usingHighlight, highlightThemeId, brandHandle, applyFormat]);
+    // `temaDoKit` entra aqui porque o kit chega DEPOIS do primeiro render: sem
+  // ele na lista, este callback ficaria preso no valor nulo e o primeiro
+  // carrossel sairia com o tema do aplicativo em vez do da marca.
+  }, [accentColor, logoUrl, ctaText, photoForSlide, usingDesign, designThemeId, usingHighlight, highlightThemeId, brandHandle, applyFormat, temaDoKit]);
 
   // ─── Generate Full Carousel ───
   const handleGenerate = useCallback(async () => {
@@ -672,7 +693,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
           fotográfica, intervalo e fecho. O tema define a paleta e a tipografia de toda a sequência.
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {DESIGN_THEMES.map((th) => {
+          {temasVisiveis.map((th) => {
             const id = `${DESIGN_PREFIX}${th.id}`;
             const active = templateId === id;
             return (
