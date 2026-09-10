@@ -24,7 +24,7 @@ describe("API Viral Intelligence Script", () => {
       env: {
         APP_PASSWORD: "segredo-do-servidor",
         PMIA_CONTAS: "true",
-        PMIA_KV: { get: async () => null },
+        PMIA_KV: { get: async () => null, put: async () => undefined, delete: async () => undefined },
         VIRAL_INTELLIGENCE_ENABLED: "true",
       },
     });
