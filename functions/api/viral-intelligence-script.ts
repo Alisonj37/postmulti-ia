@@ -18,7 +18,7 @@ async function keysFor(kv: ReturnType<typeof kvDoPedido>): Promise<StoredKeys> {
 }
 
 function parseBrief(text: string, fallbackTitle: string) {
-  const raw = text.trim().replace(/^\`\`\`(?:json)?/i, "").replace(/\`\`\`$/i, "").trim();
+  const raw = text.trim().replace(/^```(?:json)?/i, "").replace(/```$/i, "").trim();
   let value: Record<string, unknown> = {};
   try { value = JSON.parse(raw) as Record<string, unknown>; } catch {
     const match = raw.match(/\{[\s\S]*\}/);
