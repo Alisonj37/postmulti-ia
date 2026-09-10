@@ -1,8 +1,8 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowRight, BarChart3, Lightbulb, Loader2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
-import { analyzeViralOpportunity, type ViralAnalysis, type ViralSignals } from "@/services/viralIntelligence";
+import { analyzeViralOpportunity, listViralOpportunities, type ViralAnalysis, type ViralOpportunityRecord, type ViralSignals } from "@/services/viralIntelligence";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -32,7 +32,14 @@ export default function ViralIntelligence() {
   const [sourceUrls, setSourceUrls] = useState("");
   const [signals, setSignals] = useState<ViralSignals>(INITIAL_SIGNALS);
   const [analysis, setAnalysis] = useState<ViralAnalysis | null>(null);
+  const [history, setHistory] = useState<ViralOpportunityRecord[]>([]);
   const [loading, setLoading] = useState(false);
+
+  // Falhar silenciosamente aqui é intencional: enquanto a feature flag está
+  // desligada, a página continua um rollout seguro e não assusta o usuário.
+  useEffect(() => {
+    void listViralOpportunities().then(setHistory).catch(() => undefined);
+  }, []);
 
   const scoreColor = useMemo(() => {
     if (!analysis) return "text-[var(--text-primary)]";
@@ -48,6 +55,7 @@ export default function ViralIntelligence() {
         sourceUrls: sourceUrls.split(/\n|,/).map((url) => url.trim()).filter(Boolean),
       });
       setAnalysis(result);
+      setHistory((current) => [result.record, ...current.filter((item) => item.id !== result.record.id)].slice(0, 8));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Não foi possível analisar.");
     } finally {
@@ -114,6 +122,34 @@ export default function ViralIntelligence() {
           )}
         </section>
       </div>
+
+      {history.length > 0 && (
+        <section className="rounded-2xl border border-[var(--border-subtle)] p-6" style={{ background: "var(--bg-elevated)" }}>
+          <h2 className="font-semibold text-lg">Histórico desta conta</h2>
+          <p className="text-sm text-[var(--text-secondary)] mt-1">Oportunidades salvas ficam visíveis apenas para a sua conta.</p>
+          <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3 mt-4">
+            {history.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setTopic(item.input.topic);
+                  setNiche(item.input.niche);
+                  setCountry(item.input.country);
+                  setPlatform(item.input.platform);
+                  setSignals(item.input.signals);
+                  setAnalysis({ ...item.analysis, source: item.source, sourceUrls: item.sourceUrls, record: item });
+                }}
+                className="text-left rounded-xl border border-[var(--border-subtle)] p-4 hover:border-[var(--accent-primary)] transition"
+              >
+                <div className="flex justify-between gap-3"><span className="font-medium line-clamp-1">{item.input.topic}</span><span className="text-[var(--accent-primary)] font-bold">{item.analysis.score}</span></div>
+                <p className="text-sm text-[var(--text-secondary)] mt-1">{item.input.platform} · {item.input.niche}</p>
+                <p className="text-xs text-[var(--text-muted)] mt-2">{new Date(item.createdAt).toLocaleDateString("pt-BR")}</p>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
     </main>
   );
 }
