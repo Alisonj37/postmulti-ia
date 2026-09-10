@@ -440,7 +440,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
     } finally {
       setRegeneratingIdx(null);
     }
-  }, [canRender, template, slides, generateSlideImage, onSlidesReady, onImageUrlsChange]);
+  }, [canRender, template, slides, generateSlideImage, onSlidesReady, onImageUrlsChange, t]);
 
   // ─── Regenerate all ───
   const handleRegenerateAll = useCallback(async () => {
@@ -469,7 +469,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       setGenerating(false);
       setGeneratingProgress({ current: 0, total: 0, label: "" });
     }
-  }, [canRender, template, slides, generateSlideImage, onSlidesReady, onImageUrlsChange]);
+  }, [canRender, template, slides, generateSlideImage, onSlidesReady, onImageUrlsChange, t]);
 
   // ─── Edit slide text ───
   const updateSlideText = (idx: number, field: "title" | "body", value: string) => {
