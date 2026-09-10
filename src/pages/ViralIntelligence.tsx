@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ArrowRight, BarChart3, Lightbulb, Loader2, Sparkles } from "lucide-react";
+import { ArrowRight, BarChart3, FileText, Lightbulb, Loader2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
-import { analyzeViralOpportunity, listViralOpportunities, type ViralAnalysis, type ViralOpportunityRecord, type ViralSignals } from "@/services/viralIntelligence";
+import { analyzeViralOpportunity, generateViralScript, listViralOpportunities, type ViralAnalysis, type ViralOpportunityRecord, type ViralScriptBrief, type ViralSignals } from "@/services/viralIntelligence";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -32,8 +32,10 @@ export default function ViralIntelligence() {
   const [sourceUrls, setSourceUrls] = useState("");
   const [signals, setSignals] = useState<ViralSignals>(INITIAL_SIGNALS);
   const [analysis, setAnalysis] = useState<ViralAnalysis | null>(null);
+  const [brief, setBrief] = useState<ViralScriptBrief | null>(null);
   const [history, setHistory] = useState<ViralOpportunityRecord[]>([]);
   const [loading, setLoading] = useState(false);
+  const [generatingBrief, setGeneratingBrief] = useState(false);
 
   // Falhar silenciosamente aqui é intencional: enquanto a feature flag está
   // desligada, a página continua um rollout seguro e não assusta o usuário.
@@ -55,6 +57,7 @@ export default function ViralIntelligence() {
         sourceUrls: sourceUrls.split(/\n|,/).map((url) => url.trim()).filter(Boolean),
       });
       setAnalysis(result);
+      setBrief(null);
       setHistory((current) => [result.record, ...current.filter((item) => item.id !== result.record.id)].slice(0, 8));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Não foi possível analisar.");
@@ -74,6 +77,38 @@ export default function ViralIntelligence() {
       "Crie um conteúdo original; use este briefing como estratégia, não copie uma referência.",
     ].join("\n");
     navigate("/estudio", { state: { scrapedTitle: idea.title, scrapedContent: brief } });
+  };
+
+  const generateBrief = async () => {
+    if (!analysis) return;
+    setGeneratingBrief(true);
+    try {
+      const result = await generateViralScript(analysis.record.id);
+      setBrief(result.brief);
+      toast.success("Briefing e roteiro gerados para revisão.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível gerar o briefing.");
+    } finally {
+      setGeneratingBrief(false);
+    }
+  };
+
+  const sendBriefToStudio = () => {
+    if (!brief) return;
+    const content = [
+      "Tema: " + (analysis?.record.input.topic || topic),
+      "Hook: " + brief.hook,
+      "Problema: " + brief.problem,
+      "Promessa: " + brief.promise,
+      "Desenvolvimento: " + brief.development.join(" → "),
+      "Prova: " + brief.proof,
+      "CTA: " + brief.cta,
+      "",
+      "Roteiro:\n" + brief.script,
+      "",
+      "Crie conteúdo original a partir desta estratégia. Revise antes de gerar ou publicar.",
+    ].join("\n");
+    navigate("/estudio", { state: { scrapedTitle: brief.title, scrapedContent: content } });
   };
 
   return (
@@ -118,6 +153,27 @@ export default function ViralIntelligence() {
               <p className="text-sm text-[var(--text-secondary)]">{analysis.recommendation}</p>
               <div className="space-y-2">{analysis.factors.map((factor) => <div key={factor.label} className="flex justify-between text-sm"><span>{factor.label}</span><span className="text-[var(--text-secondary)]">{factor.value}/100 · {Math.round(factor.weight * 100)}%</span></div>)}</div>
               <div className="border-t border-[var(--border-subtle)] pt-5 space-y-3"><h2 className="font-semibold">Ideias originais</h2>{analysis.ideas.map((idea) => <article key={idea.title} className="rounded-xl border border-[var(--border-subtle)] p-4 space-y-2"><h3 className="font-semibold">{idea.title}</h3><p className="text-sm text-[var(--text-secondary)]">“{idea.hook}”</p><p className="text-xs text-[var(--text-muted)]">{idea.angle}</p><Button type="button" size="sm" variant="outline" onClick={() => sendToStudio(idea)}>Levar ao Content Studio <ArrowRight className="w-3.5 h-3.5 ml-1" /></Button></article>)}</div>
+              <div className="border-t border-[var(--border-subtle)] pt-5 space-y-3">
+                <div>
+                  <h2 className="font-semibold">Briefing e roteiro</h2>
+                  <p className="text-sm text-[var(--text-secondary)] mt-1">Geração original com a chave da sua conta. Nada é publicado ou renderizado automaticamente.</p>
+                </div>
+                <Button type="button" onClick={generateBrief} disabled={generatingBrief}>
+                  {generatingBrief ? <Loader2 className="w-4 h-4 animate-spin mr-2" /> : <FileText className="w-4 h-4 mr-2" />}
+                  Gerar para revisão
+                </Button>
+                {brief && <article className="rounded-xl border border-[var(--border-subtle)] p-4 space-y-3">
+                  <div><h3 className="font-semibold">{brief.title}</h3><p className="text-sm text-[var(--accent-primary)] mt-1">Hook: {brief.hook}</p></div>
+                  <p className="text-sm text-[var(--text-secondary)]"><span className="font-medium text-[var(--text-primary)]">Problema:</span> {brief.problem}</p>
+                  <p className="text-sm text-[var(--text-secondary)]"><span className="font-medium text-[var(--text-primary)]">Promessa:</span> {brief.promise}</p>
+                  <p className="text-sm text-[var(--text-secondary)]"><span className="font-medium text-[var(--text-primary)]">Desenvolvimento:</span> {brief.development.join(" → ")}</p>
+                  <p className="text-sm text-[var(--text-secondary)]"><span className="font-medium text-[var(--text-primary)]">Prova:</span> {brief.proof}</p>
+                  <p className="text-sm text-[var(--text-secondary)]"><span className="font-medium text-[var(--text-primary)]">CTA:</span> {brief.cta}</p>
+                  <pre className="text-sm whitespace-pre-wrap rounded-lg p-3 bg-[var(--bg-base)]">{brief.script}</pre>
+                  <p className="text-xs text-[var(--text-muted)]">{brief.scenes.length} cenas sugeridas · revise antes de criar mídia ou publicar.</p>
+                  <Button type="button" size="sm" variant="outline" onClick={sendBriefToStudio}>Revisar no Content Studio <ArrowRight className="w-3.5 h-3.5 ml-1" /></Button>
+                </article>}
+              </div>
             </div>
           )}
         </section>
@@ -139,6 +195,7 @@ export default function ViralIntelligence() {
                   setPlatform(item.input.platform);
                   setSignals(item.input.signals);
                   setAnalysis({ ...item.analysis, source: item.source, sourceUrls: item.sourceUrls, record: item });
+                  setBrief(null);
                 }}
                 className="text-left rounded-xl border border-[var(--border-subtle)] p-4 hover:border-[var(--accent-primary)] transition"
               >
