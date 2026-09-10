@@ -233,3 +233,42 @@ describe("o código não chama texto que não existe", () => {
     ).toEqual([]);
   });
 });
+
+// ============================================================================
+// NENHUMA TELA ABANDONADA.
+//
+// TalkingObjects.tsx ficou vinte linhas no repositório sem ninguém importar,
+// porque a função virou uma aba dentro do Estúdio de Vídeo e o arquivo velho
+// não foi junto. Não quebrava nada — só fazia a base parecer maior do que é e
+// dava a impressão, para quem lesse depois, de que existia uma tela solta que
+// alguém tinha esquecido de ligar.
+//
+// Uma tela vale por estar em App.tsx OU por ser carregada dentro de um hub
+// (o Estúdio de Vídeo e o Painel montam as suas por lazy import). Fora dessas
+// duas, é arquivo morto.
+// ============================================================================
+
+describe("nenhuma tela fica solta no repositório", () => {
+  it("toda página está numa rota ou dentro de um hub", () => {
+    const paginas = ARQUIVOS_DE_CODIGO.filter((f) => f.startsWith("src/pages/") && f.endsWith(".tsx"));
+    expect(paginas.length).toBeGreaterThan(20);
+
+    const restante = ARQUIVOS_DE_CODIGO.filter((f) => !f.startsWith("src/pages/"))
+      .concat(paginas)
+      .map((f) => ({ f, txt: readFileSync(f, "utf-8") }));
+
+    const soltas: string[] = [];
+    for (const pagina of paginas) {
+      const nome = pagina.replace("src/pages/", "").replace(/\.tsx$/, "");
+      const citada = restante.some(
+        ({ f, txt }) => f !== pagina && (txt.includes(`pages/${nome}"`) || txt.includes(`<${nome.split("/").pop()} `)),
+      );
+      if (!citada && !app.includes(`pages/${nome}"`)) soltas.push(pagina);
+    }
+
+    expect(
+      soltas,
+      `página(s) que ninguém abre — nem rota em App.tsx, nem import de um hub: ${soltas.join(", ")}`,
+    ).toEqual([]);
+  });
+});
