@@ -65,3 +65,27 @@ export async function listViralOpportunities(): Promise<ViralOpportunityRecord[]
   if (!response.ok) throw new Error(String(payload.error || "Não foi possível carregar o histórico."));
   return Array.isArray(payload.opportunities) ? payload.opportunities as ViralOpportunityRecord[] : [];
 }
+
+
+export type ViralScriptBrief = {
+  title: string;
+  hook: string;
+  problem: string;
+  promise: string;
+  development: string[];
+  proof: string;
+  cta: string;
+  script: string;
+  scenes: Array<{ visual: string; narration: string }>;
+};
+
+export async function generateViralScript(opportunityId: string): Promise<{ opportunityId: string; brief: ViralScriptBrief }> {
+  const response = await fetch("/api/viral-intelligence-script", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ opportunityId }),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(String(payload.error || "Não foi possível gerar o briefing e roteiro."));
+  return payload as { opportunityId: string; brief: ViralScriptBrief };
+}
