@@ -184,9 +184,9 @@ export default function CarouselBuilder({
       onSlidesReady(finalSlides);
       onImageUrlsChange(finalSlides.map((s) => s.imageUrl || "").filter(Boolean));
       rememberMedia([{ url: cover.url, kind: "image", title, source: "capa" }]);
-      toast.success(`Carrossel de ${finalSlides.length} slides pronto! 🎠`);
+      toast.success(t("carrossel.capaPronta", { quantos: finalSlides.length }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao gerar a capa");
+      toast.error(err instanceof Error ? err.message : t("carrossel.erroCapa"));
     } finally {
       setGeneratingCover(false);
     }
@@ -402,7 +402,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
           console.error(`Erro ao gerar slide ${i + 1}:`, err);
           newSlides[i].imageUrl = undefined;
           urls.push("");
-          toast.error(`Erro no slide ${i + 1}: ${err instanceof Error ? err.message : "erro"}`);
+          toast.error(t("carrossel.erroSlide", { n: i + 1, motivo: err instanceof Error ? err.message : t("carrossel.erroGenerico") }));
         }
       }
 
@@ -413,9 +413,9 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       rememberMedia(
         ok.map((url, i) => ({ url, kind: "image" as const, title: `Slide ${i + 1} — ${newSlides[i]?.title || ""}`.trim(), source: "carrossel" })),
       );
-      toast.success(`Carrossel de ${newSlides.length} slides gerado! 🎠`);
+      toast.success(t("carrossel.gerado", { quantos: newSlides.length }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao gerar carrossel");
+      toast.error(err instanceof Error ? err.message : t("carrossel.erroGerar"));
     } finally {
       setGenerating(false);
       setGeneratingProgress({ current: 0, total: 0, label: "" });
@@ -434,9 +434,9 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       onSlidesReady(updated);
       onImageUrlsChange(updated.map((s) => s.imageUrl || "").filter(Boolean));
       rememberMedia([{ url, kind: "image", title: `Slide ${idx + 1} — ${slides[idx].title}`, source: "carrossel" }]);
-      toast.success(`Slide ${idx + 1} regenerado! 🔄`);
+      toast.success(t("carrossel.slideRegenerado", { n: idx + 1 }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao regenerar");
+      toast.error(err instanceof Error ? err.message : t("carrossel.erroRegenerar"));
     } finally {
       setRegeneratingIdx(null);
     }
@@ -462,9 +462,9 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
       setSlides(updated);
       onSlidesReady(updated);
       onImageUrlsChange(urls.filter(Boolean));
-      toast.success("Todos os slides regenerados! 🎠");
+      toast.success(t("carrossel.todosRegenerados"));
     } catch (err) {
-      toast.error("Erro ao regenerar slides");
+      toast.error(t("carrossel.erroRegenerarTodos"));
     } finally {
       setGenerating(false);
       setGeneratingProgress({ current: 0, total: 0, label: "" });
@@ -554,19 +554,19 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
           )}
 
           <div>
-            <label className="text-xs text-muted-foreground mb-2 block">Estilo da capa</label>
+            <label className="text-xs text-muted-foreground mb-2 block">{t("carrossel.estiloCapa")}</label>
             <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-              {COVER_TEMPLATES.map((t) => (
+              {COVER_TEMPLATES.map((capa) => (
                 <button
-                  key={t.id}
+                  key={capa.id}
                   onClick={() => setCoverTemplate(t)}
                   className={cn(
                     "flex flex-col items-center gap-1 p-2.5 rounded-lg border transition-all text-center",
-                    coverTemplate.id === t.id ? "bg-primary/10 border-primary/50" : "bg-accent/30 border-border hover:border-primary/20"
+                    coverTemplate.id === capa.id ? "bg-primary/10 border-primary/50" : "bg-accent/30 border-border hover:border-primary/20"
                   )}
                 >
-                  <span className="text-xl">{t.preview}</span>
-                  <span className="text-[9px] text-muted-foreground leading-tight">{t.name}</span>
+                  <span className="text-xl">{capa.preview}</span>
+                  <span className="text-[9px] text-muted-foreground leading-tight">{capa.name}</span>
                 </button>
               ))}
             </div>
@@ -587,11 +587,11 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
 
           {coverPosition === "end" && (
             <div>
-              <label className="text-xs text-muted-foreground mb-1 block">Texto da chamada final</label>
+              <label className="text-xs text-muted-foreground mb-1 block">{t("carrossel.textoChamadaFinal")}</label>
               <Input
                 value={ctaText}
                 onChange={(e) => setCtaText(e.target.value)}
-                placeholder="Ex: Arraste para ver mais →"
+                placeholder={t("carrossel.exemploChamada")}
                 className="bg-accent/30 border-border"
               />
             </div>
@@ -957,7 +957,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
 
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="text-xs text-muted-foreground mb-1 block">Slides</label>
+            <label className="text-xs text-muted-foreground mb-1 block">{t("carrossel.slides")}</label>
             <Select value={String(slideCount)} onValueChange={(v) => setSlideCount(Number(v))}>
               <SelectTrigger className="bg-accent/30 border-border">
                 <SelectValue />
@@ -973,7 +973,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
           </div>
 
           <div>
-            <label className="text-xs text-muted-foreground mb-1 block">Cor de destaque</label>
+            <label className="text-xs text-muted-foreground mb-1 block">{t("carrossel.corDestaque")}</label>
             <div className="flex gap-2 items-center">
               <input
                 type="color"
@@ -996,17 +996,17 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
           <Input
             value={topic}
             onChange={(e) => setTopic(e.target.value)}
-            placeholder="Ex: Dicas de marketing digital"
+            placeholder={t("carrossel.exemploTema")}
             className="bg-accent/30 border-border"
           />
         </div>
 
         <div>
-          <label className="text-xs text-muted-foreground mb-1 block">Texto do CTA final</label>
+          <label className="text-xs text-muted-foreground mb-1 block">{t("carrossel.textoCta")}</label>
           <Input
             value={ctaText}
             onChange={(e) => setCtaText(e.target.value)}
-            placeholder="Ex: Siga para mais dicas! @seuuser"
+            placeholder={t("carrossel.exemploCta")}
             className="bg-accent/30 border-border"
           />
         </div>
@@ -1026,7 +1026,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
         )}
 
         <div>
-          <label className="text-xs text-muted-foreground mb-1 block">URL do Logo (opcional)</label>
+          <label className="text-xs text-muted-foreground mb-1 block">{t("carrossel.urlLogo")}</label>
           <Input
             value={logoUrl}
             onChange={(e) => setLogoUrl(e.target.value)}
@@ -1137,7 +1137,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
                 onClick={() => handleRegenerateSlide(previewIdx)}
                 disabled={regeneratingIdx !== null}
                 className="p-1.5 rounded-lg bg-background/80 hover:bg-primary/20"
-                title="Regenerar este slide"
+                title={t("carrossel.regenerarSlide")}
               >
                 {regeneratingIdx === previewIdx ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -1148,7 +1148,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
               <button
                 onClick={() => setEditingIdx(editingIdx === previewIdx ? null : previewIdx)}
                 className="p-1.5 rounded-lg bg-background/80 hover:bg-primary/20"
-                title="Editar texto"
+                title={t("carrossel.editarTexto")}
               >
                 <Type className="w-4 h-4" />
               </button>
@@ -1156,7 +1156,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
                 <button
                   onClick={() => removeSlide(previewIdx)}
                   className="p-1.5 rounded-lg bg-background/80 hover:bg-destructive/20 text-destructive"
-                  title="Remover slide"
+                  title={t("carrossel.removerSlide")}
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -1199,7 +1199,7 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
                 <Textarea
                   value={slides[editingIdx].body || ""}
                   onChange={(e) => updateSlideText(editingIdx, "body", e.target.value)}
-                  placeholder="Corpo do texto"
+                  placeholder={t("carrossel.corpoTexto")}
                   className="bg-accent/30 border-border min-h-[80px]"
                 />
               )}
