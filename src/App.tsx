@@ -36,6 +36,7 @@ const ScrapingHub = lazy(() => import("@/pages/ScrapingHub"));
 const ContentStudio = lazy(() => import("@/pages/ContentStudio"));
 const MaxAgent = lazy(() => import("@/pages/MaxAgent"));
 const DesignTools = lazy(() => import("@/pages/DesignTools"));
+const Criativos = lazy(() => import("@/pages/Criativos"));
 const MediaLibrary = lazy(() => import("@/pages/MediaLibrary"));
 const Plans = lazy(() => import("@/pages/Plans"));
 // O painel do dono. Fica junto das outras páginas protegidas, mas a própria
@@ -127,6 +128,7 @@ export default function App() {
                   <Route path="/status" element={<Status />} />
                   <Route path="/perfis" element={<Profiles />} />
                   <Route path="/design-tools" element={<DesignTools />} />
+                  <Route path="/criativos" element={<Criativos />} />
                   <Route path="/biblioteca" element={<MediaLibrary />} />
                   <Route path="/settings" element={<Settings />} />
                   <Route path="/planos" element={<Plans />} />
