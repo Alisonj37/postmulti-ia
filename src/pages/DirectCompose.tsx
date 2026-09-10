@@ -6,6 +6,9 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import { Destacado } from "@/components/Destacado";
+import type { ChaveDeTexto } from "@/lib/i18n";
 import { fetchMetaAccounts, type MetaAccount, type PostFormat } from "@/services/metaService";
 import { fetchYouTubeAccounts, type YouTubeAccount } from "@/services/youtubeService";
 import { fetchLinkedInAccounts, type LinkedInAccount } from "@/services/linkedinService";
@@ -24,13 +27,15 @@ interface ResultRow {
   detail: string;
 }
 
-const FORMATS: { value: PostFormat; label: string; hint: string }[] = [
-  { value: "feed", label: "Feed", hint: "Post normal no feed (foto, vídeo ou carrossel)." },
-  { value: "reel", label: "Reel/Vídeo", hint: "Vídeo vertical. No Instagram já sai como Reel." },
-  { value: "story", label: "Story", hint: "Story de 24h. Exige mídia e publica na hora." },
+// Guarda a CHAVE: constante de módulo é avaliada antes de existir idioma.
+const FORMATS: { value: PostFormat; label: ChaveDeTexto; hint: ChaveDeTexto }[] = [
+  { value: "feed", label: "direto.feed", hint: "direto.feedDica" },
+  { value: "reel", label: "direto.reel", hint: "direto.reelDica" },
+  { value: "story", label: "direto.story", hint: "direto.storyDica" },
 ];
 
 export default function DirectCompose() {
+  const { t } = useIdioma();
   const [metaAccounts, setMetaAccounts] = useState<MetaAccount[]>([]);
   const [youtubeAccounts, setYoutubeAccounts] = useState<YouTubeAccount[]>([]);
   const [linkedinAccounts, setLinkedinAccounts] = useState<LinkedInAccount[]>([]);
@@ -111,7 +116,7 @@ export default function DirectCompose() {
   const handleFile = async (file: File) => {
     const cfg = await getCloudinaryConfig();
     if (!cfg) {
-      toast.error("Configure o Cloudinary (Cloud name + Upload preset) em Configurações para enviar mídia.");
+      toast.error(t("comum.configureCloudinary"));
       return;
     }
     setUploading(true);
@@ -120,9 +125,9 @@ export default function DirectCompose() {
       const type: "image" | "video" = uploaded.resourceType === "video" ? "video" : "image";
       setMediaItems((prev) => [...prev, { url: uploaded.originalUrl, type }]);
       rememberMedia([{ url: uploaded.originalUrl, title: message.split("\n")[0]?.slice(0, 80), source: "upload" }]);
-      toast.success("Mídia enviada!");
+      toast.success(t("comum.midiaEnviada"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao enviar mídia");
+      toast.error(err instanceof Error ? err.message : t("comum.erroEnviarMidia"));
     } finally {
       setUploading(false);
     }
@@ -138,7 +143,7 @@ export default function DirectCompose() {
   const handleImportLink = async () => {
     const url = linkUrl.trim();
     if (!url) {
-      toast.error("Cole o link da mídia");
+      toast.error(t("direto.coleLink"));
       return;
     }
     setImportingLink(true);
@@ -169,15 +174,15 @@ export default function DirectCompose() {
     // vez, então usa o primeiro que encontrar entre eles.
     const videoItem = mediaItems.find((m) => m.type === "video");
     if (hasYouTubeSelected && !videoItem) {
-      toast.error("O YouTube exige um vídeo — envie ou importe um antes de publicar.");
+      toast.error(t("direto.youtubeExigeVideo"));
       return;
     }
     if (hasYouTubeSelected && !title.trim()) {
-      toast.error("Informe um título para o YouTube");
+      toast.error(t("direto.informeTitulo"));
       return;
     }
     if (!message.trim() && mediaItems.length === 0) {
-      toast.error("Escreva um texto ou anexe uma mídia");
+      toast.error(t("direto.escrevaOuAnexe"));
       return;
     }
     // Limitações reais das APIs, checadas antes de gastar uma chamada — e
@@ -186,12 +191,12 @@ export default function DirectCompose() {
     const hasMetaSelected = [...selected].some((k) => k.startsWith("meta:"));
     if (postFormat === "story" && hasMetaSelected) {
       if (mediaItems.length === 0) {
-        toast.error("Story precisa de uma imagem ou vídeo — não existe Story só de texto.");
+        toast.error(t("direto.storyPrecisaMidia"));
         return;
       }
       if (scheduleAt) {
         toast.error(
-          "A API oficial da Meta não agenda Stories (nem Facebook nem Instagram). Publique agora, ou use a página Compor (Zernio), que mantém o agendamento na fila dela.",
+          t("direto.storySemAgendamento"),
           { duration: 12000 },
         );
         return;
@@ -233,25 +238,25 @@ export default function DirectCompose() {
       <div>
         <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
           <Layers className="w-6 h-6 text-primary" />
-          Publicar Direto (várias contas)
+          {t("direto.titulo")}
         </h1>
         <p className="text-muted-foreground text-sm">
-          Escreva uma vez e publique em várias contas do Meta, YouTube e LinkedIn ao mesmo tempo — usando as conexões diretas (sem o Zernio).
+          {t("direto.subtitulo")}
         </p>
       </div>
 
       {loading ? (
-        <p className="text-sm text-muted-foreground">Carregando contas...</p>
+        <p className="text-sm text-muted-foreground">{t("direto.carregandoContas")}</p>
       ) : !hasAnyAccount ? (
         <div className="glass rounded-xl p-4 border border-amber-500/30">
           <p className="text-sm text-amber-400">
-            ⚠️ Nenhuma conta direta conectada ainda. Cadastre pelo menos uma em <strong>Meta Business Direto</strong>, <strong>YouTube Direto</strong> ou <strong>LinkedIn Direto</strong> antes de usar esta página.
+            <Destacado texto={t("direto.semConta")} />
           </p>
         </div>
       ) : (
         <>
           <div className="glass rounded-xl p-5 space-y-4">
-            <h3 className="text-lg font-semibold text-foreground">Contas</h3>
+            <h3 className="text-lg font-semibold text-foreground">{t("direto.contas")}</h3>
 
             {metaAccounts.length > 0 && (
               <div className="space-y-2">
@@ -322,11 +327,11 @@ export default function DirectCompose() {
           </div>
 
           <div className="glass rounded-xl p-5 space-y-4">
-            <h3 className="text-lg font-semibold text-foreground flex items-center gap-2"><Send className="w-4 h-4 text-primary" /> Conteúdo</h3>
+            <h3 className="text-lg font-semibold text-foreground flex items-center gap-2"><Send className="w-4 h-4 text-primary" /> {t("direto.conteudo")}</h3>
 
             {hasMetaAccountSelected && (
               <div>
-                <Label className="text-xs mb-1.5 block">Formato da publicação (Facebook/Instagram)</Label>
+                <Label className="text-xs mb-1.5 block">{t("direto.formato")}</Label>
                 <div className="flex gap-2 flex-wrap">
                   {FORMATS.map((f) => {
                     const on = postFormat === f.value;
@@ -334,10 +339,10 @@ export default function DirectCompose() {
                       <button
                         key={f.value}
                         onClick={() => setPostFormat(f.value)}
-                        title={f.hint}
+                        title={t(f.hint)}
                         className={`px-3 py-1.5 rounded-lg border text-xs transition ${on ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:border-primary/50"}`}
                       >
-                        {f.label}
+                        {t(f.label)}
                       </button>
                     );
                   })}
@@ -347,15 +352,14 @@ export default function DirectCompose() {
                   <p className="text-[11px] text-muted-foreground mt-2 flex items-start gap-1">
                     <Info className="w-3 h-3 mt-0.5 shrink-0" />
                     <span>
-                      Story exige imagem ou vídeo (9:16 recomendado; vídeo até 60s no Instagram e 120s no Facebook) e é publicado na hora — a API oficial da Meta
-                      não agenda Stories. Para agendar um Story, use a página <strong>Compor</strong>, que publica pelo Zernio. Cada mídia anexada vira um card.
+                      <Destacado texto={t("direto.storyAviso")} />
                     </span>
                   </p>
                 )}
                 {postFormat === "reel" && (
                   <p className="text-[11px] text-muted-foreground mt-2 flex items-start gap-1">
                     <Info className="w-3 h-3 mt-0.5 shrink-0" />
-                    <span>No Instagram, vídeo já é publicado como Reel. No Facebook, sai como vídeo da Página.</span>
+                    <span>{t("direto.reelAviso")}</span>
                   </p>
                 )}
               </div>
@@ -363,12 +367,12 @@ export default function DirectCompose() {
 
             {hasYouTubeSelected && (
               <div>
-                <Label className="text-xs">Título (usado no YouTube) *</Label>
-                <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Título do vídeo" className="text-sm bg-accent/20 border-border" />
+                <Label className="text-xs">{t("direto.tituloYoutube")}</Label>
+                <Input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t("direto.tituloVideo")} className="text-sm bg-accent/20 border-border" />
               </div>
             )}
 
-            <Textarea value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Texto/legenda (usado no Facebook, Instagram, LinkedIn e como descrição do YouTube)..." className="min-h-[100px] text-sm bg-accent/20 border-border" />
+            <Textarea value={message} onChange={(e) => setMessage(e.target.value)} placeholder={t("direto.textoPlaceholder")} className="min-h-[100px] text-sm bg-accent/20 border-border" />
 
             <AiMediaToolbar
               content={message}
@@ -378,13 +382,13 @@ export default function DirectCompose() {
 
             {hasYouTubeSelected && (
               <div>
-                <Label className="text-xs">Tags do YouTube (separadas por vírgula, opcional)</Label>
-                <Input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="marketing, dicas, ia" className="text-sm bg-accent/20 border-border" />
+                <Label className="text-xs">{t("direto.tags")}</Label>
+                <Input value={tags} onChange={(e) => setTags(e.target.value)} placeholder={t("direto.tagsPlaceholder")} className="text-sm bg-accent/20 border-border" />
               </div>
             )}
 
             <div>
-              <Label className="text-xs mb-1 block">Mídia {hasYouTubeSelected && "(vídeo obrigatório para o YouTube)"}</Label>
+              <Label className="text-xs mb-1 block">{t("direto.midia")} {hasYouTubeSelected && t("direto.midiaYoutube")}</Label>
 
               {mediaItems.length > 0 && (
                 <div className="flex flex-wrap gap-2 mb-2">
@@ -409,16 +413,16 @@ export default function DirectCompose() {
               <div className="space-y-2">
                 <Button variant="outline" size="sm" className="gap-2" onClick={() => fileRef.current?.click()} disabled={uploading}>
                   {uploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-                  {uploading ? "Enviando..." : mediaItems.length > 0 ? "Enviar mais mídia" : "Enviar imagens ou vídeo"}
+                  {uploading ? t("comum.enviando") : mediaItems.length > 0 ? t("direto.enviarMais") : t("direto.enviarMidia")}
                 </Button>
                 <div className="flex items-center gap-2 max-w-md">
-                  <div className="h-px flex-1 bg-border" /><span className="text-[11px] text-muted-foreground">ou por link</span><div className="h-px flex-1 bg-border" />
+                  <div className="h-px flex-1 bg-border" /><span className="text-[11px] text-muted-foreground">{t("comum.ouPorLink")}</span><div className="h-px flex-1 bg-border" />
                 </div>
                 <div className="flex gap-2 max-w-md">
-                  <Input value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && handleImportLink()} placeholder="Link direto ou do Google Drive" className="text-sm bg-accent/20 border-border" />
+                  <Input value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && handleImportLink()} placeholder={t("direto.linkPlaceholder")} className="text-sm bg-accent/20 border-border" />
                   <Button onClick={handleImportLink} disabled={importingLink || uploading} variant="outline" className="gap-2 shrink-0">
                     {importingLink ? <Loader2 className="w-4 h-4 animate-spin" /> : <Link2 className="w-4 h-4" />}
-                    Importar
+                    {t("comum.importar")}
                   </Button>
                 </div>
               </div>
@@ -426,32 +430,31 @@ export default function DirectCompose() {
               <input ref={fileRef} type="file" accept="image/*,video/*" multiple className="hidden" onChange={(e) => { if (e.target.files?.length) handleFiles(e.target.files); e.target.value = ""; }} />
               {mediaItems.length > 1 && (
                 <p className="text-[11px] text-muted-foreground mt-1.5">
-                  Várias mídias: Instagram publica como carrossel, Facebook como post de várias fotos (só
-                  imagens — não misture com vídeo), LinkedIn como post de várias imagens.
+                  {t("direto.variasMidias")}
                 </p>
               )}
               {mediaItems.some((m) => m.type === "video") && hasLinkedInSelected && (
-                <p className="text-[11px] text-amber-400 mt-1.5">O LinkedIn ainda não publica vídeo por aqui — as contas do LinkedIn selecionadas vão receber só as imagens (se houver) e o texto.</p>
+                <p className="text-[11px] text-amber-400 mt-1.5">{t("direto.linkedinSemVideo")}</p>
               )}
             </div>
 
             <div>
-              <Label className="text-xs mb-1 flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> Agendar (opcional)</Label>
+              <Label className="text-xs mb-1 flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> {t("direto.agendar")}</Label>
               <Input type="datetime-local" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)} className="text-sm bg-accent/20 border-border max-w-xs" />
               {scheduleAt && (
-                <p className="text-[11px] text-muted-foreground mt-1">Vale para Facebook e YouTube (agendamento nativo). Instagram e LinkedIn não têm agendamento pela API — publicam na hora.</p>
+                <p className="text-[11px] text-muted-foreground mt-1">{t("direto.agendarAviso")}</p>
               )}
             </div>
 
             <Button onClick={handlePublish} disabled={publishing || selected.size === 0} className="w-full gap-2">
               {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-              {publishing ? progress || "Publicando..." : `Publicar em ${selected.size || ""} conta(s)`}
+              {publishing ? progress || t("direto.publicando") : t("direto.publicarEm", { quantas: selected.size || "" })}
             </Button>
           </div>
 
           {results && (
             <div className="glass rounded-xl p-5 space-y-2">
-              <h3 className="text-lg font-semibold text-foreground flex items-center gap-2"><Info className="w-4 h-4 text-primary" /> Resultado</h3>
+              <h3 className="text-lg font-semibold text-foreground flex items-center gap-2"><Info className="w-4 h-4 text-primary" /> {t("direto.resultado")}</h3>
               {results.map((r, i) => (
                 <div key={i} className="flex items-center justify-between p-2.5 rounded-lg border border-border">
                   <span className="text-sm text-foreground">{r.label}</span>
