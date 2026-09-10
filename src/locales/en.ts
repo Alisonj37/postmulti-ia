@@ -1122,6 +1122,12 @@ export const en: Dicionario = {
   "cs.videoAutoPronto": "Done. Check it before publishing:",
   "cs.trocarVideo": "Generate another",
 
+  // ── Scene editor: undo and redo ───────────────────────────────────────────
+  "hf.desfazer": "Undo",
+  "hf.refazer": "Redo",
+  "hf.desfazerAtalho": "Undo (Ctrl+Z)",
+  "hf.refazerAtalho": "Redo (Ctrl+Shift+Z)",
+
   // ── Language picker ───────────────────────────────────────────────────────
   "idioma.rotulo": "Language",
 };

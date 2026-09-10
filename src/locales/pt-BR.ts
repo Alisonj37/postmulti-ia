@@ -1132,6 +1132,12 @@ export const pt = {
   "cs.videoAutoPronto": "Pronto. Confira antes de publicar:",
   "cs.trocarVideo": "Gerar outro",
 
+  // ── Editor de cenas: desfazer e refazer ───────────────────────────────────
+  "hf.desfazer": "Desfazer",
+  "hf.refazer": "Refazer",
+  "hf.desfazerAtalho": "Desfazer (Ctrl+Z)",
+  "hf.refazerAtalho": "Refazer (Ctrl+Shift+Z)",
+
   // ── Seletor de idioma ─────────────────────────────────────────────────────
   "idioma.rotulo": "Idioma",
 } as const;
