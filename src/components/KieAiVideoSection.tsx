@@ -15,7 +15,8 @@ import {
 import VideoActions from "@/components/VideoActions";
 import { ReferenceImages } from "@/components/ReferenceImages";
 import { VEO_MAX_REFERENCE_IMAGES } from "../../cf-shared/kieai";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import { PARAMETRO_DA_IMAGEM, imagemAceitavel } from "@/lib/estudioDeVideo";
 
 const ASPECT_RATIOS: { value: VideoAspectRatio; label: string }[] = [
   { value: "16:9", label: "16:9 (Landscape)" },
@@ -38,10 +39,30 @@ export default function KieAiVideoSection() {
   const [resultUrl, setResultUrl] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [configured, setConfigured] = useState<boolean | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
 
   useEffect(() => {
     isKieConfigured().then(setConfigured);
   }, []);
+
+  // A imagem pode chegar pela URL: é assim que o Robô de Criativos manda o
+  // criativo pronto para cá, em vez de ter uma tela de vídeo própria.
+  useEffect(() => {
+    const vinda = searchParams.get(PARAMETRO_DA_IMAGEM);
+    if (!vinda) return;
+    if (imagemAceitavel(vinda)) setImageUrls([vinda]);
+
+    // Consumida, ela SAI da URL. Sem isto, remover a foto e recarregar a
+    // página traria a mesma de volta, e a pessoa não teria como se livrar
+    // dela a não ser editando o endereço na mão.
+    //
+    // Tirar o parâmetro faz este efeito rodar de novo, agora sem achar nada,
+    // e ele para na primeira linha — por isso as dependências podem ser
+    // honestas em vez de silenciadas.
+    const resto = new URLSearchParams(searchParams);
+    resto.delete(PARAMETRO_DA_IMAGEM);
+    setSearchParams(resto, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   const handleGenerate = async () => {
     if (!prompt.trim()) {

@@ -1657,5 +1657,8 @@ export const en: Dicionario = {
   "direto.todasOk": "Published to every selected account! 🚀",
   "direto.todasFalharam": "Failed on every account — see the details below.",
   "direto.parcial": "Published with {quantas} failure(s) — see the details below.",
+  "criativos.animar": "Animate",
+  "criativos.animarDica": "Opens the Video Studio with this creative already loaded. The video is generated there, where the model, the duration and the cost notice live.",
+  "criativos.abrir": "Open full size",
   "idioma.rotulo": "Language",
 };

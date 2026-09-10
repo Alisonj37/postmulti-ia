@@ -11,7 +11,8 @@
 // A engenharia de prompt está em cf-shared/criativos.ts, testada lá.
 
 import { useState } from "react";
-import { ImagePlus, Loader2, Sparkles, Upload, Save } from "lucide-react";
+import { Link } from "react-router-dom";
+import { ImagePlus, Loader2, Sparkles, Upload, Save, Film } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -25,6 +26,7 @@ import { uploadMedia } from "@/services/cloudinaryService";
 import { generateRaw } from "@/services/aiService";
 import { generateAIImage, type ImageAspectRatio } from "@/services/kieai";
 import { saveMedia } from "@/services/mediaLibraryService";
+import { caminhoParaAnimar } from "@/lib/estudioDeVideo";
 import { getApiKey } from "@/services/apiKeyService";
 import ModelSelector from "@/components/ModelSelector";
 import {
@@ -300,9 +302,26 @@ export default function Criativos() {
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             {imagens.map((url) => (
-              <a key={url} href={url} target="_blank" rel="noreferrer">
-                <img src={url} alt="" className="w-full rounded-lg border border-border" />
-              </a>
+              <div key={url} className="space-y-1.5">
+                <a href={url} target="_blank" rel="noreferrer" title={t("criativos.abrir")}>
+                  <img src={url} alt="" className="w-full rounded-lg border border-border" />
+                </a>
+                {/* O vídeo é gerado no Estúdio, não aqui: lá já existem o
+                    modelo, a duração, a proporção e o aviso de custo. Este
+                    botão é o caminho até lá, com a imagem já dentro. */}
+                <Button
+                  asChild
+                  variant="outline"
+                  size="sm"
+                  className="w-full gap-1.5 h-8 text-xs"
+                  title={t("criativos.animarDica")}
+                >
+                  <Link to={caminhoParaAnimar(url)}>
+                    <Film className="w-3.5 h-3.5" />
+                    {t("criativos.animar")}
+                  </Link>
+                </Button>
+              </div>
             ))}
           </div>
         </div>
