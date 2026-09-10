@@ -23,6 +23,22 @@ export type ViralAnalysis = {
   ideas: ViralIdea[];
   source: "manual";
   sourceUrls: string[];
+  record: ViralOpportunityRecord;
+};
+
+export type ViralOpportunityRecord = {
+  id: string;
+  createdAt: number;
+  input: {
+    topic: string;
+    niche: string;
+    country: string;
+    platform: string;
+    signals: ViralSignals;
+  };
+  analysis: Omit<ViralAnalysis, "source" | "sourceUrls" | "record">;
+  source: "manual";
+  sourceUrls: string[];
 };
 
 export async function analyzeViralOpportunity(input: {
@@ -41,4 +57,11 @@ export async function analyzeViralOpportunity(input: {
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(String(payload.error || "Não foi possível analisar a oportunidade."));
   return payload as ViralAnalysis;
+}
+
+export async function listViralOpportunities(): Promise<ViralOpportunityRecord[]> {
+  const response = await fetch("/api/viral-intelligence");
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(String(payload.error || "Não foi possível carregar o histórico."));
+  return Array.isArray(payload.opportunities) ? payload.opportunities as ViralOpportunityRecord[] : [];
 }
