@@ -1667,6 +1667,9 @@ export const pt = {
   "direto.todasOk": "Publicado em todas as contas selecionadas! 🚀",
   "direto.todasFalharam": "Falhou em todas as contas — veja os detalhes abaixo.",
   "direto.parcial": "Publicado com {quantas} falha(s) — veja os detalhes abaixo.",
+  "criativos.animar": "Animar",
+  "criativos.animarDica": "Abre o Estúdio de Vídeo com este criativo já carregado. O vídeo é gerado lá, onde ficam o modelo, a duração e o aviso de custo.",
+  "criativos.abrir": "Abrir em tamanho real",
   "idioma.rotulo": "Idioma",
 } as const;
 
