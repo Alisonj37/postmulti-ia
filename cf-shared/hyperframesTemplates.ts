@@ -116,6 +116,8 @@ export interface TemplateInput {
   motion?: MotionEffect;
   transition?: TransitionKind;
   scenes?: TemplateSceneInput[];
+  /** Montagem manual divide o vídeo em slots iguais, sem alterar o padrão editorial automático. */
+  equalSceneTiming?: boolean;
   width: number;
   height: number;
   durationSeconds: number;
@@ -225,7 +227,7 @@ export interface SceneTiming {
 }
 
 /** Distribui de uma a dez cenas sem inventar cenas extras em vídeos curtos. */
-export function buildAdaptiveTimeline(durationSeconds: number, sceneCount = 3): SceneTiming[] {
+export function buildAdaptiveTimeline(durationSeconds: number, sceneCount = 3, equalTiming = false): SceneTiming[] {
   // A duração pode crescer um pouco além da escolhida quando a fala real exige
   // isso. Cortar a última frase para obedecer um número do seletor é sempre
   // pior do que preservar alguns décimos de segundo da cena final.
@@ -234,7 +236,15 @@ export function buildAdaptiveTimeline(durationSeconds: number, sceneCount = 3): 
   const transitionSeconds = Math.min(0.4, Math.max(0.2, total * 0.03));
   const logical: Array<{ role: SceneTiming["role"]; start: number; end: number }> = [];
 
-  if (count === 1) {
+  if (equalTiming) {
+    for (let index = 0; index < count; index += 1) {
+      logical.push({
+        role: index === 0 ? "hook" : index === count - 1 ? "closing" : "content",
+        start: total * index / count,
+        end: total * (index + 1) / count,
+      });
+    }
+  } else if (count === 1) {
     logical.push({ role: "hook", start: 0, end: total });
   } else if (count === 2) {
     const split = Math.round(total * 0.58 * 1000) / 1000;
@@ -597,7 +607,7 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
     entrada.narrationSeconds,
     entrada.timedCaptions || [],
   );
-  const timeline = buildAdaptiveTimeline(total, scenes.length);
+  const timeline = buildAdaptiveTimeline(total, scenes.length, entrada.equalSceneTiming);
   const blocks = timeline.map((timing, index) => renderScene(scenes[index] || {}, timing, width, index * 10));
   const tweens = timeline.map((timing, index) =>
     sceneTweens(scenes[index] || {}, timing, width, index === timeline.length - 1),

@@ -101,7 +101,7 @@ const POLL_MS = 3000;
 const RECOVERY_KEY = "pmia_hyperframes_recovery";
 
 /** Estados em que ainda faz sentido continuar perguntando. */
-const VIVOS = ["queued", "preparing", "rendering", "uploading"];
+const VIVOS = ["queued", "preparing", "rendering", "uploading", "cancelling"];
 const BYTEPLUS_IMAGE_MODELS = [{ id: "seedream-4-5-251128", label: "Seedream 4.5 — melhor qualidade" }, { id: "seedream-4-0-250828", label: "Seedream 4.0 — reserva" }];
 const BYTEPLUS_VIDEO_MODELS = [{ id: "seedance-1-5-pro-251215", label: "Seedance 1.5 Pro — melhor qualidade" }, { id: "seedance-1-0-pro-250528", label: "Seedance 1.0 Pro — reserva" }, { id: "seedance-1-0-pro-fast-251015", label: "Seedance 1.0 Pro Fast — mais rápido" }];
 
@@ -182,6 +182,8 @@ export default function HyperframesStudio() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [loadingProject, setLoadingProject] = useState(false);
   const [job, setJob] = useState<RenderJob | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
+  const [pollAttempt, setPollAttempt] = useState(0);
   const [enviando, setEnviando] = useState(false);
   const [desligado, setDesligado] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -262,6 +264,9 @@ export default function HyperframesStudio() {
         captions,
         timedCaptions: legendasCronometradas,
         scenes: scenes.length >= 1 ? scenes.filter(cenaAprovada) : undefined,
+        // Cenas montadas manualmente ocupam intervalos iguais: o tempo
+        // escolhido por cena continua sendo respeitado também no render final.
+        equalSceneTiming: scenes.length >= 1,
         width: formato.width,
         height: formato.height,
         durationSeconds: duracao,
@@ -909,21 +914,60 @@ export default function HyperframesStudio() {
     });
   }, [scenes, updateSceneByJobId]);
 
-  // Enquanto o render acontece no servidor, a tela volta para perguntar. Sair
-  // da página e voltar não perde nada: o estado mora no KV, não aqui.
+  // Mantém o ID somente nesta aba. Fechar/reabrir a página não cria outro job
+  // nem outra cobrança: a tela retoma o acompanhamento do trabalho existente.
+  useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(RECOVERY_KEY);
+      if (!raw) return;
+      const saved = JSON.parse(raw) as { jobId?: string };
+      if (!saved.jobId) return;
+      void getRenderStatus(saved.jobId)
+        .then(({ job: recovered }) => setJob(recovered))
+        .catch(() => sessionStorage.removeItem(RECOVERY_KEY));
+    } catch {
+      sessionStorage.removeItem(RECOVERY_KEY);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!job) return;
+    if (VIVOS.includes(job.status)) sessionStorage.setItem(RECOVERY_KEY, JSON.stringify({ jobId: job.jobId }));
+    else sessionStorage.removeItem(RECOVERY_KEY);
+  }, [job]);
+
+  // Uma consulta por vez, com erro visível e pausa após falhas consecutivas.
+  // setInterval assíncrono poderia empilhar consultas lentas e aplicar uma
+  // resposta velha por cima de uma nova.
   useEffect(() => {
     if (!rodando || !job) return;
     const id = job.jobId;
-    const t = setInterval(async () => {
+    let active = true;
+    let failures = 0;
+    let timer: number | undefined;
+
+    const poll = async () => {
       try {
         const { job: atual } = await getRenderStatus(id);
+        if (!active) return;
+        failures = 0;
+        setPollError(null);
         setJob(atual);
       } catch {
-        /* falha de rede numa consulta não deve derrubar o acompanhamento */
+        if (!active) return;
+        failures += 1;
+        setPollError(`Não foi possível atualizar o andamento (${failures}/5). O render continua no servidor.`);
+        if (failures >= 5) return;
       }
-    }, POLL_MS);
-    return () => clearInterval(t);
-  }, [rodando, job]);
+      if (active) timer = window.setTimeout(poll, POLL_MS);
+    };
+
+    void poll();
+    return () => {
+      active = false;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [rodando, job?.jobId, pollAttempt]);
 
   const cancelarRenderizacao = useCallback(async () => {
     if (!job || !VIVOS.includes(job.status)) return;
@@ -951,6 +995,7 @@ export default function HyperframesStudio() {
         if (r.reaproveitado) {
           toast.info(t("hf.jaEmAndamento"));
         }
+        setPollError(null);
         setJob({ jobId: r.jobId, status: r.status, progress: 0 });
       } catch (e) {
         if (e instanceof ModuloDesligado) setDesligado(e.comoLigar);
@@ -1732,6 +1777,12 @@ export default function HyperframesStudio() {
             )}
           </div>
 
+          {pollError && job && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-foreground space-y-2">
+              <p>{pollError}</p>
+              <Button type="button" size="sm" variant="outline" onClick={() => { setPollError(null); setPollAttempt((current) => current + 1); }}>Tentar novamente</Button>
+            </div>
+          )}
           {job && <EstadoDoRender job={job} titulo={title} />}
         </div>
       </div>
