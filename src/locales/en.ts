@@ -673,8 +673,6 @@ export const en: Dicionario = {
   "cs.ajudaCurto": "A single call — faster and cheaper.",
   "cs.ajudaLongo": "Written in parts: outline first, then each section. Takes longer and does not get cut off halfway.",
   "cs.videoNoArtigo": "Video inside the article",
-  "cs.emBreveTitulo": "Not available yet — automatic generation gets its own phase",
-  "cs.gerarAutomatico": "Generate automatically (coming soon)",
   "cs.colarLinkVideo": "Paste a video link",
   "cs.gerarDepois": "Generate later",
   "cs.semVideo": "No video",
@@ -1111,6 +1109,24 @@ export const en: Dicionario = {
   "apis.testeSemChave": "Save the key before testing it.",
   "apis.testeSemChaveMeta": "Meta needs both the App ID and the App Secret saved before it can be tested.",
   "apis.testeFalhou": "Could not run the test right now.",
+
+  // ── Content Studio: AI-generated video ────────────────────────────────────
+  "cs.gerarAutomaticoNovo": "Generate with AI",
+  "cs.gerandoVideo": "Generating the video... (1 to 3 minutes)",
+  "cs.gerarVideoAgora": "Generate the article's video",
+  "cs.videoGerado": "Video generated and placed in the article.",
+  "cs.erroGerarVideo": "Could not generate the video.",
+  "cs.videoPrecisaTema": "Write the article topic before generating the video.",
+  "cs.videoPrecisaKie": "Register your Kie.ai key under Settings to generate video.",
+  "cs.videoAutoAjuda": "Uses your Kie.ai key and spends your credit. Takes 1 to 3 minutes, and the video goes right below the quick answer.",
+  "cs.videoAutoPronto": "Done. Check it before publishing:",
+  "cs.trocarVideo": "Generate another",
+
+  // ── Scene editor: undo and redo ───────────────────────────────────────────
+  "hf.desfazer": "Undo",
+  "hf.refazer": "Redo",
+  "hf.desfazerAtalho": "Undo (Ctrl+Z)",
+  "hf.refazerAtalho": "Redo (Ctrl+Shift+Z)",
 
   // ── Language picker ───────────────────────────────────────────────────────
   "idioma.rotulo": "Language",

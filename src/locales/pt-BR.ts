@@ -683,8 +683,6 @@ export const pt = {
   "cs.ajudaCurto": "Uma chamada só — mais rápido e mais barato.",
   "cs.ajudaLongo": "Escrito por partes: pauta primeiro, depois cada seção. Demora mais e não corta no meio.",
   "cs.videoNoArtigo": "Vídeo dentro do artigo",
-  "cs.emBreveTitulo": "Ainda não disponível — a geração automática entra numa fase própria",
-  "cs.gerarAutomatico": "Gerar automático (em breve)",
   "cs.colarLinkVideo": "Colar link de um vídeo",
   "cs.gerarDepois": "Gerar depois",
   "cs.semVideo": "Sem vídeo",
@@ -1121,6 +1119,24 @@ export const pt = {
   "apis.testeSemChave": "Salve a chave antes de testar.",
   "apis.testeSemChaveMeta": "A Meta precisa do App ID e do App Secret salvos para poder testar.",
   "apis.testeFalhou": "Não deu para testar agora.",
+
+  // ── Content Studio: vídeo gerado por IA ───────────────────────────────────
+  "cs.gerarAutomaticoNovo": "Gerar com IA",
+  "cs.gerandoVideo": "Gerando o vídeo... (1 a 3 minutos)",
+  "cs.gerarVideoAgora": "Gerar o vídeo do artigo",
+  "cs.videoGerado": "Vídeo gerado e encaixado no artigo.",
+  "cs.erroGerarVideo": "Não deu para gerar o vídeo.",
+  "cs.videoPrecisaTema": "Escreva o tema do artigo antes de gerar o vídeo.",
+  "cs.videoPrecisaKie": "Cadastre a chave do Kie.ai em Configurações para gerar vídeo.",
+  "cs.videoAutoAjuda": "Usa a sua chave do Kie.ai e gasta crédito seu. Leva de 1 a 3 minutos, e o vídeo entra logo abaixo da resposta rápida.",
+  "cs.videoAutoPronto": "Pronto. Confira antes de publicar:",
+  "cs.trocarVideo": "Gerar outro",
+
+  // ── Editor de cenas: desfazer e refazer ───────────────────────────────────
+  "hf.desfazer": "Desfazer",
+  "hf.refazer": "Refazer",
+  "hf.desfazerAtalho": "Desfazer (Ctrl+Z)",
+  "hf.refazerAtalho": "Refazer (Ctrl+Shift+Z)",
 
   // ── Seletor de idioma ─────────────────────────────────────────────────────
   "idioma.rotulo": "Idioma",

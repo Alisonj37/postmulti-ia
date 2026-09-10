@@ -66,6 +66,7 @@ import { findInCatalog, ambiguousMatches, type AffiliateLink } from "../../cf-sh
 import { apiFetch } from "@/lib/apiClient";
 import { ContentAutomationPanel } from "@/components/content-studio/ContentAutomationPanel";
 import { useIdioma } from "@/contexts/IdiomaContext";
+import { generateAIVideo, isKieConfigured } from "@/services/kieai";
 import { Destacado } from "@/components/Destacado";
 import type { ChaveDeTexto } from "@/lib/i18n";
 
@@ -150,8 +151,11 @@ export default function ContentStudio() {
   // Três modos, e a geração automática ainda não existe: ela custa tempo de
   // máquina e dinheiro por artigo, então não pode ser efeito colateral de
   // clicar em "gerar". Fica anunciada e desligada até ter fase própria.
-  const [videoMode, setVideoMode] = useState<"none" | "link" | "later">("none");
+  // "auto" é o modo que gera o vídeo aqui mesmo. Ele existia como botão
+  // desabilitado com a etiqueta "em breve"; agora é um modo de verdade.
+  const [videoMode, setVideoMode] = useState<"none" | "link" | "later" | "auto">("none");
   const [videoUrl, setVideoUrl] = useState("");
+  const [gerandoVideo, setGerandoVideo] = useState(false);
   const [socialChannel, setSocialChannel] = useState<SocialChannel>("instagram");
   const [socialBusy, setSocialBusy] = useState(false);
   const [stats, setStats] = useState<{ summary: EventSummary; semCliques: { slug: string; title?: string }[]; totalPublicados: number } | null>(null);
@@ -451,8 +455,52 @@ export default function ContentStudio() {
     }
   };
 
+  /**
+   * Gera o vídeo do artigo, de verdade.
+   *
+   * Este botão existia DESABILITADO, com a etiqueta "em breve" — uma promessa
+   * que a tela fazia e não cumpria. O motor já existia (`generateAIVideo`, o
+   * mesmo que o Estúdio de Vídeo usa): só não estava ligado aqui.
+   *
+   * O prompt sai do TEMA, e não do artigo pronto: assim dá para gerar o vídeo
+   * enquanto o texto ainda está sendo escrito, em vez de esperar as duas
+   * coisas em série.
+   */
+  const handleGerarVideo = async () => {
+    const tema = topic.trim();
+    if (!tema) {
+      toast.error(t("cs.videoPrecisaTema"));
+      return;
+    }
+    // A chave é do cliente, e o crédito também: sem ela, dizer o que falta é
+    // melhor do que deixar a chamada falhar com erro do provedor.
+    if (!(await isKieConfigured())) {
+      toast.error(t("cs.videoPrecisaKie"), { duration: 10000 });
+      return;
+    }
+    setGerandoVideo(true);
+    try {
+      const url = await generateAIVideo({
+        prompt: [tema, keyword.trim(), "cinematic, professional, no text overlay"].filter(Boolean).join(". "),
+        aspectRatio: "16:9",
+      });
+      // Cai no MESMO caminho do modo "colar link": o vídeo gerado é um .mp4
+      // como qualquer outro, e reaproveitar o caminho evita um segundo jeito
+      // de encaixar vídeo no artigo.
+      setVideoUrl(url);
+      toast.success(t("cs.videoGerado"));
+    } catch (erro) {
+      toast.error(erro instanceof Error ? erro.message : t("cs.erroGerarVideo"), { duration: 12000 });
+    } finally {
+      setGerandoVideo(false);
+    }
+  };
+
   const videoEmbed = useMemo(
-    () => (videoMode === "link" && videoUrl.trim() ? buildVideoEmbed(videoUrl) : null),
+    // "auto" entra aqui JUNTO com "link": o vídeo gerado é um .mp4 como
+    // qualquer outro. Sem esta linha o vídeo seria gerado, apareceria na
+    // prévia do painel e NÃO entraria no artigo — o motor ligado a nada.
+    () => ((videoMode === "link" || videoMode === "auto") && videoUrl.trim() ? buildVideoEmbed(videoUrl) : null),
     [videoMode, videoUrl],
   );
 
@@ -1119,14 +1167,8 @@ export default function ContentStudio() {
             {t("cs.videoNoArtigo")}
           </Label>
           <div className="flex flex-wrap gap-2">
-            <button
-              disabled
-              title={t("cs.emBreveTitulo")}
-              className="px-3 py-1.5 rounded-lg border border-border text-xs text-muted-foreground opacity-50 cursor-not-allowed"
-            >
-              {t("cs.gerarAutomatico")}
-            </button>
             {([
+              ["auto", "cs.gerarAutomaticoNovo"],
               ["link", "cs.colarLinkVideo"],
               ["later", "cs.gerarDepois"],
               ["none", "cs.semVideo"],
@@ -1140,6 +1182,27 @@ export default function ContentStudio() {
               </button>
             ))}
           </div>
+
+          {videoMode === "auto" && (
+            <div className="space-y-2">
+              <p className="text-[11px] text-muted-foreground">{t("cs.videoAutoAjuda")}</p>
+              {videoUrl ? (
+                <div className="space-y-2">
+                  <p className="text-[11px] text-emerald-400">{t("cs.videoAutoPronto")}</p>
+                  <video src={videoUrl} controls className="h-40 rounded-lg border border-border" />
+                  <Button variant="outline" size="sm" className="gap-2 text-xs" onClick={handleGerarVideo} disabled={gerandoVideo}>
+                    {gerandoVideo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Video className="w-3.5 h-3.5" />}
+                    {gerandoVideo ? t("cs.gerandoVideo") : t("cs.trocarVideo")}
+                  </Button>
+                </div>
+              ) : (
+                <Button variant="outline" size="sm" className="gap-2 text-xs" onClick={handleGerarVideo} disabled={gerandoVideo}>
+                  {gerandoVideo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Video className="w-3.5 h-3.5" />}
+                  {gerandoVideo ? t("cs.gerandoVideo") : t("cs.gerarVideoAgora")}
+                </Button>
+              )}
+            </div>
+          )}
 
           {videoMode === "link" && (
             <div>

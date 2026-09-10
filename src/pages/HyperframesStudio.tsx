@@ -24,6 +24,8 @@ import {
   WandSparkles,
   RefreshCw,
   Trash2,
+  Undo2,
+  Redo2,
   ChevronDown,
   ArrowUp,
   ArrowDown,
@@ -86,6 +88,7 @@ import {
   updateProject,
   type RenderJob,
 } from "@/services/hyperframesService";
+import { useHistorico } from "@/hooks/useHistorico";
 
 /** De quanto em quanto tempo a tela pergunta como vai o render. */
 const POLL_MS = 3000;
@@ -146,7 +149,15 @@ export default function HyperframesStudio() {
   const [buscandoMusica, setBuscandoMusica] = useState(false);
   const [captions, setCaptions] = useState("");
   const [assetWarning, setAssetWarning] = useState<string | null>(null);
-  const [scenes, setScenes] = useState<StudioScene[]>([]);
+  // Desfazer/refazer no editor de cenas.
+  //
+  // A assinatura de `definir` é a do `useState`, então as treze chamadas que
+  // já mexiam em `setScenes` continuam iguais — mexer em treze lugares seria a
+  // chance de esquecer um, e um caminho de edição fora do histórico é pior que
+  // não ter histórico: a pessoa confia no Ctrl+Z e perde trabalho.
+  const historicoDeCenas = useHistorico<StudioScene[]>([]);
+  const scenes = historicoDeCenas.valor;
+  const setScenes = historicoDeCenas.definir;
   const [montandoCenas, setMontandoCenas] = useState(false);
   const [gerandoBytePlus, setGerandoBytePlus] = useState<"image" | "video" | null>(null);
   const [modeloImagem, setModeloImagem] = useState(BYTEPLUS_IMAGE_MODELS[0].id);
@@ -297,7 +308,7 @@ export default function HyperframesStudio() {
 
   const updateScene = useCallback((index: number, patch: Partial<StudioScene>) => {
     setScenes((current) => current.map((scene, sceneIndex) => (sceneIndex === index ? { ...scene, ...patch } : scene)));
-  }, []);
+  }, [setScenes]);
 
   /**
    * Salva a imagem gerada sem depender do render final. O fetch cria um Blob
@@ -451,7 +462,7 @@ export default function HyperframesStudio() {
     } finally {
       setGeneratingScript(false);
     }
-  }, [scriptTopic, duracao, scriptProvider, researchScript]);
+  }, [scriptTopic, duracao, scriptProvider, researchScript, setScenes]);
 
   const montarMinhasCenas = useCallback(() => {
     setJob(null);
@@ -475,7 +486,7 @@ export default function HyperframesStudio() {
     toast.success(
       `${planned.length} cenas preparadas para ${duracao}s (cerca de ${segundosPorCenaPropria}s por cena). Escolha os clipes ou imagens na Biblioteca.`,
     );
-  }, [script, duracao, brand, cta, logoUrl, quantidadeCenasProprias, segundosPorCenaPropria]);
+  }, [script, duracao, brand, cta, logoUrl, quantidadeCenasProprias, segundosPorCenaPropria, setScenes]);
 
   const montarCenasDoRoteiro = useCallback(async () => {
     if (!script.trim()) {
@@ -526,7 +537,7 @@ export default function HyperframesStudio() {
     } finally {
       setMontandoCenas(false);
     }
-  }, [script, duracao, brand, cta, logoUrl, formato]);
+  }, [script, duracao, brand, cta, logoUrl, formato, setScenes]);
 
   const montarCenasBytePlus = useCallback(
     async (kind: "image" | "video") => {
@@ -642,6 +653,7 @@ export default function HyperframesStudio() {
       elenco,
       cinema,
       t,
+      setScenes,
     ],
   );
 
@@ -897,6 +909,32 @@ export default function HyperframesStudio() {
                       {t("storyboard.aprovarTodas")}
                     </Button>
                   )}
+                  {/* Desfazer e refazer.
+                      Ficam ao lado de "Limpar" de propósito: é o botão que
+                      mais assusta desta barra, e ter a saída à vista muda o
+                      quanto a pessoa se arrisca a experimentar. */}
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="gap-1"
+                    disabled={!historicoDeCenas.podeDesfazer}
+                    onClick={historicoDeCenas.desfazer}
+                    title={t("hf.desfazerAtalho")}
+                  >
+                    <Undo2 className="w-3.5 h-3.5" /> {t("hf.desfazer")}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="gap-1"
+                    disabled={!historicoDeCenas.podeRefazer}
+                    onClick={historicoDeCenas.refazer}
+                    title={t("hf.refazerAtalho")}
+                  >
+                    <Redo2 className="w-3.5 h-3.5" /> {t("hf.refazer")}
+                  </Button>
                   <Button type="button" variant="ghost" size="sm" onClick={() => setScenes([])} className="gap-1">
                     <Trash2 className="w-3.5 h-3.5" /> Limpar
                   </Button>
