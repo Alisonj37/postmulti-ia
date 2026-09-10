@@ -4,13 +4,13 @@
 const TOKEN_KEY = "pmia_session";
 
 export function getSessionToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY);
+  try { return globalThis.localStorage?.getItem(TOKEN_KEY) || null; } catch { return null; }
 }
 export function setSessionToken(token: string): void {
-  localStorage.setItem(TOKEN_KEY, token);
+  try { globalThis.localStorage?.setItem(TOKEN_KEY, token); } catch { /* privacidade/SSR */ }
 }
 export function clearSessionToken(): void {
-  localStorage.removeItem(TOKEN_KEY);
+  try { globalThis.localStorage?.removeItem(TOKEN_KEY); } catch { /* privacidade/SSR */ }
 }
 
 /** Cheap client-side expiry check (server still enforces the signature). */

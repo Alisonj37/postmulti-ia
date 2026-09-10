@@ -1,8 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   audioMixStage,
+  fetchPublicAudio,
   finiteAudioInputArgs,
+  publicAudioUrl,
 } from "../../workers/hyperframes/container/audioMix.mjs";
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe("mixagem de áudio do HyperFrames", () => {
   it("limita a entrada em loop antes do -i para ela nunca ser infinita", () => {
@@ -37,5 +41,28 @@ describe("mixagem de áudio do HyperFrames", () => {
     expect(audioMixStage([{ kind: "narration" }, { kind: "music" }])).toBe(
       "mixando narração e música",
     );
+  });
+
+  it("bloqueia áudio da rede privada antes de tentar baixar", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    await expect(fetchPublicAudio("http://169.254.169.254/latest/meta-data"))
+      .rejects.toThrow(/rede privada/i);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("bloqueia redirect público que tenta chegar ao localhost", async () => {
+    const fetchSpy = vi.fn(async () => new Response(null, {
+      status: 302,
+      headers: { location: "http://127.0.0.1/faixa.mp3" },
+    }));
+    vi.stubGlobal("fetch", fetchSpy);
+    await expect(fetchPublicAudio("https://music.example/faixa.mp3"))
+      .rejects.toThrow(/rede privada/i);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("recusa protocolo local", () => {
+    expect(() => publicAudioUrl("file:///etc/passwd")).toThrow(/HTTP ou HTTPS/i);
   });
 });

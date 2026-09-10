@@ -215,6 +215,9 @@ interface StoredLinkedInAccount {
 }
 export interface Env extends AcessoEnv {
   MCP_ACCESS_TOKEN?: string;
+  HYPERFRAMES_SECRET?: string;
+  /** Escopo efêmero definido somente após autenticar um token MCP de cliente. */
+  PMIA_ACCOUNT_SCOPE?: string;
   /** "true" reabre o `?token=` na URL — desligado por padrão, ver authorizeMcp. */
   MCP_ALLOW_URL_TOKEN?: string;
   ZERNIO_API_KEY?: string;
@@ -4316,7 +4319,12 @@ async function toolHyperframes(env: Env, origin: string, path: string, method = 
   if (!env.MCP_ACCESS_TOKEN) throw new Error("MCP_ACCESS_TOKEN não está configurado.");
   const response = await fetch(`${origin}/api/hyperframes/${path}`, {
     method,
-    headers: { authorization: `Bearer ${env.MCP_ACCESS_TOKEN}`, ...(body ? { "content-type": "application/json" } : {}) },
+    headers: {
+      authorization: `Bearer ${env.MCP_ACCESS_TOKEN}`,
+      ...(env.PMIA_ACCOUNT_SCOPE ? { "x-pmia-account-scope": env.PMIA_ACCOUNT_SCOPE } : {}),
+      ...(env.PMIA_ACCOUNT_SCOPE && env.HYPERFRAMES_SECRET ? { "x-pmia-internal-secret": env.HYPERFRAMES_SECRET } : {}),
+      ...(body ? { "content-type": "application/json" } : {}),
+    },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await response.json().catch(() => ({}));
@@ -4328,7 +4336,7 @@ async function toolHyperframesBytePlus(env: Env, origin: string, body: Record<st
   if (!env.MCP_ACCESS_TOKEN) throw new Error("MCP_ACCESS_TOKEN não está configurado.");
   const response = await fetch(`${origin}/api/hyperframes-byteplus`, {
     method: "POST",
-    headers: { authorization: `Bearer ${env.MCP_ACCESS_TOKEN}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${env.MCP_ACCESS_TOKEN}`, "content-type": "application/json", ...(env.PMIA_ACCOUNT_SCOPE ? { "x-pmia-account-scope": env.PMIA_ACCOUNT_SCOPE } : {}), ...(env.PMIA_ACCOUNT_SCOPE && env.HYPERFRAMES_SECRET ? { "x-pmia-internal-secret": env.HYPERFRAMES_SECRET } : {}) },
     body: JSON.stringify(body),
   });
   const data = await response.json().catch(() => ({}));
@@ -4342,7 +4350,7 @@ async function toolHyperframesNarration(env: Env, origin: string, body: Record<s
   if (!env.MCP_ACCESS_TOKEN) throw new Error("MCP_ACCESS_TOKEN não está configurado.");
   const response = await fetch(`${origin}/api/hyperframes-tts`, {
     method: "POST",
-    headers: { authorization: `Bearer ${env.MCP_ACCESS_TOKEN}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${env.MCP_ACCESS_TOKEN}`, "content-type": "application/json", ...(env.PMIA_ACCOUNT_SCOPE ? { "x-pmia-account-scope": env.PMIA_ACCOUNT_SCOPE } : {}), ...(env.PMIA_ACCOUNT_SCOPE && env.HYPERFRAMES_SECRET ? { "x-pmia-internal-secret": env.HYPERFRAMES_SECRET } : {}) },
     body: JSON.stringify(body),
   });
   const data = await response.json().catch(() => ({}));
@@ -4808,7 +4816,7 @@ async function handleMcp(request: Request, env: Env): Promise<Response> {
     // do dono: sem isto, a ferramenta list_accounts do cliente devolveria as
     // contas conectadas do dono — um vazamento que o KV escopado não pega,
     // porque não passa pelo KV.
-    env = { ...env, PMIA_KV: doCliente, ZERNIO_API_KEY: await chaveGuardada(doCliente, "zernio") };
+    env = { ...env, PMIA_KV: doCliente, PMIA_ACCOUNT_SCOPE: quem.contaId, ZERNIO_API_KEY: await chaveGuardada(doCliente, "zernio") };
   }
 
   let message: JsonRpcRequest | JsonRpcRequest[];

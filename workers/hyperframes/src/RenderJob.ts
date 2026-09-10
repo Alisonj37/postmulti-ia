@@ -10,7 +10,8 @@ import { Container } from "@cloudflare/containers";
 import {
   PROGRESS,
   declaredLength,
-  jobKey,
+  scopedJobKey,
+  scopedKey,
   renderProbeFromHeaders,
   type RenderJobRecord,
   type RenderStatus,
@@ -24,6 +25,7 @@ export interface Env {
 
 interface StartPayload {
   jobId: string;
+  tenantId?: string;
   projectId?: string;
   /** Título/tema do projeto; acompanha o MP4, a capa e o download. */
   title?: string;
@@ -40,6 +42,8 @@ interface StartPayload {
   quality?: "draft" | "standard" | "high";
   /** Origem pública deste Worker, para o Container avisar progresso de volta. */
   selfOrigin?: string;
+  /** Origem pública do aplicativo, usada nas URLs persistidas da biblioteca. */
+  publicOrigin?: string;
 }
 
 const JOB_TTL_SECONDS = 60 * 60 * 24 * 7;
@@ -47,16 +51,16 @@ const JOB_TTL_SECONDS = 60 * 60 * 24 * 7;
 /**
  * Teto do render visto pelo Worker.
  *
- * O container tem o próprio prazo (RENDER_TIMEOUT_MS, 10 min). Este aqui é
+ * O container tem o próprio prazo (RENDER_TIMEOUT_MS, 14 min). Este aqui é
  * maior de propósito: se o container conseguir se matar sozinho, queremos a
  * mensagem DELE, que diz o que travou. Este é a rede de baixo, para o caso de
  * o próprio container não responder mais.
  */
-// O container faz duas fases consecutivas: até 10 min de captura do
-// HyperFrames e até 3 min de mux de áudio. Com 12 min aqui, um render que
+// O container faz duas fases consecutivas: até 14 min de captura do
+// HyperFrames e até 3 min de mux de áudio. Com 16 min aqui, um render que
 // chegou normalmente a "adicionando narração" era abortado antes de o
 // FFmpeg poder terminar. A margem adicional cobre probe e preparação.
-const CONTAINER_TIMEOUT_MS = 16 * 60 * 1000;
+const CONTAINER_TIMEOUT_MS = 19 * 60 * 1000;
 
 /** Falar uma frase leva segundos; um minuto é folga com sobra. */
 const TTS_TIMEOUT_MS = 60_000;
@@ -90,6 +94,13 @@ const UPLOAD_TIMEOUT_MS = 3 * 60 * 1000;
  * agido e não puderam.
  */
 const WATCHDOG_TIMEOUT_MS = CONTAINER_TIMEOUT_MS + UPLOAD_TIMEOUT_MS + 3 * 60 * 1000;
+const MAX_RETRIES = 3;
+const RETRY_DELAYS_SECONDS = [15, 45, 120];
+
+function transientFailure(error: unknown): boolean {
+  const message = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return /timeout|prazo|429|5\d\d|network|fetch|connection|disconnect|r2|stream|temporar|econn|container/.test(message);
+}
 
 class RenderCancelledError extends Error {
   constructor() {
@@ -137,8 +148,8 @@ function coverSvg(title: string, width = 1080, height = 1920): string {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#0f172a"/><stop offset=".52" stop-color="#1d4ed8"/><stop offset="1" stop-color="#7c3aed"/></linearGradient><filter id="b"><feGaussianBlur stdDeviation="60"/></filter></defs><rect width="100%" height="100%" fill="url(#g)"/><circle cx="${Math.round(width * .82)}" cy="${Math.round(height * .2)}" r="${Math.round(width * .28)}" fill="#22d3ee" opacity=".32" filter="url(#b)"/><circle cx="${Math.round(width * .18)}" cy="${Math.round(height * .82)}" r="${Math.round(width * .25)}" fill="#f472b6" opacity=".25" filter="url(#b)"/><rect x="8%" y="16%" width="58" height="8" rx="4" fill="#67e8f9"/><text x="8%" y="13%" fill="#bae6fd" font-family="Arial, sans-serif" font-size="${Math.max(22, Math.round(font * .32))}" font-weight="700" letter-spacing="3">POSTMULTI IA</text>${text}</svg>`;
 }
 
-async function setStatus(env: Env, jobId: string, patch: Partial<RenderJobRecord>): Promise<void> {
-  const key = jobKey(jobId);
+async function setStatus(env: Env, tenantId: string | undefined, jobId: string, patch: Partial<RenderJobRecord>): Promise<void> {
+  const key = scopedJobKey(tenantId, jobId);
   const raw = await env.PMIA_KV.get(key);
   const atual: Partial<RenderJobRecord> = raw ? JSON.parse(raw) : {};
   // Um callback ou uma etapa que chegou atrasada nunca pode ressuscitar um
@@ -146,6 +157,7 @@ async function setStatus(env: Env, jobId: string, patch: Partial<RenderJobRecord
   if (atual.status === "cancelled" && patch.status !== "cancelled") return;
   const proximo: RenderJobRecord = {
     jobId,
+    tenantId,
     status: "queued",
     progress: 0,
     retryCount: 0,
@@ -165,7 +177,7 @@ export class RenderJob extends Container<Env> {
   // de um render longo e a requisição morria sem virar erro. Na tela isso vira
   // barra girando para sempre.
   // Deve exceder o teto completo do job, inclusive a etapa de áudio.
-  sleepAfter = "26m";
+  sleepAfter = "32m";
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
@@ -209,16 +221,22 @@ export class RenderJob extends Container<Env> {
     this.activeRender = { jobId, cancel: () => controller.abort() };
 
     try {
+      const beforeRaw = await this.env.PMIA_KV.get(scopedJobKey(payload.tenantId, jobId));
+      const attempt = beforeRaw ? Number((JSON.parse(beforeRaw) as Partial<RenderJobRecord>).retryCount) || 0 : 0;
       // Ver WATCHDOG_TIMEOUT_MS acima. Agendado uma vez por render — cada
       // clique em "Renderizar" gera um jobId novo (e portanto um Durable
       // Object novo), então não há como um agendamento de uma tentativa
       // antiga atrapalhar esta. Dentro do try: uma falha ao agendar deve
       // reportar "failed", como qualquer outro passo do render.
-      await this.schedule(Math.ceil(WATCHDOG_TIMEOUT_MS / 1000), "onRenderWatchdog", { jobId });
+      await this.schedule(Math.ceil(WATCHDOG_TIMEOUT_MS / 1000), "onRenderWatchdog", {
+        jobId,
+        tenantId: payload.tenantId,
+        attempt,
+      });
 
-      if (await this.wasCancelled(jobId)) return;
+      if (await this.wasCancelled(payload.tenantId, jobId)) return;
       etapa = "preparing";
-      await setStatus(this.env, jobId, {
+      await setStatus(this.env, payload.tenantId, jobId, {
         status: etapa,
         progress: PROGRESS.preparing,
         stage: "montando a composição",
@@ -231,7 +249,7 @@ export class RenderJob extends Container<Env> {
       });
 
       etapa = "rendering";
-      await setStatus(this.env, jobId, { status: etapa, progress: PROGRESS.rendering, stage: "renderizando" });
+      await setStatus(this.env, payload.tenantId, jobId, { status: etapa, progress: PROGRESS.rendering, stage: "renderizando" });
 
       // Handle próprio para esta conexão: o `fetchComPrazo` abaixo já resolve
       // quando o container manda os cabeçalhos, mas o corpo (o vídeo) ainda
@@ -253,7 +271,7 @@ export class RenderJob extends Container<Env> {
             width: payload.width,
             height: payload.height,
             quality: payload.quality,
-            progressCallbackUrl: payload.selfOrigin ? `${payload.selfOrigin}/jobs/${jobId}/progress` : undefined,
+            progressCallbackUrl: payload.selfOrigin ? `${payload.selfOrigin}/jobs/${jobId}/progress${payload.tenantId ? `?tenantId=${encodeURIComponent(payload.tenantId)}` : ""}` : undefined,
             progressCallbackSecret: this.env.HYPERFRAMES_SECRET,
           }),
         }),
@@ -262,21 +280,21 @@ export class RenderJob extends Container<Env> {
         controleDoEnvio,
       );
 
-      if (await this.wasCancelled(jobId)) return;
+      if (await this.wasCancelled(payload.tenantId, jobId)) return;
       if (!resposta.ok) {
         const corpo = await resposta.text().catch(() => "");
         throw new Error(`O renderer respondeu ${resposta.status}: ${corpo.slice(0, 600)}`);
       }
 
       etapa = "uploading";
-      if (await this.wasCancelled(jobId)) return;
-      await setStatus(this.env, jobId, { status: etapa, progress: PROGRESS.uploading, stage: "salvando o vídeo" });
+      if (await this.wasCancelled(payload.tenantId, jobId)) return;
+      await setStatus(this.env, payload.tenantId, jobId, { status: etapa, progress: PROGRESS.uploading, stage: "salvando o vídeo" });
 
       // Hierarquia do plano (Fase 7), sem o nível de usuário: este aplicativo
       // tem um dono, não inquilinos. Ver docs/hyperframes-auditoria.md.
       const title = cleanTitle(payload.title);
       const downloadName = downloadNameFor(title);
-      const baseKey = `hyperframes/projects/${payload.projectId || "avulso"}/renders/${jobId}`;
+      const baseKey = `hyperframes/tenants/${payload.tenantId || "owner"}/projects/${payload.projectId || "avulso"}/renders/${jobId}`;
       const chave = `${baseKey}/output.mp4`;
       const coverKey = `${baseKey}/cover.svg`;
 
@@ -306,7 +324,22 @@ export class RenderJob extends Container<Env> {
         httpMetadata: { contentType: "image/svg+xml; charset=utf-8" },
       });
 
-      await setStatus(this.env, jobId, {
+      const publicOrigin = (payload.publicOrigin || "").replace(/\/$/, "");
+      if (publicOrigin) {
+        const mediaUrl = `${publicOrigin}/media/${chave}`;
+        await this.env.PMIA_KV.put(
+          scopedKey(payload.tenantId, `media_journal:${jobId}`),
+          JSON.stringify({
+            id: jobId, url: mediaUrl, kind: "video", title, source: "hyperframes", folder: "HyperFrames",
+            createdAt: new Date().toISOString(), storedKey: chave, storedUrl: mediaUrl,
+            thumbnailUrl: `${publicOrigin}/media/${coverKey}`,
+            width: outputProbe?.width ?? payload.width, height: outputProbe?.height ?? payload.height,
+          }),
+          { expirationTtl: JOB_TTL_SECONDS },
+        );
+      }
+
+      await setStatus(this.env, payload.tenantId, jobId, {
         status: "completed",
         progress: PROGRESS.completed,
         stage: "concluído",
@@ -327,13 +360,28 @@ export class RenderJob extends Container<Env> {
         fps: outputProbe?.fps ?? payload.fps,
       });
     } catch (e) {
-      if (e instanceof RenderCancelledError || controller.signal.aborted || (await this.wasCancelled(jobId))) {
-        await setStatus(this.env, jobId, { status: "cancelled", stage: "cancelado pelo usuário" });
+      if (e instanceof RenderCancelledError || controller.signal.aborted || (await this.wasCancelled(payload.tenantId, jobId))) {
+        await setStatus(this.env, payload.tenantId, jobId, { status: "cancelled", stage: "cancelado pelo usuário" });
+        return;
+      }
+      const raw = await this.env.PMIA_KV.get(scopedJobKey(payload.tenantId, jobId));
+      const atual = raw ? JSON.parse(raw) as Partial<RenderJobRecord> : {};
+      const retryCount = Number(atual.retryCount) || 0;
+      if (transientFailure(e) && retryCount < MAX_RETRIES) {
+        const nextRetry = retryCount + 1;
+        await setStatus(this.env, payload.tenantId, jobId, {
+          status: "queued",
+          progress: PROGRESS.queued,
+          retryCount: nextRetry,
+          stage: `nova tentativa ${nextRetry}/${MAX_RETRIES}`,
+          errorMessage: e instanceof Error ? e.message : "Falha temporária",
+        });
+        await this.schedule(RETRY_DELAYS_SECONDS[retryCount], "retryRender", { jobId, tenantId: payload.tenantId });
         return;
       }
       // failedStage guarda ONDE quebrou. Sem isso, "failed" sozinho manda a
       // pessoa procurar em todo lugar.
-      await setStatus(this.env, jobId, {
+      await setStatus(this.env, payload.tenantId, jobId, {
         status: "failed",
         failedStage: etapa,
         stage: "falhou",
@@ -344,8 +392,19 @@ export class RenderJob extends Container<Env> {
     }
   }
 
-  private async wasCancelled(jobId: string): Promise<boolean> {
-    const raw = await this.env.PMIA_KV.get(jobKey(jobId));
+  async retryRender(payload: { jobId: string; tenantId?: string }): Promise<void> {
+    const raw = await this.env.PMIA_KV.get(scopedKey(payload.tenantId, `hf_payload:${payload.jobId}`));
+    if (!raw) {
+      await setStatus(this.env, payload.tenantId, payload.jobId, {
+        status: "failed", stage: "falhou", errorMessage: "Dados da renderização expiraram antes da nova tentativa.",
+      });
+      return;
+    }
+    await this.render(JSON.parse(raw) as StartPayload);
+  }
+
+  private async wasCancelled(tenantId: string | undefined, jobId: string): Promise<boolean> {
+    const raw = await this.env.PMIA_KV.get(scopedJobKey(tenantId, jobId));
     if (!raw) return false;
     return (JSON.parse(raw) as Partial<RenderJobRecord>).status === "cancelled";
   }
@@ -360,18 +419,35 @@ export class RenderJob extends Container<Env> {
    * está "vivo" depois do teto — o sinal de que o resto do mecanismo não
    * conseguiu agir, porque o isolate que o hospedava não existe mais.
    */
-  async onRenderWatchdog(payload: { jobId: string }): Promise<void> {
-    const raw = await this.env.PMIA_KV.get(jobKey(payload.jobId));
+  async onRenderWatchdog(payload: { jobId: string; tenantId?: string; attempt?: number }): Promise<void> {
+    const raw = await this.env.PMIA_KV.get(scopedJobKey(payload.tenantId, payload.jobId));
     if (!raw) return;
     const atual = JSON.parse(raw) as Partial<RenderJobRecord>;
     if (atual.status && ["completed", "failed", "cancelled"].includes(atual.status)) return;
+    // Um watchdog de uma tentativa anterior não pode matar a seguinte. Como o
+    // jobId é o mesmo em todas, o contador é a identidade da tentativa.
+    if ((Number(atual.retryCount) || 0) !== (Number(payload.attempt) || 0)) return;
 
     this.activeRender?.cancel();
-    await setStatus(this.env, payload.jobId, {
-      status: "failed",
-      failedStage: atual.status,
-      stage: "falhou",
-      errorMessage: "A renderização não respondeu dentro do prazo máximo e foi encerrada. Tente novamente.",
+    const retryCount = Number(atual.retryCount) || 0;
+    if (retryCount < MAX_RETRIES) {
+      const nextRetry = retryCount + 1;
+      await setStatus(this.env, payload.tenantId, payload.jobId, {
+        status: "queued",
+        progress: PROGRESS.queued,
+        retryCount: nextRetry,
+        stage: `nova tentativa ${nextRetry}/${MAX_RETRIES} após timeout`,
+        errorMessage: "A tentativa anterior excedeu o prazo máximo.",
+      });
+      await this.schedule(RETRY_DELAYS_SECONDS[retryCount], "retryRender", {
+        jobId: payload.jobId,
+        tenantId: payload.tenantId,
+      });
+      return;
+    }
+    await setStatus(this.env, payload.tenantId, payload.jobId, {
+      status: "failed", failedStage: atual.status, stage: "falhou",
+      errorMessage: "A renderização excedeu o prazo máximo em todas as tentativas.",
     });
   }
 

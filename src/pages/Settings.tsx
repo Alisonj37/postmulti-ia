@@ -5,7 +5,6 @@ import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
 import {
   validateApiKey,
-  invalidateApiKeyCache,
   getAllApiKeys,
   setApiKeyLocal,
   removeApiKeyLocal,
@@ -380,17 +379,14 @@ export default function Settings() {
       }
 
       const syncedToServer = await setApiKeyLocal(cfg.apiKeyName, value);
-      invalidateApiKeyCache(cfg.apiKeyName);
-      setSavedKeys((prev) => ({ ...prev, [cfg.apiKeyName]: value }));
-      setInputValues((prev) => ({ ...prev, [id]: "" }));
       if (syncedToServer) {
+        await syncApiKeysFromServer();
+        setSavedKeys(getAllApiKeys());
+        setInputValues((prev) => ({ ...prev, [id]: "" }));
         toast.success(`✅ ${result.message} — Chave salva com sucesso`);
       } else {
-        // Salvou só neste navegador — funções do servidor (create_article, o
-        // MCP, publicação automática) ainda não enxergam esta chave. Silenciar
-        // isso foi o que fez a tag de afiliado da Amazon "sumir" sem aviso.
         toast.error(
-          `⚠️ ${cfg.label} salva só neste navegador — não sincronizou com o servidor. Funções automáticas (Content Studio, MCP) ainda não vão usar esta chave. Verifique sua conexão e salve de novo.`,
+          `⚠️ ${cfg.label} não foi salva no servidor. Verifique sua conexão e tente novamente.`,
           { duration: 14000 },
         );
       }
@@ -437,18 +433,17 @@ export default function Settings() {
     const cfg = API_KEYS_CONFIG.find((c) => c.id === id)!;
     try {
       const syncedToServer = await removeApiKeyLocal(cfg.apiKeyName);
-      setSavedKeys((prev) => {
-        const next = { ...prev };
-        delete next[cfg.apiKeyName];
-        return next;
-      });
-      setInputValues((prev) => ({ ...prev, [id]: "" }));
-      setValidation((prev) => ({ ...prev, [id]: null }));
-      invalidateApiKeyCache(cfg.apiKeyName);
       if (syncedToServer) {
+        setSavedKeys((prev) => {
+          const next = { ...prev };
+          delete next[cfg.apiKeyName];
+          return next;
+        });
+        setInputValues((prev) => ({ ...prev, [id]: "" }));
+        setValidation((prev) => ({ ...prev, [id]: null }));
         toast.success(`Chave ${cfg.label} removida`);
       } else {
-        toast.error(`⚠️ ${cfg.label} removida só neste navegador — não sincronizou com o servidor. O servidor ainda pode continuar usando o valor antigo.`, { duration: 14000 });
+        toast.error(`⚠️ ${cfg.label} não foi removida do servidor. Tente novamente.`, { duration: 14000 });
       }
     } catch (err) {
       console.error("Error removing key:", err);

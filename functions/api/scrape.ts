@@ -2,12 +2,10 @@
 // via Jina AI, Firecrawl, Tavily or Exa. Keys are sent in the request body
 // (managed in Settings), same pattern as generate-image.ts. Route: /api/scrape
 
-import { requireSession } from "../../cf-shared/session";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { extractUrl, searchQuery, extractAuto, searchAuto, PROVIDERS, type ScrapeKeys, type Provider, type SearchTopic } from "../../cf-shared/scraping";
 
-interface Env {
-  APP_PASSWORD?: string;
-}
+type Env = AcessoEnv;
 
 const cors: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -26,7 +24,8 @@ function isProvider(value: unknown): value is Provider {
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+  const identidade = await identificar(request, env);
+  if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
   try {
     const body = (await request.json()) as {
@@ -34,11 +33,18 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       provider?: string;
       target?: string;
       topic?: string;
-      keys?: ScrapeKeys;
     };
     const mode = body.mode === "search" ? "search" : "extract";
     const target = String(body.target || "").trim();
-    const keys = body.keys || {};
+    const kv = kvDoPedido(env, identidade);
+    const blob = await kv?.get("api_keys");
+    const stored = blob ? JSON.parse(blob) as Record<string, string> : {};
+    const keys: ScrapeKeys = {
+      jina: stored.jina,
+      firecrawl: stored.firecrawl,
+      tavily: stored.tavily,
+      exa: stored.exa,
+    };
 
     if (!target) {
       return json({ error: mode === "search" ? "Informe a palavra-chave ou pergunta" : "Informe a URL" }, 400);

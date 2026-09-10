@@ -3,7 +3,7 @@
 // Exa. Keys are read from Settings (synced via apiKeyService) and sent to the
 // server per-call, same pattern used by image/video generation.
 import { apiFetch } from "@/lib/apiClient";
-import { getApiKey } from "./apiKeyService";
+import { getAllApiKeys, syncApiKeysFromServer } from "./apiKeyService";
 
 export type ScrapeProvider = "auto" | "jina" | "firecrawl" | "tavily" | "exa";
 
@@ -28,17 +28,13 @@ interface ScrapeKeys {
 }
 
 async function gatherKeys(): Promise<ScrapeKeys> {
-  const [jina, tavily, firecrawl, exa] = await Promise.all([
-    getApiKey("jina"),
-    getApiKey("tavily"),
-    getApiKey("firecrawl"),
-    getApiKey("exa"),
-  ]);
+  await syncApiKeysFromServer();
+  const configured = getAllApiKeys();
   return {
-    jina: jina || undefined,
-    tavily: tavily || undefined,
-    firecrawl: firecrawl || undefined,
-    exa: exa || undefined,
+    jina: configured.jina ? "configured" : undefined,
+    tavily: configured.tavily ? "configured" : undefined,
+    firecrawl: configured.firecrawl ? "configured" : undefined,
+    exa: configured.exa ? "configured" : undefined,
   };
 }
 
@@ -57,11 +53,10 @@ export async function configuredProviders(): Promise<Record<Exclude<ScrapeProvid
 export type SearchTopic = "web" | "news" | "finance";
 
 async function callScrape<T>(mode: "extract" | "search", provider: ScrapeProvider, target: string, topic?: SearchTopic): Promise<T> {
-  const keys = await gatherKeys();
   const res = await apiFetch("/api/scrape", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ mode, provider: provider === "auto" ? undefined : provider, target, topic, keys }),
+    body: JSON.stringify({ mode, provider: provider === "auto" ? undefined : provider, target, topic }),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);

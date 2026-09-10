@@ -23,10 +23,11 @@ describe("estimativa do custo de render", () => {
     expect(estimarCusto(60).estimativaS).toBeLessThan(estimarCusto(30).estimativaS * 2);
   });
 
-  it("um vídeo de 10s cabe folgado; um de 60s não cabe", () => {
-    // O ponto real de produção: um vídeo de ~55s morreu no teto de 10 minutos.
+  it("vídeos de 10s e 60s cabem no novo teto de 14 minutos", () => {
+    // O teto antigo de 10 minutos matou um vídeo de ~55s. O novo teto foi
+    // dimensionado para cobrir os 60s permitidos pela interface.
     expect(estimarCusto(10).passaDoPrazo).toBe(false);
-    expect(estimarCusto(60).passaDoPrazo).toBe(true);
+    expect(estimarCusto(60).passaDoPrazo).toBe(false);
   });
 
   it("o limite fica onde a medição diz, e não num número redondo escolhido à mão", () => {

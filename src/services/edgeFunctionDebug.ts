@@ -2,7 +2,6 @@
 // and the API keys saved in Settings. Replaces the old Supabase edge invoker.
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/apiClient";
-import { getAllApiKeys } from "./apiKeyService";
 
 interface InvokeResult<T = unknown> {
   data: T | null;
@@ -30,29 +29,15 @@ export function edgeErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
-// Map the stored key names to the body fields the functions expect.
-function keysForBody(): Record<string, string> {
-  const k = getAllApiKeys();
-  const out: Record<string, string> = {};
-  if (k.openai) out.openaiApiKey = k.openai;
-  if (k.openrouter) out.openrouterApiKey = k.openrouter;
-  if (k.did) out.didApiKey = k.did;
-  if (k.kieai) out.kieaiApiKey = k.kieai;
-  if (k.markupgo) out.markupgoApiKey = k.markupgo;
-  return out;
-}
-
 export async function invokeEdgeFunction<T = unknown>(
   functionName: string,
   body: Record<string, unknown>
 ): Promise<InvokeResult<T>> {
-  console.log(`[API] Chamando "/api/${functionName}"`, body);
-
   try {
     const res = await apiFetch(`/api/${functionName}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...keysForBody(), ...body }),
+      body: JSON.stringify(body),
     });
 
     const data = await res.json().catch(() => null);
@@ -78,12 +63,11 @@ export async function invokeEdgeFunction<T = unknown>(
   }
 }
 
-/** API keys for edge-function calls, now sourced from Settings (localStorage). */
+/** Compatibilidade: funções de servidor leem as chaves diretamente do KV. */
 export async function fetchApiKeysForEdge(): Promise<{
   openaiApiKey?: string;
   openrouterApiKey?: string;
   kieaiApiKey?: string;
 }> {
-  const k = getAllApiKeys();
-  return { openaiApiKey: k.openai, openrouterApiKey: k.openrouter, kieaiApiKey: k.kieai };
+  return {};
 }

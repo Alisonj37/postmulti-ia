@@ -41,6 +41,23 @@ async function readAll(kv: KVNamespace | undefined): Promise<Record<string, stri
   }
 }
 
+// Estes valores são configuração pública/identificadores, não credenciais.
+// Somente eles podem voltar ao navegador. Todo o restante permanece no KV.
+const CLIENT_READABLE = new Set([
+  "amazon_associate_tag", "ml_matt_word", "ml_matt_tool", "ml_auto_link",
+  "amazon_scraped_images", "modelo_servidor", "rapidapi_host",
+  "markupgo_template", "markupgo_template_cover", "markupgo_template_content",
+  "markupgo_template_cta", "cloudinary_cloud", "cloudinary_preset",
+  "byteplus_image_model", "byteplus_video_model",
+]);
+
+function publicState(keys: Record<string, string>) {
+  return {
+    configured: Object.fromEntries(Object.entries(keys).map(([name, value]) => [name, Boolean(value)])),
+    values: Object.fromEntries(Object.entries(keys).filter(([name]) => CLIENT_READABLE.has(name))),
+  };
+}
+
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
@@ -55,7 +72,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   if (request.method === "GET") {
     const keys = await readAll(kv);
-    return json({ kvConfigured, keys });
+    return json({ kvConfigured, ...publicState(keys) });
   }
 
   if (!kvConfigured) {
@@ -69,14 +86,14 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       if (body.keys && typeof body.keys === "object") {
         // Full replace
         await kv!.put(KV_KEY, JSON.stringify(body.keys));
-        return json({ ok: true, kvConfigured, keys: body.keys });
+        return json({ ok: true, kvConfigured, ...publicState(body.keys as Record<string, string>) });
       }
       const name = String(body.name || "").trim();
       const value = String(body.value || "");
       if (!name) return json({ error: "name é obrigatório" }, 400);
       map[name] = value;
       await kv!.put(KV_KEY, JSON.stringify(map));
-      return json({ ok: true, kvConfigured, keys: map });
+      return json({ ok: true, kvConfigured, ...publicState(map) });
     }
 
     if (request.method === "DELETE") {
@@ -85,7 +102,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       const map = await readAll(kv);
       if (name) delete map[name];
       await kv!.put(KV_KEY, JSON.stringify(map));
-      return json({ ok: true, kvConfigured, keys: map });
+      return json({ ok: true, kvConfigured, ...publicState(map) });
     }
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : "Erro desconhecido" }, 500);

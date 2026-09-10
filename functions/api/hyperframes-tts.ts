@@ -14,7 +14,7 @@
 // consiga buscar depois. Guardar no R2 aqui resolve as duas coisas de uma vez.
 
 import { hyperframesEnabled } from "../../cf-shared/hyperframes";
-import { requireSession } from "../../cf-shared/session";
+import { contaDaIdentidade, identificar, type AcessoEnv } from "../../cf-shared/acesso";
 import { fetchWithTimeout } from "../../cf-shared/timeout";
 
 interface R2Bucket {
@@ -25,8 +25,7 @@ interface R2Bucket {
   ): Promise<unknown>;
 }
 
-interface Env {
-  APP_PASSWORD?: string;
+interface Env extends AcessoEnv {
   /** Mesmo token que autentica o MCP; permite que a ferramenta use a rota sem cookie. */
   MCP_ACCESS_TOKEN?: string;
   HYPERFRAMES_ENABLED?: string;
@@ -81,9 +80,16 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const bearer = request.headers.get("authorization") || "";
   const autorizadoPeloMcp =
     Boolean(env.MCP_ACCESS_TOKEN) && bearer === `Bearer ${env.MCP_ACCESS_TOKEN}`;
-  if (!autorizadoPeloMcp && !(await requireSession(request, env))) {
+  const identidade = await identificar(request, env);
+  if (!autorizadoPeloMcp && !identidade) {
     return json({ error: "Não autorizado — faça login" }, 401);
   }
+  const internalSecret = request.headers.get("x-pmia-internal-secret") || "";
+  const requestedScope = request.headers.get("x-pmia-account-scope") || "";
+  const internalScope = autorizadoPeloMcp && !!env.HYPERFRAMES_SECRET && internalSecret === env.HYPERFRAMES_SECRET
+    ? requestedScope.trim()
+    : "";
+  const tenantId = internalScope || contaDaIdentidade(identidade) || "owner";
 
   if (!env.HYPERFRAMES_WORKER_URL || !env.HYPERFRAMES_SECRET) {
     return json(
@@ -135,7 +141,8 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   }
 
   const bytes = bytesDeBase64(dados.audioBase64);
-  const chave = `hyperframes/narracao/${crypto.randomUUID()}.mp3`;
+  const tenantPath = tenantId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 100) || "owner";
+  const chave = `hyperframes/tenants/${tenantPath}/narracao/${crypto.randomUUID()}.mp3`;
   try {
     await env.PMIA_MEDIA.put(chave, bytes, { httpMetadata: { contentType: "audio/mpeg" } });
   } catch (e) {

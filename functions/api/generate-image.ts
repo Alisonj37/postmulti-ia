@@ -143,9 +143,9 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       return json({ error: "Escreva o conteúdo do post primeiro" }, 400);
     }
     const keys: Keys = {
-      openai: (b.openaiApiKey || "").trim() || null,
-      openrouter: (b.openrouterApiKey || "").trim() || null,
-      kieai: (b.kieaiApiKey || "").trim() || null,
+      openai: await getStoredKey(kv, "openai"),
+      openrouter: await getStoredKey(kv, "openrouter"),
+      kieai: await getStoredKey(kv, "kieai"),
     };
     const aspectRatio = b.aspectRatio || "1:1";
     const count = Math.min(Math.max(b.quantity || 1, 1), 10);
