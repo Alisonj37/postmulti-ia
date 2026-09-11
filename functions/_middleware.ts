@@ -115,6 +115,7 @@ import { runPreflight } from "../cf-shared/preflight";
 import { VIDEO_URL_HELP, buildVideoEmbed } from "../cf-shared/videoEmbed";
 import { parseSearchResults, searchRequest } from "../cf-shared/productLookup";
 import { generateServerText } from "../cf-shared/serverAi";
+import { analyzeViralForMcp, generateViralBriefForMcp, listViralForMcp } from "../cf-shared/viralMcp";
 import { publishToLinkedIn } from "../cf-shared/linkedinApi";
 import { readList, writeList, type KVNamespace } from "../cf-shared/kvStore";
 import {
@@ -241,6 +242,7 @@ export interface Env extends AcessoEnv {
   VIDEO_EDITOR_URL?: string;
   /** Shared secret authenticating this project's calls to the video-editor Worker. */
   VIDEO_EDITOR_SECRET?: string;
+  VIRAL_INTELLIGENCE_ENABLED?: string;
 }
 
 // Read a key the app saved in Settings (Cloudflare KV "api_keys" blob).
@@ -4449,6 +4451,38 @@ export const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "analyze_viral_opportunity",
+    description: "Avalia uma oportunidade editorial com score explicável e salva o histórico isolado da conta. Usa somente sinais informados; não faz scraping.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        topic: { type: "string", description: "Tema da oportunidade." },
+        niche: { type: "string", description: "Nicho." },
+        country: { type: "string", description: "País ou mercado." },
+        platform: { type: "string", description: "Plataforma-alvo." },
+        signals: { type: "object", properties: { growth: { type: "number" }, competition: { type: "number" }, freshness: { type: "number" }, formatFit: { type: "number" }, evidenceQuality: { type: "number" } }, required: ["growth","competition","freshness","formatFit","evidenceQuality"], additionalProperties: false },
+        source_urls: { type: "array", items: { type: "string" }, description: "Somente URLs públicas https autorizadas (opcional)." },
+      },
+      required: ["topic","niche","country","platform","signals"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_viral_opportunities",
+    description: "Lista o histórico de oportunidades Viral Intelligence da conta autenticada, sem expor dados de outras contas.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "generate_viral_script",
+    description: "Gera briefing e roteiro original a partir de uma oportunidade salva, usando a chave BYOK da conta; não publica nem renderiza.",
+    inputSchema: {
+      type: "object",
+      properties: { opportunity_id: { type: "string", description: "ID retornado por analyze_viral_opportunity ou list_viral_opportunities." } },
+      required: ["opportunity_id"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 async function toolHyperframes(env: Env, origin: string, path: string, method = "GET", body?: Record<string, unknown>) {
@@ -4582,6 +4616,27 @@ async function toolCreateHyperframesComposition(env: Env, origin: string, args: 
 }
 
 /** Executa uma ferramenta pelo nome. Compartilhada com o agente Max — ver TOOLS. */
+function requireViralKv(env: Env): NonNullable<Env["PMIA_KV"]> {
+  if (env.VIRAL_INTELLIGENCE_ENABLED !== "true") throw new Error("Viral Intelligence está desligada no momento.");
+  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare.");
+  return env.PMIA_KV;
+}
+
+async function toolAnalyzeViral(env: Env, args: Record<string, unknown>) {
+  const sourceUrls = Array.isArray(args.source_urls) ? args.source_urls.map(String) : [];
+  return analyzeViralForMcp(requireViralKv(env), args, sourceUrls);
+}
+
+function toolListViral(env: Env) {
+  return listViralForMcp(requireViralKv(env));
+}
+
+async function toolGenerateViralScript(env: Env, args: Record<string, unknown>) {
+  const id = String(args.opportunity_id || "").trim();
+  if (!id) throw new Error("Informe opportunity_id.");
+  return generateViralBriefForMcp(requireViralKv(env), id);
+}
+
 export async function callTool(env: Env, name: string, args: Record<string, unknown>, origin: string): Promise<unknown> {
   switch (name) {
     case "list_video_projects":
@@ -4768,6 +4823,12 @@ export async function callTool(env: Env, name: string, args: Record<string, unkn
       return toolScrapeUrl(env, args);
     case "search_web":
       return toolSearchWeb(env, args);
+    case "analyze_viral_opportunity":
+      return toolAnalyzeViral(env, args);
+    case "list_viral_opportunities":
+      return toolListViral(env);
+    case "generate_viral_script":
+      return toolGenerateViralScript(env, args);
     case "list_automations":
       return toolListAutomations(env);
     case "create_automation":
