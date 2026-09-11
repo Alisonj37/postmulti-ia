@@ -124,7 +124,8 @@ export function isHeavyTool(name: string): boolean {
   if (
     name === "generate_hyperframes_image" ||
     name === "generate_hyperframes_video" ||
-    name === "generate_hyperframes_narration"
+    name === "generate_hyperframes_narration" ||
+    name === "generate_viral_script"
   ) return false;
   return HEAVY_PREFIXES.some((p) => name === p || name.startsWith(p));
 }
