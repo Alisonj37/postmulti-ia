@@ -4802,6 +4802,7 @@ interface QuemChamaOMcp {
 // Accept either the static token or a valid OAuth access token.
 async function authorizeMcp(request: Request, env: Env): Promise<QuemChamaOMcp> {
   const expected = env.MCP_ACCESS_TOKEN;
+  if (!expected) return { autorizado: false };
   const url = new URL(request.url);
   const header = request.headers.get("authorization") || "";
   const bearer = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
@@ -4820,7 +4821,7 @@ async function authorizeMcp(request: Request, env: Env): Promise<QuemChamaOMcp> 
   const urlToken = env.MCP_ALLOW_URL_TOKEN === "true" ? url.searchParams.get("token") || "" : "";
   const token = bearer || urlToken;
   if (!token) return { autorizado: false };
-  if (expected && timingSafeEqual(token, expected)) return { autorizado: true };
+  if (timingSafeEqual(token, expected)) return { autorizado: true };
 
   // TOKEN DE CLIENTE. Sem isto, um cliente com token de MCP trabalharia sobre
   // os dados de todos: a mesma biblioteca, as mesmas contas conectadas, as
@@ -4837,9 +4838,6 @@ async function authorizeMcp(request: Request, env: Env): Promise<QuemChamaOMcp> 
     }
   }
 
-  // OAuth do dono depende do segredo global. Quando ele não existe,
-  // tokens individuais de contas ainda podem ser validados acima.
-  if (!expected) return { autorizado: false };
   const payload = await verifyPayload(expected, token);
   return { autorizado: !!payload && payload.typ === "at" };
 }
@@ -4858,9 +4856,9 @@ async function handleMcp(request: Request, env: Env): Promise<Response> {
     "WWW-Authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
   };
 
-  if (!env.MCP_ACCESS_TOKEN && (!contasHabilitadas(env) || !env.PMIA_KV)) {
+  if (!env.MCP_ACCESS_TOKEN) {
     return jsonResponse(
-      rpcError(null, -32000, "Servidor MCP sem autenticação configurada. Defina MCP_ACCESS_TOKEN ou habilite tokens por conta no Cloudflare."),
+      rpcError(null, -32000, "Servidor MCP sem token configurado. Defina MCP_ACCESS_TOKEN no Cloudflare."),
       503
     );
   }
