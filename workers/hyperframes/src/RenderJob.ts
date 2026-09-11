@@ -376,7 +376,10 @@ export class RenderJob extends Container<Env> {
           stage: `nova tentativa ${nextRetry}/${MAX_RETRIES}`,
           errorMessage: e instanceof Error ? e.message : "Falha temporária",
         });
-        await this.schedule(RETRY_DELAYS_SECONDS[retryCount], "retryRender", { jobId, tenantId: payload.tenantId });
+        // O retry não fica agendado em um alarme separado: o Container pode
+        // hibernar entre alarmes e deixar o job órfão em "queued". Reiniciamos
+        // nesta mesma execução durável, depois de persistir o estado.
+        await this.render(payload);
         return;
       }
       // failedStage guarda ONDE quebrou. Sem isso, "failed" sozinho manda a
@@ -439,10 +442,11 @@ export class RenderJob extends Container<Env> {
         stage: `nova tentativa ${nextRetry}/${MAX_RETRIES} após timeout`,
         errorMessage: "A tentativa anterior excedeu o prazo máximo.",
       });
-      await this.schedule(RETRY_DELAYS_SECONDS[retryCount], "retryRender", {
-        jobId: payload.jobId,
-        tenantId: payload.tenantId,
-      });
+      // O alarme atual já está em execução; agendar outro aqui pode deixar
+      // uma nova tentativa presa em "queued" quando o Container hiberna.
+      // Ler o payload do KV e executar agora mantém a transição atômica e
+      // garante que o retry realmente comece.
+      await this.retryRender({ jobId: payload.jobId, tenantId: payload.tenantId });
       return;
     }
     await setStatus(this.env, payload.tenantId, payload.jobId, {
