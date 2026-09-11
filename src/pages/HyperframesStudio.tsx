@@ -70,6 +70,7 @@ import PainelDeContinuidade from "@/components/PainelDeContinuidade";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import type { ChaveDeTexto } from "@/lib/i18n";
 import { estimarCusto, emMinutos, PRAZO_DO_RENDER_S } from "../../cf-shared/hyperframesCusto";
+import { avaliarDuracao, MAXIMO_DE_SEGUNDOS, promptDeVideoUnico } from "../../cf-shared/videoUnico";
 import { planScriptScenes } from "../../cf-shared/hyperframesScenes";
 import {
   ModuloDesligado,
@@ -188,6 +189,8 @@ export default function HyperframesStudio() {
   const [job, setJob] = useState<RenderJob | null>(null);
   const [pollError, setPollError] = useState<string | null>(null);
   const [pollAttempt, setPollAttempt] = useState(0);
+  const [gerandoVideoUnico, setGerandoVideoUnico] = useState(false);
+  const [videoUnicoUrl, setVideoUnicoUrl] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   const [desligado, setDesligado] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -673,6 +676,78 @@ export default function HyperframesStudio() {
       setMontandoCenas(false);
     }
   }, [script, duracao, brand, cta, logoUrl, formato, setScenes]);
+
+  /**
+   * O roteiro inteiro num vídeo só, sem cenas e sem render final.
+   *
+   * O caminho por cenas existe porque nenhum modelo gera mais de doze
+   * segundos de uma vez. Abaixo desse teto, dividir é trabalho desperdiçado:
+   * N chamadas pagas em vez de uma, mais uma renderização que pode falhar,
+   * para um resultado que o Seedance entrega pronto — e sem as emendas onde a
+   * imagem não casa.
+   *
+   * A rota já guarda o arquivo no R2 e o registra na Biblioteca sozinha, então
+   * aqui não há nada para montar depois.
+   */
+  const gerarVideoUnico = useCallback(async () => {
+    if (!script.trim()) {
+      toast.error("Escreva o roteiro ou tema antes de gerar o vídeo.");
+      return;
+    }
+    const { segundos, precisaDeCenas } = avaliarDuracao(duracao);
+    if (precisaDeCenas) {
+      // AVISAR, não cortar calado. A rota truncaria para 12s em silêncio, e a
+      // pessoa receberia um vídeo mais curto do que pediu achando que o
+      // aplicativo errou.
+      toast.error(
+        `Um vídeo só vai até ${MAXIMO_DE_SEGUNDOS}s — é o limite do Seedance. Para ${duracao}s, use "Criar vídeos com Seedance" e monte por cenas.`,
+        { duration: 12000 },
+      );
+      return;
+    }
+
+    bytePlusCancelRef.current = false;
+    setGerandoVideoUnico(true);
+    try {
+      const prompt = promptDeVideoUnico({ roteiro: script, marca: brand, cta });
+      let { job } = await generateBytePlusMedia("video", prompt, {
+        ratio: aspectRatio,
+        duration: segundos,
+        model: modeloVideo,
+      });
+
+      let falhasDeRede = 0;
+      for (let i = 0; i < 100 && !bytePlusCancelRef.current && (job.status === "queued" || job.status === "processing"); i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+        try {
+          ({ job } = await getBytePlusMediaStatus(job.id));
+          falhasDeRede = 0;
+        } catch {
+          falhasDeRede += 1;
+          // Igual ao caminho por cenas: rede ruim não declara falha do modelo
+          // nem gera outra cobrança. O job continua no servidor.
+          if (falhasDeRede >= 3) {
+            toast.info("A consulta falhou, mas o vídeo continua sendo gerado. Ele aparece na Biblioteca quando ficar pronto.", { duration: 12000 });
+            return;
+          }
+        }
+      }
+
+      if (bytePlusCancelRef.current) return;
+      if (job.status === "completed" && job.url) {
+        setVideoUnicoUrl(job.url);
+        toast.success("Vídeo pronto e guardado na Biblioteca.");
+      } else if (job.status === "failed") {
+        toast.error(job.error || "O Seedance não conseguiu gerar o vídeo.", { duration: 12000 });
+      } else {
+        toast.info("O vídeo ainda está sendo gerado. Ele aparece na Biblioteca quando ficar pronto.", { duration: 12000 });
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível gerar o vídeo.", { duration: 12000 });
+    } finally {
+      setGerandoVideoUnico(false);
+    }
+  }, [script, duracao, brand, cta, aspectRatio, modeloVideo]);
 
   const montarCenasBytePlus = useCallback(
     async (kind: "image" | "video") => {
@@ -1208,6 +1283,31 @@ export default function HyperframesStudio() {
                   {gerandoBytePlus === "video" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
                   {gerandoBytePlus === "video" ? "Gerando vídeos realistas..." : "Criar vídeos com Seedance"}
                 </Button>
+                {/* O caminho curto: até 12s o Seedance entrega o vídeo INTEIRO
+                    numa geração só. Sem cenas para aprovar, sem render final
+                    para esperar, e sem as emendas entre clipes. Acima disso o
+                    botão avisa e manda para a montagem por cenas, em vez de
+                    cortar a duração calado. */}
+                <Button
+                  variant="outline"
+                  className="w-full gap-2"
+                  onClick={() => void gerarVideoUnico()}
+                  disabled={gerandoVideoUnico || !!gerandoBytePlus || montandoCenas}
+                  title={`Gera o roteiro inteiro num vídeo só, até ${MAXIMO_DE_SEGUNDOS}s. Não passa pelo render final.`}
+                >
+                  {gerandoVideoUnico ? <Loader2 className="w-4 h-4 animate-spin" /> : <Film className="w-4 h-4" />}
+                  {gerandoVideoUnico
+                    ? "Gerando o vídeo inteiro..."
+                    : `Vídeo único com Seedance (até ${MAXIMO_DE_SEGUNDOS}s, sem render)`}
+                </Button>
+                {videoUnicoUrl && (
+                  <div className="rounded-lg border border-border p-2 space-y-2">
+                    <video src={videoUnicoUrl} controls playsInline className="w-full rounded-md" />
+                    <p className="text-[11px] text-muted-foreground">
+                      Guardado na Biblioteca de Mídia, pronto para publicar.
+                    </p>
+                  </div>
+                )}
                 {gerandoBytePlus && (
                   <Button type="button" variant="destructive" className="w-full gap-2" onClick={() => void cancelarGeracaoBytePlus()}>
                     <XCircle className="w-4 h-4" /> Cancelar geração BytePlus
