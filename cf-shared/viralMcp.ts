@@ -14,7 +14,7 @@ export interface ViralOpportunityRecord {
 interface KvLike {
   get(key: string): Promise<string | null>;
   put(key: string, value: string): Promise<void>;
-  list(options: { prefix: string }): Promise<{ keys: Array<{ name: string }> }>;
+  list?: (options: { prefix: string }) => Promise<{ keys: Array<{ name: string }> }>;
 }
 
 type StoredKeys = { openai?: string; openrouter?: string; model?: string };
@@ -111,6 +111,7 @@ export async function analyzeViralForMcp(kv: KvLike, value: Record<string, unkno
 }
 
 export async function listViralForMcp(kv: KvLike) {
+  if (!kv.list) return [];
   const listed = await kv.list({ prefix: "viral_opportunity:" });
   const records: ViralOpportunityRecord[] = [];
   for (const key of listed.keys.slice(0, 30)) {
