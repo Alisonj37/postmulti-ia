@@ -16,6 +16,7 @@
 import { hyperframesEnabled } from "../../cf-shared/hyperframes";
 import { contaDaIdentidade, identificar, type AcessoEnv } from "../../cf-shared/acesso";
 import { fetchWithTimeout } from "../../cf-shared/timeout";
+import { timingSafeEqual } from "../../cf-shared/session";
 
 interface R2Bucket {
   put(
@@ -79,14 +80,18 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   // demais ferramentas. Ambos passam pelo mesmo fluxo de TTS e R2.
   const bearer = request.headers.get("authorization") || "";
   const autorizadoPeloMcp =
-    Boolean(env.MCP_ACCESS_TOKEN) && bearer === `Bearer ${env.MCP_ACCESS_TOKEN}`;
+    Boolean(env.MCP_ACCESS_TOKEN) && timingSafeEqual(bearer || "", `Bearer ${env.MCP_ACCESS_TOKEN}`);
   const identidade = await identificar(request, env);
   if (!autorizadoPeloMcp && !identidade) {
     return json({ error: "Não autorizado — faça login" }, 401);
   }
   const internalSecret = request.headers.get("x-pmia-internal-secret") || "";
   const requestedScope = request.headers.get("x-pmia-account-scope") || "";
-  const internalScope = autorizadoPeloMcp && !!env.HYPERFRAMES_SECRET && internalSecret === env.HYPERFRAMES_SECRET
+  // Comparação em tempo constante, como em toda outra porta do aplicativo
+  // (login, cron do Instagram, fila de comentários). `===` sai no primeiro
+  // byte diferente, e essa diferença de tempo, medida muitas vezes, entrega
+  // o segredo byte a byte. Estas três rotas eram as únicas fora do padrão.
+  const internalScope = autorizadoPeloMcp && !!env.HYPERFRAMES_SECRET && timingSafeEqual(internalSecret, env.HYPERFRAMES_SECRET)
     ? requestedScope.trim()
     : "";
   const tenantId = internalScope || contaDaIdentidade(identidade) || "owner";

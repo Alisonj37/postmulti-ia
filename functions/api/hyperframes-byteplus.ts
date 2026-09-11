@@ -7,6 +7,7 @@ import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
 import { fetchWithTimeout, withTimeout } from "../../cf-shared/timeout";
 import { MEDIA_JOURNAL_PREFIX, MEDIA_KEY, addItems, type MediaItem } from "../../cf-shared/mediaLibrary";
 import { readList, writeList } from "../../cf-shared/kvStore";
+import { timingSafeEqual } from "../../cf-shared/session";
 
 interface KvNamespace {
   get(key: string): Promise<string | null>;
@@ -277,13 +278,17 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   if (request.method !== "POST") return json({ error: "Método não suportado" }, 405);
   if (!hyperframesEnabled(env.HYPERFRAMES_ENABLED)) return json({ error: "HyperFrames está desligado" }, 503);
   const bearer = request.headers.get("authorization");
-  const peloMcp = !!env.MCP_ACCESS_TOKEN && bearer === `Bearer ${env.MCP_ACCESS_TOKEN}`;
+  const peloMcp = !!env.MCP_ACCESS_TOKEN && timingSafeEqual(bearer || "", `Bearer ${env.MCP_ACCESS_TOKEN}`);
   const identidade = await identificar(request, env);
   if (!peloMcp && !identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
   const internalSecret = request.headers.get("x-pmia-internal-secret") || "";
   const requestedScope = request.headers.get("x-pmia-account-scope") || "";
-  const internalScope = peloMcp && !!env.HYPERFRAMES_SECRET && internalSecret === env.HYPERFRAMES_SECRET
+  // Comparação em tempo constante, como em toda outra porta do aplicativo
+  // (login, cron do Instagram, fila de comentários). `===` sai no primeiro
+  // byte diferente, e essa diferença de tempo, medida muitas vezes, entrega
+  // o segredo byte a byte. Estas três rotas eram as únicas fora do padrão.
+  const internalScope = peloMcp && !!env.HYPERFRAMES_SECRET && timingSafeEqual(internalSecret, env.HYPERFRAMES_SECRET)
     ? requestedScope.trim()
     : "";
   const tenantId = internalScope || contaDaIdentidade(identidade) || undefined;

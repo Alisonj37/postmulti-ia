@@ -18,6 +18,7 @@
 import { handleIncomingComment, processDueDms } from "../../cf-shared/commentAutomations";
 import { type AcessoEnv } from "../../cf-shared/acesso";
 import { emCadaConta } from "../../cf-shared/varredura";
+import { timingSafeEqual } from "../../cf-shared/session";
 
 interface Env extends AcessoEnv {
   META_WEBHOOK_VERIFY_TOKEN?: string;
@@ -66,7 +67,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const mode = url.searchParams.get("hub.mode");
     const token = url.searchParams.get("hub.verify_token");
     const challenge = url.searchParams.get("hub.challenge");
-    if (mode === "subscribe" && env.META_WEBHOOK_VERIFY_TOKEN && token === env.META_WEBHOOK_VERIFY_TOKEN && challenge) {
+    if (mode === "subscribe" && env.META_WEBHOOK_VERIFY_TOKEN && timingSafeEqual(token || "", env.META_WEBHOOK_VERIFY_TOKEN) && challenge) {
       return new Response(challenge, { status: 200, headers: { "Content-Type": "text/plain" } });
     }
     return new Response("Forbidden", { status: 403 });
