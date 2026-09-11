@@ -18,6 +18,8 @@
 // reading ZERNIO_API_KEY from a Cloudflare environment variable.
 
 import { bloquearSeNaoLiberado } from "../cf-shared/bloqueio";
+import { comLimiteDoPlano } from "../cf-shared/travaDeLimite";
+import { avaliarLimite, consumoDaFerramenta, lerUso, somarUso } from "../cf-shared/limitesDoPlano";
 import { contasHabilitadas, type AcessoEnv } from "../cf-shared/acesso";
 import { avaliarConta, lerConta } from "../cf-shared/contas";
 import { contaDoToken } from "../cf-shared/mcpDaConta";
@@ -242,6 +244,14 @@ export interface Env extends AcessoEnv {
   HYPERFRAMES_SECRET?: string;
   /** Escopo efêmero definido somente após autenticar um token MCP de cliente. */
   PMIA_ACCOUNT_SCOPE?: string;
+  /**
+   * O plano da conta que está chamando, carregado junto com o escopo.
+   *
+   * Viaja aqui porque depois da troca do KV não dá mais para ler a conta: o
+   * KV passa a ser o da conta, e o registro da conta mora numa chave global.
+   * Ausente é o dono ou o modo sem contas — os dois sem plano e sem teto.
+   */
+  PMIA_ACCOUNT_PLAN?: string;
   /** "true" reabre o `?token=` na URL — desligado por padrão, ver authorizeMcp. */
   MCP_ALLOW_URL_TOKEN?: string;
   ZERNIO_API_KEY?: string;
@@ -4757,7 +4767,30 @@ async function toolGenerateViralScript(env: Env, args: Record<string, unknown>) 
   return generateViralBriefForMcp(requireViralKv(env), id);
 }
 
+/**
+ * Executa uma ferramenta respeitando o limite do plano.
+ *
+ * ESTE é o ponto de cobrança das duas portas que chamam ferramenta — o MCP e o
+ * agente Max. Cobrar dentro de cada `case` seria dezesseis lugares para
+ * lembrar, e o décimo sétimo nasceria de graça.
+ *
+ * O débito vem DEPOIS da ferramenta terminar: a que estourou não gastou nada
+ * do cliente, e cobrar pela tentativa faria o contador subir sem peça nenhuma
+ * publicada.
+ */
 export async function callTool(env: Env, name: string, args: Record<string, unknown>, origin: string): Promise<unknown> {
+  const recurso = consumoDaFerramenta(name);
+  if (!recurso) return executarFerramenta(env, name, args, origin);
+
+  const veredicto = avaliarLimite(env.PMIA_ACCOUNT_PLAN, await lerUso(env.PMIA_KV), recurso);
+  if (!veredicto.permitido) throw new Error(veredicto.texto || "Limite do plano atingido.");
+
+  const saida = await executarFerramenta(env, name, args, origin);
+  await somarUso(env.PMIA_KV, recurso);
+  return saida;
+}
+
+async function executarFerramenta(env: Env, name: string, args: Record<string, unknown>, origin: string): Promise<unknown> {
   switch (name) {
     case "list_video_projects":
       return toolHyperframes(env, origin, "projects");
@@ -5056,6 +5089,8 @@ async function handleRpc(env: Env, message: JsonRpcRequest, origin: string): Pro
 interface QuemChamaOMcp {
   autorizado: boolean;
   contaId?: string;
+  /** O plano da conta, para o limite saber de que faixa ela é. */
+  plano?: string;
   /** Motivo em português quando a conta existe mas não pode usar. */
   recusa?: string;
 }
@@ -5095,7 +5130,7 @@ async function authorizeMcp(request: Request, env: Env): Promise<QuemChamaOMcp> 
       if (!conta) return { autorizado: false };
       const veredito = avaliarConta(conta);
       if (!veredito.liberado) return { autorizado: false, recusa: veredito.texto };
-      return { autorizado: true, contaId };
+      return { autorizado: true, contaId, plano: conta.plano };
     }
   }
 
@@ -5138,7 +5173,7 @@ async function handleMcp(request: Request, env: Env): Promise<Response> {
     // do dono: sem isto, a ferramenta list_accounts do cliente devolveria as
     // contas conectadas do dono — um vazamento que o KV escopado não pega,
     // porque não passa pelo KV.
-    env = { ...env, PMIA_KV: doCliente, PMIA_ACCOUNT_SCOPE: quem.contaId, ZERNIO_API_KEY: await chaveGuardada(doCliente, "zernio") };
+    env = { ...env, PMIA_KV: doCliente, PMIA_ACCOUNT_SCOPE: quem.contaId, PMIA_ACCOUNT_PLAN: quem.plano, ZERNIO_API_KEY: await chaveGuardada(doCliente, "zernio") };
   }
 
   let message: JsonRpcRequest | JsonRpcRequest[];
@@ -5390,7 +5425,11 @@ export const onRequest = async (context: Ctx): Promise<Response> => {
       const travado = await bloquearSeNaoLiberado(request, env, path);
       if (travado) return travado;
     }
-    return context.next();
+    // E o LIMITE do plano logo depois da trava de acesso, pela mesma razão de
+    // morar aqui: a rota que gasta cota não pode depender de alguém lembrar de
+    // contar. A diferença é que este precisa ver a resposta — ele só debita o
+    // que deu certo — então embrulha o `next` em vez de rodar antes dele.
+    return comLimiteDoPlano(request, env, path, () => context.next());
   }
 
   if (request.method === "OPTIONS") {

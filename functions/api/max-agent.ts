@@ -410,7 +410,9 @@ export const onRequest = async (context: {
   // A conversa do Max, as chaves que ele usa e tudo o que ele grava são do
   // cliente. As funções deste arquivo recebem `env`, então o escopo entra uma
   // vez só, aqui, e segue com ele.
-  const env = { ...envOriginal, PMIA_KV: kvDoPedido(envOriginal, identidade) } as Env;
+  // O plano viaja junto com o KV escopado: depois da troca, o registro da
+  // conta (que mora em chave global) não é mais alcançável daqui.
+  const env = { ...envOriginal, PMIA_KV: kvDoPedido(envOriginal, identidade), PMIA_ACCOUNT_PLAN: identidade?.conta?.plano } as Env;
   if (!env.PMIA_KV) return json({ error: "Armazenamento (KV) não configurado no Cloudflare" }, 503);
 
   const url = new URL(request.url);

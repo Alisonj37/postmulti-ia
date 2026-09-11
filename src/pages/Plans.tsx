@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import { apiFetch } from "@/lib/apiClient";
 import type { ChaveDeTexto } from "@/lib/i18n";
+import { LIMITES, type Faixa } from "../../cf-shared/limitesDoPlano";
 
 type Provedor = "stripe" | "mercadopago";
 
@@ -24,7 +25,28 @@ interface Plan {
   featured?: boolean;
   ctaKey: ChaveDeTexto;
   disabled?: boolean;
-  features: { labelKey: ChaveDeTexto; included: boolean | ChaveDeTexto }[];
+  features: { labelKey: ChaveDeTexto; included: boolean | ChaveDeTexto; valores?: Record<string, string | number> }[];
+}
+
+
+/**
+ * As três linhas de limite de uma faixa, tiradas de LIMITES.
+ *
+ * Escrever "500 posts/mês" aqui seria o mesmo número em dois lugares — a tela
+ * e a trava — e o reajuste que mexesse num só faria a tela prometer o que o
+ * servidor corta.
+ */
+function linhasDeLimite(faixa: Faixa): Plan["features"] {
+  const l = LIMITES[faixa];
+  return [
+    l.posts === null
+      ? { labelKey: "planos.limite.postsIlimitado", included: true }
+      : { labelKey: "planos.limite.posts", included: true, valores: { n: l.posts } },
+    { labelKey: "planos.limite.redes", included: true, valores: { n: l.redes } },
+    l.ia === null
+      ? { labelKey: "planos.limite.iaIlimitado", included: true }
+      : { labelKey: "planos.limite.ia", included: true, valores: { n: l.ia } },
+  ];
 }
 
 const PLANS: Plan[] = [
@@ -37,10 +59,9 @@ const PLANS: Plan[] = [
     ctaKey: "planos.ctaAtual",
     disabled: true,
     features: [
-      { labelKey: "planos.free.posts", included: true },
-      { labelKey: "planos.free.redes", included: true },
+      ...linhasDeLimite("free").slice(0, 2),
       { labelKey: "planos.free.agendamento", included: false },
-      { labelKey: "planos.free.ia", included: true },
+      ...linhasDeLimite("free").slice(2),
       { labelKey: "planos.free.analytics", included: "planos.marca.basico" },
       { labelKey: "planos.free.suporte", included: "planos.marca.email" },
     ],
@@ -53,10 +74,9 @@ const PLANS: Plan[] = [
     featured: true,
     ctaKey: "planos.ctaPro",
     features: [
-      { labelKey: "planos.pro.posts", included: true },
-      { labelKey: "planos.pro.redes", included: true },
+      ...linhasDeLimite("pro").slice(0, 2),
       { labelKey: "planos.pro.agendamento", included: true },
-      { labelKey: "planos.pro.ia", included: true },
+      ...linhasDeLimite("pro").slice(2),
       { labelKey: "planos.pro.analytics", included: "planos.marca.completo" },
       { labelKey: "planos.pro.suporte", included: "planos.marca.chat" },
     ],
@@ -68,10 +88,9 @@ const PLANS: Plan[] = [
     yearly: 1430,
     ctaKey: "planos.ctaAgency",
     features: [
-      { labelKey: "planos.agency.posts", included: true },
-      { labelKey: "planos.agency.redes", included: true },
+      ...linhasDeLimite("agency").slice(0, 2),
       { labelKey: "planos.agency.agendamento", included: true },
-      { labelKey: "planos.agency.ia", included: true },
+      ...linhasDeLimite("agency").slice(2),
       { labelKey: "planos.agency.analytics", included: "planos.marca.export" },
       { labelKey: "planos.agency.suporte", included: "planos.marca.prioritario" },
     ],
@@ -338,7 +357,7 @@ export default function Plans() {
                           : "var(--text-muted)",
                       }}
                     >
-                      {t(feat.labelKey)}
+                      {t(feat.labelKey, feat.valores)}
                       {typeof feat.included === "string" && (
                         <span className="text-[var(--text-secondary)] text-xs ml-1">
                           ({t(feat.included)})
