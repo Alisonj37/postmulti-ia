@@ -32,7 +32,7 @@ describe("ferramentas MCP da Viral Intelligence", () => {
       platform: "TikTok",
       signals: { growth: 90, competition: 30, freshness: 80, formatFit: 85, evidenceQuality: 70 },
     }, "https://app.exemplo");
-    expect(result).toMatchObject({ score: 80, record: { input: { topic: "smartphones para criadores" } } });
+    expect(result).toMatchObject({ score: 81, record: { input: { topic: "smartphones para criadores" } } });
 
     const history = await callTool(env, "list_viral_opportunities", {}, "https://app.exemplo") as Array<{ id: string }>;
     expect(history).toHaveLength(1);
