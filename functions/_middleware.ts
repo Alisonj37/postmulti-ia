@@ -4820,7 +4820,7 @@ async function authorizeMcp(request: Request, env: Env): Promise<QuemChamaOMcp> 
   const urlToken = env.MCP_ALLOW_URL_TOKEN === "true" ? url.searchParams.get("token") || "" : "";
   const token = bearer || urlToken;
   if (!token) return { autorizado: false };
-  if (timingSafeEqual(token, expected)) return { autorizado: true };
+  if (expected && timingSafeEqual(token, expected)) return { autorizado: true };
 
   // TOKEN DE CLIENTE. Sem isto, um cliente com token de MCP trabalharia sobre
   // os dados de todos: a mesma biblioteca, as mesmas contas conectadas, as
