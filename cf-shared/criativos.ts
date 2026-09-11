@@ -264,9 +264,22 @@ export function lerPromptsGerados(cru: string, quantidade: number): PromptDeImag
  * do cliente, em vez do produto dele — o anúncio ficaria bonito e errado, e
  * ninguém perceberia olhando a tela.
  */
+/**
+ * Os modelos que servem para anúncio, e o PADRÃO é o primeiro.
+ *
+ * A ordem carrega a escolha: a tela e a ferramenta MCP leem `[0]`, então
+ * trocar o padrão dos dois é reordenar aqui, num lugar só. Foi feito assim de
+ * propósito — dois padrões escritos separadamente viram dois padrões
+ * diferentes no dia em que alguém mudar um e esquecer o outro.
+ *
+ * GPT Image 2 na frente por decisão do dono. Os dois entregam o produto DO
+ * CLIENTE, porque os dois têm variante de edição no catálogo do Kie.ai
+ * (`gpt-image-2-image-to-image` e `google/nano-banana-edit`); o cliente que
+ * preferir o outro troca no seletor, e o assistente troca pelo campo `model`.
+ */
 export const MODELOS_COM_REFERENCIA = [
-  { id: "google/nano-banana", nome: "Nano Banana" },
   { id: "gpt-image-2-text-to-image", nome: "GPT Image 2" },
+  { id: "google/nano-banana", nome: "Nano Banana" },
 ] as const;
 
 export function modeloComReferencia(id: string): boolean {
