@@ -188,10 +188,31 @@ describe("quais modelos de imagem servem aqui", () => {
     // Esta é a regra que faz o recurso existir. Um modelo texto→imagem geraria
     // um produto GENÉRICO parecido com o do cliente, em vez do produto dele —
     // bonito e errado, e ninguém perceberia olhando a tela.
-    expect(MODELOS_COM_REFERENCIA.map((m) => m.id)).toEqual([
+    //
+    // A conferência é por COMPOSIÇÃO, não por ordem: a ordem virou a escolha
+    // do padrão e muda quando o dono quiser, sem que isto aqui deixe de valer.
+    expect(MODELOS_COM_REFERENCIA.map((m) => m.id).sort()).toEqual([
       "google/nano-banana",
       "gpt-image-2-text-to-image",
     ]);
+  });
+
+  it("O PADRÃO — o primeiro da lista — aceita a foto de referência", () => {
+    // A tela e a ferramenta MCP usam `[0]` quando ninguém escolhe, e quem não
+    // escolhe é a maioria. Um padrão sem variante de edição geraria produto
+    // genérico para quase todo mundo, calado.
+    //
+    // O teste não fixa QUAL modelo é o padrão: essa é decisão de produto e
+    // muda. Fixa a propriedade que não pode mudar junto.
+    const padrao = MODELOS_COM_REFERENCIA[0];
+    expect(modeloComReferencia(padrao.id), `${padrao.id} é o padrão`).toBe(true);
+  });
+
+  it("o padrão de hoje é o GPT Image 2, por escolha do dono", () => {
+    // Separado do teste acima de propósito: este documenta uma DECISÃO, e
+    // quebrá-lo deve ser um ato consciente de quem mudar de ideia — não um
+    // efeito colateral de reordenar a lista por engano.
+    expect(MODELOS_COM_REFERENCIA[0].id).toBe("gpt-image-2-text-to-image");
   });
 
   it("os que NÃO recebem referência ficam de fora, e cada um por um motivo", () => {

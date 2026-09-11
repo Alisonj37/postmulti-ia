@@ -152,6 +152,24 @@ describe("o assistente pede e o robô entrega", () => {
     }
   });
 
+  it("o modelo que chega ao Kie.ai é a variante de EDIÇÃO do GPT Image", async () => {
+    // O padrão é `gpt-image-2-text-to-image`, mas com foto de referência o
+    // cliente do Kie.ai troca sozinho para `gpt-image-2-image-to-image`. Se
+    // essa troca não acontecesse, o anúncio sairia de um produto inventado —
+    // e a resposta pareceria perfeita.
+    const rede = redeSimulada({ promptsGerados: 1 });
+    await chamar({ photo_url: FOTO, count: 1 });
+    const criacao = rede.chamadas.find((c) => c.url.includes("/jobs/createTask"));
+    expect(criacao!.corpo.model).toBe("gpt-image-2-image-to-image");
+  });
+
+  it("quem pedir Nano Banana recebe a variante de edição DELE", async () => {
+    const rede = redeSimulada({ promptsGerados: 1 });
+    await chamar({ photo_url: FOTO, count: 1, model: "google/nano-banana" });
+    const criacao = rede.chamadas.find((c) => c.url.includes("/jobs/createTask"));
+    expect(criacao!.corpo.model).toBe("google/nano-banana-edit");
+  });
+
   it("a foto também é o que a OpenAI olha", async () => {
     const rede = redeSimulada({ promptsGerados: 1 });
     await chamar({ photo_url: FOTO, count: 1 });
