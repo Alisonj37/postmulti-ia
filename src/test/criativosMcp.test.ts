@@ -86,11 +86,36 @@ describe("o dinheiro do cliente tem freio, também por conversa", () => {
     expect(corpo).toContain("inputImage: fotoUrl");
   });
 
-  it("uma imagem que falha não derruba as outras, e a falha aparece", () => {
+  it("uma tarefa recusada não derruba as outras, e a recusa fica registrada", () => {
     const impl = middleware.slice(middleware.indexOf("async function toolGenerateCriativos"));
     const corpo = impl.slice(0, impl.indexOf("\nasync function "));
-    expect(corpo).toContain("falhas.push");
-    expect(corpo).toContain("falhas");
+    // Cada peça carrega o próprio estado; uma recusa vira `falhou` com motivo,
+    // em vez de interromper as demais.
+    expect(corpo).toContain('estado: "falhou"');
+    expect(corpo).toContain("erro:");
+  });
+
+  it("NÃO ESPERA pelas imagens — é o que impede o timeout do cliente MCP", () => {
+    const impl = middleware.slice(middleware.indexOf("async function toolGenerateCriativos"));
+    const corpo = impl.slice(0, impl.indexOf("\nasync function "));
+    // generateKieImage cria a tarefa E espera até 120s por ela. Com seis
+    // imagens em sequência isso passa de doze minutos, contra um cliente que
+    // desiste em sessenta segundos. A criação sozinha responde na hora.
+    expect(corpo, "voltar a esperar reintroduz o timeout").not.toContain("generateKieImage");
+    expect(corpo).toContain("createKieImageTask");
+  });
+
+  it("a ferramenta de consulta existe e está ligada ao executor", () => {
+    expect(TOOLS.some((t) => t.name === "get_criativos_job"), "get_criativos_job não aparece em TOOLS").toBe(true);
+    expect(middleware).toContain('case "get_criativos_job":');
+    expect(middleware).toContain("return toolGetCriativosJob(env, args);");
+  });
+
+  it("a declaração manda ESPERAR entre consultas", () => {
+    // Sem isso o assistente pergunta em laço, sem acelerar nada.
+    const consulta = TOOLS.find((t) => t.name === "get_criativos_job")!;
+    expect(consulta.description).toMatch(/espere|aguarde/i);
+    expect(ferramenta!.description).toContain("get_criativos_job");
   });
 
   it("cobra as duas chaves ANTES de gastar qualquer coisa", () => {
@@ -102,5 +127,24 @@ describe("o dinheiro do cliente tem freio, também por conversa", () => {
     // Analisar a foto já custa. Descobrir que falta a chave do Kie.ai depois
     // disso seria cobrar do cliente por um trabalho que não termina.
     expect(ondeChecaKie).toBeLessThan(ondeAnalisa);
+  });
+
+  it("exige o KV ANTES de gastar — senão o job_id nasce órfão", () => {
+    const impl = middleware.slice(middleware.indexOf("async function toolGenerateCriativos"));
+    const corpo = impl.slice(0, impl.indexOf("\nasync function "));
+    const ondeExigeKv = corpo.indexOf("kvDosCriativos(env)");
+    const ondeAnalisa = corpo.indexOf("analisarProdutoComVisao");
+    expect(ondeExigeKv, "a exigência do KV sumiu").toBeGreaterThan(-1);
+    // Sem KV o job não tem onde ser gravado. Descobrir isso no fim significa
+    // ter pago a visão, a escrita e seis imagens para devolver um job_id que
+    // nenhuma consulta encontra depois.
+    expect(ondeExigeKv).toBeLessThan(ondeAnalisa);
+  });
+
+  it("grava o job sem `?.` — a gravação silenciosamente pulada é o mesmo órfão", () => {
+    const impl = middleware.slice(middleware.indexOf("async function toolGenerateCriativos"));
+    const corpo = impl.slice(0, impl.indexOf("\nasync function "));
+    expect(corpo).toContain("await kv.put(chaveDoJobDeCriativos(job.jobId)");
+    expect(corpo, "`env.PMIA_KV?.put` engole a falha e devolve job_id assim mesmo").not.toContain("PMIA_KV?.put");
   });
 });
