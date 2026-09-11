@@ -165,6 +165,8 @@ import {
   generateKieImage,
   generateKieVideo,
   generateKieTalkingVideo,
+  createKieImageTask,
+  getKieTaskStatus,
   KIE_IMAGE_MODELS,
   KIE_VIDEO_MODELS,
   VEO_MAX_REFERENCE_IMAGES,
@@ -186,6 +188,15 @@ import { wordsFromSegments, type SubtitleSegment } from "../cf-shared/subtitles"
 import { startVideoEditJob, runVideoEditJobAndWait } from "../cf-shared/videoEditor";
 import { SMART_CROP_FORMATS, reformatImage } from "../cf-shared/smartCrop";
 import { buildComposition, TEMPLATES, type TemplateSceneInput } from "../cf-shared/hyperframesTemplates";
+import {
+  chaveDoJobDeCriativos,
+  estadoDoJob,
+  recadoDoJob,
+  TTL_DO_JOB,
+  urlsProntas,
+  type JobDeCriativos,
+  type PecaDoCriativo,
+} from "../cf-shared/criativosJob";
 import {
   analisarProdutoComVisao,
   ESTILOS_DE_CRIATIVO,
@@ -2530,6 +2541,19 @@ async function toolGenerateImage(env: Env, args: Record<string, unknown>): Promi
  * conta do cliente. O teto é o mesmo da tela, e pedido estragado cai no
  * MÍNIMO, não no máximo.
  */
+/**
+ * O KV onde o pedido do Robô de Criativos vive.
+ *
+ * É exigido ANTES de gastar: sem ele o job não tem onde ser gravado, e a
+ * pessoa pagaria pela visão, pela escrita e por seis imagens para receber um
+ * job_id que nenhuma consulta encontra depois. Falhar na primeira linha custa
+ * nada; falhar no fim custa a geração inteira.
+ */
+function kvDosCriativos(env: Env): NonNullable<Env["PMIA_KV"]> {
+  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare — sem ele não dá para acompanhar a geração.");
+  return env.PMIA_KV;
+}
+
 async function toolGenerateCriativos(env: Env, args: Record<string, unknown>): Promise<unknown> {
   const fotoUrl = String(args.photo_url ?? "").trim();
   if (!fotoUrl) throw new Error("O campo 'photo_url' é obrigatório: é a foto do produto que vira anúncio.");
@@ -2543,6 +2567,7 @@ async function toolGenerateCriativos(env: Env, args: Record<string, unknown>): P
   if (!chaveKie) {
     throw new Error("Cadastre a chave do Kie.ai em Configurações — é ela que gera as imagens do anúncio.");
   }
+  const kv = kvDosCriativos(env);
 
   const detalhe = String(args.product_detail ?? "").trim();
   const estilo = String(args.style ?? "auto");
@@ -2575,34 +2600,117 @@ async function toolGenerateCriativos(env: Env, args: Record<string, unknown>): P
   // 3. Cada prompt vira imagem COM a foto do produto como referência. É a
   //    linha que faz o anúncio mostrar o produto DA PESSOA, e não um produto
   //    genérico parecido.
-  const imagens: string[] = [];
-  const falhas: string[] = [];
-  for (const [i, p] of prompts.entries()) {
+  // 3. As tarefas são CRIADAS, não esperadas.
+  //
+  //    `createKieImageTask` devolve o identificador na hora; quem esperava era
+  //    o nosso código. Guardando os identificadores, esta ferramenta responde
+  //    em segundos em vez de segurar o cliente MCP por até doze minutos — que
+  //    é mais do que qualquer cliente espera.
+  //
+  //    A foto vai como referência em cada uma. É a linha que faz o anúncio
+  //    mostrar o produto DA PESSOA, e não um genérico parecido.
+  const pecas: PecaDoCriativo[] = [];
+  for (const p of prompts) {
     try {
-      imagens.push(
-        await generateKieImage(chaveKie, {
-          prompt: p.prompt,
-          model: modeloImagem,
-          aspectRatio: formato,
-          inputImage: fotoUrl,
-        }),
-      );
+      const tarefa = await createKieImageTask(chaveKie, {
+        prompt: p.prompt,
+        model: modeloImagem,
+        aspectRatio: formato,
+        inputImage: fotoUrl,
+      });
+      pecas.push({ taskId: tarefa.taskId, prompt: p.prompt, estado: "gerando" });
     } catch (erro) {
-      // Uma imagem que falha não derruba as outras — mas precisa aparecer na
-      // resposta, e não sumir em silêncio.
-      falhas.push(`${i + 1}: ${erro instanceof Error ? erro.message : "falhou"}`);
+      // Uma tarefa recusada não derruba as outras, e a recusa fica registrada
+      // no job em vez de sumir.
+      pecas.push({
+        taskId: "",
+        prompt: p.prompt,
+        estado: "falhou",
+        erro: erro instanceof Error ? erro.message : "O Kie.ai recusou a tarefa.",
+      });
     }
   }
-  if (imagens.length === 0) {
-    throw new Error(`Nenhuma imagem foi gerada. ${falhas.join(" · ") || "Confira a chave do Kie.ai."}`);
+  if (!pecas.some((peca) => peca.estado === "gerando")) {
+    throw new Error(
+      `Nenhuma imagem entrou na fila. ${pecas.map((peca) => peca.erro).filter(Boolean).join(" · ") || "Confira a chave do Kie.ai e o saldo da conta."}`,
+    );
+  }
+
+  const agora = Date.now();
+  const job: JobDeCriativos = {
+    jobId: crypto.randomUUID(),
+    criadoEm: agora,
+    atualizadoEm: agora,
+    fotoUrl,
+    estilo,
+    analise: analise as unknown as Record<string, unknown>,
+    pecas,
+  };
+  await kv.put(chaveDoJobDeCriativos(job.jobId), JSON.stringify(job), { expirationTtl: TTL_DO_JOB });
+
+  return {
+    job_id: job.jobId,
+    status: estadoDoJob(pecas),
+    pedidas: pecas.length,
+    analise,
+    estiloUsado: estilo,
+    note: recadoDoJob(pecas),
+  };
+}
+
+/**
+ * O andamento de um pedido do Robô de Criativos.
+ *
+ * A consulta é barata: pergunta ao Kie.ai o estado de cada tarefa que ainda
+ * não terminou e grava o que mudou. Peça pronta nunca é perguntada de novo —
+ * o resultado fica no job, então consultar dez vezes não custa dez vezes.
+ */
+async function toolGetCriativosJob(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const jobId = String(args.job_id ?? "").trim();
+  if (!jobId) throw new Error("O campo 'job_id' é obrigatório — ele vem de generate_criativos.");
+
+  const kv = kvDosCriativos(env);
+  const cru = await kv.get(chaveDoJobDeCriativos(jobId));
+  if (!cru) throw new Error("Pedido não encontrado. Ele expira em sete dias, ou o identificador está errado.");
+  const job = JSON.parse(cru) as JobDeCriativos;
+
+  const chaveKie = await getStoredKey(env, "kieai");
+  if (!chaveKie) throw new Error("Cadastre a chave do Kie.ai em Configurações para acompanhar a geração.");
+
+  let mudou = false;
+  for (const peca of job.pecas) {
+    if (peca.estado !== "gerando" || !peca.taskId) continue;
+    try {
+      const situacao = await getKieTaskStatus(chaveKie, { taskId: peca.taskId, family: "jobs" });
+      if (situacao.status === "completed" && situacao.urls[0]) {
+        peca.estado = "pronta";
+        peca.url = situacao.urls[0];
+        mudou = true;
+      } else if (situacao.status === "failed") {
+        peca.estado = "falhou";
+        peca.erro = situacao.error || "O Kie.ai não concluiu esta peça.";
+        mudou = true;
+      }
+    } catch (erro) {
+      // Falha de REDE não é falha da peça: o Kie.ai continua trabalhando, e
+      // marcar "falhou" aqui descartaria uma imagem que talvez já esteja
+      // pronta. A peça segue "gerando" e a próxima consulta tenta de novo.
+      peca.erro = erro instanceof Error ? erro.message : "Consulta indisponível.";
+    }
+  }
+
+  if (mudou) {
+    job.atualizadoEm = Date.now();
+    await kv.put(chaveDoJobDeCriativos(jobId), JSON.stringify(job), { expirationTtl: TTL_DO_JOB });
   }
 
   return {
-    imageUrls: imagens,
-    analise,
-    estiloUsado: estilo,
-    ...(falhas.length ? { falhas } : {}),
-    note: "Publique com create_post usando media_urls. As imagens saem do Kie.ai e o link do gerador expira — guarde no acervo se for reusar depois.",
+    job_id: job.jobId,
+    status: estadoDoJob(job.pecas),
+    imageUrls: urlsProntas(job.pecas),
+    pecas: job.pecas.map((peca) => ({ estado: peca.estado, url: peca.url, erro: peca.erro })),
+    analise: job.analise,
+    note: recadoDoJob(job.pecas),
   };
 }
 
@@ -3161,7 +3269,7 @@ export const TOOLS = [
   {
     name: "generate_criativos",
     description:
-      "Robô de Criativos: transforma a FOTO DE UM PRODUTO em anúncios prontos. Diferente de generate_image, aqui o modelo primeiro OLHA a foto e extrai persona, benefício visual e cenário ideal; só então escreve os prompts de anúncio e gera as imagens usando a própria foto como referência — por isso a peça mostra o produto do cliente, e não um parecido. Use quando o pedido for anúncio/criativo de venda a partir de uma foto que já existe. Para uma imagem a partir de texto, use generate_image. Cada imagem é uma chamada paga: o teto é " +
+      "Robô de Criativos: transforma a FOTO DE UM PRODUTO em anúncios prontos. Diferente de generate_image, aqui o modelo primeiro OLHA a foto e extrai persona, benefício visual e cenário ideal; só então escreve os prompts de anúncio e põe as imagens para gerar usando a própria foto como referência — por isso a peça mostra o produto do cliente, e não um parecido. RODA EM SEGUNDO PLANO: devolve um job_id na hora, e as imagens ficam prontas depois; acompanhe com get_criativos_job. Use quando o pedido for anúncio/criativo de venda a partir de uma foto que já existe. Para uma imagem a partir de texto, use generate_image. Cada imagem é uma chamada paga: o teto é " +
       MAXIMO_DE_IMAGENS + " por vez e o padrão é 1.",
     inputSchema: {
       type: "object",
@@ -3183,6 +3291,18 @@ export const TOOLS = [
         extra_instruction: { type: "string", description: "Instrução extra para os prompts (ex.: 'fundo branco', 'com modelo segurando')." },
       },
       required: ["photo_url"],
+    },
+  },
+  {
+    name: "get_criativos_job",
+    description:
+      "Consulta um pedido feito com generate_criativos. Devolve as imagens já prontas em imageUrls — publique com create_post usando media_urls. Enquanto o status for \"gerando\", espere o intervalo indicado em note antes de perguntar de novo: cada imagem leva de meio minuto a dois minutos, e consultar em laço não acelera nada. O status \"parcial\" significa que algumas peças ficaram prontas e outras falharam; as prontas servem do mesmo jeito.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        job_id: { type: "string", description: "O identificador devolvido por generate_criativos." },
+      },
+      required: ["job_id"],
     },
   },
   {
@@ -4797,6 +4917,8 @@ export async function callTool(env: Env, name: string, args: Record<string, unkn
       return toolGenerateImage(env, args);
     case "generate_criativos":
       return toolGenerateCriativos(env, args);
+    case "get_criativos_job":
+      return toolGetCriativosJob(env, args);
     case "generate_video":
       return toolGenerateVideo(env, args);
     case "generate_speech":
