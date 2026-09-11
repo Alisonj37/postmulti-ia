@@ -98,6 +98,10 @@ import { useHistorico } from "@/hooks/useHistorico";
 
 /** De quanto em quanto tempo a tela pergunta como vai o render. */
 const POLL_MS = 3000;
+/** Teto do intervalo quando a rede falha: 3s → 6s → 12s → 24s → 30s. */
+const POLL_MAXIMO_MS = 30_000;
+/** A partir daqui a mensagem para de contar falhas e diz que vai insistir. */
+const FALHAS_ATE_ESPACAR = 5;
 const RECOVERY_KEY = "pmia_hyperframes_recovery";
 
 /** Estados em que ainda faz sentido continuar perguntando. */
@@ -956,10 +960,27 @@ export default function HyperframesStudio() {
       } catch {
         if (!active) return;
         failures += 1;
-        setPollError(`Não foi possível atualizar o andamento (${failures}/5). O render continua no servidor.`);
-        if (failures >= 5) return;
+        setPollError(
+          failures >= FALHAS_ATE_ESPACAR
+            ? "A conexão está instável. Continuo tentando de vez em quando — o render segue no servidor."
+            : `Não foi possível atualizar o andamento (${failures}/${FALHAS_ATE_ESPACAR}). O render continua no servidor.`,
+        );
       }
-      if (active) timer = window.setTimeout(poll, POLL_MS);
+      // ESPAÇAR, NUNCA DESISTIR.
+      //
+      // Antes a consulta PARAVA depois de cinco falhas seguidas. A intenção
+      // era boa — não martelar um servidor com problema —, mas o efeito era
+      // perder o vídeo: quem termina o render é o servidor, e quem põe o
+      // arquivo na Biblioteca é justamente esta leitura. Desistir de perguntar
+      // era desistir do resultado.
+      //
+      // Agora o intervalo cresce e para de crescer num teto: numa queda de
+      // rede de dois minutos a tela volta sozinha, sem ninguém clicar, e sem
+      // uma consulta a cada três segundos enquanto a rede está ruim.
+      if (active) {
+        const espera = failures === 0 ? POLL_MS : Math.min(POLL_MS * 2 ** failures, POLL_MAXIMO_MS);
+        timer = window.setTimeout(poll, espera);
+      }
     };
 
     void poll();
