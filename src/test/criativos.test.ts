@@ -280,8 +280,22 @@ describe("o robô está ligado na tela, e não só no módulo", () => {
     const rota = readFileSync("functions/api/analisar-produto.ts", "utf-8");
     expect(rota).toContain("kvDoPedido(env, identidade)");
     expect(rota).toContain('chaveGuardada(kvDoPedido(env, identidade), "openai")');
-    expect(rota).toContain("PROMPT_ANALISE_DO_PRODUTO");
+  });
+
+  // A análise tem DOIS chamadores: esta rota, que serve a tela, e a ferramenta
+  // MCP, que serve o assistente. Se um deles montar o pedido por conta
+  // própria, os dois continuam "funcionando" e entregam anúncios diferentes a
+  // partir da mesma foto — divergência que ninguém vê, porque nada quebra.
+  it("a tela e o assistente olham a foto pela MESMA peça", () => {
+    const compartilhado = readFileSync("cf-shared/criativos.ts", "utf-8");
+    expect(compartilhado).toContain("PROMPT_ANALISE_DO_PRODUTO");
     // gpt-4o porque precisa ENXERGAR: o padrão barato do servidor não tem visão.
-    expect(rota).toContain('model: "gpt-4o"');
+    expect(compartilhado).toContain('model: "gpt-4o"');
+
+    for (const arquivo of ["functions/api/analisar-produto.ts", "functions/_middleware.ts"]) {
+      const fonte = readFileSync(arquivo, "utf-8");
+      expect(fonte, `${arquivo} deve chamar a análise compartilhada`).toContain("analisarProdutoComVisao");
+      expect(fonte, `${arquivo} não pode montar o pedido de visão por conta própria`).not.toContain('model: "gpt-4o"');
+    }
   });
 });

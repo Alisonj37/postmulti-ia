@@ -11,15 +11,16 @@
 // armazenamento — e é a mesma razão pela qual o teste de chave também roda
 // aqui.
 //
-// O MODELO É FIXO E NÃO É NEGOCIÁVEL AQUI:
+// A CHAMADA EM SI MORA NO cf-shared:
 //
-// `gpt-4o` porque precisa ENXERGAR a foto, e o padrão barato do servidor não
-// tem visão. É a exceção consciente à regra de aiModels.ts — declarada aqui,
-// numa rota só, em vez de virar permissão geral para gastar mais.
+// Esta rota serve a TELA; a ferramenta MCP serve o assistente. As duas chamam
+// `analisarProdutoComVisao`, porque escrever a análise duas vezes seria
+// garantir que uma envelhecesse — e a que envelhecesse entregaria anúncio
+// pior sem ninguém notar, já que as duas continuariam "funcionando".
 
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { chaveGuardada } from "../../cf-shared/chavesDaConta";
-import { PROMPT_ANALISE_DO_PRODUTO } from "../../cf-shared/criativos";
+import { analisarProdutoComVisao, fotoAceitavel } from "../../cf-shared/criativos";
 
 type Env = AcessoEnv;
 
@@ -34,11 +35,6 @@ function json(payload: unknown, status = 200): Response {
     status,
     headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "no-store" },
   });
-}
-
-/** Só http(s). Um `data:` gigante ou um esquema estranho não vai para a OpenAI. */
-function fotoAceitavel(url: string): boolean {
-  return /^https?:\/\//i.test(url) && url.length <= 2000;
 }
 
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
@@ -66,45 +62,13 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     return json({ error: "Cadastre sua chave da OpenAI em Configurações para analisar o produto." }, 400);
   }
 
-  // O detalhe que a pessoa escreveu vem ANTES do prompt, como contexto — é o
-  // que a fonte fazia, e faz diferença: "é para público fitness" muda a
-  // persona que o modelo devolve.
-  const detalhe = String(corpo.detalhe || "").trim().slice(0, 500);
-  const texto = detalhe ? `CONTEXTO DO PRODUTO: ${detalhe}\n\n${PROMPT_ANALISE_DO_PRODUTO}` : PROMPT_ANALISE_DO_PRODUTO;
-
   try {
-    const resposta = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${chave}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: "gpt-4o",
-        messages: [
-          {
-            role: "user",
-            content: [
-              { type: "text", text: texto },
-              { type: "image_url", image_url: { url: fotoUrl } },
-            ],
-          },
-        ],
-        response_format: { type: "json_object" },
-        max_tokens: 1000,
-      }),
-    });
-
-    const dados = (await resposta.json().catch(() => ({}))) as {
-      choices?: { message?: { content?: string } }[];
-      error?: { message?: string };
-    };
-    if (!resposta.ok) {
-      return json({ error: dados.error?.message || `A OpenAI recusou a análise (${resposta.status}).` }, 502);
-    }
-    const conteudo = dados.choices?.[0]?.message?.content || "";
-    if (!conteudo) return json({ error: "A OpenAI não devolveu análise." }, 502);
-
+    // A chamada em si mora no cf-shared: a ferramenta MCP usa exatamente a
+    // mesma, para o assistente e a tela não divergirem na análise.
+    const analise = await analisarProdutoComVisao({ chaveOpenai: chave, fotoUrl, detalhe: corpo.detalhe });
     // O texto cru volta para a tela, e quem interpreta é `lerAnaliseDoProduto`
     // — que sabe aguentar ```json e resposta sem JSON nenhum.
-    return json({ ok: true, analise: conteudo });
+    return json({ ok: true, analise });
   } catch (erro) {
     return json({ error: erro instanceof Error ? erro.message : "Não deu para analisar o produto." }, 502);
   }

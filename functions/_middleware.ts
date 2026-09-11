@@ -185,6 +185,18 @@ import { wordsFromSegments, type SubtitleSegment } from "../cf-shared/subtitles"
 import { startVideoEditJob, runVideoEditJobAndWait } from "../cf-shared/videoEditor";
 import { SMART_CROP_FORMATS, reformatImage } from "../cf-shared/smartCrop";
 import { buildComposition, TEMPLATES, type TemplateSceneInput } from "../cf-shared/hyperframesTemplates";
+import {
+  analisarProdutoComVisao,
+  ESTILOS_DE_CRIATIVO,
+  fotoAceitavel,
+  lerAnaliseDoProduto,
+  lerPromptsGerados,
+  MAXIMO_DE_IMAGENS,
+  MODELOS_COM_REFERENCIA,
+  modeloComReferencia,
+  promptDosCriativos,
+  quantidadeValida,
+} from "../cf-shared/criativos";
 
 interface StoredMetaAccount {
   id: string;
@@ -2495,6 +2507,103 @@ async function toolGenerateImage(env: Env, args: Record<string, unknown>): Promi
   return { imageUrl, note: "Publique com create_post usando media_urls, ou use como input_image aqui / image_url em generate_talking_video." };
 }
 
+/**
+ * O Robô de Criativos pelo MCP: a foto de um produto vira anúncio.
+ *
+ * POR QUE ISTO NÃO É O generate_image COM UMA FOTO:
+ *
+ * O generate_image já aceita `input_image`, e com ele o assistente consegue
+ * gerar uma imagem BONITA do produto. O que ele não consegue é gerar um
+ * ANÚNCIO — porque não olha a foto para descobrir persona, benefício visual e
+ * cenário, e não tem a engenharia de prompt que transforma essa análise em
+ * peça de venda. É essa diferença que esta ferramenta entrega.
+ *
+ * TODA A INTELIGÊNCIA VEM DO cf-shared, A MESMA DA TELA. Se ela fosse
+ * reescrita aqui, tela e assistente passariam a produzir anúncios diferentes
+ * da mesma foto — e as duas continuariam "funcionando", que é o tipo de
+ * divergência que ninguém percebe. Há teste sobre exatamente isso.
+ *
+ * OS LIMITES DE GASTO VALEM AQUI TAMBÉM, e com mais razão: por conversa é
+ * fácil pedir "faz uns dez" sem pensar que cada imagem é uma chamada paga na
+ * conta do cliente. O teto é o mesmo da tela, e pedido estragado cai no
+ * MÍNIMO, não no máximo.
+ */
+async function toolGenerateCriativos(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const fotoUrl = String(args.photo_url ?? "").trim();
+  if (!fotoUrl) throw new Error("O campo 'photo_url' é obrigatório: é a foto do produto que vira anúncio.");
+  if (!fotoAceitavel(fotoUrl)) throw new Error("A foto precisa ser um endereço http(s) de até 2000 caracteres.");
+
+  const chaveOpenai = (await getStoredKey(env, "openai")) || "";
+  if (!chaveOpenai) {
+    throw new Error("Cadastre a chave da OpenAI em Configurações — é ela que olha a foto do produto.");
+  }
+  const chaveKie = await getStoredKey(env, "kieai");
+  if (!chaveKie) {
+    throw new Error("Cadastre a chave do Kie.ai em Configurações — é ela que gera as imagens do anúncio.");
+  }
+
+  const detalhe = String(args.product_detail ?? "").trim();
+  const estilo = String(args.style ?? "auto");
+  const formato = (typeof args.aspect_ratio === "string" ? args.aspect_ratio : "1:1") as KieAspectRatio;
+  const quantos = quantidadeValida(args.count);
+  const modeloImagem = modeloComReferencia(String(args.model ?? ""))
+    ? String(args.model)
+    : MODELOS_COM_REFERENCIA[0].id;
+
+  // 1. O modelo olha a foto — a mesma chamada que a tela faz.
+  const analise = lerAnaliseDoProduto(await analisarProdutoComVisao({ chaveOpenai, fotoUrl, detalhe }));
+
+  // 2. O modelo escreve os anúncios, com o roteador barato do servidor.
+  const modelo = resolveServerModel(await getStoredKey(env, "modelo_servidor"));
+  const bruto = await generateServerText(
+    { openrouter: await getStoredKey(env, "openrouter"), openai: chaveOpenai, model: modelo.model },
+    promptDosCriativos({
+      detalheDoProduto: detalhe,
+      analise,
+      formato,
+      quantidade: quantos,
+      estilo,
+      instrucaoPropria: String(args.extra_instruction ?? ""),
+    }),
+    2000,
+  );
+  const prompts = lerPromptsGerados(bruto, quantos);
+  if (prompts.length === 0) throw new Error("O modelo não devolveu nenhum prompt de anúncio utilizável.");
+
+  // 3. Cada prompt vira imagem COM a foto do produto como referência. É a
+  //    linha que faz o anúncio mostrar o produto DA PESSOA, e não um produto
+  //    genérico parecido.
+  const imagens: string[] = [];
+  const falhas: string[] = [];
+  for (const [i, p] of prompts.entries()) {
+    try {
+      imagens.push(
+        await generateKieImage(chaveKie, {
+          prompt: p.prompt,
+          model: modeloImagem,
+          aspectRatio: formato,
+          inputImage: fotoUrl,
+        }),
+      );
+    } catch (erro) {
+      // Uma imagem que falha não derruba as outras — mas precisa aparecer na
+      // resposta, e não sumir em silêncio.
+      falhas.push(`${i + 1}: ${erro instanceof Error ? erro.message : "falhou"}`);
+    }
+  }
+  if (imagens.length === 0) {
+    throw new Error(`Nenhuma imagem foi gerada. ${falhas.join(" · ") || "Confira a chave do Kie.ai."}`);
+  }
+
+  return {
+    imageUrls: imagens,
+    analise,
+    estiloUsado: estilo,
+    ...(falhas.length ? { falhas } : {}),
+    note: "Publique com create_post usando media_urls. As imagens saem do Kie.ai e o link do gerador expira — guarde no acervo se for reusar depois.",
+  };
+}
+
 async function toolGenerateVideo(env: Env, args: Record<string, unknown>): Promise<unknown> {
   const kieaiKey = await getStoredKey(env, "kieai");
   if (!kieaiKey) throw new Error("Kie.ai não configurado. Defina a chave em Configurações no app.");
@@ -3045,6 +3154,33 @@ export const TOOLS = [
       },
       required: ["account_id"],
       additionalProperties: false,
+    },
+  },
+  {
+    name: "generate_criativos",
+    description:
+      "Robô de Criativos: transforma a FOTO DE UM PRODUTO em anúncios prontos. Diferente de generate_image, aqui o modelo primeiro OLHA a foto e extrai persona, benefício visual e cenário ideal; só então escreve os prompts de anúncio e gera as imagens usando a própria foto como referência — por isso a peça mostra o produto do cliente, e não um parecido. Use quando o pedido for anúncio/criativo de venda a partir de uma foto que já existe. Para uma imagem a partir de texto, use generate_image. Cada imagem é uma chamada paga: o teto é " +
+      MAXIMO_DE_IMAGENS + " por vez e o padrão é 1.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        photo_url: { type: "string", description: "URL http(s) da foto do produto. É dela que o anúncio é feito." },
+        product_detail: { type: "string", description: "O que é o produto e para quem (ex.: 'suplemento proteico, público fitness'). Muda a persona que a análise devolve." },
+        style: {
+          type: "string",
+          enum: ESTILOS_DE_CRIATIVO.map((e) => e.id),
+          description: `Estilo do anúncio: ${ESTILOS_DE_CRIATIVO.map((e) => e.id).join(", ")}. Padrão "auto", que deixa a análise escolher.`,
+        },
+        count: { type: "number", description: `Quantos anúncios gerar (1 a ${MAXIMO_DE_IMAGENS}). Padrão 1 — cada um custa uma geração paga.` },
+        aspect_ratio: { type: "string", enum: ["1:1", "9:16", "16:9", "4:5"], description: "Proporção da peça (padrão 1:1). 9:16 para Stories/Reels, 4:5 para feed do Instagram." },
+        model: {
+          type: "string",
+          enum: MODELOS_COM_REFERENCIA.map((m) => m.id),
+          description: `Modelo de imagem. Só entram os que aceitam foto de referência: ${MODELOS_COM_REFERENCIA.map((m) => `${m.id} = ${m.nome}`).join("; ")}.`,
+        },
+        extra_instruction: { type: "string", description: "Instrução extra para os prompts (ex.: 'fundo branco', 'com modelo segurando')." },
+      },
+      required: ["photo_url"],
     },
   },
   {
@@ -4604,6 +4740,8 @@ export async function callTool(env: Env, name: string, args: Record<string, unkn
       return toolMoveMediaItem(env, args);
     case "generate_image":
       return toolGenerateImage(env, args);
+    case "generate_criativos":
+      return toolGenerateCriativos(env, args);
     case "generate_video":
       return toolGenerateVideo(env, args);
     case "generate_speech":
@@ -4695,6 +4833,7 @@ async function handleRpc(env: Env, message: JsonRpcRequest, origin: string): Pro
             "Reformatar foto: reformat_image adapta uma foto já existente pra proporção de cada rede via recorte com IA da Cloudinary (g_auto) — não gera imagem nova, só reenquadra. " +
             "Mídia com IA (Cloudflare/Kie.ai/OpenAI): generate_image (engine=\"workers-ai\" é grátis pela cota diária da Cloudflare; engine=\"kieai\" é pago), generate_video (Veo 3.1), generate_speech (narração) e generate_talking_video (Talking Objects — combina imagem+áudio com lip-sync) — mesmos motores das páginas do app, sem precisar abrir a UI. " +
             "Publicar um arquivo que você mesmo gerou (não uma URL): upload_media hospeda os bytes em base64 e devolve o endereço público — é o caminho para um design/artifact criado nesta conversa virar media_urls em create_post. " +
+            "Anúncio a partir de foto de produto: generate_criativos — o modelo OLHA a foto (persona, benefício visual, cenário), escreve os prompts de anúncio e gera as peças usando a própria foto como referência, então o resultado mostra o produto do cliente e não um parecido. Use este, e não generate_image, quando o pedido for criativo/anúncio de venda a partir de uma foto que já existe. " +
             "Legenda: add_subtitles_to_video queima legendas no vídeo (transcrição automática via Whisper) — use ANTES de create_post ao publicar vídeo falado no TikTok/Reels/Shorts, passando a URL retornada em media_urls. " +
             "Edição profissional: edit_video roda ffmpeg de verdade (corte, legenda com karaokê real, marca d'água, transição entre clipes, faixa de áudio, ou filtro cru avançado) — é assíncrono, retorna job_id na hora; acompanhe e pegue a URL final com get_video_job. " +
             "Automações: list_automations/create_automation/set_automation_active/delete_automation — repost nativo ou webhook n8n disparado ao publicar. " +
