@@ -141,6 +141,9 @@ const TELA_POR_FERRAMENTA: [string, string][] = [
   ["remix_and_publish_video", "Remix de Vídeo (/remix)"],
   ["generate_talking_video", "Talking Objects (/talking-objects)"],
   ["generate_video", "Criar Vídeo (/create-video)"],
+  // Antes de generate_c* nenhum outro casa com este nome, mas a entrada fica
+  // aqui junto das irmãs para quem ler a lista achar na hora.
+  ["generate_criativos", "Robô de Criativos (/criativos)"],
   ["generate_carousel", "Criar Post (/compose)"],
   ["generate_speech", "Criar Vídeo (/create-video)"],
   ["generate_image", "Ferramentas de Design (/design-tools)"],

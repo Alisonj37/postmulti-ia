@@ -279,6 +279,74 @@ export function modeloComReferencia(id: string): boolean {
  * Devolve a CHAVE do aviso, e não o texto: quem monta a frase é a tela, que
  * sabe o idioma de quem está lendo.
  */
+/**
+ * A foto aceita: só http(s), e curta o bastante para caber num pedido.
+ *
+ * Um `data:` gigante ou um esquema estranho não vai para a OpenAI. Fica aqui,
+ * e não na rota, porque agora existem DOIS chamadores — a tela e o assistente
+ * pelo MCP — e o filtro precisa ser o mesmo nos dois.
+ */
+export function fotoAceitavel(url: string): boolean {
+  return /^https?:\/\//i.test(url) && url.length <= 2000;
+}
+
+/**
+ * O modelo olha a foto.
+ *
+ * É a única peça do Robô de Criativos que o aplicativo não tinha, e agora tem
+ * dois chamadores: a rota `/api/analisar-produto`, que serve a tela, e a
+ * ferramenta MCP, que serve o assistente. Deixá-la escrita duas vezes seria
+ * garantir que uma das duas envelhecesse — e a que envelhecesse entregaria
+ * anúncio pior sem ninguém notar, porque as duas continuariam "funcionando".
+ *
+ * `gpt-4o` porque precisa ENXERGAR a foto, e o padrão barato não tem visão.
+ * É a exceção consciente à regra de aiModels.ts, declarada num lugar só em
+ * vez de virar permissão geral para gastar mais.
+ */
+export async function analisarProdutoComVisao(dados: {
+  chaveOpenai: string;
+  fotoUrl: string;
+  detalhe?: string;
+}): Promise<string> {
+  // O detalhe que a pessoa escreveu vem ANTES do prompt, como contexto — é o
+  // que a fonte fazia, e faz diferença: "é para público fitness" muda a
+  // persona que o modelo devolve.
+  const detalhe = String(dados.detalhe || "").trim().slice(0, 500);
+  const texto = detalhe
+    ? `CONTEXTO DO PRODUTO: ${detalhe}\n\n${PROMPT_ANALISE_DO_PRODUTO}`
+    : PROMPT_ANALISE_DO_PRODUTO;
+
+  const resposta = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${dados.chaveOpenai}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      model: "gpt-4o",
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: texto },
+            { type: "image_url", image_url: { url: dados.fotoUrl } },
+          ],
+        },
+      ],
+      response_format: { type: "json_object" },
+      max_tokens: 1000,
+    }),
+  });
+
+  const corpo = (await resposta.json().catch(() => ({}))) as {
+    choices?: { message?: { content?: string } }[];
+    error?: { message?: string };
+  };
+  if (!resposta.ok) {
+    throw new Error(corpo.error?.message || `A OpenAI recusou a análise (${resposta.status}).`);
+  }
+  const conteudo = corpo.choices?.[0]?.message?.content || "";
+  if (!conteudo) throw new Error("A OpenAI não devolveu análise.");
+  return conteudo;
+}
+
 export function oQueFalta(dados: { fotoUrl: string; chaveOpenai: boolean }): string | null {
   if (!dados.fotoUrl.trim()) return "criativos.faltaFoto";
   if (!dados.chaveOpenai) return "criativos.faltaOpenai";
