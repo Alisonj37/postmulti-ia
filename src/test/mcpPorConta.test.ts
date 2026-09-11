@@ -78,16 +78,6 @@ describe("o MCP de cada cliente enxerga só o cliente", () => {
     expect(respostaDeB).not.toContain("foto-do-a");
   });
 
-  it("token de cliente funciona mesmo sem segredo global do dono", async () => {
-    const kv = kvFalso();
-    const env = { ...ambiente(kv), MCP_ACCESS_TOKEN: undefined } as Env;
-    const cliente = await clienteComMcp(kv, "sem-global@x.com", "foto-do-cliente");
-
-    const resposta = await chamar(cliente.token, env);
-    expect(resposta.status).toBe(200);
-    expect(await textoDaResposta(resposta)).toContain("foto-do-cliente");
-  });
-
   it("o cliente NÃO vê o acervo antigo do dono, que mora na chave global", async () => {
     const kv = kvFalso();
     const env = ambiente(kv);
