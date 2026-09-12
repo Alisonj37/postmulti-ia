@@ -126,7 +126,6 @@ export function evaluateContentQuality(input: ContentQualityInput): ContentQuali
   const schema = schemaFlags(html);
   const mode = input.mode;
   const keyword = normalize(input.focusKeyword || "");
-  const normalizedText = normalize(input.title + " " + input.bodyHtml);
   const firstHundredWords = normalize(text.split(/\s+/).slice(0, 100).join(" "));
   const normalizedHeadings = normalize(
     [...(input.bodyHtml || "").matchAll(/<h[23][^>]*>([\s\S]*?)<\/h[23]>/gi)]
