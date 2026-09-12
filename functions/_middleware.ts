@@ -121,6 +121,7 @@ import { ambiguousMatches, findInCatalog } from "../cf-shared/affiliateCatalog";
 import { resolveProductForReview, type AmazonSearchHit } from "../cf-shared/affiliateResolve";
 import { loadAffiliateLinks, saveAffiliateLink } from "../cf-shared/affiliateStore";
 import { runPreflight } from "../cf-shared/preflight";
+import { evaluateContentQuality, qualityAsPreflightIssues } from "../cf-shared/contentQuality";
 import { VIDEO_URL_HELP, buildVideoEmbed } from "../cf-shared/videoEmbed";
 import { parseSearchResults, searchRequest } from "../cf-shared/productLookup";
 import { generateServerText } from "../cf-shared/serverAi";
@@ -1611,6 +1612,23 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
     monetized: monetizado,
     metaDescription: content.metaDescription,
   });
+  const quality = evaluateContentQuality({
+    mode,
+    experience,
+    title: content.title,
+    metaTitle: content.metaTitle,
+    metaDescription: content.metaDescription,
+    focusKeyword: content.focusKeyword,
+    quickAnswer: content.quickAnswer,
+    keyTakeaways: content.keyTakeaways,
+    faq: content.faq,
+    bodyHtml: content.bodyHtml,
+    finalHtml: html,
+    featuredImageUrl,
+    imageAlt: content.imageAlt,
+    sourceMaterial,
+  });
+  const qualityIssues = qualityAsPreflightIssues(quality);
 
   return {
     title: content.title,
@@ -1635,7 +1653,8 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
     affiliate_url: affiliate?.url,
     affiliate_problem: affiliate?.problem,
     avisos,
-    preflight: issues,
+    preflight: [...issues, ...qualityIssues],
+    quality,
     // O agente precisa saber que ainda não publicou nada.
     proximo_passo:
       issues.some((i) => i.level === "block")
@@ -1663,7 +1682,20 @@ async function toolPublishArticle(env: Env, args: Record<string, unknown>): Prom
   // O preflight roda de novo aqui, e não só no create_article: um agente pode
   // ter editado o html no meio do caminho, e as regras que ele protege
   // (divulgação, afirmação de teste) valem para o texto que vai ao ar.
-  const issues = runPreflight({
+  const quality = evaluateContentQuality({
+    mode: monetized ? "review" : "article",
+    experience: args.experience === "hands_on" ? "hands_on" : "research",
+    title,
+    metaTitle: args.meta_title ? String(args.meta_title) : undefined,
+    metaDescription: args.excerpt ? String(args.excerpt) : undefined,
+    focusKeyword: args.focus_keyword ? String(args.focus_keyword) : undefined,
+    bodyHtml: content,
+    finalHtml: content,
+    featuredImageUrl: args.featured_image_url ? String(args.featured_image_url) : undefined,
+  });
+  const qualityIssues = qualityAsPreflightIssues(quality);
+  const issues = [
+    ...runPreflight({
     mode: monetized ? "review" : "article",
     experience: args.experience === "hands_on" ? "hands_on" : "research",
     title,
@@ -1671,7 +1703,9 @@ async function toolPublishArticle(env: Env, args: Record<string, unknown>): Prom
     siteId,
     monetized,
     metaDescription: args.excerpt ? String(args.excerpt) : undefined,
-  });
+  }),
+    ...qualityIssues,
+  ];
   const blockers = issues.filter((i) => i.level === "block");
   if (blockers.length > 0) {
     throw new Error(`Publicação bloqueada pelo preflight:\n${blockers.map((b) => `• ${b.message}`).join("\n")}`);
@@ -1784,6 +1818,7 @@ async function toolPublishArticle(env: Env, args: Record<string, unknown>): Prom
     indexnow,
     warnings,
     avisos_preflight: issues.filter((i) => i.level === "warn").map((i) => i.message),
+    quality,
   };
 }
 
