@@ -1657,7 +1657,7 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
     quality,
     // O agente precisa saber que ainda não publicou nada.
     proximo_passo:
-      issues.some((i) => i.level === "block")
+      [...issues, ...qualityIssues].some((i) => i.level === "block")
         ? "Há bloqueios no preflight — corrija o html e chame publish_article com o texto corrigido."
         : "Revise o html e chame publish_article para enviar ao site (como rascunho por padrão).",
   };
