@@ -51,6 +51,11 @@ interface PublishBody {
   /** Campos do plugin de SEO do site (Rank Math / Yoast). */
   metaTitle?: string;
   focusKeyword?: string;
+  mode?: "review" | "article" | "comparativo";
+  experience?: "research" | "hands_on";
+  quickAnswer?: string;
+  keyTakeaways?: string[];
+  sourceMaterial?: string;
 }
 
 const ALLOWED_STATUS: WpPostStatus[] = ["draft", "publish", "future", "pending", "private"];
@@ -85,6 +90,31 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   }
 
   const content = body.affiliate ? ensureDisclosure(body.contentHtml, body.disclosure) : body.contentHtml;
+
+  // O servidor recalcula a qualidade para impedir que clientes antigos,
+  // automações ou chamadas diretas contornem a revisão da tela.
+  const quality = evaluateContentQuality({
+    mode: body.mode || (body.affiliate ? "review" : "article"),
+    experience: body.experience || "research",
+    title: body.title,
+    metaTitle: body.metaTitle,
+    metaDescription: body.excerpt,
+    focusKeyword: body.focusKeyword,
+    quickAnswer: body.quickAnswer,
+    keyTakeaways: body.keyTakeaways,
+    bodyHtml: content,
+    finalHtml: content,
+    featuredImageUrl: body.featuredImageUrl,
+    sourceMaterial: body.sourceMaterial,
+  });
+  const qualityIssues = qualityAsPreflightIssues(quality);
+  const qualityBlockers = qualityIssues.filter((issue) => issue.level === "block");
+  if (qualityBlockers.length > 0) {
+    return json({
+      error: `Publicação bloqueada pela validação de qualidade:\\n${qualityBlockers.map((issue) => `• ${issue.message}`).join("\\n")}`,
+      quality,
+    }, 422);
+  }
 
   try {
     // Capa e taxonomias são melhorias: se falharem, o artigo ainda vale mais
