@@ -167,6 +167,186 @@ function insufficientScopeMessage(action: string, detail: string): string {
   return `${detail} — ${action} exige o escopo "https://www.googleapis.com/auth/youtube.force-ssl". Se o refresh token desta conta foi gerado só com youtube.upload, refaça a autorização incluindo também youtube.force-ssl.`;
 }
 
+export interface YouTubeChannelInfo {
+  channelId: string;
+  title: string;
+  description: string;
+  customUrl?: string;
+  country?: string;
+  defaultLanguage?: string;
+  /** Palavras-chave do canal (brandingSettings.channel.keywords) — o mais perto que o YouTube tem de "hashtag de canal"; hashtag de verdade só existe em título/descrição de vídeo. */
+  keywords: string[];
+  thumbnailUrl?: string;
+  subscriberCount?: string;
+  viewCount?: string;
+  videoCount?: string;
+}
+
+export interface YouTubeChannelUpdateParams {
+  title?: string;
+  description?: string;
+  keywords?: string[];
+}
+
+interface YouTubeChannelsListResponse {
+  items?: Array<{
+    id: string;
+    snippet?: {
+      title?: string;
+      description?: string;
+      customUrl?: string;
+      country?: string;
+      defaultLanguage?: string;
+      thumbnails?: { default?: { url?: string }; high?: { url?: string } };
+    };
+    brandingSettings?: { channel?: { keywords?: string; country?: string } };
+    statistics?: { subscriberCount?: string; viewCount?: string; videoCount?: string };
+  }>;
+  error?: { message?: string };
+}
+
+interface YouTubeChannelsUpdateResponse {
+  id?: string;
+  snippet?: { title?: string; description?: string; customUrl?: string; country?: string; defaultLanguage?: string; thumbnails?: { high?: { url?: string } } };
+  brandingSettings?: { channel?: { keywords?: string } };
+  error?: { message?: string };
+}
+
+/**
+ * O campo de palavras-chave do canal é uma STRING só, no formato que o próprio
+ * YouTube Studio usa: termos separados por espaço, frases com mais de uma
+ * palavra entre aspas — ex.: `receitas "bolo de chocolate" veganas`. Isto
+ * converte pro formato que a leitura devolve (lista) e pro formato que a
+ * escrita espera (string), nos dois sentidos.
+ */
+function parseChannelKeywords(raw: string | undefined): string[] {
+  if (!raw) return [];
+  const matches = raw.match(/"[^"]*"|\S+/g) || [];
+  return matches.map((m) => m.replace(/^"|"$/g, "")).filter(Boolean);
+}
+
+const CHANNEL_KEYWORDS_MAX = 500;
+
+function formatChannelKeywords(keywords: string[]): string {
+  const formatted = keywords
+    .map((k) => k.trim())
+    .filter(Boolean)
+    .map((k) => (k.includes(" ") ? `"${k.replace(/"/g, "")}"` : k))
+    .join(" ");
+  if (formatted.length > CHANNEL_KEYWORDS_MAX) {
+    throw new Error(`As palavras-chave do canal somam ${formatted.length} caracteres — o YouTube aceita no máximo ${CHANNEL_KEYWORDS_MAX}.`);
+  }
+  return formatted;
+}
+
+function channelInfoFromListItem(item: NonNullable<YouTubeChannelsListResponse["items"]>[number]): YouTubeChannelInfo {
+  const snippet = item.snippet || {};
+  const branding = item.brandingSettings?.channel || {};
+  const stats = item.statistics || {};
+  return {
+    channelId: item.id,
+    title: snippet.title || "",
+    description: snippet.description || "",
+    customUrl: snippet.customUrl,
+    country: snippet.country || branding.country,
+    defaultLanguage: snippet.defaultLanguage,
+    keywords: parseChannelKeywords(branding.keywords),
+    thumbnailUrl: snippet.thumbnails?.high?.url || snippet.thumbnails?.default?.url,
+    subscriberCount: stats.subscriberCount,
+    viewCount: stats.viewCount,
+    videoCount: stats.videoCount,
+  };
+}
+
+/**
+ * Lê descrição, palavras-chave, idioma/país e estatísticas do canal — o
+ * "perfil" dele, não um vídeo específico. Não existe hashtag de canal na API
+ * do YouTube: o que existe é este campo de palavras-chave, usado para busca.
+ */
+export async function getYouTubeChannelInfo(account: YouTubeAccount): Promise<YouTubeChannelInfo> {
+  const { accessToken } = await refreshGoogleAccessToken(account.clientId, account.clientSecret, account.refreshToken);
+
+  const res = await fetchWithTimeout("https://www.googleapis.com/youtube/v3/channels?part=snippet,brandingSettings,statistics&mine=true", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const data = (await res.json().catch(() => ({}))) as YouTubeChannelsListResponse;
+  if (!res.ok) {
+    const detail = data.error?.message || `erro ${res.status}`;
+    if (res.status === 403) throw new Error(insufficientScopeMessage("ler os dados do canal", detail));
+    throw new Error(detail);
+  }
+  const channel = data.items?.[0];
+  if (!channel) throw new Error("Canal não encontrado para esta conta.");
+  return channelInfoFromListItem(channel);
+}
+
+/**
+ * Reescreve título, descrição e/ou palavras-chave do canal (não de um vídeo).
+ *
+ * channels.update pede o objeto inteiro de cada `part` enviado — não só o
+ * campo que mudou —, então esta função busca o snippet/brandingSettings
+ * atuais primeiro e só troca os campos que vieram em `params`, preservando o
+ * resto exatamente como estava (idioma, país, capa, etc.).
+ */
+export async function updateYouTubeChannelBranding(account: YouTubeAccount, params: YouTubeChannelUpdateParams): Promise<YouTubeChannelInfo> {
+  if (params.title === undefined && params.description === undefined && params.keywords === undefined) {
+    throw new Error("Informe ao menos um campo para atualizar: title, description ou keywords.");
+  }
+  if (params.title !== undefined && !params.title.trim()) {
+    throw new Error("O título do canal não pode ficar vazio.");
+  }
+
+  const { accessToken } = await refreshGoogleAccessToken(account.clientId, account.clientSecret, account.refreshToken);
+
+  const getRes = await fetchWithTimeout("https://www.googleapis.com/youtube/v3/channels?part=snippet,brandingSettings&mine=true", {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  const getData = (await getRes.json().catch(() => ({}))) as YouTubeChannelsListResponse;
+  if (!getRes.ok) {
+    const detail = getData.error?.message || `erro ${getRes.status}`;
+    if (getRes.status === 403) throw new Error(insufficientScopeMessage("ler os dados do canal", detail));
+    throw new Error(detail);
+  }
+  const channel = getData.items?.[0];
+  if (!channel) throw new Error("Canal não encontrado para esta conta.");
+
+  const snippet = { ...channel.snippet };
+  if (params.title !== undefined) snippet.title = params.title.trim();
+  if (params.description !== undefined) snippet.description = params.description;
+
+  const brandingChannel: Record<string, unknown> = { ...(channel.brandingSettings?.channel || {}) };
+  if (params.keywords !== undefined) brandingChannel.keywords = formatChannelKeywords(params.keywords);
+
+  const body = {
+    id: channel.id,
+    snippet: {
+      title: snippet.title,
+      description: snippet.description,
+      defaultLanguage: snippet.defaultLanguage,
+      country: snippet.country,
+    },
+    brandingSettings: { channel: brandingChannel },
+  };
+
+  const putRes = await fetchWithTimeout("https://www.googleapis.com/youtube/v3/channels?part=snippet,brandingSettings", {
+    method: "PUT",
+    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json; charset=UTF-8" },
+    body: JSON.stringify(body),
+  });
+  const putData = (await putRes.json().catch(() => ({}))) as YouTubeChannelsUpdateResponse;
+  if (!putRes.ok || !putData.id) {
+    const detail = putData.error?.message || `erro ${putRes.status}`;
+    if (putRes.status === 403) throw new Error(insufficientScopeMessage("editar os dados do canal", detail));
+    throw new Error(detail);
+  }
+
+  return channelInfoFromListItem({
+    id: putData.id,
+    snippet: putData.snippet,
+    brandingSettings: putData.brandingSettings,
+  });
+}
+
 /** Apaga definitivamente um vídeo já publicado no canal. Ação irreversível. */
 export async function deleteYouTubeVideo(account: YouTubeAccount, videoId: string): Promise<void> {
   const { accessToken } = await refreshGoogleAccessToken(account.clientId, account.clientSecret, account.refreshToken);

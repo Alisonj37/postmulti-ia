@@ -80,6 +80,9 @@ const WRITE_PREFIXES = [
   "create_post",
   "remix_and_publish_video",
   "comment_youtube_video",
+  // Reescreve a identidade pública do canal (título/descrição/keywords) —
+  // visível para todo mundo, e o valor antigo não fica guardado em lugar nenhum.
+  "update_youtube_channel_branding",
   // Apaga. Nada aqui volta atrás.
   "delete_",
   // Mexe no site de verdade: página, categoria, menu, tema, plugin, SEO.
@@ -157,6 +160,7 @@ const TELA_POR_FERRAMENTA: [string, string][] = [
   ["delete_post", "Criar Post (/compose)"],
   ["delete_youtube_video", "YouTube Direto (/youtube-direto)"],
   ["comment_youtube_video", "YouTube Direto (/youtube-direto)"],
+  ["update_youtube_channel_branding", "YouTube Direto (/youtube-direto)"],
   ["delete_profile", "Perfis (/perfis)"],
   ["ping_indexnow", "Content Studio (/estudio)"],
   ["create_automation", "Automações (/automations)"],
