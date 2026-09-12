@@ -17,6 +17,7 @@ import { createPost, resolveTermIds, uploadFeaturedImage, type WordPressSite, ty
 import { ensureDisclosure } from "../../cf-shared/affiliate";
 import { buildSeoMeta, rankMathMetaMissing, REGISTER_META_HELP, REGISTER_META_SNIPPET } from "../../cf-shared/seoMeta";
 import { hasJsonLd, JSONLD_STRIPPED_HELP } from "../../cf-shared/schema";
+import { evaluateContentQuality, qualityAsPreflightIssues } from "../../cf-shared/contentQuality";
 
 type Env = AcessoEnv;
 
@@ -50,6 +51,11 @@ interface PublishBody {
   /** Campos do plugin de SEO do site (Rank Math / Yoast). */
   metaTitle?: string;
   focusKeyword?: string;
+  mode?: "review" | "article" | "comparativo";
+  experience?: "research" | "hands_on";
+  quickAnswer?: string;
+  keyTakeaways?: string[];
+  sourceMaterial?: string;
 }
 
 const ALLOWED_STATUS: WpPostStatus[] = ["draft", "publish", "future", "pending", "private"];
@@ -85,10 +91,37 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   const content = body.affiliate ? ensureDisclosure(body.contentHtml, body.disclosure) : body.contentHtml;
 
+  // O servidor recalcula a qualidade para impedir que clientes antigos,
+  // automações ou chamadas diretas contornem a revisão da tela.
+  const quality = evaluateContentQuality({
+    mode: body.mode || (body.affiliate ? "review" : "article"),
+    experience: body.experience || "research",
+    title: body.title,
+    metaTitle: body.metaTitle,
+    metaDescription: body.excerpt,
+    focusKeyword: body.focusKeyword,
+    quickAnswer: body.quickAnswer,
+    keyTakeaways: body.keyTakeaways,
+    bodyHtml: content,
+    finalHtml: content,
+    featuredImageUrl: body.featuredImageUrl,
+    sourceMaterial: body.sourceMaterial,
+  });
+  const qualityIssues = qualityAsPreflightIssues(quality);
+  const qualityBlockers = qualityIssues.filter((issue) => issue.level === "block");
+  if (qualityBlockers.length > 0) {
+    return json({
+      error: `Publicação bloqueada pela validação de qualidade:\n${qualityBlockers.map((issue) => `• ${issue.message}`).join("\n")}`,
+      quality,
+    }, 422);
+  }
+
   try {
     // Capa e taxonomias são melhorias: se falharem, o artigo ainda vale mais
     // publicado sem elas do que perdido inteiro.
-    const warnings: string[] = [];
+    const warnings: string[] = qualityIssues
+      .filter((issue) => issue.level === "warn")
+      .map((issue) => issue.message);
 
     let featuredMediaId: number | undefined;
     if (body.featuredImageUrl) {
@@ -166,6 +199,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       featuredMediaId,
       seoMetaAplicada: faltando.length === 0 && Object.keys(seoMeta).length > 0,
       rank_math_snippet: rankMathSnippet,
+      quality,
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Erro desconhecido";
