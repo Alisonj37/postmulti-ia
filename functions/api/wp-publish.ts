@@ -17,6 +17,7 @@ import { createPost, resolveTermIds, uploadFeaturedImage, type WordPressSite, ty
 import { ensureDisclosure } from "../../cf-shared/affiliate";
 import { buildSeoMeta, rankMathMetaMissing, REGISTER_META_HELP, REGISTER_META_SNIPPET } from "../../cf-shared/seoMeta";
 import { hasJsonLd, JSONLD_STRIPPED_HELP } from "../../cf-shared/schema";
+import { evaluateContentQuality, qualityAsPreflightIssues } from "../../cf-shared/contentQuality";
 
 type Env = AcessoEnv;
 
@@ -88,7 +89,9 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   try {
     // Capa e taxonomias são melhorias: se falharem, o artigo ainda vale mais
     // publicado sem elas do que perdido inteiro.
-    const warnings: string[] = [];
+    const warnings: string[] = qualityIssues
+      .filter((issue) => issue.level === "warn")
+      .map((issue) => issue.message);
 
     let featuredMediaId: number | undefined;
     if (body.featuredImageUrl) {
@@ -166,6 +169,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       featuredMediaId,
       seoMetaAplicada: faltando.length === 0 && Object.keys(seoMeta).length > 0,
       rank_math_snippet: rankMathSnippet,
+      quality,
     });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Erro desconhecido";
