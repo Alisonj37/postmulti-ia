@@ -296,7 +296,7 @@ export function qualityAsPreflightIssues(report: ContentQualityReport): { level:
   return report.checks
     .filter((check) => check.level !== "pass")
     .map((check) => ({
-      level: check.level,
+      level: check.level === "block" ? "block" : "warn",
       message: `[Qualidade] ${check.detail}${check.recommendation ? ` ${check.recommendation}` : ""}`,
     }));
 }
