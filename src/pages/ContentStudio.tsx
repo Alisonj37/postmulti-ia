@@ -40,6 +40,7 @@ import {
 } from "../../cf-shared/contentStudio";
 import { DEFAULT_DISCLOSURE, detectMarketplace, ensureDisclosure, resolveAffiliateUrl } from "../../cf-shared/affiliate";
 import { hasBlockers, runPreflight, type PreflightIssue } from "../../cf-shared/preflight";
+import { evaluateContentQuality } from "../../cf-shared/contentQuality";
 import { factsToNotes } from "../../cf-shared/productLookup";
 import { buildArticleJsonLd } from "../../cf-shared/schema";
 import {
@@ -629,7 +630,27 @@ export default function ContentStudio() {
     });
   }, [content, finalHtml, mode, experience, siteId, affiliate]);
 
-  const blocked = hasBlockers(preflight);
+  const qualityReport = useMemo(() => {
+    if (!content) return null;
+    return evaluateContentQuality({
+      mode,
+      experience,
+      title: content.title,
+      metaTitle: content.metaTitle,
+      metaDescription: content.metaDescription,
+      focusKeyword: content.focusKeyword,
+      quickAnswer: content.quickAnswer,
+      keyTakeaways: content.keyTakeaways,
+      faq: content.faq,
+      bodyHtml: content.bodyHtml,
+      finalHtml,
+      featuredImageUrl,
+      imageAlt: content.imageAlt,
+      sourceMaterial,
+    });
+  }, [content, mode, experience, finalHtml, featuredImageUrl, sourceMaterial]);
+
+  const blocked = hasBlockers(preflight) || qualityReport?.status === "blocked";
 
   /**
    * Gera o post da rede escolhida e leva para o Publicar Direto.
@@ -701,6 +722,13 @@ export default function ContentStudio() {
         // inventa título e descrição a partir do texto.
         metaTitle: content.metaTitle,
         focusKeyword: content.focusKeyword,
+        // O servidor recalcula a qualidade; estes campos só dão contexto para
+        // repetir a mesma política fora do navegador.
+        mode,
+        experience,
+        quickAnswer: content.quickAnswer,
+        keyTakeaways: content.keyTakeaways,
+        sourceMaterial: sourceMaterial.trim() || undefined,
       });
       if (r.url) {
         setResult({ url: r.url, status: r.status || publishStatus });
@@ -1245,6 +1273,49 @@ export default function ContentStudio() {
               <p className="text-xs text-red-300">
                 {t("cs.blocoTestePessoal", { trechos: claims.join(", ") })}
               </p>
+            </div>
+          )}
+
+          {qualityReport && (
+            <div className="rounded-lg border border-border p-3 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-sm font-medium text-foreground">Qualidade GEO / AEO</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Validação determinística do HTML que será enviado ao WordPress.
+                  </p>
+                </div>
+                <div className="text-right shrink-0">
+                  <p className={`text-2xl font-bold ${qualityReport.status === "blocked" ? "text-red-400" : qualityReport.status === "review" ? "text-amber-400" : "text-emerald-400"}`}>
+                    {qualityReport.score}/100
+                  </p>
+                  <p className="text-[10px] uppercase text-muted-foreground">
+                    {qualityReport.status === "blocked" ? "bloqueado" : qualityReport.status === "review" ? "revisar" : "pronto"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                <span className="rounded bg-accent/30 px-2 py-1">{qualityReport.metrics.words} palavras</span>
+                <span className="rounded bg-accent/30 px-2 py-1">{qualityReport.metrics.h2} H2 · {qualityReport.metrics.h3} H3</span>
+                <span className="rounded bg-accent/30 px-2 py-1">{qualityReport.metrics.faq} FAQ · {qualityReport.metrics.tables} tabela(s)</span>
+                <span className="rounded bg-accent/30 px-2 py-1">{qualityReport.metrics.hasSchema ? "Schema encontrado" : "Schema ausente"}</span>
+              </div>
+
+              <div className="space-y-1.5">
+                {qualityReport.checks.filter((check) => check.level !== "pass").map((check) => (
+                  <div key={check.id} className={`rounded border p-2 flex gap-2 ${check.level === "block" ? "border-red-500/40" : "border-amber-500/30"}`}>
+                    <ShieldAlert className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${check.level === "block" ? "text-red-400" : "text-amber-400"}`} />
+                    <div className="text-[11px]">
+                      <p className={check.level === "block" ? "text-red-300" : "text-amber-300"}>{check.label}: {check.detail}</p>
+                      {check.recommendation && <p className="text-muted-foreground mt-0.5">{check.recommendation}</p>}
+                    </div>
+                  </div>
+                ))}
+                {qualityReport.checks.every((check) => check.level === "pass") && (
+                  <p className="text-[11px] text-emerald-400">Todos os critérios essenciais passaram.</p>
+                )}
+              </div>
             </div>
           )}
 
