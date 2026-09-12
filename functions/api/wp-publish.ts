@@ -111,7 +111,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const qualityBlockers = qualityIssues.filter((issue) => issue.level === "block");
   if (qualityBlockers.length > 0) {
     return json({
-      error: `Publicação bloqueada pela validação de qualidade:\\n${qualityBlockers.map((issue) => `• ${issue.message}`).join("\\n")}`,
+      error: `Publicação bloqueada pela validação de qualidade:\n${qualityBlockers.map((issue) => `• ${issue.message}`).join("\n")}`,
       quality,
     }, 422);
   }
