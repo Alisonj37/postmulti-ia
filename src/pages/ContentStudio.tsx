@@ -67,6 +67,7 @@ import { findInCatalog, ambiguousMatches, type AffiliateLink } from "../../cf-sh
 import { apiFetch } from "@/lib/apiClient";
 import { ContentAutomationPanel } from "@/components/content-studio/ContentAutomationPanel";
 import { ContentBatchPanel } from "@/components/content-studio/ContentBatchPanel";
+import { ContentImageRecoveryPanel } from "@/components/content-studio/ContentImageRecoveryPanel";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import { generateAIVideo, isKieConfigured } from "@/services/kieai";
 import { Destacado } from "@/components/Destacado";
@@ -759,6 +760,7 @@ export default function ContentStudio() {
 
       <ContentAutomationPanel sites={sites} />
       <ContentBatchPanel sites={sites} />
+      <ContentImageRecoveryPanel sites={sites} />
 
       {/* ── Sites WordPress */}
       <Collapsible open={sitesOpen} onOpenChange={setSitesOpen}>
