@@ -50,7 +50,7 @@ export function buildLlmsTxt(input: { siteName: string; siteUrl: string; descrip
   const articles = (input.articles || []).filter((item) => item.title && /^https:\/\//i.test(item.url)).slice(0, 50);
   if (articles.length) {
     lines.push("", "## Conteúdos principais");
-    articles.forEach((item) => lines.push("- [" + item.title.replace(/[\[\]]/g, "") + "](" + item.url + ")"));
+    articles.forEach((item) => lines.push("- [" + item.title.replace(/\[|\]/g, "") + "](" + item.url + ")"));
   }
   return lines.join("\n").trim() + "\n";
 }
