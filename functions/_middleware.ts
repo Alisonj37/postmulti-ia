@@ -20,6 +20,7 @@
 import { bloquearSeNaoLiberado } from "../cf-shared/bloqueio";
 import { comLimiteDoPlano } from "../cf-shared/travaDeLimite";
 import { avaliarLimite, consumoDaFerramenta, lerUso, somarUso } from "../cf-shared/limitesDoPlano";
+import { podeUsar, recadoDeRecursoTrancado, recursoDaFerramenta } from "../cf-shared/recursosDoPlano";
 import { contasHabilitadas, type AcessoEnv } from "../cf-shared/acesso";
 import { avaliarConta, lerConta } from "../cf-shared/contas";
 import { contaDoToken } from "../cf-shared/mcpDaConta";
@@ -4883,7 +4884,33 @@ async function toolGenerateViralScript(env: Env, args: Record<string, unknown>) 
  * do cliente, e cobrar pela tentativa faria o contador subir sem peça nenhuma
  * publicada.
  */
+/**
+ * As ferramentas que este plano alcança.
+ *
+ * Sem plano (o dono, ou a instalação sem contas) recebe tudo — ver o comentário
+ * em `callTool`.
+ */
+export function ferramentasDoPlano(plano: string | undefined): typeof TOOLS {
+  if (!plano) return TOOLS;
+  return TOOLS.filter((t) => {
+    const trancavel = recursoDaFerramenta(t.name);
+    return !trancavel || podeUsar(plano, trancavel);
+  });
+}
+
 export async function callTool(env: Env, name: string, args: Record<string, unknown>, origin: string): Promise<unknown> {
+  // A TRANCA DE RECURSO vem antes da de volume: não adianta contar quantas
+  // vezes o cliente Pro pode gerar criativos se ele não deveria alcançar o
+  // Robô de Criativos de porta nenhuma. Sem isto, trancar a tela seria um
+  // incômodo que se contorna pedindo ao assistente.
+  //
+  // `PMIA_ACCOUNT_PLAN` ausente é o dono ou o modo sem contas — nos dois, sem
+  // plano e sem tranca.
+  const trancavel = recursoDaFerramenta(name);
+  if (trancavel && env.PMIA_ACCOUNT_PLAN && !podeUsar(env.PMIA_ACCOUNT_PLAN, trancavel)) {
+    throw new Error(recadoDeRecursoTrancado(trancavel));
+  }
+
   const recurso = consumoDaFerramenta(name);
   if (!recurso) return executarFerramenta(env, name, args, origin);
 
@@ -5171,7 +5198,10 @@ async function handleRpc(env: Env, message: JsonRpcRequest, origin: string): Pro
     case "ping":
       return jsonResponse(rpcResult(id, {}));
     case "tools/list":
-      return jsonResponse(rpcResult(id, { tools: TOOLS }));
+      // A lista já sai filtrada pelo plano. Mostrar uma ferramenta trancada
+      // faria o assistente tentar, tomar erro, e provavelmente tentar de novo
+      // de outro jeito — em vez de simplesmente não a oferecer.
+      return jsonResponse(rpcResult(id, { tools: ferramentasDoPlano(env.PMIA_ACCOUNT_PLAN) }));
     case "tools/call": {
       const params = (message.params ?? {}) as Record<string, unknown>;
       const name = String(params.name ?? "");

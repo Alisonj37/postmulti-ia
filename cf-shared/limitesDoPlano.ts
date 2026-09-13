@@ -54,8 +54,24 @@ export const LIMITES: Record<Faixa, LimitesDaFaixa> = {
   agency: { faixa: "agency", posts: null, ia: null, redes: 7 },
 };
 
-/** A faixa mais folgada — o destino de tudo que não for reconhecido. */
-export const FAIXA_PADRAO: Faixa = "agency";
+/**
+ * O destino de tudo que não for reconhecido: o GRATUITO.
+ *
+ * Era "agency" enquanto não havia pagamento funcionando — naquele momento toda
+ * conta ativa era alguém que o dono tinha deixado entrar à mão, e tratá-la como
+ * gratuita cortaria um cliente pagante para proteger uma receita que não
+ * existia.
+ *
+ * Agora o pagamento grava a faixa sozinho ("pro-mensal", "agency-anual"), e o
+ * gratuito é a porta de entrada de verdade. Manter o padrão folgado faria toda
+ * conta liberada à mão valer como Agency sem pagar — que é exatamente o buraco.
+ *
+ * CONSEQUÊNCIA, e ela é real: uma conta ativa cujo `plano` esteja escrito à mão
+ * como "anual" ou "teste" passa a valer como gratuita. Para manter alguém com
+ * acesso completo, o campo precisa dizer "pro" ou "agency". O dono não é
+ * afetado: `ehDono` o libera antes de qualquer faixa entrar na conversa.
+ */
+export const FAIXA_PADRAO: Faixa = "free";
 
 /**
  * De que faixa é esta conta?
