@@ -47,16 +47,31 @@ describe("de que faixa é a conta", () => {
     expect(faixaDaConta("AGENCY")).toBe("agency");
   });
 
-  it("texto livre do dono cai na faixa MAIS FOLGADA, nunca na gratuita", () => {
-    // Ninguém entra sozinho: toda conta nasce "aguardando" e só existe quando o
-    // dono libera. Uma conta ativa com plano estranho é alguém que ele deixou
-    // entrar de propósito — tratá-la como gratuita cortaria um cliente pagante.
+  it("texto livre do dono cai no GRATUITO, não no plano mais caro", () => {
+    // ESTA REGRA JÁ FOI O CONTRÁRIO, e a virada foi deliberada.
+    //
+    // Enquanto o pagamento não funcionava, toda conta ativa era alguém que o
+    // dono tinha liberado à mão — tratá-la como gratuita cortaria um cliente
+    // pagante para proteger uma receita que não existia.
+    //
+    // Agora o pagamento grava a faixa sozinho ("pro-mensal", "agency-anual") e
+    // o gratuito é a porta de entrada de verdade. Um padrão folgado faria toda
+    // conta liberada à mão valer como Agency sem pagar.
     for (const escrito of ["anual", "teste", "cliente antigo", "vitalício", ""]) {
-      expect(faixaDaConta(escrito), `plano: "${escrito}"`).toBe(FAIXA_PADRAO);
-      expect(LIMITES[faixaDaConta(escrito)].posts, `plano: "${escrito}"`).toBeNull();
+      expect(faixaDaConta(escrito), `plano: "${escrito}"`).toBe("free");
     }
-    expect(faixaDaConta(undefined)).toBe(FAIXA_PADRAO);
-    expect(faixaDaConta(null)).toBe(FAIXA_PADRAO);
+    expect(faixaDaConta(undefined)).toBe("free");
+    expect(faixaDaConta(null)).toBe("free");
+    expect(FAIXA_PADRAO).toBe("free");
+  });
+
+  it("quem pagou é reconhecido, e não cai no padrão", () => {
+    // O contrapeso do teste acima: se a leitura da faixa quebrasse, TODO
+    // cliente pagante viraria gratuito de uma vez — e o padrão restritivo
+    // transformaria esse defeito em clientes trancados em massa.
+    expect(faixaDaConta("pro-mensal")).toBe("pro");
+    expect(faixaDaConta("agency-anual")).toBe("agency");
+    expect(LIMITES.agency.posts, "o Agency precisa seguir sem teto").toBeNull();
   });
 
   it("não confunde faixa com palavra que só começa igual", () => {

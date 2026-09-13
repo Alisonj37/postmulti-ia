@@ -5,6 +5,11 @@ import { podeUsar } from "@/hooks/useConta";
 import AcessoBloqueado from "@/components/AcessoBloqueado";
 import { Loader2 } from "lucide-react";
 import { CAMINHO_DOS_PLANOS } from "../../cf-shared/pagamento";
+// `planoAbre` e não `podeUsar`: este arquivo já importa um `podeUsar`, que
+// responde outra pergunta — "a conta está em dia?" contra "o plano alcança
+// este recurso?".
+import { podeUsar as planoAbre, recursoDaTela } from "../../cf-shared/recursosDoPlano";
+import RecursoTrancado from "@/components/RecursoTrancado";
 
 export default function ProtectedRoute() {
   const { loading, authed, signOut } = useAuthContext();
@@ -50,6 +55,18 @@ export default function ProtectedRoute() {
         aoSair={signOut}
       />
     );
+  }
+
+  // A TRANCA DE RECURSO mora aqui pelo mesmo motivo da trava de acesso: são
+  // trinta e poucas telas, e a de número trinta e cinco nasceria destravada,
+  // porque destravado é o estado que funciona e ninguém repara.
+  //
+  // O dono passa por cima: ele não tem plano. E enquanto a conta carrega
+  // também passa, senão a tela piscaria "recurso trancado" a cada abertura
+  // antes de a resposta chegar.
+  const recurso = recursoDaTela(pathname);
+  if (recurso && conta.contas && !conta.carregando && !conta.dono && conta.conta) {
+    if (!planoAbre(conta.conta.plano, recurso)) return <RecursoTrancado recurso={recurso} />;
   }
 
   return <Outlet />;

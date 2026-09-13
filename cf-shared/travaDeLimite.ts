@@ -21,6 +21,7 @@
 
 import { contasHabilitadas, identificar, kvDoPedido, type AcessoEnv } from "./acesso";
 import { avaliarLimite, consumoDaRota, lerUso, somarUso, type Recurso, type VeredictoDeLimite } from "./limitesDoPlano";
+import { podeUsar, recadoDeRecursoTrancado, recursoDaRota, type RecursoDoPlano } from "./recursosDoPlano";
 
 export interface RespostaDeLimite {
   limiteAtingido: true;
@@ -53,6 +54,14 @@ export function respostaDeLimite(recurso: Recurso, veredicto: VeredictoDeLimite)
  * resposta da própria rota em todo o resto — debitando uma unidade quando ela
  * termina bem.
  */
+export function respostaDeRecursoTrancado(recurso: RecursoDoPlano): Response {
+  const texto = recadoDeRecursoTrancado(recurso);
+  return new Response(JSON.stringify({ error: texto, recursoTrancado: recurso, texto }), {
+    status: 403,
+    headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+  });
+}
+
 export async function comLimiteDoPlano(
   request: Request,
   env: AcessoEnv,
@@ -60,14 +69,22 @@ export async function comLimiteDoPlano(
   seguir: () => Promise<Response>,
 ): Promise<Response> {
   const recurso = consumoDaRota(caminho);
-  // A esmagadora maioria das rotas não gasta nada: sai daqui sem ler sessão
-  // nem tocar no KV.
-  if (!recurso || !contasHabilitadas(env)) return seguir();
+  const trancavel = recursoDaRota(caminho);
+  // A esmagadora maioria das rotas não gasta nem tranca nada: sai daqui sem
+  // ler sessão nem tocar no KV.
+  if ((!recurso && !trancavel) || !contasHabilitadas(env)) return seguir();
 
   const identidade = await identificar(request, env);
   // Sem sessão não há plano a respeitar — e a rota decide o que fazer, como já
   // acontece na trava de acesso.
   if (!identidade?.conta) return seguir();
+
+  // O DONO passa por cima de tudo: ele não tem plano, e trancá-lo seria
+  // trancar a pessoa que administra o produto.
+  if (!identidade.dono && trancavel && !podeUsar(identidade.conta.plano, trancavel)) {
+    return respostaDeRecursoTrancado(trancavel);
+  }
+  if (!recurso) return seguir();
 
   const kv = kvDoPedido(env, identidade);
   const veredicto = avaliarLimite(identidade.conta.plano, await lerUso(kv), recurso);
