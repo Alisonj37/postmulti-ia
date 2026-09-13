@@ -5,11 +5,6 @@ export interface TechnicalSeoCheck {
   detail: string;
 }
 
-function attr(html: string, tagPattern: string, name: string): string {
-  const tag = new RegExp("<" + tagPattern + "\\b[^>]*>", "i").exec(html)?.[0] || "";
-  return new RegExp("\\b" + name + "\\s*=\\s*[\"']([^\"']+)[\"']", "i").exec(tag)?.[1] || "";
-}
-
 export function inspectTechnicalSeoHtml(html: string): TechnicalSeoCheck[] {
   const source = String(html || "");
   const checks: TechnicalSeoCheck[] = [];
@@ -20,7 +15,7 @@ export function inspectTechnicalSeoHtml(html: string): TechnicalSeoCheck[] {
   const viewport = /<meta\b[^>]*name=["']viewport["'][^>]*>/i.test(source);
   checks.push({ id: "viewport", label: "Viewport", status: viewport ? "pass" : "block", detail: viewport ? "Viewport responsivo encontrado." : "Meta viewport ausente." });
 
-  const ogTitle = attr(source, "meta", "content") && /<meta\b[^>]*property=["']og:title["']/i.test(source);
+  const ogTitle = /<meta\b[^>]*property=["']og:title["'][^>]*content=["'][^"']+["']/i.test(source) || /<meta\b[^>]*content=["'][^"']+["'][^>]*property=["']og:title["']/i.test(source);
   const ogDescription = /<meta\b[^>]*property=["']og:description["'][^>]*content=["'][^"']+["']/i.test(source) || /<meta\b[^>]*content=["'][^"']+["'][^>]*property=["']og:description["']/i.test(source);
   const ogImage = /<meta\b[^>]*property=["']og:image["'][^>]*content=["']https:\/\//i.test(source) || /<meta\b[^>]*content=["']https:\/\/[^"']+["'][^>]*property=["']og:image["']/i.test(source);
   checks.push({ id: "open-graph", label: "Open Graph", status: ogTitle && ogDescription && ogImage ? "pass" : "warn", detail: ogTitle && ogDescription && ogImage ? "Título, descrição e imagem encontrados." : "Open Graph incompleto; confira título, descrição e imagem." });
