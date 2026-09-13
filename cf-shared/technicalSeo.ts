@@ -58,11 +58,16 @@ export function buildLlmsTxt(input: { siteName: string; siteUrl: string; descrip
 export function sameSiteUrls(values: unknown[], baseUrl: string, max = 100): string[] {
   const host = new URL(baseUrl).hostname.toLowerCase().replace(/^www\./, "");
   const result: string[] = [];
+  const seenPaths = new Set<string>();
   for (const value of values) {
     try {
       const url = new URL(String(value || "").trim());
       if (url.protocol !== "https:" || url.hostname.toLowerCase().replace(/^www\./, "") !== host) continue;
-      if (!result.includes(url.toString())) result.push(url.toString());
+      const pathKey = url.pathname + url.search + url.hash;
+      if (!seenPaths.has(pathKey)) {
+        seenPaths.add(pathKey);
+        result.push(url.toString());
+      }
       if (result.length >= max) break;
     } catch {
       // URL inválida é ignorada.
