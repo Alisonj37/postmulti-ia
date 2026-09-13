@@ -16,6 +16,8 @@
 // Mercado Pago só aceita cartão, e Pix é o motivo de ele estar aqui.
 
 import { lerConta, liberarConta, type Conta } from "./contas";
+import { enviarEmail, type EmailEnv, type ResultadoDoEnvio } from "./email";
+import { emailDeCompraConfirmada } from "./emailsDoCliente";
 import {
   CAMINHO_DOS_PLANOS,
   diasDoCiclo,
@@ -31,7 +33,9 @@ interface KVDePagamento extends KVNamespace {
   delete?(key: string): Promise<void>;
 }
 
-export interface PagamentoEnv {
+// O e-mail entra aqui porque é o crédito do pagamento que dispara o recibo:
+// quem tem as variáveis de pagamento é exatamente quem precisa mandar o aviso.
+export interface PagamentoEnv extends EmailEnv {
   MERCADOPAGO_ACCESS_TOKEN?: string;
   MERCADOPAGO_WEBHOOK_SECRET?: string;
   STRIPE_SECRET_KEY?: string;
@@ -272,6 +276,8 @@ export interface ResultadoDoCredito {
   conta?: Conta;
   dias?: number;
   motivo?: "repetido" | "conta-inexistente" | "sem-kv";
+  /** O que houve com o recibo. Só informativo — falha aqui não desfaz o crédito. */
+  email?: ResultadoDoEnvio;
 }
 
 /**
@@ -288,6 +294,8 @@ export async function creditarPagamento(
   provedor: Provedor,
   pagamentoId: string,
   pedido: PedidoDeCompra,
+  /** Opcional: sem ele o crédito acontece igual, só não sai o recibo. */
+  env?: EmailEnv,
 ): Promise<ResultadoDoCredito> {
   if (!kv) return { creditado: false, motivo: "sem-kv" };
   if (await pagamentoJaCreditado(kv, provedor, pagamentoId)) return { creditado: false, motivo: "repetido" };
@@ -306,5 +314,21 @@ export async function creditarPagamento(
     ciclo: pedido.ciclo,
     dias,
   });
-  return { creditado: true, conta: atualizada, dias };
+
+  // O recibo sai por último e NÃO pode derrubar nada: os dias já entraram, e a
+  // marca de idempotência já foi gravada. Se o envio falhar aqui e virasse
+  // exceção, o webhook responderia erro, o provedor reenviaria, e o reenvio
+  // seria recusado como repetido — o cliente ficaria com o acesso e o painel do
+  // provedor vermelho para sempre, por causa de um e-mail.
+  const recibo = emailDeCompraConfirmada({
+    nome: atualizada.nome,
+    plano: planoPago(pedido.plano)?.nome || pedido.plano,
+    ciclo: pedido.ciclo,
+    dias,
+    expiraEm: atualizada.expiraEm ?? 0,
+    appUrl: (env?.APP_URL || "").trim() || "",
+  });
+  const envio = env ? await enviarEmail(env, { ...recibo, para: atualizada.email }) : null;
+
+  return { creditado: true, conta: atualizada, dias, email: envio ?? undefined };
 }
