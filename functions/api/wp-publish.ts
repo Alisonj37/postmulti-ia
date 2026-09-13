@@ -11,6 +11,7 @@
 // direta à API publicaria conteúdo monetizado sem aviso.
 
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { contarPublicacao, recusaDePublicacao } from "../../cf-shared/travaDeLimite";
 import { readList, type KVNamespace } from "../../cf-shared/kvStore";
 import { recordHistory as appendHistory } from "../../cf-shared/historyStore";
 import { createPost, resolveTermIds, uploadFeaturedImage, type WordPressSite, type WpPostStatus } from "../../cf-shared/wordpress";
@@ -116,6 +117,9 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     }, 422);
   }
 
+  const recusa = await recusaDePublicacao(kv, identidade, ["wordpress"]);
+  if (recusa) return recusa;
+
   try {
     // Capa e taxonomias são melhorias: se falharem, o artigo ainda vale mais
     // publicado sem elas do que perdido inteiro.
@@ -189,6 +193,8 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       scheduledAt: body.scheduledAt,
       createdAt: new Date().toISOString(),
     });
+
+    await contarPublicacao(kv, identidade, ["wordpress"]);
 
     return json({
       ok: true,

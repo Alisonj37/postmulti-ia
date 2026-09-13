@@ -33,12 +33,16 @@ export type Faixa = "free" | "pro" | "agency";
 
 export interface LimitesDaFaixa {
   faixa: Faixa;
-  /** Publicações por mês. `null` é sem limite. */
+  /**
+   * Publicações por mês EM CADA destino — não somadas.
+   *
+   * Por destino porque o gratuito existe para a pessoa provar o produto nas
+   * redes dela: quinze no total, divididos por quatro destinos, daria menos de
+   * quatro em cada.
+   */
   posts: number | null;
   /** Peças geradas por IA por mês. `null` é sem limite. */
   ia: number | null;
-  /** Contas de rede social conectadas ao mesmo tempo. */
-  redes: number;
 }
 
 /**
@@ -49,9 +53,9 @@ export interface LimitesDaFaixa {
  * bate — e aí o cliente do plano "ilimitado" leva um "limite atingido".
  */
 export const LIMITES: Record<Faixa, LimitesDaFaixa> = {
-  free: { faixa: "free", posts: 10, ia: 5, redes: 2 },
-  pro: { faixa: "pro", posts: 500, ia: 100, redes: 7 },
-  agency: { faixa: "agency", posts: null, ia: null, redes: 7 },
+  free: { faixa: "free", posts: 15, ia: 5 },
+  pro: { faixa: "pro", posts: 500, ia: 100 },
+  agency: { faixa: "agency", posts: null, ia: null },
 };
 
 /**
@@ -101,12 +105,38 @@ export function limitesDaConta(plano: string | undefined | null): LimitesDaFaixa
 /** O que uma ação gasta. */
 export type Recurso = "posts" | "ia";
 
+/**
+ * Os destinos de publicação.
+ *
+ * Instagram e Facebook aparecem SEPARADOS aqui, embora sejam uma conexão Meta
+ * só: o combinado é quinze publicações em cada um, e contá-los no mesmo balde
+ * entregaria quinze somados — metade do prometido.
+ */
+export type Rede = "instagram" | "facebook" | "youtube" | "tiktok" | "linkedin" | "wordpress";
+
+export const REDES: readonly Rede[] = [
+  "instagram",
+  "facebook",
+  "youtube",
+  "tiktok",
+  "linkedin",
+  "wordpress",
+];
+
 export interface UsoDoMes {
-  posts: number;
+  /**
+   * Publicações no mês, POR DESTINO.
+   *
+   * Por destino e não somado porque o gratuito existe para a pessoa provar o
+   * produto nas redes dela: quinze no total, divididos por quatro destinos,
+   * daria menos de quatro em cada — perto demais de não dar para testar.
+   */
+  posts: Partial<Record<Rede, number>>;
+  /** Gerações de IA no mês, no total. */
   ia: number;
 }
 
-export const USO_ZERADO: UsoDoMes = { posts: 0, ia: 0 };
+export const USO_ZERADO: UsoDoMes = { posts: {}, ia: 0 };
 
 /**
  * O mês de uma data, em UTC.
@@ -141,11 +171,19 @@ export async function lerUso(kv: KVNamespace | undefined, mes = mesDe()): Promis
   try {
     const cru = await kv.get(chaveDoUso(mes));
     if (!cru) return { ...USO_ZERADO };
-    const lido = JSON.parse(cru) as Partial<UsoDoMes>;
-    return {
-      posts: Number(lido.posts) || 0,
-      ia: Number(lido.ia) || 0,
-    };
+    const lido = JSON.parse(cru) as { posts?: unknown; ia?: unknown };
+    // O formato antigo guardava `posts` como um número só. Registro assim é
+    // descartado em vez de convertido: não há como saber em que rede aquelas
+    // publicações foram feitas, e chutar espalharia contagem errada. O custo é
+    // um mês parcial recomeçando do zero, uma vez, na virada da versão.
+    const porRede: Partial<Record<Rede, number>> = {};
+    if (lido.posts && typeof lido.posts === "object") {
+      for (const rede of REDES) {
+        const n = Number((lido.posts as Record<string, unknown>)[rede]);
+        if (Number.isFinite(n) && n > 0) porRede[rede] = n;
+      }
+    }
+    return { posts: porRede, ia: Number(lido.ia) || 0 };
   } catch {
     // Contagem ilegível não pode trancar ninguém: quem pagou continua usando, e
     // o mês recomeça do zero. O contrário — negar por causa de um JSON torto —
@@ -163,13 +201,28 @@ export async function lerUso(kv: KVNamespace | undefined, mes = mesDe()): Promis
  * e sustenta pouco: errar por uma unidade num teto de 500 não muda a vida de
  * ninguém, e a trava continua valendo.
  */
-export async function somarUso(
+export async function somarIa(kv: KVNamespace | undefined, mes = mesDe()): Promise<UsoDoMes> {
+  const atual = await lerUso(kv, mes);
+  const novo: UsoDoMes = { ...atual, ia: atual.ia + 1 };
+  if (kv) await kv.put(chaveDoUso(mes), JSON.stringify(novo), { expirationTtl: TTL_DO_USO });
+  return novo;
+}
+
+/**
+ * Soma uma publicação num destino.
+ *
+ * Quem chama é a ROTA que publicou, e não o meio-de-caminho: só ela sabe para
+ * onde a peça foi. `meta-publish` é o caso que obriga — uma chamada dela pode
+ * publicar no Instagram, no Facebook, ou nos dois, e o meio-de-caminho teria
+ * que ler o corpo da requisição para adivinhar.
+ */
+export async function somarPost(
   kv: KVNamespace | undefined,
-  recurso: Recurso,
+  rede: Rede,
   mes = mesDe(),
 ): Promise<UsoDoMes> {
   const atual = await lerUso(kv, mes);
-  const novo: UsoDoMes = { ...atual, [recurso]: atual[recurso] + 1 };
+  const novo: UsoDoMes = { ...atual, posts: { ...atual.posts, [rede]: (atual.posts[rede] ?? 0) + 1 } };
   if (kv) await kv.put(chaveDoUso(mes), JSON.stringify(novo), { expirationTtl: TTL_DO_USO });
   return novo;
 }
@@ -187,38 +240,51 @@ export interface VeredictoDeLimite {
   texto?: string;
 }
 
-const NOME_DO_RECURSO: Record<Recurso, string> = {
-  posts: "publicações",
-  ia: "gerações com IA",
+const NOME_DA_REDE: Record<Rede, string> = {
+  instagram: "no Instagram",
+  facebook: "no Facebook",
+  youtube: "no YouTube",
+  tiktok: "no TikTok",
+  linkedin: "no LinkedIn",
+  wordpress: "no site",
 };
 
 /**
- * Esta conta pode gastar mais uma unidade deste recurso?
- *
- * A comparação é `>=` e não `>`: com o teto em 10 e dez já gastas, a décima
- * primeira é a que passa do limite. Um `>` daria onze ao cliente de dez.
+ * A comparação é `>=` e não `>`: com o teto em 15 e quinze já gastas, a décima
+ * sexta é a que passa do limite. Um `>` daria dezesseis ao cliente de quinze.
  */
-export function avaliarLimite(
-  plano: string | undefined | null,
-  uso: UsoDoMes,
-  recurso: Recurso,
+function barrado(
+  faixa: Faixa,
+  usado: number,
+  teto: number | null,
+  oQue: string,
 ): VeredictoDeLimite {
-  const limites = limitesDaConta(plano);
-  const teto = limites[recurso];
-  const usado = uso[recurso] ?? 0;
-
-  if (teto === null || usado < teto) {
-    return { permitido: true, faixa: limites.faixa, usado, teto };
-  }
+  if (teto === null || usado < teto) return { permitido: true, faixa, usado, teto };
   return {
     permitido: false,
-    faixa: limites.faixa,
+    faixa,
     usado,
     teto,
     // O texto diz o teto, o gasto E a saída. "Limite atingido" sozinho deixa a
     // pessoa sem saber se espera, se paga, ou se está quebrado.
-    texto: `Você usou ${usado} de ${teto} ${NOME_DO_RECURSO[recurso]} deste mês no plano ${limites.faixa}. O limite volta ao zero no dia 1º. Para continuar agora, mude de plano em ${CAMINHO_DOS_PLANOS}.`,
+    texto: `Você usou ${usado} de ${teto} ${oQue} deste mês. O limite volta ao zero no dia 1º. Para continuar agora, mude de plano em ${CAMINHO_DOS_PLANOS}.`,
   };
+}
+
+/** Cabe mais uma publicação NESTE destino? */
+export function avaliarLimiteDePosts(
+  plano: string | undefined | null,
+  uso: UsoDoMes,
+  rede: Rede,
+): VeredictoDeLimite {
+  const limites = limitesDaConta(plano);
+  return barrado(limites.faixa, uso.posts[rede] ?? 0, limites.posts, `publicações ${NOME_DA_REDE[rede]}`);
+}
+
+/** Cabe mais uma geração com IA? */
+export function avaliarLimiteDeIa(plano: string | undefined | null, uso: UsoDoMes): VeredictoDeLimite {
+  const limites = limitesDaConta(plano);
+  return barrado(limites.faixa, uso.ia, limites.ia, "gerações com IA");
 }
 
 // ─────────────────────── Que rota gasta o quê ───────────────────────
@@ -289,4 +355,41 @@ export const CONSUMO_POR_FERRAMENTA: Record<string, Recurso> = {
 
 export function consumoDaFerramenta(nome: string): Recurso | null {
   return CONSUMO_POR_FERRAMENTA[nome] ?? null;
+}
+
+/**
+ * Para onde esta chamada de ferramenta publica.
+ *
+ * Cada ferramenta é lida do jeito que ela mesma se comporta, e não por um
+ * padrão de nome — `publish_to_meta` tem `targets` com padrão "facebook", e
+ * `create_post` sem `platforms` publica em TODAS as contas conectadas.
+ *
+ * O caso "todas" é resolvido cobrando as quatro redes do gratuito. É o que de
+ * fato acontece com quem tem as conexões do plano, e errar para o lado de
+ * cobrar a mais numa rede que o cliente nem conectou é melhor do que deixar a
+ * publicação em massa passar de graça.
+ */
+export function redesDaFerramenta(nome: string, args: Record<string, unknown>): Rede[] {
+  const nomeParaRede: Record<string, Rede> = {
+    publish_to_youtube: "youtube",
+    publish_to_tiktok: "tiktok",
+    publish_to_linkedin: "linkedin",
+    publish_article: "wordpress",
+  };
+  const direta = nomeParaRede[nome];
+  if (direta) return [direta];
+
+  if (nome === "publish_to_meta") {
+    const alvos = Array.isArray(args.targets) ? args.targets.map(String) : ["facebook"];
+    const redes = alvos.filter((a): a is "facebook" | "instagram" => a === "facebook" || a === "instagram");
+    return redes.length > 0 ? redes : ["facebook"];
+  }
+
+  // create_post e remix_and_publish_video: a lista de plataformas, ou todas.
+  const pedidas = Array.isArray(args.platforms) ? args.platforms.map((p) => String(p).toLowerCase()) : [];
+  if (pedidas.length > 0) {
+    const redes = pedidas.filter((p): p is Rede => (REDES as readonly string[]).includes(p));
+    if (redes.length > 0) return redes;
+  }
+  return ["instagram", "facebook", "youtube", "tiktok"];
 }

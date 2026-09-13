@@ -3,6 +3,7 @@
 // No native scheduling (LinkedIn's API is publish-now only).
 
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { contarPublicacao, recusaDePublicacao } from "../../cf-shared/travaDeLimite";
 import { publishToLinkedIn } from "../../cf-shared/linkedinApi";
 import { readList, type KVNamespace } from "../../cf-shared/kvStore";
 import { recordHistory as appendHistory } from "../../cf-shared/historyStore";
@@ -84,6 +85,9 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   }
 
   try {
+    const recusa = await recusaDePublicacao(kv, identidade, ["linkedin"]);
+    if (recusa) return recusa;
+
     const result = await publishToLinkedIn({
       accessToken: account.accessToken,
       authorUrn: account.authorUrn,
@@ -102,6 +106,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       createdAt: new Date().toISOString(),
     });
 
+    await contarPublicacao(kv, identidade, ["linkedin"]);
     return json({ ok: true, postId: result.id });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Erro desconhecido";

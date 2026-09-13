@@ -17,7 +17,9 @@ import { readFileSync, readdirSync } from "node:fs";
 import {
   LIMITES,
   FAIXA_PADRAO,
-  avaliarLimite,
+  avaliarLimiteDeIa,
+  avaliarLimiteDePosts,
+  redesDaFerramenta,
   chaveDoUso,
   consumoDaFerramenta,
   consumoDaRota,
@@ -83,38 +85,88 @@ describe("de que faixa é a conta", () => {
 });
 
 describe("o teto vale, e vale na hora certa", () => {
-  it("deixa passar enquanto sobra", () => {
-    const v = avaliarLimite("free", { posts: 9, ia: 0 }, "posts");
+  it("deixa passar enquanto sobra naquele destino", () => {
+    const v = avaliarLimiteDePosts("free", { posts: { instagram: 9 }, ia: 0 }, "instagram");
     expect(v.permitido).toBe(true);
   });
 
   it("barra exatamente na unidade que passaria do teto", () => {
     // Teto 10 com 10 gastas: a próxima é a décima primeira. Um `>` no lugar do
     // `>=` daria onze ao cliente de dez.
-    const v = avaliarLimite("free", { posts: 10, ia: 0 }, "posts");
+    const teto = LIMITES.free.posts!;
+    const v = avaliarLimiteDePosts("free", { posts: { instagram: teto }, ia: 0 }, "instagram");
     expect(v.permitido).toBe(false);
-    expect(v.teto).toBe(10);
-    expect(v.usado).toBe(10);
+    expect(v.usado).toBe(teto);
+  });
+
+  it("cada destino tem o próprio balde", () => {
+    // É o coração do combinado: quinze EM CADA rede, não quinze somados. Um
+    // balde só entregaria menos de quatro por rede.
+    const teto = LIMITES.free.posts!;
+    const uso = { posts: { instagram: teto }, ia: 0 };
+    expect(avaliarLimiteDePosts("free", uso, "instagram").permitido, "o Instagram estourou").toBe(false);
+    expect(avaliarLimiteDePosts("free", uso, "facebook").permitido, "o Facebook não deveria ser afetado").toBe(true);
+    expect(avaliarLimiteDePosts("free", uso, "youtube").permitido).toBe(true);
+  });
+
+  it("Instagram e Facebook contam separado, apesar de serem uma conexão só", () => {
+    const uso = { posts: { instagram: 5, facebook: 2 }, ia: 0 };
+    expect(avaliarLimiteDePosts("free", uso, "instagram").usado).toBe(5);
+    expect(avaliarLimiteDePosts("free", uso, "facebook").usado).toBe(2);
   });
 
   it("ilimitado é ilimitado, mesmo com número alto", () => {
-    const v = avaliarLimite("agency-anual", { posts: 99999, ia: 99999 }, "posts");
+    const v = avaliarLimiteDePosts("agency-anual", { posts: { instagram: 99999 }, ia: 0 }, "instagram");
     expect(v.permitido).toBe(true);
     expect(v.teto).toBeNull();
   });
 
-  it("o recado diz o teto, o gasto e a saída", () => {
-    // "Limite atingido" sozinho deixa a pessoa sem saber se espera, se paga,
-    // ou se está quebrado.
-    const v = avaliarLimite("pro", { posts: 500, ia: 0 }, "posts");
-    expect(v.texto).toContain("500");
+  it("o recado diz o teto, o gasto, o destino e a saída", () => {
+    const teto = LIMITES.free.posts!;
+    const v = avaliarLimiteDePosts("free", { posts: { tiktok: teto }, ia: 0 }, "tiktok");
+    expect(v.texto).toContain(String(teto));
+    expect(v.texto).toMatch(/TikTok/);
     expect(v.texto).toMatch(/planos/);
   });
 
-  it("um recurso estourado não tranca o outro", () => {
-    const uso = { posts: 500, ia: 0 };
-    expect(avaliarLimite("pro", uso, "posts").permitido).toBe(false);
-    expect(avaliarLimite("pro", uso, "ia").permitido).toBe(true);
+  it("publicação estourada não tranca a IA", () => {
+    const uso = { posts: { instagram: 999 }, ia: 0 };
+    expect(avaliarLimiteDePosts("free", uso, "instagram").permitido).toBe(false);
+    expect(avaliarLimiteDeIa("free", uso).permitido).toBe(true);
+  });
+});
+
+describe("para onde a ferramenta publica", () => {
+  it("as diretas não precisam de argumento", () => {
+    expect(redesDaFerramenta("publish_to_youtube", {})).toEqual(["youtube"]);
+    expect(redesDaFerramenta("publish_to_tiktok", {})).toEqual(["tiktok"]);
+    expect(redesDaFerramenta("publish_article", {})).toEqual(["wordpress"]);
+  });
+
+  it("publish_to_meta lê os alvos, com o MESMO padrão da ferramenta", () => {
+    // A ferramenta usa ["facebook"] quando `targets` falta. Um padrão diferente
+    // aqui cobraria a rede errada.
+    expect(redesDaFerramenta("publish_to_meta", {})).toEqual(["facebook"]);
+    expect(redesDaFerramenta("publish_to_meta", { targets: ["instagram"] })).toEqual(["instagram"]);
+    expect(redesDaFerramenta("publish_to_meta", { targets: ["facebook", "instagram"] })).toEqual([
+      "facebook",
+      "instagram",
+    ]);
+  });
+
+  it("create_post sem plataformas cobra as quatro do gratuito", () => {
+    // Sem `platforms` ele publica em TODAS as contas conectadas — deixar isso
+    // passar de graça seria a forma mais fácil de furar o teto.
+    const redes = redesDaFerramenta("create_post", {});
+    expect(redes).toContain("instagram");
+    expect(redes).toContain("facebook");
+    expect(redes).toContain("youtube");
+    expect(redes).toContain("tiktok");
+  });
+
+  it("create_post com plataformas cobra só elas, e ignora nome inventado", () => {
+    expect(redesDaFerramenta("create_post", { platforms: ["tiktok"] })).toEqual(["tiktok"]);
+    expect(redesDaFerramenta("create_post", { platforms: ["pinterest"] }).length).toBeGreaterThan(0);
   });
 });
 
@@ -214,8 +266,11 @@ describe("as duas portas cobram", () => {
     const trecho = middleware.slice(middleware.indexOf("export async function callTool"));
     const corpo = trecho.slice(0, trecho.indexOf("\nasync function executarFerramenta"));
     expect(corpo).toContain("consumoDaFerramenta(name)");
-    expect(corpo).toContain("avaliarLimite(");
-    expect(corpo).toContain("somarUso(");
+    // Dois caminhos: a IA conta no total, a publicação conta POR DESTINO.
+    expect(corpo).toContain("avaliarLimiteDeIa(");
+    expect(corpo).toContain("avaliarLimiteDePosts(");
+    expect(corpo).toContain("somarIa(");
+    expect(corpo).toContain("somarPost(");
   });
 
   it("o plano viaja junto com o KV escopado nas duas portas", () => {
@@ -234,7 +289,7 @@ describe("a cobrança vem depois da entrega", () => {
     // recusou consumiria cota sem entregar nada.
     const trava = readFileSync("cf-shared/travaDeLimite.ts", "utf-8");
     const ondeSegue = trava.indexOf("const resposta = await seguir();");
-    const ondeDebita = trava.indexOf("somarUso(kv, recurso)");
+    const ondeDebita = trava.indexOf("await somarIa(kv)");
     expect(ondeSegue).toBeGreaterThan(-1);
     expect(ondeDebita).toBeGreaterThan(ondeSegue);
     expect(trava).toContain("resposta.ok");
@@ -244,7 +299,7 @@ describe("a cobrança vem depois da entrega", () => {
     const trecho = middleware.slice(middleware.indexOf("export async function callTool"));
     const corpo = trecho.slice(0, trecho.indexOf("\nasync function executarFerramenta"));
     const ondeExecuta = corpo.indexOf("const saida = await executarFerramenta");
-    const ondeDebita = corpo.indexOf("await somarUso(");
+    const ondeDebita = corpo.indexOf("await somarPost(");
     expect(ondeExecuta).toBeGreaterThan(-1);
     expect(ondeDebita, "o débito precisa vir depois da execução").toBeGreaterThan(ondeExecuta);
   });
@@ -254,6 +309,6 @@ describe("a cobrança vem depois da entrega", () => {
     // cobrar do cliente pelo nosso erro.
     const limites = limitesDaConta("pro");
     expect(limites.posts).toBe(500);
-    expect(USO_ZERADO).toEqual({ posts: 0, ia: 0 });
+    expect(USO_ZERADO).toEqual({ posts: {}, ia: 0 });
   });
 });

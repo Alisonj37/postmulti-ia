@@ -20,7 +20,18 @@
 // "renove". O 429 já tem esse significado e os clientes HTTP o entendem.
 
 import { contasHabilitadas, identificar, kvDoPedido, type AcessoEnv } from "./acesso";
-import { avaliarLimite, consumoDaRota, lerUso, somarUso, type Recurso, type VeredictoDeLimite } from "./limitesDoPlano";
+import {
+  avaliarLimiteDeIa,
+  avaliarLimiteDePosts,
+  consumoDaRota,
+  lerUso,
+  somarIa,
+  somarPost,
+  type Recurso,
+  type Rede,
+  type VeredictoDeLimite,
+} from "./limitesDoPlano";
+import { type KVNamespace as KVDeUso } from "./kvStore";
 import { podeUsar, recadoDeRecursoTrancado, recursoDaRota, type RecursoDoPlano } from "./recursosDoPlano";
 
 export interface RespostaDeLimite {
@@ -87,10 +98,56 @@ export async function comLimiteDoPlano(
   if (!recurso) return seguir();
 
   const kv = kvDoPedido(env, identidade);
-  const veredicto = avaliarLimite(identidade.conta.plano, await lerUso(kv), recurso);
+  // Só a IA é contada AQUI. Publicação é contada pela própria rota, porque só
+  // ela sabe o destino: uma chamada de `meta-publish` pode ir para o Instagram,
+  // para o Facebook ou para os dois, e o meio-de-caminho teria que ler o corpo
+  // da requisição para adivinhar.
+  if (recurso !== "ia") return seguir();
+
+  const veredicto = avaliarLimiteDeIa(identidade.conta.plano, await lerUso(kv));
   if (!veredicto.permitido) return respostaDeLimite(recurso, veredicto);
 
   const resposta = await seguir();
-  if (resposta.ok) await somarUso(kv, recurso);
+  if (resposta.ok) await somarIa(kv);
   return resposta;
+}
+
+// ─────────────────── O teto de publicação, nas rotas que publicam ───────────────────
+//
+// Estas duas moram aqui e não no meio-de-caminho porque só a ROTA sabe para
+// onde a peça foi: uma chamada de `meta-publish` pode ir para o Instagram, para
+// o Facebook ou para os dois, e o meio-de-caminho teria que ler o corpo da
+// requisição para adivinhar.
+//
+// São duas e não uma porque os momentos são diferentes: conferir ANTES de
+// publicar, cobrar DEPOIS de dar certo. Cobrar antes cobraria pela tentativa
+// que a rede recusou.
+
+/** Cabe publicar nestes destinos? Devolve a recusa pronta, ou `null`. */
+export async function recusaDePublicacao(
+  kv: KVDeUso | undefined,
+  identidade: { conta?: { plano?: string } | null; dono?: boolean } | null,
+  redes: Rede[],
+): Promise<Response | null> {
+  // O dono não tem plano, e sem conta a rota já recusou antes de chegar aqui.
+  if (!identidade?.conta || identidade.dono || redes.length === 0) return null;
+
+  const uso = await lerUso(kv);
+  for (const rede of redes) {
+    const veredicto = avaliarLimiteDePosts(identidade.conta.plano, uso, rede);
+    // A peça que vai para duas redes precisa caber nas DUAS antes de sair:
+    // publicar numa e barrar na outra deixaria a publicação pela metade.
+    if (!veredicto.permitido) return respostaDeLimite("posts", veredicto);
+  }
+  return null;
+}
+
+/** Cobra os destinos que de fato receberam a peça. */
+export async function contarPublicacao(
+  kv: KVDeUso | undefined,
+  identidade: { conta?: { plano?: string } | null; dono?: boolean } | null,
+  redes: Rede[],
+): Promise<void> {
+  if (!identidade?.conta || identidade.dono) return;
+  for (const rede of redes) await somarPost(kv, rede);
 }
