@@ -70,6 +70,7 @@ import { ContentBatchPanel } from "@/components/content-studio/ContentBatchPanel
 import { ContentImageRecoveryPanel } from "@/components/content-studio/ContentImageRecoveryPanel";
 import { ContentStrategyPanel } from "@/components/content-studio/ContentStrategyPanel";
 import { ContentAdvancedAuthoringPanel } from "@/components/content-studio/ContentAdvancedAuthoringPanel";
+import { ContentMediaCenterPanel } from "@/components/content-studio/ContentMediaCenterPanel";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import { generateAIVideo, isKieConfigured } from "@/services/kieai";
 import { Destacado } from "@/components/Destacado";
@@ -777,6 +778,7 @@ export default function ContentStudio() {
           window.scrollTo({ top: 0, behavior: "smooth" });
         }}
       />
+      <ContentMediaCenterPanel sites={sites} modelId={modelId} />
 
       {/* ── Sites WordPress */}
       <Collapsible open={sitesOpen} onOpenChange={setSitesOpen}>
