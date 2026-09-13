@@ -70,7 +70,7 @@ export function uniqueTitles(values: unknown[], limit = MAX_STRATEGY_ITEMS): str
 
 /** Aceita JSON, lista numerada, bullets ou uma pauta por linha. */
 export function parseStrategyTitles(raw: string, limit = MAX_STRATEGY_ITEMS): string[] {
-  const clean = String(raw || "").replace(/\`\`\`(?:json)?/gi, "").trim();
+  const clean = String(raw || "").replace(/```(?:json)?/gi, "").trim();
   const start = clean.indexOf("[");
   const end = clean.lastIndexOf("]");
   if (start >= 0 && end > start) {
@@ -90,7 +90,7 @@ export function parseStrategyTitles(raw: string, limit = MAX_STRATEGY_ITEMS): st
     clean
       .split(/\r?\n/)
       .map((line) => line.replace(/^\s*(?:[-*•]+|\d+[.)-])\s*/, "").replace(/^["']|["'],?$/g, "").trim())
-      .filter((line) => line && !/^[\[\]{}]+$/.test(line)),
+      .filter((line) => line && !["[", "]", "{", "}"].includes(line)),
     limit,
   );
 }
