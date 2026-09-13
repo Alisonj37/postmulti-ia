@@ -51,6 +51,7 @@ function seoFromMeta(meta: Record<string, unknown> | undefined) {
     metaTitle: value(RANK_MATH_KEYS.title, YOAST_KEYS.title),
     metaDescription: value(RANK_MATH_KEYS.description, YOAST_KEYS.description),
     focusKeyword: value(RANK_MATH_KEYS.focusKeyword, YOAST_KEYS.focusKeyword),
+    canonicalUrl: value(RANK_MATH_KEYS.canonical, YOAST_KEYS.canonical),
   };
 }
 
@@ -122,6 +123,7 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
     const metaTitle = plain(body.metaTitle, 60);
     const metaDescription = plain(body.metaDescription, 155);
     const focusKeyword = plain(body.focusKeyword, 180);
+    const canonicalUrl = plain(body.canonicalUrl, 500);
     const quality = evaluateContentQuality({
       mode: "article",
       experience: "research",
@@ -134,7 +136,7 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
     });
     if (quality.blockers.length) return json({ error: "A revisão foi bloqueada pelo controle de qualidade.", quality }, 422);
 
-    const meta = buildSeoMeta({ metaTitle, metaDescription, focusKeyword });
+    const meta = buildSeoMeta({ metaTitle, metaDescription, focusKeyword, canonicalUrl });
     const mode = String(body.saveMode || "draft_copy");
     if (mode === "draft_copy") {
       const copy = await createPost(site, {
