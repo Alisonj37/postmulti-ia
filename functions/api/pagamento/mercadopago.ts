@@ -97,7 +97,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const pedido = lerReferenciaDaCompra(pagamento.referencia);
   if (!pedido) return ok("referencia-desconhecida", { referencia: pagamento.referencia });
 
-  const resultado = await creditarPagamento(env.PMIA_KV, "mercadopago", pagamento.id, pedido);
+  const resultado = await creditarPagamento(env.PMIA_KV, "mercadopago", pagamento.id, pedido, env);
   return resultado.creditado
     ? ok("creditado", { contaId: pedido.contaId, dias: resultado.dias })
     : ok(resultado.motivo, { contaId: pedido.contaId });

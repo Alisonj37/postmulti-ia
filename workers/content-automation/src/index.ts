@@ -9,11 +9,19 @@ import {
 } from "../../../cf-shared/contentAutomation";
 import { CONTENT_BATCHES_KEY, batchStatusFromItems, type ContentBatch } from "../../../cf-shared/contentBatch";
 import { readList, writeList, type KVNamespace } from "../../../cf-shared/kvStore";
+import { varrerEAvisar } from "../../../cf-shared/avisoDeVencimento";
 
 interface Env {
   PMIA_KV: KVNamespace;
   MCP_URL: string;
   MCP_ACCESS_TOKEN: string;
+  // O aviso de vencimento pega carona neste gatilho em vez de ganhar um worker
+  // só dele: ele já roda sozinho, já alcança o KV, e a passada se protege por
+  // intervalo. Um segundo agendador seria mais uma coisa para configurar e
+  // esquecer.
+  RESEND_API_KEY?: string;
+  EMAIL_REMETENTE?: string;
+  APP_URL?: string;
 }
 
 type McpResult = { content?: Array<{ type: string; text?: string }>; isError?: boolean };
@@ -309,6 +317,11 @@ async function processContentBatches(env: Env, now: Date): Promise<void> {
 
 export default {
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+    // O aviso de vencimento vai por fora do bloco das automações, e nunca
+    // lança: se ele quebrasse, as automações de conteúdo dos clientes parariam
+    // junto — por causa de um e-mail.
+    ctx.waitUntil(varrerEAvisar(env.PMIA_KV, env));
+
     ctx.waitUntil((async () => {
       const now = new Date();
       const rules = await readList<ContentAutomationRule>(env.PMIA_KV, CONTENT_AUTOMATION_RULES_KEY);

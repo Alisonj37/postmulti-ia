@@ -74,7 +74,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const faturaId = String(fatura?.id || evento.id || "");
   if (!faturaId) return ok("fatura-sem-id");
 
-  const resultado = await creditarPagamento(env.PMIA_KV, "stripe", faturaId, pedido);
+  const resultado = await creditarPagamento(env.PMIA_KV, "stripe", faturaId, pedido, env);
   return resultado.creditado
     ? ok("creditado", { contaId: pedido.contaId, dias: resultado.dias })
     : ok(resultado.motivo, { contaId: pedido.contaId });
