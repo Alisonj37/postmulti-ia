@@ -28,7 +28,7 @@ export interface ArticleRevisionRecord {
 export const ARTICLE_REVISIONS_KEY = "content_studio:article_revisions:v1";
 
 export function sanitizeArticleHtml(raw: string): string {
-  let html = String(raw || "").trim().replace(/^\`\`\`(?:html)?\s*/i, "").replace(/\`\`\`\s*$/i, "").trim();
+  let html = String(raw || "").trim().replace(/^```(?:html)?\s*/i, "").replace(/```\s*$/i, "").trim();
   html = html
     .replace(/<script\b[\s\S]*?<\/script>/gi, "")
     .replace(/<style\b[\s\S]*?<\/style>/gi, "")
@@ -51,7 +51,7 @@ function cleanField(value: unknown, max: number): string {
 }
 
 export function parseArticleRevision(raw: string, fallback: ArticleRevisionDraft): ArticleRevisionDraft {
-  const text = String(raw || "").replace(/^\`\`\`(?:json)?\s*/i, "").replace(/\`\`\`\s*$/i, "").trim();
+  const text = String(raw || "").replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
   let parsed: Record<string, unknown> | null = null;
   const start = text.indexOf("{");
   const end = text.lastIndexOf("}");
