@@ -242,6 +242,13 @@ export async function uploadFeaturedImage(site: WordPressSite, imageUrl: string,
   return created.id;
 }
 
+/** Devolve a URL local de um attachment já hospedado na Biblioteca do WordPress. */
+export async function getMediaSourceUrl(site: WordPressSite, mediaId: number): Promise<string> {
+  const media = await wpRequest<{ source_url?: string }>(site, `media/${mediaId}?context=edit`);
+  if (!media.source_url) throw new Error("O WordPress recebeu a imagem, mas não devolveu a URL local do attachment.");
+  return media.source_url;
+}
+
 export async function createPost(site: WordPressSite, input: WpPostInput): Promise<WpPostResult> {
   if (!input.title.trim()) throw new Error("O artigo precisa de um título.");
   if (input.status === "future" && !input.dateGmt) {
