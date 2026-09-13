@@ -383,6 +383,8 @@ export interface WpPostDetail extends WpPostSummary {
   categories: number[];
   tags: number[];
   featuredMediaId?: number;
+  /** Meta registrada no REST (Rank Math/Yoast e integrações compatíveis). */
+  meta?: Record<string, unknown>;
 }
 
 export async function getPost(site: WordPressSite, id: number): Promise<WpPostDetail> {
@@ -398,6 +400,7 @@ export async function getPost(site: WordPressSite, id: number): Promise<WpPostDe
     categories?: number[];
     tags?: number[];
     featured_media?: number;
+    meta?: Record<string, unknown>;
   }>(site, `posts/${id}?context=edit`);
 
   return {
@@ -412,6 +415,7 @@ export async function getPost(site: WordPressSite, id: number): Promise<WpPostDe
     categories: p.categories ?? [],
     tags: p.tags ?? [],
     featuredMediaId: p.featured_media || undefined,
+    meta: p.meta,
   };
 }
 

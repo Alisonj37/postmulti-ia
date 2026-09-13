@@ -69,6 +69,7 @@ import { ContentAutomationPanel } from "@/components/content-studio/ContentAutom
 import { ContentBatchPanel } from "@/components/content-studio/ContentBatchPanel";
 import { ContentImageRecoveryPanel } from "@/components/content-studio/ContentImageRecoveryPanel";
 import { ContentStrategyPanel } from "@/components/content-studio/ContentStrategyPanel";
+import { ContentAdvancedAuthoringPanel } from "@/components/content-studio/ContentAdvancedAuthoringPanel";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import { generateAIVideo, isKieConfigured } from "@/services/kieai";
 import { Destacado } from "@/components/Destacado";
@@ -763,6 +764,19 @@ export default function ContentStudio() {
       <ContentBatchPanel sites={sites} />
       <ContentImageRecoveryPanel sites={sites} />
       <ContentStrategyPanel sites={sites} modelId={modelId} />
+      <ContentAdvancedAuthoringPanel
+        sites={sites}
+        modelId={modelId}
+        onUseYouTubeSource={({ title, sourceMaterial: importedSource, videoUrl: importedVideo }) => {
+          setMode("article");
+          setTopic(title);
+          setSourceMaterial(importedSource);
+          setVideoMode("link");
+          setVideoUrl(importedVideo);
+          setContent(null);
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }}
+      />
 
       {/* ── Sites WordPress */}
       <Collapsible open={sitesOpen} onOpenChange={setSitesOpen}>
