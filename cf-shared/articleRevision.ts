@@ -5,6 +5,7 @@ export interface ArticleRevisionDraft {
   metaTitle?: string;
   metaDescription?: string;
   focusKeyword?: string;
+  canonicalUrl?: string;
 }
 
 export interface ArticleRevisionRecord {
@@ -67,6 +68,7 @@ export function parseArticleRevision(raw: string, fallback: ArticleRevisionDraft
       metaTitle: cleanField(parsed.metaTitle || parsed.meta_title || fallback.metaTitle, 60) || undefined,
       metaDescription: cleanField(parsed.metaDescription || parsed.meta_description || fallback.metaDescription, 155) || undefined,
       focusKeyword: cleanField(parsed.focusKeyword || parsed.palavraChave || fallback.focusKeyword, 180) || undefined,
+      canonicalUrl: cleanField(parsed.canonicalUrl || parsed.canonical || fallback.canonicalUrl, 500) || undefined,
     };
   }
 
@@ -82,7 +84,7 @@ export function buildRewritePrompt(input: ArticleRevisionDraft, instruction: str
     "Melhore resposta direta, hierarquia H2/H3, clareza, cobertura de entidades e intenção de busca.",
     instruction.trim() ? "Instrução específica: " + instruction.trim() : "",
     "Responda somente com JSON válido neste formato:",
-    '{"title":"...","excerpt":"...","metaTitle":"...","metaDescription":"...","focusKeyword":"...","bodyHtml":"<p>...</p>"}',
+    '{"title":"...","excerpt":"...","metaTitle":"...","metaDescription":"...","focusKeyword":"...","canonicalUrl":"...","bodyHtml":"<p>...</p>"}',
     "ARTIGO ATUAL:",
     "Título: " + input.title,
     "Resumo: " + input.excerpt,
