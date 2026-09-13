@@ -33,7 +33,7 @@ describe("Web Stories AMP", () => {
     expect(validateWebStoryHtml(html, 8)).toEqual([]);
     expect(html).toContain('<link rel="canonical" href="https://app.test/story/abc">');
     expect(html).toContain("amp-story-page-outlink");
-    expect(html.match(/<amp-story-page\b/g)).toHaveLength(8);
+    expect(html.match(/<amp-story-page(?:\s|>)/g)).toHaveLength(8);
   });
 
   it("validação bloqueia story curta e sem capa", () => {
