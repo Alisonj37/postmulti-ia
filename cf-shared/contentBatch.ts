@@ -52,7 +52,8 @@ export function validateContentBatch(input: Partial<ContentBatch>): string | nul
 
 export function batchStatusFromItems(items: ContentBatchItem[], cancelled = false): ContentBatchStatus {
   if (cancelled) return "cancelled";
-  if (items.length === 0 || items.some((item) => item.status === "queued" || item.status === "running")) return "running";
+  if (items.some((item) => item.status === "running")) return "running";
+  if (items.some((item) => item.status === "queued")) return "queued";
   const succeeded = items.filter((item) => item.status === "succeeded").length;
   const failed = items.filter((item) => item.status === "failed").length;
   if (succeeded > 0 && failed > 0) return "partial";
