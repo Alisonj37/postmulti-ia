@@ -134,6 +134,6 @@ export function validateWebStoryHtml(html: string, slideCount: number): string[]
   if (!/<amp-story\b/i.test(html)) issues.push("Componente amp-story ausente.");
   if (!/publisher-logo-src="https:\/\//i.test(html)) issues.push("Logo HTTPS ausente.");
   if (!/poster-portrait-src="https:\/\//i.test(html)) issues.push("Capa vertical HTTPS ausente.");
-  if ((html.match(/<amp-story-page\b/gi) || []).length !== slideCount) issues.push("Quantidade de páginas inconsistente.");
+  if ((html.match(/<amp-story-page(?:\s|>)/gi) || []).length !== slideCount) issues.push("Quantidade de páginas inconsistente.");
   return issues;
 }
