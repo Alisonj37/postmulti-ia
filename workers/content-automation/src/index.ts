@@ -7,6 +7,7 @@ import {
   type ContentAutomationRule,
   type ContentAutomationRun,
 } from "../../../cf-shared/contentAutomation";
+import { CONTENT_BATCHES_KEY, batchStatusFromItems, type ContentBatch } from "../../../cf-shared/contentBatch";
 import { readList, writeList, type KVNamespace } from "../../../cf-shared/kvStore";
 
 interface Env {
@@ -56,6 +57,8 @@ type ArticleResponse = {
 };
 type PublishResponse = { url?: string; post_url?: string; link?: string };
 type RuleResult = { rule: ContentAutomationRule; run?: ContentAutomationRun };
+
+const STALE_BATCH_ITEM_MS = 30 * 60_000;
 
 function localTime(now: Date, zone: string): string {
   return new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
@@ -193,6 +196,117 @@ async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promis
   }
 }
 
+function claimBatchItem(batch: ContentBatch, now: Date): { batch: ContentBatch; itemIndex: number } | null {
+  if (batch.status === "cancelled") return null;
+  const nowIso = now.toISOString();
+  const items = batch.items.map((item) => {
+    if (item.status === "running" && item.startedAt && now.getTime() - new Date(item.startedAt).getTime() > STALE_BATCH_ITEM_MS) {
+      return {
+        ...item,
+        status: "failed" as const,
+        lastError: "Execução interrompida antes da conclusão; revise e tente novamente.",
+        finishedAt: nowIso,
+      };
+    }
+    return item;
+  });
+  if (items.some((item) => item.status === "running")) return null;
+  const itemIndex = items.findIndex((item) => item.status === "queued" && item.attempts < batch.maxAttempts);
+  if (itemIndex < 0) return { batch: { ...batch, items, status: batchStatusFromItems(items), updatedAt: nowIso }, itemIndex: -1 };
+  const item = items[itemIndex];
+  items[itemIndex] = {
+    ...item,
+    status: "running",
+    attempts: item.attempts + 1,
+    startedAt: nowIso,
+    finishedAt: null,
+    lastError: null,
+  };
+  return {
+    batch: {
+      ...batch,
+      items,
+      status: "running",
+      startedAt: batch.startedAt || nowIso,
+      updatedAt: nowIso,
+      finishedAt: null,
+      lastError: null,
+    },
+    itemIndex,
+  };
+}
+
+async function processContentBatches(env: Env, now: Date): Promise<void> {
+  const batches = await readList<ContentBatch>(env.PMIA_KV, CONTENT_BATCHES_KEY);
+  for (let index = 0; index < batches.length; index += 1) {
+    const current = batches[index];
+    const claimed = claimBatchItem(current, now);
+    if (!claimed) continue;
+    batches[index] = claimed.batch;
+    await writeList(env.PMIA_KV, CONTENT_BATCHES_KEY, batches);
+    if (claimed.itemIndex < 0) continue;
+
+    const item = claimed.batch.items[claimed.itemIndex];
+    try {
+      const generated = jsonOf<ArticleResponse>(await callMcp(env, "create_article", {
+        mode: claimed.batch.kind === "review" ? "review" : "article",
+        topic: item.topic,
+        keyword: item.keyword || item.topic,
+        audience: claimed.batch.audience || "leitores brasileiros interessados no assunto",
+        experience: "research",
+        source_material: claimed.batch.sourceMaterial,
+        site_id: claimed.batch.siteId,
+        generate_image: true,
+      }));
+      const published = optionalJsonOf<PublishResponse>(await callMcp(env, "publish_article", {
+        site_id: claimed.batch.siteId,
+        title: generated.title,
+        html: generated.html,
+        slug: generated.slug,
+        tags: generated.tags || [],
+        categories: claimed.batch.categories,
+        status: claimed.batch.publishMode,
+        meta_title: generated.meta_title,
+        excerpt: generated.meta_description,
+        focus_keyword: generated.focus_keyword,
+        featured_image_url: generated.featured_image_url,
+        affiliate: claimed.batch.kind === "review",
+        affiliate_url: generated.affiliate_url,
+        experience: "research",
+      }));
+      const finished = new Date().toISOString();
+      const updatedItems = claimed.batch.items.map((candidate, itemPosition) => itemPosition === claimed.itemIndex
+        ? { ...candidate, status: "succeeded" as const, postUrl: published?.post_url || published?.url || published?.link || null, finishedAt: finished, lastError: null }
+        : candidate);
+      const status = batchStatusFromItems(updatedItems);
+      batches[index] = {
+        ...claimed.batch,
+        items: updatedItems,
+        status,
+        updatedAt: finished,
+        finishedAt: status === "completed" || status === "partial" || status === "failed" ? finished : null,
+        lastError: null,
+      };
+    } catch (error) {
+      const finished = new Date().toISOString();
+      const message = error instanceof Error ? error.message : "Erro desconhecido";
+      const updatedItems = claimed.batch.items.map((candidate, itemPosition) => itemPosition === claimed.itemIndex
+        ? { ...candidate, status: "failed" as const, finishedAt: finished, lastError: message }
+        : candidate);
+      const status = batchStatusFromItems(updatedItems);
+      batches[index] = {
+        ...claimed.batch,
+        items: updatedItems,
+        status,
+        updatedAt: finished,
+        finishedAt: status === "completed" || status === "partial" || status === "failed" ? finished : null,
+        lastError: message,
+      };
+    }
+    await writeList(env.PMIA_KV, CONTENT_BATCHES_KEY, batches);
+  }
+}
+
 export default {
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
     ctx.waitUntil((async () => {
@@ -205,6 +319,7 @@ export default {
         const history = await readList<ContentAutomationRun>(env.PMIA_KV, CONTENT_AUTOMATION_RUNS_KEY);
         await writeList(env.PMIA_KV, CONTENT_AUTOMATION_RUNS_KEY, [...history, ...newRuns].slice(-200));
       }
+      await processContentBatches(env, now);
     })());
   },
 };
