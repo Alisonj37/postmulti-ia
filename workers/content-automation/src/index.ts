@@ -249,7 +249,7 @@ async function processContentBatches(env: Env, now: Date): Promise<void> {
     const item = claimed.batch.items[claimed.itemIndex];
     try {
       const generated = jsonOf<ArticleResponse>(await callMcp(env, "create_article", {
-        mode: claimed.batch.kind,
+        mode: claimed.batch.kind === "review" ? "review" : "article",
         topic: item.topic,
         keyword: item.keyword || item.topic,
         audience: claimed.batch.audience || "leitores brasileiros interessados no assunto",
