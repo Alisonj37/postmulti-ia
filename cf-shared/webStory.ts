@@ -58,7 +58,7 @@ export function normalizeWebStorySlides(value: unknown, fallbackTitle = "Web Sto
 }
 
 export function parseWebStorySlides(raw: string, fallbackTitle = "Web Story"): WebStorySlide[] {
-  const clean = String(raw || "").replace(/^\`\`\`(?:json)?\s*/i, "").replace(/\`\`\`\s*$/i, "").trim();
+  const clean = String(raw || "").replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
   const start = clean.indexOf("[");
   const end = clean.lastIndexOf("]");
   if (start < 0 || end <= start) return [];
