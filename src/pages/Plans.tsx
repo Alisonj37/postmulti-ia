@@ -6,6 +6,7 @@ import { apiFetch } from "@/lib/apiClient";
 import type { ChaveDeTexto } from "@/lib/i18n";
 import { LIMITES, type Faixa } from "../../cf-shared/limitesDoPlano";
 import { CONEXOES_POR_FAIXA } from "../../cf-shared/contasConectadas";
+import { faixaAnterior, recursosQueAFaixaAdiciona, type RecursoDoPlano } from "../../cf-shared/recursosDoPlano";
 
 type Provedor = "stripe" | "mercadopago";
 
@@ -55,6 +56,47 @@ function linhasDeLimite(faixa: Faixa): Plan["features"] {
   ];
 }
 
+
+/** Os nomes dos recursos — os MESMOS que a tela de recurso trancado usa. */
+const NOME_DA_FAIXA: Record<Faixa, string> = { free: "Gratuito", pro: "Pro", agency: "Agency" };
+
+const NOME_DO_RECURSO: Record<RecursoDoPlano, ChaveDeTexto> = {
+  painel: "recurso.painel",
+  criarPost: "recurso.criarPost",
+  contas: "recurso.contas",
+  configuracoes: "recurso.configuracoes",
+  agenda: "recurso.agenda",
+  analytics: "recurso.analytics",
+  assistente: "recurso.assistente",
+  video: "recurso.video",
+  hyperframes: "recurso.hyperframes",
+  publicacaoDireta: "recurso.publicacaoDireta",
+  automacoes: "recurso.automacoes",
+  acervo: "recurso.acervo",
+  perfis: "recurso.perfis",
+  scraping: "recurso.scraping",
+  designTools: "recurso.designTools",
+  mcp: "recurso.mcp",
+  contentStudio: "recurso.contentStudio",
+  criativos: "recurso.criativos",
+  inteligenciaViral: "recurso.inteligenciaViral",
+  apiPropria: "recurso.apiPropria",
+};
+
+/**
+ * Os recursos que este plano abre e o anterior não abria.
+ *
+ * Sai de RECURSOS_POR_FAIXA, que é a MESMA tabela que tranca — a tela não pode
+ * prometer o que o servidor bloqueia. Já prometeu: o card do gratuito anunciava
+ * "Analytics básico" enquanto o analytics era do Pro.
+ */
+function recursosNovos(faixa: Faixa): Plan["features"] {
+  return recursosQueAFaixaAdiciona(faixa).map((r) => ({
+    labelKey: NOME_DO_RECURSO[r],
+    included: true,
+  }));
+}
+
 const PLANS: Plan[] = [
   {
     id: "free",
@@ -65,10 +107,8 @@ const PLANS: Plan[] = [
     ctaKey: "planos.ctaAtual",
     disabled: true,
     features: [
-      ...linhasDeLimite("free").slice(0, 2),
-      { labelKey: "planos.free.agendamento", included: false },
-      ...linhasDeLimite("free").slice(2),
-      { labelKey: "planos.free.analytics", included: true },
+      ...linhasDeLimite("free"),
+      ...recursosNovos("free"),
       { labelKey: "planos.free.suporte", included: true },
     ],
   },
@@ -80,10 +120,8 @@ const PLANS: Plan[] = [
     featured: true,
     ctaKey: "planos.ctaPro",
     features: [
-      ...linhasDeLimite("pro").slice(0, 2),
-      { labelKey: "planos.pro.agendamento", included: true },
-      ...linhasDeLimite("pro").slice(2),
-      { labelKey: "planos.pro.analytics", included: true },
+      ...linhasDeLimite("pro"),
+      ...recursosNovos("pro"),
       { labelKey: "planos.pro.suporte", included: true },
     ],
   },
@@ -94,10 +132,8 @@ const PLANS: Plan[] = [
     yearly: 1430,
     ctaKey: "planos.ctaAgency",
     features: [
-      ...linhasDeLimite("agency").slice(0, 2),
-      { labelKey: "planos.agency.agendamento", included: true },
-      ...linhasDeLimite("agency").slice(2),
-      { labelKey: "planos.agency.analytics", included: true },
+      ...linhasDeLimite("agency"),
+      ...recursosNovos("agency"),
       { labelKey: "planos.agency.suporte", included: true },
     ],
   },
@@ -229,6 +265,7 @@ export default function Plans() {
         {PLANS.map((plan) => {
           const price = billing === "monthly" ? plan.monthly : Math.round(plan.yearly / 12);
           const isFeatured = plan.featured;
+          const anterior = faixaAnterior(plan.id as Faixa);
 
           return (
             <div
@@ -341,6 +378,19 @@ export default function Plans() {
                   )}
                   {indo ? t("pagar.abrindo") : t(plan.ctaKey)}
                 </button>
+              )}
+
+              {/* "Tudo do Pro, e mais" é o que responde de relance a única
+                  pergunta que importa aqui: o que este plano tem a mais que o
+                  anterior. Sem isso, três colunas quase idênticas obrigam a
+                  comparar linha por linha. */}
+              {anterior && (
+                <p
+                  className="text-xs font-semibold uppercase tracking-wide mb-3"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  {t("planos.tudoDo", { plano: NOME_DA_FAIXA[anterior] })}
+                </p>
               )}
 
               <ul className="space-y-3">
