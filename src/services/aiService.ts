@@ -1,19 +1,15 @@
-import { getApiKey } from "./apiKeyService";
-import { chatCompletionBody } from "../../cf-shared/openaiChat";
+import { apiFetch } from "@/lib/apiClient";
 import { stripMarkdown, PLAIN_TEXT_RULE } from "../../cf-shared/plainText";
 
-const PROVIDERS = {
-  openrouter: {
-    baseUrl: "https://openrouter.ai/api/v1/chat/completions",
-    keyName: "openrouter",
-  },
-  openai: {
-    baseUrl: "https://api.openai.com/v1/chat/completions",
-    keyName: "openai",
-  },
-} as const;
-
-type Provider = keyof typeof PROVIDERS;
+/**
+ * Os provedores, SEM endereço e SEM nome de chave.
+ *
+ * Os dois moravam aqui quando o navegador chamava o provedor direto. Saíram
+ * junto com a migração para `/api/ai-generate`: endereço e chave são assunto do
+ * servidor agora, e deixá-los aqui convidaria a próxima pessoa a chamar direto
+ * de novo — que é exatamente o defeito que isto corrigiu.
+ */
+type Provider = "openai" | "openrouter";
 
 interface ModelDef {
   id: string;
@@ -73,55 +69,50 @@ const PLATFORM_HINTS: Record<string, string> = {
   pinterest: "Descriptive, keyword-rich, inspirational tone.",
 };
 
+/**
+ * Gera texto PELO SERVIDOR, nunca chamando o provedor direto do navegador.
+ *
+ * ─────────────────── POR QUE ISTO MUDOU, E O QUE QUEBRAVA ───────────────────
+ *
+ * Esta função chamava a OpenAI e o OpenRouter direto daqui, com a chave lida
+ * do armazenamento do navegador. Quando as chaves foram movidas para o
+ * servidor por segurança, o navegador passou a guardar só um MARCADOR de
+ * presença — `__configured_on_server__` — e ninguém migrou este arquivo.
+ *
+ * O resultado era pior que um erro claro: o marcador é uma string não vazia,
+ * então passava no teste de "tem chave?" e seguia como
+ * `Authorization: Bearer __configured_on_server__`. A OpenAI devolvia 401
+ * "Incorrect API key provided: __config***********er__" — a pessoa lia isso,
+ * ia em Configurações, via a chave cadastrada, e não tinha o que fazer.
+ *
+ * O proxy `/api/ai-generate` já existia para isto: o navegador escolhe
+ * provedor e modelo, e a credencial é resolvida no KV da própria conta. A
+ * chave nunca mais passa pelo navegador — que é justamente o ponto.
+ */
 async function callModel(modelId: string, provider: Provider, prompt: string, maxTokens: number): Promise<string> {
-  const cfg = PROVIDERS[provider];
-  const apiKey = await getApiKey(cfg.keyName);
-
-  if (!apiKey) {
-    throw new Error(`API key não configurada para ${provider}. Vá em Configurações para cadastrar.`);
-  }
-
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${apiKey}`,
-  };
-  // OpenRouter uses these to attribute usage to the app on openrouter.ai/rankings — optional, but recommended.
-  if (provider === "openrouter") {
-    headers["HTTP-Referer"] = "https://multipost-ai-suite.pages.dev";
-    headers["X-Title"] = "PostMulti IA";
-  }
-
-  const res = await fetch(cfg.baseUrl, {
+  const res = await apiFetch("/api/ai-generate", {
     method: "POST",
-    headers,
-    body: JSON.stringify(
-      chatCompletionBody(provider, {
-        model: modelId,
-        messages: [{ role: "user", content: prompt }],
-        // Dimensionado por quem chama, com o mesmo teto do servidor. O 4096
-        // fixo para TUDO era o desperdício: num modelo de raciocínio a folga
-        // não sobra, vira raciocínio invisível cobrado como saída — e por
-        // aqui passa a geração pela tela, que é a mais usada.
-        maxTokens,
-        temperature: 0.8,
-        // "low" pelo mesmo motivo do servidor: escrever post ou seção de blog
-        // não precisa de raciocínio profundo, e raciocínio custa preço de
-        // saída, várias vezes o de entrada.
-        reasoningEffort: "low",
-      })
-    ),
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      provider,
+      model: modelId,
+      prompt,
+      // Dimensionado por quem chama, com o mesmo teto do servidor. O 4096
+      // fixo para TUDO era o desperdício: num modelo de raciocínio a folga
+      // não sobra, vira raciocínio invisível cobrado como saída.
+      maxTokens,
+      temperature: 0.8,
+    }),
   });
 
+  const dados = (await res.json().catch(() => ({}))) as { content?: string; error?: string };
   if (!res.ok) {
-    // The provider's own body is the only thing that says *why* — an unknown
-    // model id, an expired key and no credit all arrive as a plain non-2xx.
-    // Trimmed because these bodies can be a full HTML error page.
-    const text = (await res.text().catch(() => "")).slice(0, 200);
-    throw new Error(`[${provider}/${modelId}] HTTP ${res.status}: ${text || "sem detalhes"}`);
+    // O erro vem do servidor já com provedor, modelo e o motivo do provedor —
+    // um id de modelo inexistente, uma chave vencida e falta de crédito
+    // chegam todos como um não-2xx genérico se a gente não repassar o corpo.
+    throw new Error(dados.error || `[${provider}/${modelId}] HTTP ${res.status}`);
   }
-
-  const data = await res.json();
-  return data.choices?.[0]?.message?.content?.trim() ?? "";
+  return (dados.content || "").trim();
 }
 
 async function generateFromPrompt(
