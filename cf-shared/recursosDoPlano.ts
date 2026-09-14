@@ -268,3 +268,24 @@ export const RECURSO_DA_FERRAMENTA: Record<string, RecursoDoPlano> = {
 export function recursoDaFerramenta(nome: string): RecursoDoPlano | null {
   return RECURSO_DA_FERRAMENTA[nome] ?? null;
 }
+
+/**
+ * O que ESTA faixa abre e a anterior não abria.
+ *
+ * É o que a tela de planos precisa mostrar: listar tudo de novo em cada card
+ * faz três colunas quase idênticas, e a pessoa tem que comparar linha por linha
+ * para achar a diferença — que é justamente a única coisa que ela quer saber
+ * antes de escolher.
+ */
+export function recursosQueAFaixaAdiciona(faixa: Faixa): readonly RecursoDoPlano[] {
+  if (faixa === "free") return RECURSOS_POR_FAIXA.free;
+  const anterior = faixa === "pro" ? RECURSOS_POR_FAIXA.free : RECURSOS_POR_FAIXA.pro;
+  return RECURSOS_POR_FAIXA[faixa].filter((r) => !anterior.includes(r));
+}
+
+/** A faixa imediatamente mais barata, para o "tudo do X, e mais". */
+export function faixaAnterior(faixa: Faixa): Faixa | null {
+  if (faixa === "pro") return "free";
+  if (faixa === "agency") return "pro";
+  return null;
+}
