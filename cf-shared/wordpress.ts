@@ -566,6 +566,18 @@ export async function updateRobotsTxt(site: WordPressSite, content: string): Pro
   });
 }
 
+export async function getLlmsTxt(site: WordPressSite): Promise<{ content: string }> {
+  return connectorRequest(site, "llms-txt");
+}
+
+export async function updateLlmsTxt(site: WordPressSite, content: string): Promise<{ content: string; url: string }> {
+  return connectorRequest(site, "llms-txt", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content }),
+  });
+}
+
 // ---- Opções gerais do Rank Math (organização/pessoa, logo, perfis sociais
 // sameAs) — schema de identidade (Knowledge Graph) do site inteiro, diferente
 // da meta por post que seoMeta.ts já cobre. Também passa pelo conector: são

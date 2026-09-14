@@ -72,6 +72,7 @@ import { ContentStrategyPanel } from "@/components/content-studio/ContentStrateg
 import { ContentAdvancedAuthoringPanel } from "@/components/content-studio/ContentAdvancedAuthoringPanel";
 import { ContentMediaCenterPanel } from "@/components/content-studio/ContentMediaCenterPanel";
 import { ContentOperationsPanel } from "@/components/content-studio/ContentOperationsPanel";
+import { ContentTechnicalSeoPanel } from "@/components/content-studio/ContentTechnicalSeoPanel";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import { generateAIVideo, isKieConfigured } from "@/services/kieai";
 import { Destacado } from "@/components/Destacado";
@@ -781,6 +782,7 @@ export default function ContentStudio() {
       />
       <ContentMediaCenterPanel sites={sites} modelId={modelId} />
       <ContentOperationsPanel sites={sites} />
+      <ContentTechnicalSeoPanel sites={sites} />
 
       {/* ── Sites WordPress */}
       <Collapsible open={sitesOpen} onOpenChange={setSitesOpen}>

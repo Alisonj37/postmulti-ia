@@ -23,7 +23,7 @@ type LoadedPost = {
   status: string;
   excerpt: string;
   bodyHtml: string;
-  seo: { metaTitle?: string; metaDescription?: string; focusKeyword?: string };
+  seo: { metaTitle?: string; metaDescription?: string; focusKeyword?: string; canonicalUrl?: string };
 };
 
 type RevisionSummary = { id: string; reason: string; createdAt: string };
@@ -140,6 +140,7 @@ export function ContentAdvancedAuthoringPanel({
         metaTitle: data.post.seo?.metaTitle || data.post.title,
         metaDescription: data.post.seo?.metaDescription || "",
         focusKeyword: data.post.seo?.focusKeyword || "",
+        canonicalUrl: data.post.seo?.canonicalUrl || data.post.url,
       });
       toast.success("Post carregado no editor com " + (data.revisions?.length || 0) + " ponto(s) de rollback.");
     } catch (error) {
@@ -186,6 +187,7 @@ export function ContentAdvancedAuthoringPanel({
           metaTitle: draft.metaTitle,
           metaDescription: draft.metaDescription,
           focusKeyword: draft.focusKeyword,
+          canonicalUrl: draft.canonicalUrl,
           sourceMaterial: loaded.bodyHtml,
         }),
       });
@@ -283,6 +285,7 @@ export function ContentAdvancedAuthoringPanel({
                 <div><Label className="text-xs">Meta title</Label><Input value={draft.metaTitle || ""} onChange={(event) => setDraft((current) => ({ ...current, metaTitle: event.target.value }))} /></div>
                 <div><Label className="text-xs">Palavra-chave</Label><Input value={draft.focusKeyword || ""} onChange={(event) => setDraft((current) => ({ ...current, focusKeyword: event.target.value }))} /></div>
                 <div className="sm:col-span-2"><Label className="text-xs">Meta description</Label><Input value={draft.metaDescription || ""} onChange={(event) => setDraft((current) => ({ ...current, metaDescription: event.target.value }))} /></div>
+                <div className="sm:col-span-2"><Label className="text-xs">URL canonical</Label><Input value={draft.canonicalUrl || ""} onChange={(event) => setDraft((current) => ({ ...current, canonicalUrl: event.target.value }))} placeholder={loaded.url} /></div>
                 <div className="sm:col-span-2"><Label className="text-xs">Resumo</Label><Textarea rows={2} value={draft.excerpt} onChange={(event) => setDraft((current) => ({ ...current, excerpt: event.target.value }))} /></div>
                 <div className="sm:col-span-2"><Label className="text-xs">HTML do artigo</Label><Textarea rows={16} value={draft.bodyHtml} onChange={(event) => setDraft((current) => ({ ...current, bodyHtml: event.target.value }))} className="font-mono text-xs" /></div>
               </div>
