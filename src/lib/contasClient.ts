@@ -6,6 +6,7 @@
 // a pessoa olhando para uma tela vazia sem saber o que fazer.
 
 import { apiFetch } from "./apiClient";
+import type { LimitesDaFaixa, UsoDoMes } from "../../cf-shared/limitesDoPlano";
 
 export type MotivoDaConta = "ativa" | "aguardando-liberacao" | "vencida" | "suspensa";
 
@@ -37,6 +38,10 @@ export interface EstadoDaMinhaConta {
   conta: ContaPublica | null;
   dono: boolean;
   veredito: Veredicto | null;
+  /** Os tetos da faixa desta conta. O servidor manda junto para a tela não ter de adivinhar. */
+  limites?: LimitesDaFaixa;
+  /** O que já foi gasto no mês. */
+  uso?: UsoDoMes;
 }
 
 const SEM_CONTAS: EstadoDaMinhaConta = { contas: false, conta: null, dono: false, veredito: null };

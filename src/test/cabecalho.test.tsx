@@ -25,8 +25,22 @@ describe("o cabeçalho não quebra em telas estreitas", () => {
   it("O SELO SÓ APARECE QUANDO SOBRA ESPAÇO", () => {
     // Entre 640px e 767px cabiam menu, seletor de perfis, selo e avatar ao
     // mesmo tempo — e não cabiam.
-    expect(cabecalho).toContain('className="badge badge-info hidden lg:inline-flex');
-    expect(cabecalho).not.toContain('badge badge-info hidden sm:inline-flex');
+    //
+    // A classe virou dinâmica quando o selo passou a avisar sobre o limite
+    // estourado, então o que se cobra é o COMPORTAMENTO, e não a string: some
+    // abaixo de `lg`, e não reaparece em `sm` nem em `md`.
+    expect(cabecalho).toMatch(/badge[^"`]*hidden lg:inline-flex/);
+    expect(cabecalho).not.toMatch(/badge[^"`]*hidden (sm|md):inline-flex/);
+  });
+
+  it("O SELO NÃO INVENTA PLANO NENHUM", () => {
+    // Ele já foi o texto fixo "Pro · 450 posts", que todo cliente via — inclusive
+    // quem estava no gratuito. Um selo que mente é pior que selo nenhum: faz a
+    // pessoa confiar num número inventado até esbarrar na trava.
+    // `cabecalho` é só o trecho do <header>; o selo é montado acima dele, no
+    // corpo do componente — por isso este confere o arquivo inteiro.
+    expect(fonte, "o selo voltou a ser texto fixo").not.toContain("450 posts");
+    expect(fonte).toContain("montarSelo(estadoDaConta.limites, estadoDaConta.uso");
   });
 });
 

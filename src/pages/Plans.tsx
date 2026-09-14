@@ -26,7 +26,7 @@ interface Plan {
   featured?: boolean;
   ctaKey: ChaveDeTexto;
   disabled?: boolean;
-  features: { labelKey: ChaveDeTexto; included: boolean | ChaveDeTexto; valores?: Record<string, string | number> }[];
+  features: { labelKey: ChaveDeTexto; included: boolean; valores?: Record<string, string | number> }[];
 }
 
 
@@ -68,8 +68,8 @@ const PLANS: Plan[] = [
       ...linhasDeLimite("free").slice(0, 2),
       { labelKey: "planos.free.agendamento", included: false },
       ...linhasDeLimite("free").slice(2),
-      { labelKey: "planos.free.analytics", included: "planos.marca.basico" },
-      { labelKey: "planos.free.suporte", included: "planos.marca.email" },
+      { labelKey: "planos.free.analytics", included: true },
+      { labelKey: "planos.free.suporte", included: true },
     ],
   },
   {
@@ -83,8 +83,8 @@ const PLANS: Plan[] = [
       ...linhasDeLimite("pro").slice(0, 2),
       { labelKey: "planos.pro.agendamento", included: true },
       ...linhasDeLimite("pro").slice(2),
-      { labelKey: "planos.pro.analytics", included: "planos.marca.completo" },
-      { labelKey: "planos.pro.suporte", included: "planos.marca.chat" },
+      { labelKey: "planos.pro.analytics", included: true },
+      { labelKey: "planos.pro.suporte", included: true },
     ],
   },
   {
@@ -97,8 +97,8 @@ const PLANS: Plan[] = [
       ...linhasDeLimite("agency").slice(0, 2),
       { labelKey: "planos.agency.agendamento", included: true },
       ...linhasDeLimite("agency").slice(2),
-      { labelKey: "planos.agency.analytics", included: "planos.marca.export" },
-      { labelKey: "planos.agency.suporte", included: "planos.marca.prioritario" },
+      { labelKey: "planos.agency.analytics", included: true },
+      { labelKey: "planos.agency.suporte", included: true },
     ],
   },
 ];
@@ -364,11 +364,6 @@ export default function Plans() {
                       }}
                     >
                       {t(feat.labelKey, feat.valores)}
-                      {typeof feat.included === "string" && (
-                        <span className="text-[var(--text-secondary)] text-xs ml-1">
-                          ({t(feat.included)})
-                        </span>
-                      )}
                     </span>
                   </li>
                 ))}

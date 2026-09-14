@@ -230,12 +230,6 @@ export const en: Dicionario = {
   "planos.agency.agendamento": "Unlimited scheduling",
   "planos.agency.analytics": "Analytics + export",
   "planos.agency.suporte": "Priority support",
-  "planos.marca.basico": "Basic",
-  "planos.marca.email": "Email",
-  "planos.marca.completo": "Full",
-  "planos.marca.chat": "Chat",
-  "planos.marca.export": "+ Export",
-  "planos.marca.prioritario": "Priority",
 
   // ── Camera movement ───────────────────────────────────────────────────────
   "movimento.titulo": "Camera movement",
