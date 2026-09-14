@@ -203,6 +203,7 @@ export function recursoDaTela(caminho: string): RecursoDoPlano | null {
 export const RECURSO_DA_ROTA: Record<string, RecursoDoPlano> = {
   "/api/content-automations": "contentStudio",
   "/api/content-batches": "contentStudio",
+  "/api/content-editorial-assets": "contentStudio",
   "/api/wp-publish": "contentStudio",
   "/api/wp-history": "contentStudio",
   "/api/wp-sites": "contentStudio",
