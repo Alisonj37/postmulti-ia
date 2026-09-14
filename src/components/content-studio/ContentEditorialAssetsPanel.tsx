@@ -89,7 +89,7 @@ export function ContentEditorialAssetsPanel({ sites, onUseTitle, onUseTemplate, 
     }
   };
 
-  const useTitle = async (item: EditorialTitle) => {
+  const handleUseTitle = async (item: EditorialTitle) => {
     onUseTitle(item);
     try {
       await call("mark_title_used", { id: item.id });
@@ -186,7 +186,7 @@ export function ContentEditorialAssetsPanel({ sites, onUseTitle, onUseTemplate, 
             {titles.map((item) => (
               <div key={item.id} className="p-3 flex items-center gap-2">
                 <span className={"text-sm flex-1 " + (item.status === "used" ? "text-muted-foreground line-through" : "")}>{item.title}</span>
-                <Button size="sm" variant="outline" onClick={() => useTitle(item)}>Usar</Button>
+                <Button size="sm" variant="outline" onClick={() => handleUseTitle(item)}>Usar</Button>
                 <Button size="icon" variant="ghost" onClick={() => deleteTitle(item.id)} aria-label="Remover título"><Trash2 className="w-4 h-4" /></Button>
               </div>
             ))}
