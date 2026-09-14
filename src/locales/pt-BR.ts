@@ -242,12 +242,6 @@ export const pt = {
   "planos.agency.agendamento": "Agendamento ilimitado",
   "planos.agency.analytics": "Analytics + exportação",
   "planos.agency.suporte": "Suporte prioritário",
-  "planos.marca.basico": "Básico",
-  "planos.marca.email": "Email",
-  "planos.marca.completo": "Completo",
-  "planos.marca.chat": "Chat",
-  "planos.marca.export": "+ Export",
-  "planos.marca.prioritario": "Prioritário",
 
   // ── Movimento de camera ───────────────────────────────────────────────────
   "movimento.titulo": "Movimento de câmera",

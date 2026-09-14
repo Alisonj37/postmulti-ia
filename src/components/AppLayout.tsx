@@ -1,9 +1,11 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { Link, NavLink, Outlet } from "react-router-dom";
 import { useContaContext } from "@/contexts/ContaContext";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import SeletorDeIdioma from "@/components/SeletorDeIdioma";
 import type { ChaveDeTexto } from "@/lib/i18n";
 import { precisaCriarConta } from "@/hooks/useConta";
+import { montarSelo } from "@/lib/seloDoPlano";
+import { CAMINHO_DOS_PLANOS } from "../../cf-shared/pagamento";
 import {
   Activity,
   Bot,
@@ -258,6 +260,9 @@ export default function AppLayout() {
   const estadoDaConta = useContaContext();
   const { t } = useIdioma();
   const precisaDeConta = precisaCriarConta(estadoDaConta);
+  // O selo vem do servidor, não de um texto fixo: ver o cabeçalho de
+  // seloDoPlano.ts. Devolve null para o dono e fora do regime de contas.
+  const selo = montarSelo(estadoDaConta.limites, estadoDaConta.uso, estadoDaConta.dono);
 
   // Com contas ligadas, o nome de quem está usando deixa de ser um enfeite
   // fixo: é a conta que está dentro.
@@ -318,7 +323,16 @@ export default function AppLayout() {
           {/* Entre 640px e 767px cabiam o menu sanduíche, o seletor de perfis,
               o selo e o avatar ao mesmo tempo — e não cabiam. O selo é o que
               menos faz falta, então ele só aparece quando sobra espaço mesmo. */}
-          <span className="badge badge-info hidden lg:inline-flex whitespace-nowrap">Pro · 450 posts</span>
+          {selo && (
+            <Link
+              to={CAMINHO_DOS_PLANOS}
+              className={`badge hidden lg:inline-flex whitespace-nowrap ${selo.estourado ? "badge-warning" : "badge-info"}`}
+              title={selo.estourado ? "Você chegou ao limite do mês nesta rede." : undefined}
+            >
+              {selo.faixa}
+              {selo.detalhe && ` · ${selo.detalhe}`}
+            </Link>
+          )}
 
           <div className="relative">
             <button
