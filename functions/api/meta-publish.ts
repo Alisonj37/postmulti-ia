@@ -10,6 +10,8 @@
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { publishToMetaTargets, type MetaPublishBody, type MetaPostType } from "../../cf-shared/metaGraph";
 import { readList, type KVNamespace } from "../../cf-shared/kvStore";
+import { contarPublicacao, recusaDePublicacao } from "../../cf-shared/travaDeLimite";
+import { type Rede } from "../../cf-shared/limitesDoPlano";
 import { recordHistory as appendHistory } from "../../cf-shared/historyStore";
 
 /** O KV já no escopo da conta — é o que estas funções auxiliares recebem. */
@@ -107,7 +109,14 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const targets: ("facebook" | "instagram")[] =
       body.targets && body.targets.length > 0 ? body.targets : ["facebook"];
 
+    const recusa = await recusaDePublicacao(kv, identidade, targets);
+    if (recusa) return recusa;
+
     const { results, errors } = await publishToMetaTargets(body, targets);
+
+    // Só os destinos que de fato receberam a peça. O alvo que a Meta recusou
+    // não gastou nada do cliente.
+    await contarPublicacao(kv, identidade, Object.keys(results) as Rede[]);
 
     const hasResults = Object.keys(results).length > 0;
     const hasErrors = Object.keys(errors).length > 0;

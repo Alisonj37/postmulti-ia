@@ -5,6 +5,7 @@ import { useIdioma } from "@/contexts/IdiomaContext";
 import { apiFetch } from "@/lib/apiClient";
 import type { ChaveDeTexto } from "@/lib/i18n";
 import { LIMITES, type Faixa } from "../../cf-shared/limitesDoPlano";
+import { CONEXOES_POR_FAIXA } from "../../cf-shared/contasConectadas";
 
 type Provedor = "stripe" | "mercadopago";
 
@@ -38,11 +39,16 @@ interface Plan {
  */
 function linhasDeLimite(faixa: Faixa): Plan["features"] {
   const l = LIMITES[faixa];
+  const conexoes = CONEXOES_POR_FAIXA[faixa];
   return [
     l.posts === null
       ? { labelKey: "planos.limite.postsIlimitado", included: true }
       : { labelKey: "planos.limite.posts", included: true, valores: { n: l.posts } },
-    { labelKey: "planos.limite.redes", included: true, valores: { n: l.redes } },
+    // As conexões vêm de CONEXOES_POR_FAIXA, que é quem as aplica de verdade —
+    // um número escrito aqui seria uma segunda verdade sobre a mesma coisa.
+    conexoes.porProvedor === null
+      ? { labelKey: "planos.limite.redesIlimitado", included: true }
+      : { labelKey: "planos.limite.redes", included: true, valores: { n: conexoes.porProvedor } },
     l.ia === null
       ? { labelKey: "planos.limite.iaIlimitado", included: true }
       : { labelKey: "planos.limite.ia", included: true, valores: { n: l.ia } },

@@ -19,7 +19,7 @@
 
 import { bloquearSeNaoLiberado } from "../cf-shared/bloqueio";
 import { comLimiteDoPlano } from "../cf-shared/travaDeLimite";
-import { avaliarLimite, consumoDaFerramenta, lerUso, somarUso } from "../cf-shared/limitesDoPlano";
+import { avaliarLimiteDeIa, avaliarLimiteDePosts, consumoDaFerramenta, lerUso, redesDaFerramenta, somarIa, somarPost } from "../cf-shared/limitesDoPlano";
 import { podeUsar, recadoDeRecursoTrancado, recursoDaFerramenta } from "../cf-shared/recursosDoPlano";
 import { contasHabilitadas, type AcessoEnv } from "../cf-shared/acesso";
 import { avaliarConta, lerConta } from "../cf-shared/contas";
@@ -4914,11 +4914,26 @@ export async function callTool(env: Env, name: string, args: Record<string, unkn
   const recurso = consumoDaFerramenta(name);
   if (!recurso) return executarFerramenta(env, name, args, origin);
 
-  const veredicto = avaliarLimite(env.PMIA_ACCOUNT_PLAN, await lerUso(env.PMIA_KV), recurso);
-  if (!veredicto.permitido) throw new Error(veredicto.texto || "Limite do plano atingido.");
+  if (recurso === "ia") {
+    const veredicto = avaliarLimiteDeIa(env.PMIA_ACCOUNT_PLAN, await lerUso(env.PMIA_KV));
+    if (!veredicto.permitido) throw new Error(veredicto.texto || "Limite do plano atingido.");
+    const saida = await executarFerramenta(env, name, args, origin);
+    await somarIa(env.PMIA_KV);
+    return saida;
+  }
+
+  // Publicação: o teto é POR DESTINO, então a ferramenta que manda para duas
+  // redes de uma vez precisa caber nas duas antes de sair. Barrar depois de
+  // publicar numa delas deixaria a peça pela metade.
+  const redes = redesDaFerramenta(name, args);
+  const uso = await lerUso(env.PMIA_KV);
+  for (const rede of redes) {
+    const veredicto = avaliarLimiteDePosts(env.PMIA_ACCOUNT_PLAN, uso, rede);
+    if (!veredicto.permitido) throw new Error(veredicto.texto || "Limite do plano atingido.");
+  }
 
   const saida = await executarFerramenta(env, name, args, origin);
-  await somarUso(env.PMIA_KV, recurso);
+  for (const rede of redes) await somarPost(env.PMIA_KV, rede);
   return saida;
 }
 

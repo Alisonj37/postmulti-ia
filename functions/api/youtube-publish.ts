@@ -3,6 +3,7 @@
 // Native scheduling: privacyStatus "private" + publishAt.
 
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { contarPublicacao, recusaDePublicacao } from "../../cf-shared/travaDeLimite";
 import { publishToYouTube, setYouTubeThumbnail, type YouTubeAccount as YouTubeApiAccount } from "../../cf-shared/youtubeApi";
 import { readList, type KVNamespace } from "../../cf-shared/kvStore";
 import { recordHistory as appendHistory } from "../../cf-shared/historyStore";
@@ -93,6 +94,9 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const apiAccount: YouTubeApiAccount = { clientId: account.clientId, clientSecret: account.clientSecret, refreshToken: account.refreshToken };
 
   try {
+    const recusa = await recusaDePublicacao(kv, identidade, ["youtube"]);
+    if (recusa) return recusa;
+
     const result = await publishToYouTube(apiAccount, {
       videoUrl: body.videoUrl,
       title: body.title,
@@ -125,6 +129,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       createdAt: new Date().toISOString(),
     });
 
+    await contarPublicacao(kv, identidade, ["youtube"]);
     return json({ ok: true, videoId: result.videoId, url: result.url, thumbnailError });
   } catch (e) {
     const message = e instanceof Error ? e.message : "Erro desconhecido";
