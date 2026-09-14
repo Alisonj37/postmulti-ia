@@ -27,6 +27,7 @@ import {
   type ContentBackup,
 } from "./contentOperations";
 import { ARTICLE_REVISIONS_KEY, type ArticleRevisionRecord } from "./articleRevision";
+import { EDITORIAL_AUTHOR_KEY, EDITORIAL_TEMPLATES_KEY, EDITORIAL_TITLES_KEY } from "./editorialAssets";
 import { MEDIA_KITS_KEY, WEB_STORY_RECORDS_KEY, type WebStoryRecord } from "./webStory";
 import { inspectPostImages, replaceImageUrlInHtml } from "./imageRecovery";
 import { buildRelatedBlock, injectContextualLinks, keywords, scoreRelated } from "./internalLinks";
@@ -70,6 +71,8 @@ const DATA_KEYS: Record<string, string> = {
   mediaKits: MEDIA_KITS_KEY,
   interlinks: INTERLINK_HISTORY_KEY,
   imageRecovery: IMAGE_HISTORY_KEY,
+  editorialTitles: EDITORIAL_TITLES_KEY,
+  editorialTemplates: EDITORIAL_TEMPLATES_KEY,
 };
 
 const TOOL_NAMES = new Set([
@@ -591,7 +594,16 @@ async function manageCalendar(env: ContentStudioMcpEnv, args: Record<string, unk
 }
 
 async function operationalData(kv: KVNamespace): Promise<Record<string, unknown[]>> {
-  return Object.fromEntries(await Promise.all(Object.entries(DATA_KEYS).map(async ([name, key]) => [name, await readList<unknown>(kv, key)])));
+  const data: Record<string, unknown[]> = Object.fromEntries(
+    await Promise.all(Object.entries(DATA_KEYS).map(async ([name, key]) => [name, await readList<unknown>(kv, key)])),
+  );
+  try {
+    const author = await kv.get(EDITORIAL_AUTHOR_KEY);
+    data.editorialAuthor = author ? [JSON.parse(author)] : [];
+  } catch {
+    data.editorialAuthor = [];
+  }
+  return data;
 }
 
 async function makeBackup(kv: KVNamespace, sites: WordPressSite[], label: string): Promise<ContentBackup> {
@@ -629,6 +641,10 @@ async function contentOperations(env: ContentStudioMcpEnv, args: Record<string, 
     if (!backup) throw new Error("Backup não encontrado nesta conta.");
     await makeBackup(kv, sites, "Antes de restaurar: " + backup.label);
     for (const [name, values] of Object.entries(backup.data || {})) {
+      if (name === "editorialAuthor" && Array.isArray(values) && values[0]) {
+        await kv.put(EDITORIAL_AUTHOR_KEY, JSON.stringify(values[0]));
+        continue;
+      }
       const key = DATA_KEYS[name];
       if (key && Array.isArray(values)) await writeList(kv, key, values);
     }
