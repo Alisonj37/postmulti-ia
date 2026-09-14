@@ -127,6 +127,7 @@ import { VIDEO_URL_HELP, buildVideoEmbed } from "../cf-shared/videoEmbed";
 import { parseSearchResults, searchRequest } from "../cf-shared/productLookup";
 import { generateServerText } from "../cf-shared/serverAi";
 import { analyzeViralForMcp, generateViralBriefForMcp, listViralForMcp } from "../cf-shared/viralMcp";
+import { CONTENT_STUDIO_MCP_TOOLS, executeContentStudioMcpTool, isContentStudioMcpTool } from "../cf-shared/contentStudioMcp";
 import { publishToLinkedIn } from "../cf-shared/linkedinApi";
 import { readList, writeList, type KVNamespace } from "../cf-shared/kvStore";
 import {
@@ -4719,6 +4720,7 @@ export const TOOLS = [
       additionalProperties: false,
     },
   },
+  ...CONTENT_STUDIO_MCP_TOOLS,
 ];
 
 async function toolHyperframes(env: Env, origin: string, path: string, method = "GET", body?: Record<string, unknown>) {
@@ -5144,6 +5146,7 @@ async function executarFerramenta(env: Env, name: string, args: Record<string, u
     case "delete_automation":
       return toolDeleteAutomation(env, args);
     default:
+      if (isContentStudioMcpTool(name)) return executeContentStudioMcpTool(env, name, args);
       throw new Error(`Ferramenta desconhecida: ${name}`);
   }
 }
