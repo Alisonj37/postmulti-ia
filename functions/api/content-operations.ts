@@ -4,6 +4,7 @@ import { CONTENT_BATCHES_KEY, type ContentBatch } from "../../cf-shared/contentB
 import { CONTENT_STRATEGY_KEY, type ContentStrategyProject } from "../../cf-shared/contentStrategy";
 import { ARTICLE_REVISIONS_KEY, type ArticleRevisionRecord } from "../../cf-shared/articleRevision";
 import { MEDIA_KITS_KEY, WEB_STORY_RECORDS_KEY, type WebStoryRecord } from "../../cf-shared/webStory";
+import { EDITORIAL_AUTHOR_KEY, EDITORIAL_TEMPLATES_KEY, EDITORIAL_TITLES_KEY } from "../../cf-shared/editorialAssets";
 import {
   CONTENT_BACKUPS_KEY,
   MAX_CONTENT_BACKUPS,
@@ -33,6 +34,8 @@ const DATA_KEYS: Record<string, string> = {
   mediaKits: MEDIA_KITS_KEY,
   interlinks: INTERLINK_HISTORY_KEY,
   imageRecovery: IMAGE_HISTORY_KEY,
+  editorialTitles: EDITORIAL_TITLES_KEY,
+  editorialTemplates: EDITORIAL_TEMPLATES_KEY,
 };
 
 const cors = {
@@ -45,7 +48,14 @@ const json = (payload: unknown, status = 200) =>
 
 async function loadOperationalData(kv: KVNamespace): Promise<Record<string, unknown[]>> {
   const entries = await Promise.all(Object.entries(DATA_KEYS).map(async ([name, key]) => [name, await readList<unknown>(kv, key)] as const));
-  return Object.fromEntries(entries);
+  const data: Record<string, unknown[]> = Object.fromEntries(entries);
+  try {
+    const author = await kv.get(EDITORIAL_AUTHOR_KEY);
+    data.editorialAuthor = author ? [JSON.parse(author)] : [];
+  } catch {
+    data.editorialAuthor = [];
+  }
+  return data;
 }
 
 async function makeBackup(kv: KVNamespace, sites: WordPressSite[], label: string): Promise<ContentBackup> {
@@ -153,6 +163,10 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
       if (!backup) return json({ error: "Backup não encontrado nesta conta." }, 404);
       await makeBackup(kv, sites, "Antes de restaurar: " + backup.label);
       for (const [name, values] of Object.entries(backup.data || {})) {
+        if (name === "editorialAuthor" && Array.isArray(values) && values[0]) {
+          await kv.put(EDITORIAL_AUTHOR_KEY, JSON.stringify(values[0]));
+          continue;
+        }
         const key = DATA_KEYS[name];
         if (key && Array.isArray(values)) await writeList(kv, key, values);
       }

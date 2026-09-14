@@ -43,6 +43,7 @@ import { hasBlockers, runPreflight, type PreflightIssue } from "../../cf-shared/
 import { evaluateContentQuality } from "../../cf-shared/contentQuality";
 import { factsToNotes } from "../../cf-shared/productLookup";
 import { buildArticleJsonLd } from "../../cf-shared/schema";
+import { buildAuthorBox, templateInstructions, type ArticleTemplate, type EditorialAuthorProfile } from "../../cf-shared/editorialAssets";
 import {
   LENGTH_TARGETS,
   buildOutlinePrompt,
@@ -73,6 +74,7 @@ import { ContentAdvancedAuthoringPanel } from "@/components/content-studio/Conte
 import { ContentMediaCenterPanel } from "@/components/content-studio/ContentMediaCenterPanel";
 import { ContentOperationsPanel } from "@/components/content-studio/ContentOperationsPanel";
 import { ContentTechnicalSeoPanel } from "@/components/content-studio/ContentTechnicalSeoPanel";
+import { ContentEditorialAssetsPanel } from "@/components/content-studio/ContentEditorialAssetsPanel";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import { generateAIVideo, isKieConfigured } from "@/services/kieai";
 import { Destacado } from "@/components/Destacado";
@@ -127,6 +129,8 @@ export default function ContentStudio() {
   const [catalogHit, setCatalogHit] = useState<AffiliateLink | null>(null);
 
   const [sourceMaterial, setSourceMaterial] = useState("");
+  const [editorialTemplate, setEditorialTemplate] = useState<ArticleTemplate | null>(null);
+  const [editorialAuthor, setEditorialAuthor] = useState<EditorialAuthorProfile | null>(null);
 
   // Configuração de afiliado
   const [amazonTag, setAmazonTag] = useState("");
@@ -380,7 +384,7 @@ export default function ContentStudio() {
         keyword: keyword.trim() || undefined,
         audience: audience.trim() || undefined,
         experience,
-        sourceMaterial: sourceMaterial.trim() || undefined,
+        sourceMaterial: [sourceMaterial.trim(), templateInstructions(editorialTemplate, keyword.trim() || topic.trim())].filter(Boolean).join("\n\n") || undefined,
         siteName: sites.find((s) => s.id === siteId)?.label,
         product:
           mode === "review"
@@ -607,6 +611,12 @@ export default function ContentStudio() {
         description: content.metaDescription,
         imageUrl: featuredImageUrl || undefined,
         datePublished: new Date().toISOString(),
+        authorName: editorialAuthor?.name || undefined,
+        authorUrl: editorialAuthor?.linkedinUrl || undefined,
+        authorJobTitle: editorialAuthor?.expertise || undefined,
+        authorDescription: editorialAuthor?.bio || undefined,
+        authorSameAs: editorialAuthor?.linkedinUrl ? [editorialAuthor.linkedinUrl] : undefined,
+        authorCredentials: editorialAuthor?.credentials || undefined,
         siteName: sites.find((s) => s.id === siteId)?.label,
         siteUrl: sites.find((s) => s.id === siteId)?.baseUrl,
         keywords: content.tags,
@@ -619,8 +629,9 @@ export default function ContentStudio() {
       publisher: sites.find((s) => s.id === siteId)?.label,
       comparedLinks,
     });
-    return mode === "review" || mode === "comparativo" ? ensureDisclosure(html, disclosure) : html;
-  }, [content, affiliate, mode, disclosure, videoEmbed, videoMode, siteId, productUrl, featuredImageUrl, sites, topic, comparedLinks, t]);
+    const withAuthor = html + buildAuthorBox(editorialAuthor);
+    return mode === "review" || mode === "comparativo" ? ensureDisclosure(withAuthor, disclosure) : withAuthor;
+  }, [content, affiliate, mode, disclosure, videoEmbed, videoMode, siteId, productUrl, featuredImageUrl, sites, topic, comparedLinks, editorialAuthor, t]);
 
 
   const preflight: PreflightIssue[] = useMemo(() => {
@@ -766,6 +777,17 @@ export default function ContentStudio() {
       <ContentAutomationPanel sites={sites} />
       <ContentBatchPanel sites={sites} />
       <ContentImageRecoveryPanel sites={sites} />
+      <ContentEditorialAssetsPanel
+        sites={sites}
+        onUseTitle={(item) => {
+          setMode("article");
+          setTopic(item.title);
+          setKeyword(item.keyword || item.title);
+          setContent(null);
+        }}
+        onUseTemplate={setEditorialTemplate}
+        onAuthorChange={setEditorialAuthor}
+      />
       <ContentStrategyPanel sites={sites} modelId={modelId} />
       <ContentAdvancedAuthoringPanel
         sites={sites}
