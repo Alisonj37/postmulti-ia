@@ -188,6 +188,49 @@ describe("o dono nunca é trancado", () => {
   });
 });
 
+describe("sem dono configurável, a tranca não vale para ninguém", () => {
+  // O ESTADO QUE ORIGINOU ISTO:
+  //
+  // `ehDono` depende de PMIA_DONO_EMAIL. Faltando essa variável, `dono` é falso
+  // para TODO MUNDO — e com a faixa padrão no gratuito, quem administra o
+  // produto fica trancado para fora dele, sem porta de volta por dentro.
+  //
+  // A tranca nesse estado não protege receita: não há dono para cobrar, e ela
+  // só quebra o produto. Uma restrição cujo mecanismo de isenção não existe não
+  // tem chão para se apoiar.
+
+  it("conta comum passa a alcançar tudo quando não há dono configurado", () => {
+    const plano = planoEfetivo({ conta: { plano: "free" }, dono: false, donoConfigurado: false });
+    expect(plano).toBe("agency");
+    for (const recurso of SO_DO_AGENCY) {
+      expect(podeUsar(plano, recurso), `${recurso} deveria abrir sem dono configurado`).toBe(true);
+    }
+  });
+
+  it("MAS com dono configurado a tranca volta a valer", () => {
+    // O contrapeso. Sem ele, bastaria a variável sumir para a receita vazar
+    // em silêncio — e é justamente por isso que /api/status avisa.
+    const plano = planoEfetivo({ conta: { plano: "free" }, dono: false, donoConfigurado: true });
+    expect(plano).toBe("free");
+    expect(podeUsar(plano, "contentStudio")).toBe(false);
+  });
+
+  it("a identidade carrega se o dono é reconhecível", () => {
+    const acesso = readFileSync("cf-shared/acesso.ts", "utf-8");
+    expect(acesso).toContain("donoConfigurado");
+    expect(acesso).toContain('Boolean((env.PMIA_DONO_EMAIL || "").trim())');
+  });
+
+  it("e o estado é ANUNCIADO, para não virar permanente", () => {
+    // Ficar folgado em silêncio é como a receita vaza. O painel de status diz
+    // que os limites estão desligados enquanto a variável faltar.
+    const status = readFileSync("functions/api/status.ts", "utf-8");
+    expect(status).toContain("PMIA_DONO_EMAIL");
+    expect(status).toMatch(/DESLIGADOS|desligados/);
+    expect(status).toContain("checkDono(env)");
+  });
+});
+
 describe("quem bate na tranca consegue descobrir o porquê", () => {
   it("a tela de recurso trancado diz em QUE plano a conta está", () => {
     // Sem isso, bater na tranca é um mistério: a pessoa não sabe se o problema

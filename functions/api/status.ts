@@ -17,6 +17,8 @@ import { ZERNIO_BASE } from "../../cf-shared/zernio";
 
 interface Env {
   APP_PASSWORD?: string;
+  PMIA_CONTAS?: string;
+  PMIA_DONO_EMAIL?: string;
   ZERNIO_API_KEY?: string;
   MCP_ACCESS_TOKEN?: string;
   PMIA_KV?: KVNamespace;
@@ -90,6 +92,33 @@ function checkMcp(env: Env): ServiceCheck {
   return { id: "mcp", label: "Servidor MCP", status: "ok", detail: "Token configurado" };
 }
 
+/**
+ * O dono é reconhecível nesta instalação?
+ *
+ * Com o regime de contas ligado e PMIA_DONO_EMAIL faltando, NINGUÉM é dono —
+ * nem quem administra o produto. Os limites de plano então se desligam por
+ * conta própria (ver `planoEfetivo`), porque trancar nesse estado não protege
+ * receita nenhuma e deixa o administrador sem porta de volta por dentro.
+ *
+ * O aviso existe para esse estado não virar permanente: enquanto ele durar,
+ * TODO cliente usa o produto sem teto, pagando ou não.
+ */
+function checkDono(env: Env): ServiceCheck {
+  const comContas = (env.PMIA_CONTAS || "").trim().toLowerCase() === "true";
+  if (!comContas) {
+    return { id: "dono", label: "Dono da instalação", status: "ok", detail: "Instalação de dono único — não usa planos" };
+  }
+  if (!(env.PMIA_DONO_EMAIL || "").trim()) {
+    return {
+      id: "dono",
+      label: "Dono da instalação",
+      status: "warn",
+      detail: "Sem PMIA_DONO_EMAIL — os limites de plano estão DESLIGADOS e todo cliente usa sem teto",
+    };
+  }
+  return { id: "dono", label: "Dono da instalação", status: "ok", detail: "Limites de plano valendo" };
+}
+
 /** A single "down" drags the whole system down; warnings only degrade it. */
 function overallStatus(checks: ServiceCheck[]): CheckStatus {
   if (checks.some((c) => c.status === "down")) return "down";
@@ -109,7 +138,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     readStatusEvents(env.PMIA_KV),
     readUptime(env.PMIA_KV),
   ]);
-  const checks = [zernio, storage, checkAuth(env), checkMcp(env)];
+  const checks = [zernio, storage, checkAuth(env), checkMcp(env), checkDono(env)];
 
   return json({
     overall: overallStatus(checks),

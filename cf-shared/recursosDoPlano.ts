@@ -310,8 +310,26 @@ export function faixaAnterior(faixa: Faixa): Faixa | null {
  * O dono recebe "agency" porque ele não tem plano — e não ter plano, para
  * quem administra, significa não ter teto.
  */
-export function planoEfetivo(identidade: { conta?: { plano?: string } | null; dono?: boolean } | null): string | undefined {
+export function planoEfetivo(
+  identidade: { conta?: { plano?: string } | null; dono?: boolean; donoConfigurado?: boolean } | null,
+): string | undefined {
   if (!identidade?.conta) return undefined;
   if (identidade.dono) return "agency";
+
+  // SEM DONO CONFIGURÁVEL, A TRANCA NÃO VALE PARA NINGUÉM.
+  //
+  // `ehDono` depende de PMIA_DONO_EMAIL. Faltando essa variável, `dono` é falso
+  // para TODO MUNDO — inclusive para quem administra o produto, que fica
+  // trancado para fora do próprio aplicativo sem porta de volta por dentro.
+  //
+  // Nesse estado a tranca não protege receita nenhuma: não há dono para
+  // cobrar, e ela só quebra o produto. Uma restrição cujo mecanismo de isenção
+  // não existe não tem chão para se apoiar, então ela não se aplica.
+  //
+  // Isso é deliberadamente o lado FOLGADO de errar, e não deve passar
+  // despercebido: /api/status anuncia a instalação como mal configurada
+  // justamente para este estado não virar permanente.
+  if (identidade.donoConfigurado === false) return "agency";
+
   return identidade.conta.plano;
 }
