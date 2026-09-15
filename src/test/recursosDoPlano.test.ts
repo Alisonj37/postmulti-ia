@@ -18,6 +18,7 @@ import {
   RECURSO_DA_TELA,
   SO_DO_AGENCY,
   faixaQueAbre,
+  planoEfetivo,
   podeUsar,
   recadoDeRecursoTrancado,
   recursoDaFerramenta,
@@ -132,14 +133,69 @@ describe("a tranca vale nas três portas", () => {
 });
 
 describe("o dono nunca é trancado", () => {
+  // ESTE BLOCO NASCEU DE UM DEFEITO REAL.
+  //
+  // A isenção do dono estava repetida em cinco lugares, cada um com o seu
+  // `if (dono)`. DOIS ESQUECERAM — a contagem de IA e o MCP — e, com a faixa
+  // padrão sendo o gratuito, o próprio dono do produto foi barrado ao tentar
+  // publicar, sem nenhuma forma de descobrir o porquê.
+  //
+  // A correção foi tirar a decisão dos cinco lugares e pôr numa função só.
+  // Estes testes cobram a função, e que ninguém volte a decidir por fora.
+
+  it("planoEfetivo devolve um plano SEM TETO para o dono", () => {
+    expect(planoEfetivo({ conta: { plano: "free" }, dono: true })).toBe("agency");
+    expect(planoEfetivo({ conta: { plano: undefined }, dono: true })).toBe("agency");
+  });
+
+  it("e o dono alcança tudo, inclusive o que é só do Agency", () => {
+    const plano = planoEfetivo({ conta: { plano: "free" }, dono: true });
+    for (const recurso of SO_DO_AGENCY) {
+      expect(podeUsar(plano, recurso), `o dono precisa alcançar ${recurso}`).toBe(true);
+    }
+  });
+
+  it("mas cliente comum com o MESMO plano continua trancado", () => {
+    // O contrapeso: se a isenção vazasse para quem não é dono, não haveria
+    // tranca nenhuma.
+    const plano = planoEfetivo({ conta: { plano: "free" }, dono: false });
+    expect(plano).toBe("free");
+    expect(podeUsar(plano, "contentStudio")).toBe(false);
+  });
+
+  it("sem conta não há plano — e a rota decide sozinha", () => {
+    expect(planoEfetivo(null)).toBeUndefined();
+    expect(planoEfetivo({ conta: null, dono: false })).toBeUndefined();
+  });
+
+  it("a trava do servidor lê o plano por planoEfetivo, e não por conta.plano", () => {
+    // Ler `conta.plano` direto é o caminho de volta para a isenção pela
+    // metade: funciona na tranca de recurso e esquece na contagem.
+    const trava = readFileSync("cf-shared/travaDeLimite.ts", "utf-8");
+    expect(trava).toContain("planoEfetivo(identidade)");
+    expect(trava, "voltou a ler o plano sem passar pelo dono").not.toContain("identidade.conta.plano");
+  });
+
+  it("a porta do MCP também isenta o dono", () => {
+    // Sem isto ele seria barrado pelo próprio produto ao usar o assistente.
+    const middleware = readFileSync("functions/_middleware.ts", "utf-8");
+    expect(middleware).toContain("ehDono(conta, env) ? undefined : conta.plano");
+  });
+
   it("a tela deixa o dono passar", () => {
     const rota = readFileSync("src/components/ProtectedRoute.tsx", "utf-8");
     expect(rota).toContain("!conta.dono");
   });
+});
 
-  it("a rota deixa o dono passar", () => {
-    const trava = readFileSync("cf-shared/travaDeLimite.ts", "utf-8");
-    expect(trava).toContain("!identidade.dono");
+describe("quem bate na tranca consegue descobrir o porquê", () => {
+  it("a tela de recurso trancado diz em QUE plano a conta está", () => {
+    // Sem isso, bater na tranca é um mistério: a pessoa não sabe se o problema
+    // é o plano dela, a conta errada, ou o produto quebrado. Foi o que faltou
+    // quando o próprio dono foi barrado.
+    const tela = readFileSync("src/components/RecursoTrancado.tsx", "utf-8");
+    expect(tela).toContain("trancado.planoAtual");
+    expect(tela).toContain("useContaContext");
   });
 });
 

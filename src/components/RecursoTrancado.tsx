@@ -12,6 +12,7 @@
 import { Link } from "react-router-dom";
 import { Lock } from "lucide-react";
 import { useIdioma } from "@/contexts/IdiomaContext";
+import { useContaContext } from "@/contexts/ContaContext";
 import { CAMINHO_DOS_PLANOS } from "../../cf-shared/pagamento";
 import { faixaQueAbre, type RecursoDoPlano } from "../../cf-shared/recursosDoPlano";
 import type { ChaveDeTexto } from "@/lib/i18n";
@@ -43,7 +44,16 @@ const NOME_DA_FAIXA = { free: "Gratuito", pro: "Pro", agency: "Agency" } as cons
 
 export default function RecursoTrancado({ recurso }: { recurso: RecursoDoPlano }) {
   const { t } = useIdioma();
+  const { limites } = useContaContext();
   const precisa = faixaQueAbre(recurso);
+  // EM QUE PLANO O SERVIDOR ACHA QUE ESTA CONTA ESTÁ.
+  //
+  // Sem isto, bater na tranca é um mistério: a pessoa vê "faz parte do plano
+  // Pro" e não tem como saber se o problema é o plano dela, a conta errada ou
+  // o produto quebrado. Dizer a faixa atual transforma isso num fato que ela
+  // consegue conferir — e foi exatamente o que faltou quando o próprio dono
+  // foi barrado e não tinha como descobrir o porquê.
+  const atual = limites?.faixa;
 
   return (
     <div
@@ -64,6 +74,11 @@ export default function RecursoTrancado({ recurso }: { recurso: RecursoDoPlano }
         <p className="text-sm leading-relaxed" style={{ color: "var(--text-secondary)" }}>
           {t("trancado.explicacao", { plano: NOME_DA_FAIXA[precisa] })}
         </p>
+        {atual && (
+          <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+            {t("trancado.planoAtual", { plano: NOME_DA_FAIXA[atual] ?? atual })}
+          </p>
+        )}
       </div>
 
       <Link

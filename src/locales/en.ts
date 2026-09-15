@@ -194,6 +194,7 @@ export const en: Dicionario = {
   "planos.ctaPro": "Get Pro →",
   "planos.ctaAgency": "Get Agency →",
   "trancado.explicacao": "This feature is part of the {plano} plan. Your data and connected accounts stay saved — switch plans and it opens right away.",
+  "trancado.planoAtual": "Your account is on the {plano} plan.",
   "trancado.verPlanos": "See the plans",
   "recurso.painel": "Dashboard",
   "recurso.criarPost": "Create post",
