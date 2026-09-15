@@ -216,6 +216,27 @@ export async function somarIa(kv: KVNamespace | undefined, mes = mesDe()): Promi
  * publicar no Instagram, no Facebook, ou nos dois, e o meio-de-caminho teria
  * que ler o corpo da requisição para adivinhar.
  */
+/**
+ * Devolve o mês a zero para quem este KV enxerga.
+ *
+ * Grava o registro zerado em vez de apagar a chave: `KVNamespace` aqui só tem
+ * `get` e `put`, e um registro zerado e um registro ausente já são a mesma
+ * coisa para `lerUso`.
+ *
+ * Quem chama é o painel do dono. O contador não se desfaz sozinho quando a
+ * regra que o encheu muda — foi o que aconteceu quando "não haver conta"
+ * passou a significar plano gratuito: o mês ficou marcado em cima de um
+ * bloqueio que não devia ter existido.
+ */
+export async function zerarUso(
+  kv: KVNamespace | undefined,
+  mes = mesDe(),
+): Promise<UsoDoMes> {
+  const zerado: UsoDoMes = { ...USO_ZERADO, posts: {} };
+  if (kv) await kv.put(chaveDoUso(mes), JSON.stringify(zerado), { expirationTtl: TTL_DO_USO });
+  return zerado;
+}
+
 export async function somarPost(
   kv: KVNamespace | undefined,
   rede: Rede,

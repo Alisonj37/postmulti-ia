@@ -124,6 +124,22 @@ export async function agirNaConta(acao: AcaoNaConta): Promise<ContaPublica> {
   return dados.conta;
 }
 
+/**
+ * Devolve o mês a zero.
+ *
+ * Fora de `agirNaConta` porque não devolve conta nenhuma: as outras ações
+ * mexem no cadastro e respondem com ele, esta mexe no contador. Sem `contaId`
+ * zera o da instalação — o contador de quem chama pelo token mestre do MCP.
+ */
+export async function zerarUsoDoMes(contaId?: string): Promise<{ mes: string }> {
+  const res = await apiFetch("/api/admin/contas", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ acao: "zerarUso", ...(contaId ? { contaId } : {}) }),
+  });
+  return await corpo<{ mes: string }>(res);
+}
+
 /** "12 de março de 2026" — data que uma pessoa lê, não carimbo de tempo. */
 export function emData(segundos?: number): string {
   if (!segundos) return "—";

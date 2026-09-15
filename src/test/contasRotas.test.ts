@@ -4,6 +4,8 @@ import { onRequest as entrar } from "../../functions/api/entrar";
 import { onRequest as minhaConta } from "../../functions/api/minha-conta";
 import { onRequest as adminContas } from "../../functions/api/admin/contas";
 import { signSession } from "../../cf-shared/session";
+import { kvDaConta } from "../../cf-shared/kvDaConta";
+import { chaveDoUso, lerUso, mesDe } from "../../cf-shared/limitesDoPlano";
 
 // O caminho inteiro que o cliente percorre: cadastrar, entrar, esperar a
 // liberação, ser liberado. E o do dono: ver quem entrou e liberar.
@@ -259,5 +261,85 @@ describe("o painel do dono", () => {
       env,
     });
     expect(r.status).toBe(400);
+  });
+});
+
+// ─────────────────────── Zerar o contador do mês ───────────────────────
+//
+// O contador não se desfaz sozinho quando a regra que o encheu muda. Quando
+// "não haver conta" passou a significar plano gratuito, o mês do dono ficou
+// marcado em cima de um bloqueio que não devia ter existido — e sem esta ação
+// a única saída era mexer no KV pelo painel da Cloudflare.
+
+describe("zerar o contador do mês", () => {
+  const tokenDoDono = () => signSession(SENHA_DO_SERVIDOR, 3600);
+
+  /** Cadastra, libera e devolve a conta. */
+  async function clienteLiberado(env: Env) {
+    await cadastrar({ request: post("https://app/api/cadastrar", { email: "c@x.com", senha: "senha-do-cliente" }), env });
+    const lista = await (await adminContas({ request: get("https://app/api/admin/contas", await tokenDoDono()), env })).json();
+    return (lista as { contas: Array<{ id: string }> }).contas[0];
+  }
+
+  it("zera o contador de um cliente sem tocar no de outro", async () => {
+    const env = ambiente();
+    const kv = (env as unknown as { PMIA_KV: ReturnType<typeof kvFalso> }).PMIA_KV;
+    const conta = await clienteLiberado(env);
+    const mes = mesDe();
+
+    await kvDaConta(kv, conta.id)!.put(chaveDoUso(mes), JSON.stringify({ posts: { facebook: 15 }, ia: 3 }));
+    await kv.put(chaveDoUso(mes), JSON.stringify({ posts: { facebook: 9 }, ia: 1 }));
+
+    const r = await adminContas({
+      request: post("https://app/api/admin/contas", { acao: "zerarUso", contaId: conta.id }, await tokenDoDono()),
+      env,
+    });
+
+    expect(r.status).toBe(200);
+    expect(await lerUso(kvDaConta(kv, conta.id), mes)).toEqual({ posts: {}, ia: 0 });
+    // O da instalação fica onde estava: zerar um cliente não zera todo mundo.
+    expect(await lerUso(kv, mes)).toEqual({ posts: { facebook: 9 }, ia: 1 });
+  });
+
+  it("sem contaId zera o da instalação — o do token mestre do MCP", async () => {
+    const env = ambiente();
+    const kv = (env as unknown as { PMIA_KV: ReturnType<typeof kvFalso> }).PMIA_KV;
+    const mes = mesDe();
+    await kv.put(chaveDoUso(mes), JSON.stringify({ posts: { facebook: 15, instagram: 15 }, ia: 4 }));
+
+    const r = await adminContas({
+      request: post("https://app/api/admin/contas", { acao: "zerarUso" }, await tokenDoDono()),
+      env,
+    });
+
+    expect(r.status).toBe(200);
+    expect(await lerUso(kv, mes)).toEqual({ posts: {}, ia: 0 });
+  });
+
+  it("o cliente não zera o próprio contador", async () => {
+    const env = ambiente();
+    const kv = (env as unknown as { PMIA_KV: ReturnType<typeof kvFalso> }).PMIA_KV;
+    const conta = await clienteLiberado(env);
+    const mes = mesDe();
+    await kvDaConta(kv, conta.id)!.put(chaveDoUso(mes), JSON.stringify({ posts: { facebook: 15 }, ia: 0 }));
+
+    const entrou = await (await entrar({ request: post("https://app/api/entrar", { email: "c@x.com", senha: "senha-do-cliente" }), env })).json();
+    const r = await adminContas({
+      request: post("https://app/api/admin/contas", { acao: "zerarUso", contaId: conta.id }, (entrou as { token: string }).token),
+      env,
+    });
+
+    expect(r.status).toBe(401);
+    // E o contador continua de pé: a recusa não pode ser só na aparência.
+    expect(await lerUso(kvDaConta(kv, conta.id), mes)).toEqual({ posts: { facebook: 15 }, ia: 0 });
+  });
+
+  it("conta que não existe é 404, e não um zerado silencioso", async () => {
+    const env = ambiente();
+    const r = await adminContas({
+      request: post("https://app/api/admin/contas", { acao: "zerarUso", contaId: "nao-existe" }, await tokenDoDono()),
+      env,
+    });
+    expect(r.status).toBe(404);
   });
 });

@@ -8,8 +8,11 @@
 //   { acao: "liberar",   contaId, dias, plano?, observacao? }
 //   { acao: "suspender", contaId, observacao? }
 //   { acao: "reativar",  contaId }
+//   { acao: "zerarUso",  contaId? }   — sem contaId, zera o da instalação
 
 import { contasHabilitadas, identificar, type AcessoEnv } from "../../../cf-shared/acesso";
+import { kvDaConta } from "../../../cf-shared/kvDaConta";
+import { mesDe, zerarUso } from "../../../cf-shared/limitesDoPlano";
 import {
   avaliarConta,
   lerConta,
@@ -58,11 +61,27 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   if (request.method !== "POST") return json({ error: "Use GET ou POST" }, 405);
 
-  let corpo: { acao?: string; contaId?: string; dias?: number; plano?: string; observacao?: string };
+  let corpo: { acao?: string; contaId?: string; dias?: number; plano?: string; observacao?: string; mes?: string };
   try {
     corpo = await request.json();
   } catch {
     return json({ error: "JSON inválido" }, 400);
+  }
+
+  // ZERAR O USO É A ÚNICA AÇÃO QUE DISPENSA CONTA, e por isso vem antes de
+  // `lerConta`. Sem `contaId` ela zera o contador da INSTALAÇÃO — o KV global,
+  // que é onde cai quem chama pelo token mestre do MCP. As outras ações mexem
+  // no cadastro de alguém e não teriam sentido sem esse alguém.
+  if (corpo.acao === "zerarUso") {
+    const mes = String(corpo.mes || mesDe());
+    const contaId = String(corpo.contaId || "");
+    if (contaId) {
+      const conta = await lerConta(env.PMIA_KV, contaId);
+      if (!conta) return json({ error: "Conta não encontrada." }, 404);
+    }
+    const kv = contaId ? kvDaConta(env.PMIA_KV, contaId) : env.PMIA_KV;
+    const uso = await zerarUso(kv, mes);
+    return json({ ok: true, mes, contaId: contaId || null, uso });
   }
 
   const conta = await lerConta(env.PMIA_KV, String(corpo.contaId || ""));
@@ -88,6 +107,6 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       return json({ ok: true, conta: semSegredos(atualizada), veredito: avaliarConta(atualizada) });
     }
     default:
-      return json({ error: 'Ação inválida. Use "liberar", "suspender" ou "reativar".' }, 400);
+      return json({ error: 'Ação inválida. Use "liberar", "suspender", "reativar" ou "zerarUso".' }, 400);
   }
 };
