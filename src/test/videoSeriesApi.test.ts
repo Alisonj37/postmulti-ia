@@ -60,4 +60,23 @@ describe("series routes and provider references", () => {
     expect(response.status).toBe(503);
     expect(fetcher).not.toHaveBeenCalled();
   });
+  it("routes a Kie.ai series to the account key without exposing it to the browser", async () => {
+    const e=env(), token=await signSession(e.APP_PASSWORD,3600);
+    await e.PMIA_KV.put("api_keys",JSON.stringify({kieai:"kie-account-secret"}));
+    const series={id:"kie-series",title:"Kie",revision:0,note:"",language:"Português brasileiro",aspectRatio:"9:16",
+      generationProvider:"kieai",kieImageModel:"gpt-image-2-text-to-image",kieVideoModel:"bytedance/seedance-2",
+      elements:[{id:"sofia",tipo:"personagem",nome:"Sofia",descricao:"Original fictional character",referenciaUrl:"https://media.example/sofia.jpg"}],
+      episodes:[{id:"ep",title:"Um",summary:"",secondsPerScene:5,
+        elements:[{id:"sofia",tipo:"personagem",nome:"Sofia",descricao:"Original fictional character",referenciaUrl:"https://media.example/sofia.jpg"}],
+        scenes:[{id:"scene",title:"Cena",direction:"Medium shot in a kitchen",dialogue:"",elementIds:["sofia"],wardrobe:"Blue dress",emotion:"Calm",props:"Cup"}]}]};
+    expect((await seriesRoute({request:request("video-series",{action:"save",series},token),env:e})).status).toBe(200);
+    const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({code:200,msg:"success",data:{taskId:"kie-provider-task"}})));
+    vi.stubGlobal("fetch",fetcher);
+    const response=await seriesRoute({request:request("video-series",{action:"image",series_id:"kie-series",episode_id:"ep",scene_id:"scene"},token),env:e});
+    expect(response.status).toBe(200);
+    expect(fetcher.mock.calls[0][0]).toBe("https://api.kie.ai/api/v1/jobs/createTask");
+    expect(fetcher.mock.calls[0][1].headers.Authorization).toBe("Bearer kie-account-secret");
+    const providerBody=JSON.parse(fetcher.mock.calls[0][1].body);
+    expect(providerBody.input.input_urls).toEqual(["https://media.example/sofia.jpg"]);
+  });
 });

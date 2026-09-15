@@ -97,7 +97,7 @@ describe("generateKieImage", () => {
 
     expect(lastBody(0)).toMatchObject({
       model: "gpt-image-2-image-to-image",
-      input: { image_urls: ["https://x/in.png"] },
+      input: { input_urls: ["https://x/in.png"] },
     });
   });
 
@@ -177,7 +177,7 @@ describe("generateKieVideo", () => {
     expect(fetchMock.mock.calls[0][0]).toBe("https://api.kie.ai/api/v1/jobs/createTask");
     expect(lastBody(0)).toMatchObject({
       model: "bytedance/seedance-2",
-      input: { prompt: "dance", aspect_ratio: "9:16", duration: "10" },
+      input: { prompt: "dance", aspect_ratio: "9:16", duration: 10 },
     });
   });
 
@@ -192,7 +192,7 @@ describe("generateKieVideo", () => {
       imageUrls: ["https://x/ref.png"],
     }));
 
-    expect(lastBody(0).input.input_urls).toEqual(["https://x/ref.png"]);
+    expect(lastBody(0).input.reference_image_urls).toEqual(["https://x/ref.png"]);
   });
 
   it("falls back to the default model when given an unknown id", async () => {

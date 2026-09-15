@@ -1,11 +1,12 @@
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { executeVideoSeries, type SceneMedia } from "../../cf-shared/videoSeries";
 import { onRequest as byteplus } from "./hyperframes-byteplus";
+import { onRequest as kie } from "./kie-generate";
 import { onRequest as hyperframes } from "./hyperframes/[[path]]";
 import { avaliarLimiteDeIa, lerUso, somarIa } from "../../cf-shared/limitesDoPlano";
 import { podeUsar } from "../../cf-shared/recursosDoPlano";
 
-type Env = AcessoEnv & Parameters<typeof byteplus>[0]["env"] & Parameters<typeof hyperframes>[0]["env"];
+type Env = AcessoEnv & Parameters<typeof byteplus>[0]["env"] & Parameters<typeof kie>[0]["env"] & Parameters<typeof hyperframes>[0]["env"];
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
   status, headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
 });
@@ -27,6 +28,16 @@ export async function onRequest({ request, env }: { request: Request; env: Env }
     if (!response.ok) throw new Error(data.error || "Não foi possível concluir a operação.");
     return data;
   };
+  const providerPayload = (data: Record<string, unknown>) => {
+    if (data.provider !== "kieai") return data;
+    if (data.action === "status" || data.action === "cancel") {
+      return { action: data.action, jobId: data.jobId };
+    }
+    return data.kind === "image"
+      ? { kind: "image", prompt: data.prompt, model: data.model, aspectRatio: data.ratio, inputImages: data.imageUrls }
+      : { kind: "video", prompt: data.prompt, model: data.model, aspectRatio: data.ratio,
+          duration: data.duration, imageUrls: data.imageUrls, imageMode: data.imageMode };
+  };
   try {
     const kv = kvDoPedido(env, identity);
     const result = await executeVideoSeries(kv, String(body.action), body, {
@@ -36,7 +47,10 @@ export async function onRequest({ request, env }: { request: Request; env: Env }
           const limit = avaliarLimiteDeIa(identity.conta!.plano, await lerUso(kv));
           if (!limit.permitido) throw new Error(limit.texto || "Limite do plano atingido.");
         }
-        const result = await unwrap(await byteplus({ request: child("/api/hyperframes-byteplus", data), env }));
+        const useKie = data.provider === "kieai";
+        const result = await unwrap(useKie
+          ? await kie({ request: child("/api/kie-generate", providerPayload(data)), env })
+          : await byteplus({ request: child("/api/hyperframes-byteplus", data), env }));
         if (count) await somarIa(kv);
         return result;
       },

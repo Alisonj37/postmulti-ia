@@ -267,14 +267,24 @@ export interface GenerateKieImageParams {
   model?: string;
   /** Reference image — switches to the model's image-to-image variant when it has one. */
   inputImage?: string;
+  /** Multiple ordered references for series/character continuity. */
+  inputImages?: string[];
 }
 
 export async function createKieImageTask(apiKey: string, params: GenerateKieImageParams): Promise<KieTaskRef> {
   const def = findImageModel(params.model);
-  const useEdit = !!params.inputImage && !!def.editId;
+  const inputImages = [...new Set([...(params.inputImages ?? []), ...(params.inputImage ? [params.inputImage] : [])]
+    .map((value) => value.trim()).filter(Boolean))];
+  if (inputImages.length > 10) throw new Error("A geração de imagem Kie.ai aceita no máximo 10 referências neste fluxo.");
+  if (inputImages.some((value) => !/^https:\/\//i.test(value))) throw new Error("As referências da Kie.ai precisam usar URLs HTTPS.");
+  const useEdit = inputImages.length > 0 && !!def.editId;
   const model = useEdit ? def.editId! : def.id;
   const input: Record<string, unknown> = { prompt: params.prompt, aspect_ratio: params.aspectRatio || "1:1" };
-  if (params.inputImage) input.image_urls = [params.inputImage];
+  if (inputImages.length > 0) {
+    // GPT Image 2 documents `input_urls`; Nano Banana keeps its own `image_urls` shape.
+    if (model.startsWith("gpt-image-")) input.input_urls = inputImages;
+    else input.image_urls = inputImages;
+  }
   return { taskId: await jobsCreate(apiKey, model, input), family: "jobs" };
 }
 
@@ -297,7 +307,8 @@ export interface GenerateKieVideoParams {
 
 export async function createKieVideoTask(apiKey: string, params: GenerateKieVideoParams): Promise<KieTaskRef> {
   const def = findVideoModel(params.model);
-  const imageUrls = params.imageUrls?.filter(Boolean) ?? [];
+  const imageUrls = [...new Set((params.imageUrls ?? []).map((value) => value.trim()).filter(Boolean))];
+  if (imageUrls.some((value) => !/^https:\/\//i.test(value))) throw new Error("As referências de vídeo Kie.ai precisam usar URLs HTTPS.");
   const aspectRatio = params.aspectRatio || "16:9";
   const duration = params.duration || 5;
   if (def.family === "veo") {
@@ -313,8 +324,19 @@ export async function createKieVideoTask(apiKey: string, params: GenerateKieVide
       family: "veo",
     };
   }
-  const input: Record<string, unknown> = { prompt: params.prompt, aspect_ratio: aspectRatio, duration: String(duration) };
-  if (imageUrls.length > 0) input.input_urls = imageUrls;
+  const input: Record<string, unknown> = { prompt: params.prompt, aspect_ratio: aspectRatio, duration };
+  if (def.id.startsWith("bytedance/seedance-2")) {
+    if (params.imageMode === "first_last") {
+      if (imageUrls.length > 2) throw new Error("O Seedance da Kie.ai aceita no máximo o primeiro e o último quadro.");
+      if (imageUrls[0]) input.first_frame_url = imageUrls[0];
+      if (imageUrls[1]) input.last_frame_url = imageUrls[1];
+    } else {
+      if (imageUrls.length > 3) throw new Error("Escolha no máximo 3 referências para o Seedance da Kie.ai.");
+      if (imageUrls.length > 0) input.reference_image_urls = imageUrls;
+    }
+  } else if (imageUrls.length > 0) {
+    input.input_urls = imageUrls;
+  }
   return { taskId: await jobsCreate(apiKey, def.id, input), family: "jobs" };
 }
 

@@ -254,6 +254,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
         model: typeof b.model === "string" ? b.model : undefined,
         aspectRatio: typeof b.aspectRatio === "string" ? (b.aspectRatio as KieAspectRatio) : undefined,
         inputImage: typeof b.inputImage === "string" && b.inputImage.trim() ? b.inputImage.trim() : undefined,
+        inputImages: Array.isArray(b.inputImages) ? b.inputImages.map((u) => String(u)) : undefined,
       });
     } else if (kind === "video") {
       const prompt = String(b.prompt ?? "").trim();
@@ -264,6 +265,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
         model: typeof b.model === "string" ? b.model : undefined,
         aspectRatio: typeof b.aspectRatio === "string" ? (b.aspectRatio as KieVideoAspectRatio) : undefined,
         imageUrls: Array.isArray(b.imageUrls) ? b.imageUrls.map((u) => String(u)) : undefined,
+        imageMode: b.imageMode === "first_last" ? "first_last" : "reference",
         duration: Number(b.duration) === 10 ? 10 : 5,
       });
     } else if (kind === "talking") {
