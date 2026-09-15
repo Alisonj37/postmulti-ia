@@ -22,7 +22,7 @@ import { comLimiteDoPlano } from "../cf-shared/travaDeLimite";
 import { avaliarLimiteDeIa, avaliarLimiteDePosts, consumoDaFerramenta, lerUso, redesDaFerramenta, somarIa, somarPost } from "../cf-shared/limitesDoPlano";
 import { podeUsar, recadoDeRecursoTrancado, recursoDaFerramenta } from "../cf-shared/recursosDoPlano";
 import { contasHabilitadas, type AcessoEnv } from "../cf-shared/acesso";
-import { avaliarConta, lerConta } from "../cf-shared/contas";
+import { avaliarConta, ehDono, lerConta } from "../cf-shared/contas";
 import { contaDoToken } from "../cf-shared/mcpDaConta";
 import { kvDaConta } from "../cf-shared/kvDaConta";
 import { chaveGuardada } from "../cf-shared/chavesDaConta";
@@ -5288,7 +5288,11 @@ async function authorizeMcp(request: Request, env: Env): Promise<QuemChamaOMcp> 
       if (!conta) return { autorizado: false };
       const veredito = avaliarConta(conta);
       if (!veredito.liberado) return { autorizado: false, recusa: veredito.texto };
-      return { autorizado: true, contaId, plano: conta.plano };
+      // O DONO entra sem plano, e sem plano não há tranca — é a mesma regra da
+      // tela e das rotas. Sem esta linha ele seria barrado pelo próprio produto
+      // quando chamasse as ferramentas pelo assistente.
+      const plano = ehDono(conta, env) ? undefined : conta.plano;
+      return { autorizado: true, contaId, plano };
     }
   }
 

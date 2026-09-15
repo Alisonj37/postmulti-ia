@@ -32,7 +32,7 @@ import {
   type VeredictoDeLimite,
 } from "./limitesDoPlano";
 import { type KVNamespace as KVDeUso } from "./kvStore";
-import { podeUsar, recadoDeRecursoTrancado, recursoDaRota, type RecursoDoPlano } from "./recursosDoPlano";
+import { planoEfetivo, podeUsar, recadoDeRecursoTrancado, recursoDaRota, type RecursoDoPlano } from "./recursosDoPlano";
 
 export interface RespostaDeLimite {
   limiteAtingido: true;
@@ -90,9 +90,12 @@ export async function comLimiteDoPlano(
   // acontece na trava de acesso.
   if (!identidade?.conta) return seguir();
 
-  // O DONO passa por cima de tudo: ele não tem plano, e trancá-lo seria
-  // trancar a pessoa que administra o produto.
-  if (!identidade.dono && trancavel && !podeUsar(identidade.conta.plano, trancavel)) {
+  // O plano é lido UMA vez, e `planoEfetivo` é quem sabe do dono. Antes cada
+  // trecho daqui decidia sozinho, e a contagem de IA abaixo tinha esquecido —
+  // o dono era barrado por um teto que não era dele.
+  const plano = planoEfetivo(identidade);
+
+  if (trancavel && !podeUsar(plano, trancavel)) {
     return respostaDeRecursoTrancado(trancavel);
   }
   if (!recurso) return seguir();
@@ -104,7 +107,7 @@ export async function comLimiteDoPlano(
   // da requisição para adivinhar.
   if (recurso !== "ia") return seguir();
 
-  const veredicto = avaliarLimiteDeIa(identidade.conta.plano, await lerUso(kv));
+  const veredicto = avaliarLimiteDeIa(plano, await lerUso(kv));
   if (!veredicto.permitido) return respostaDeLimite(recurso, veredicto);
 
   const resposta = await seguir();
@@ -130,11 +133,12 @@ export async function recusaDePublicacao(
   redes: Rede[],
 ): Promise<Response | null> {
   // O dono não tem plano, e sem conta a rota já recusou antes de chegar aqui.
-  if (!identidade?.conta || identidade.dono || redes.length === 0) return null;
+  if (!identidade?.conta || redes.length === 0) return null;
 
+  const plano = planoEfetivo(identidade);
   const uso = await lerUso(kv);
   for (const rede of redes) {
-    const veredicto = avaliarLimiteDePosts(identidade.conta.plano, uso, rede);
+    const veredicto = avaliarLimiteDePosts(plano, uso, rede);
     // A peça que vai para duas redes precisa caber nas DUAS antes de sair:
     // publicar numa e barrar na outra deixaria a publicação pela metade.
     if (!veredicto.permitido) return respostaDeLimite("posts", veredicto);
@@ -148,6 +152,8 @@ export async function contarPublicacao(
   identidade: { conta?: { plano?: string } | null; dono?: boolean } | null,
   redes: Rede[],
 ): Promise<void> {
+  // O dono não gasta cota: `planoEfetivo` devolve "agency" para ele, e a
+  // contagem de um plano sem teto não serve para nada.
   if (!identidade?.conta || identidade.dono) return;
   for (const rede of redes) await somarPost(kv, rede);
 }

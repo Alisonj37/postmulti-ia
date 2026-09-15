@@ -289,3 +289,29 @@ export function faixaAnterior(faixa: Faixa): Faixa | null {
   if (faixa === "agency") return "pro";
   return null;
 }
+
+/**
+ * O plano que vale para esta requisição.
+ *
+ * ──────────────── POR QUE ISTO EXISTE ────────────────
+ *
+ * A isenção do dono estava repetida em cinco lugares — a tela, a tranca de
+ * recurso, a contagem de IA, a conexão de contas e a publicação — e cada um
+ * decidia por conta própria com o seu `if (dono)`.
+ *
+ * DOIS ESQUECERAM. A contagem de IA e o MCP tratavam o dono como cliente
+ * comum, e com a faixa padrão sendo o gratuito isso virou bloqueio na cara de
+ * quem administra o produto.
+ *
+ * Agora quem responde "de que plano é esta requisição" é ESTA função, e ela é
+ * o único lugar que precisa saber do dono. Quem esquecer de chamá-la não
+ * ganha uma isenção pela metade: ganha nenhuma, e isso aparece no teste.
+ *
+ * O dono recebe "agency" porque ele não tem plano — e não ter plano, para
+ * quem administra, significa não ter teto.
+ */
+export function planoEfetivo(identidade: { conta?: { plano?: string } | null; dono?: boolean } | null): string | undefined {
+  if (!identidade?.conta) return undefined;
+  if (identidade.dono) return "agency";
+  return identidade.conta.plano;
+}

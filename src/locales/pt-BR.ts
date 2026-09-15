@@ -206,6 +206,7 @@ export const pt = {
   // Os números saem de LIMITES, em cf-shared/limitesDoPlano.ts — escritos aqui
   // também, eles divergiriam da trava no primeiro reajuste.
   "trancado.explicacao": "Este recurso faz parte do plano {plano}. Seus dados e contas conectadas continuam guardados — mudando de plano, ele abre na hora.",
+  "trancado.planoAtual": "Sua conta está no plano {plano}.",
   "trancado.verPlanos": "Ver os planos",
   "recurso.painel": "Painel",
   "recurso.criarPost": "Criar post",
