@@ -27,7 +27,7 @@
 // — e aí a tranca não seria uma tranca, seria um incômodo que se contorna
 // trocando de porta.
 
-import { faixaDaConta, type Faixa } from "./limitesDoPlano";
+import { FAIXA_PADRAO, faixaDaConta, type Faixa } from "./limitesDoPlano";
 import { CAMINHO_DOS_PLANOS } from "./pagamento";
 
 /**
@@ -312,8 +312,23 @@ export function faixaAnterior(faixa: Faixa): Faixa | null {
  */
 export function planoEfetivo(
   identidade: { conta?: { plano?: string } | null; dono?: boolean; donoConfigurado?: boolean } | null,
-): string | undefined {
-  if (!identidade?.conta) return undefined;
+): string {
+  // NÃO HAVER CONTA É DIFERENTE DE NÃO TER PLANO, e esta função devolvia o
+  // mesmo `undefined` para os dois.
+  //
+  // Quem recebia esse `undefined` passava adiante para `faixaDaConta`, que
+  // traduz vazio para FAIXA_PADRAO — hoje "free". Então "não há conta aqui"
+  // chegava na trava de volume como "conta gratuita", e o dono entrando pelo
+  // token mestre do MCP era barrado em 15 de 15 publicações no mês.
+  //
+  // A confusão andava para os dois lados: a conta que EXISTE com o campo
+  // `plano` vazio também voltava `undefined`, e a tranca de recurso do MCP,
+  // que pula quando não há plano, liberava o Content Studio inteiro para quem
+  // não pagou.
+  //
+  // Por isso agora não se devolve `undefined` nunca: sem conta é "agency" (sem
+  // teto, como o dono sempre teve), e conta sem plano é a faixa padrão.
+  if (!identidade?.conta) return "agency";
   if (identidade.dono) return "agency";
 
   // SEM DONO CONFIGURÁVEL, A TRANCA NÃO VALE PARA NINGUÉM.
@@ -331,5 +346,5 @@ export function planoEfetivo(
   // justamente para este estado não virar permanente.
   if (identidade.donoConfigurado === false) return "agency";
 
-  return identidade.conta.plano;
+  return identidade.conta.plano || FAIXA_PADRAO;
 }

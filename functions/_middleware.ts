@@ -4901,20 +4901,29 @@ export function ferramentasDoPlano(plano: string | undefined): typeof TOOLS {
 }
 
 export async function callTool(env: Env, name: string, args: Record<string, unknown>, origin: string): Promise<unknown> {
+  // AS DUAS TRAVAS LEEM O MESMO SINAL.
+  //
+  // `PMIA_ACCOUNT_PLAN` ausente é o dono ou o modo sem contas — nos dois, sem
+  // plano, sem tranca e sem teto.
+  //
+  // Antes só a tranca de RECURSO honrava isso. A de VOLUME logo abaixo passava
+  // o mesmo `undefined` para `faixaDaConta`, que traduz vazio para a faixa
+  // padrão — "free" —, e o dono entrando pelo token mestre do MCP levava
+  // "15 de 15 publicações usadas neste mês". Duas travas lendo o mesmo campo e
+  // discordando do que a ausência dele significa.
+  const semConta = !env.PMIA_ACCOUNT_PLAN;
+
   // A TRANCA DE RECURSO vem antes da de volume: não adianta contar quantas
   // vezes o cliente Pro pode gerar criativos se ele não deveria alcançar o
   // Robô de Criativos de porta nenhuma. Sem isto, trancar a tela seria um
   // incômodo que se contorna pedindo ao assistente.
-  //
-  // `PMIA_ACCOUNT_PLAN` ausente é o dono ou o modo sem contas — nos dois, sem
-  // plano e sem tranca.
   const trancavel = recursoDaFerramenta(name);
-  if (trancavel && env.PMIA_ACCOUNT_PLAN && !podeUsar(env.PMIA_ACCOUNT_PLAN, trancavel)) {
+  if (trancavel && !semConta && !podeUsar(env.PMIA_ACCOUNT_PLAN, trancavel)) {
     throw new Error(recadoDeRecursoTrancado(trancavel));
   }
 
   const recurso = consumoDaFerramenta(name);
-  if (!recurso) return executarFerramenta(env, name, args, origin);
+  if (!recurso || semConta) return executarFerramenta(env, name, args, origin);
 
   if (recurso === "ia") {
     const veredicto = avaliarLimiteDeIa(env.PMIA_ACCOUNT_PLAN, await lerUso(env.PMIA_KV));
@@ -5275,7 +5284,10 @@ async function authorizeMcp(request: Request, env: Env): Promise<QuemChamaOMcp> 
   const urlToken = env.MCP_ALLOW_URL_TOKEN === "true" ? url.searchParams.get("token") || "" : "";
   const token = bearer || urlToken;
   if (!token) return { autorizado: false };
-  if (timingSafeEqual(token, expected)) return { autorizado: true };
+  // O TOKEN MESTRE DECLARA A FAIXA EM VEZ DE OMITI-LA. Ele é do dono e
+  // enxerga o KV inteiro; deixar o campo vazio fazia a trava de volume tratá-lo
+  // como conta gratuita, que é o oposto do que ele é.
+  if (timingSafeEqual(token, expected)) return { autorizado: true, plano: "agency" };
 
   // TOKEN DE CLIENTE. Sem isto, um cliente com token de MCP trabalharia sobre
   // os dados de todos: a mesma biblioteca, as mesmas contas conectadas, as
@@ -5303,7 +5315,8 @@ async function authorizeMcp(request: Request, env: Env): Promise<QuemChamaOMcp> 
   }
 
   const payload = await verifyPayload(expected, token);
-  return { autorizado: !!payload && payload.typ === "at" };
+  // Mesmo caso do token mestre: é o OAuth do dono, não a conta de um cliente.
+  return { autorizado: !!payload && payload.typ === "at", plano: "agency" };
 }
 
 async function handleMcp(request: Request, env: Env): Promise<Response> {
@@ -5335,6 +5348,10 @@ async function handleMcp(request: Request, env: Env): Promise<Response> {
   // env.PMIA_KV — chaves de API, contas conectadas, biblioteca, projetos de
   // vídeo. Trocando o KV neste ponto, todas passam a enxergar só a conta de
   // quem chamou, sem que nenhuma delas precise saber que contas existem.
+  // O PLANO ENTRA SEMPRE, o escopo só quando há conta. Antes o plano só era
+  // gravado dentro deste `if`, então quem chamava sem conta chegava em
+  // `callTool` sem campo nenhum — e caía na faixa padrão.
+  env = { ...env, PMIA_ACCOUNT_PLAN: quem.plano };
   if (quem.contaId) {
     const doCliente = kvDaConta(env.PMIA_KV, quem.contaId);
     // A CHAVE DO ZERNIO TAMBÉM É TROCADA. Ela mora em variável de ambiente e é

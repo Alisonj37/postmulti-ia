@@ -12,6 +12,7 @@
 // ============================================================================
 
 import { describe, it, expect } from "vitest";
+import { limitesDaConta } from "../../cf-shared/limitesDoPlano";
 import { readFileSync } from "node:fs";
 import {
   RECURSOS_POR_FAIXA,
@@ -163,9 +164,16 @@ describe("o dono nunca é trancado", () => {
     expect(podeUsar(plano, "contentStudio")).toBe(false);
   });
 
-  it("sem conta não há plano — e a rota decide sozinha", () => {
-    expect(planoEfetivo(null)).toBeUndefined();
-    expect(planoEfetivo({ conta: null, dono: false })).toBeUndefined();
+  it("sem conta é sem teto — e não a faixa padrão", () => {
+    // Este teste já exigiu `undefined` aqui, e era esse `undefined` o defeito:
+    // ele seguia para `faixaDaConta`, que traduz vazio para FAIXA_PADRAO, e
+    // "não há conta nenhuma" virava "conta gratuita" sem ninguém decidir isso.
+    // O dono entrando pelo token mestre do MCP levava 15 de 15 publicações.
+    for (const identidade of [null, { conta: null, dono: false }]) {
+      const plano = planoEfetivo(identidade);
+      expect(limitesDaConta(plano).posts, "sem conta não se conta publicação").toBeNull();
+      expect(podeUsar(plano, "contentStudio")).toBe(true);
+    }
   });
 
   it("a trava do servidor lê o plano por planoEfetivo, e não por conta.plano", () => {
