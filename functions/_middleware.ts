@@ -20,7 +20,7 @@
 import { bloquearSeNaoLiberado } from "../cf-shared/bloqueio";
 import { comLimiteDoPlano } from "../cf-shared/travaDeLimite";
 import { avaliarLimiteDeIa, avaliarLimiteDePosts, consumoDaFerramenta, lerUso, redesDaFerramenta, somarIa, somarPost } from "../cf-shared/limitesDoPlano";
-import { podeUsar, recadoDeRecursoTrancado, recursoDaFerramenta } from "../cf-shared/recursosDoPlano";
+import { planoEfetivo, podeUsar, recadoDeRecursoTrancado, recursoDaFerramenta } from "../cf-shared/recursosDoPlano";
 import { contasHabilitadas, type AcessoEnv } from "../cf-shared/acesso";
 import { avaliarConta, ehDono, lerConta } from "../cf-shared/contas";
 import { contaDoToken } from "../cf-shared/mcpDaConta";
@@ -5288,10 +5288,16 @@ async function authorizeMcp(request: Request, env: Env): Promise<QuemChamaOMcp> 
       if (!conta) return { autorizado: false };
       const veredito = avaliarConta(conta);
       if (!veredito.liberado) return { autorizado: false, recusa: veredito.texto };
-      // O DONO entra sem plano, e sem plano não há tranca — é a mesma regra da
-      // tela e das rotas. Sem esta linha ele seria barrado pelo próprio produto
-      // quando chamasse as ferramentas pelo assistente.
-      const plano = ehDono(conta, env) ? undefined : conta.plano;
+      // O PLANO SAI DE `planoEfetivo`, a MESMA função que a tela e as rotas
+      // usam. Ler `conta.plano` direto aqui já custou duas vezes: cada regra
+      // nova (a isenção do dono, e depois o desligamento quando não há dono
+      // configurável) chegava numa porta e esquecia a outra, e o MCP seguia
+      // barrando quem a web já tinha liberado.
+      const plano = planoEfetivo({
+        conta: { plano: conta.plano },
+        dono: ehDono(conta, env),
+        donoConfigurado: Boolean((env.PMIA_DONO_EMAIL || "").trim()),
+      });
       return { autorizado: true, contaId, plano };
     }
   }

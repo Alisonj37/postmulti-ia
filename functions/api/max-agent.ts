@@ -26,6 +26,7 @@
 //   DELETE { id }   -> { ok }
 
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { planoEfetivo } from "../../cf-shared/recursosDoPlano";
 import { readList, readRecord, writeList, type KVNamespace } from "../../cf-shared/kvStore";
 import { chatCompletionBody } from "../../cf-shared/openaiChat";
 import { resolveServerModel } from "../../cf-shared/aiModels";
@@ -412,7 +413,7 @@ export const onRequest = async (context: {
   // vez só, aqui, e segue com ele.
   // O plano viaja junto com o KV escopado: depois da troca, o registro da
   // conta (que mora em chave global) não é mais alcançável daqui.
-  const env = { ...envOriginal, PMIA_KV: kvDoPedido(envOriginal, identidade), PMIA_ACCOUNT_PLAN: identidade?.conta?.plano } as Env;
+  const env = { ...envOriginal, PMIA_KV: kvDoPedido(envOriginal, identidade), PMIA_ACCOUNT_PLAN: planoEfetivo(identidade) } as Env;
   if (!env.PMIA_KV) return json({ error: "Armazenamento (KV) não configurado no Cloudflare" }, 503);
 
   const url = new URL(request.url);
