@@ -9,10 +9,10 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Navigate } from "react-router-dom";
-import { Loader2, RefreshCw, Users, CheckCircle2, Clock, CalendarX, Ban } from "lucide-react";
+import { Loader2, RefreshCw, Users, CheckCircle2, Clock, CalendarX, Ban, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { useContaContext } from "@/contexts/ContaContext";
-import { agirNaConta, emData, listarClientes, type ContaNoPainel, type MotivoDaConta } from "@/lib/contasClient";
+import { agirNaConta, emData, listarClientes, zerarUsoDoMes, type ContaNoPainel, type MotivoDaConta } from "@/lib/contasClient";
 
 const SELO: Record<MotivoDaConta, { texto: string; cor: string; Icone: typeof Clock }> = {
   ativa: { texto: "Ativa", cor: "#22c55e", Icone: CheckCircle2 },
@@ -20,6 +20,9 @@ const SELO: Record<MotivoDaConta, { texto: string; cor: string; Icone: typeof Cl
   vencida: { texto: "Vencida", cor: "#f59e0b", Icone: CalendarX },
   suspensa: { texto: "Suspensa", cor: "#ef4444", Icone: Ban },
 };
+
+/** O marcador de "ocupada" para a instalação, que não tem id de conta. */
+const INSTALACAO = "\u0000instalacao";
 
 const PLANOS = [
   { rotulo: "7 dias (teste)", dias: 7, plano: "teste" },
@@ -65,6 +68,20 @@ export default function Clientes() {
     }
   };
 
+  // `contaId` ausente zera o contador da INSTALAÇÃO — o de quem publica pelo
+  // token mestre do MCP, que não pertence a conta nenhuma.
+  const zerar = async (rotulo: string, contaId?: string) => {
+    setOcupada(contaId ?? INSTALACAO);
+    try {
+      const { mes } = await zerarUsoDoMes(contaId);
+      toast.success(`${rotulo} — ${mes} zerado`);
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Não deu certo");
+    } finally {
+      setOcupada(null);
+    }
+  };
+
   const aguardando = clientes.filter((c) => c.veredito.motivo === "aguardando-liberacao").length;
 
   return (
@@ -86,6 +103,28 @@ export default function Clientes() {
         >
           <RefreshCw className={`w-4 h-4 ${carregando ? "animate-spin" : ""}`} />
           Atualizar
+        </button>
+      </div>
+
+      <div
+        className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] px-4 py-3"
+        style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-subtle)" }}
+      >
+        <p className="text-sm" style={{ color: "var(--text-secondary)" }}>
+          Contador de publicações desta instalação — o seu, quando publica pelo MCP.
+        </p>
+        <button
+          disabled={ocupada === INSTALACAO}
+          onClick={() => zerar("Contador da instalação")}
+          className="flex items-center gap-2 rounded-[var(--radius-md)] px-3 py-2 text-xs disabled:opacity-50"
+          style={{ background: "var(--bg-card)", border: "1px solid var(--border-subtle)", color: "var(--text-secondary)" }}
+        >
+          {ocupada === INSTALACAO ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : (
+            <RotateCcw className="w-3.5 h-3.5" />
+          )}
+          Zerar o mês
         </button>
       </div>
 
@@ -192,6 +231,16 @@ export default function Clientes() {
                   Suspender
                 </button>
               )}
+
+              <button
+                disabled={trabalhando}
+                onClick={() => zerar(`${cliente.nome}: contador`, cliente.id)}
+                className="flex items-center gap-1.5 rounded-[var(--radius-md)] px-3 py-2 text-xs disabled:opacity-50"
+                style={{ background: "var(--bg-elevated)", border: "1px solid var(--border-subtle)", color: "var(--text-secondary)" }}
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Zerar o mês
+              </button>
 
               {trabalhando && <Loader2 className="w-4 h-4 animate-spin self-center" style={{ color: "var(--text-muted)" }} />}
             </div>
