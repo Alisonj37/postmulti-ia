@@ -212,6 +212,7 @@ export const onRequest = async (context: {
         aspectRatio: body.aspectRatio as AspectRatio | undefined,
         fps: typeof body.fps === "number" ? body.fps : undefined,
         html: typeof body.html === "string" ? body.html : undefined,
+        files: body.files as Record<string, string> | undefined,
       });
       await saveProject(kv, projeto);
       return json({ project: projeto }, 201);

@@ -56,7 +56,7 @@ import {
 } from "../../cf-shared/hyperframesTemplates";
 import { MOVIMENTOS_DE_CAMERA } from "../../cf-shared/movimentoDeCamera";
 import { GRUPOS as GRUPOS_DE_CINEMA, sufixoDeCinema, type EscolhaDeCinema } from "../../cf-shared/cinema";
-import { ELENCO_VAZIO, sufixoDeContinuidade, type Elenco } from "../../cf-shared/continuidade";
+import { ELENCO_VAZIO, sufixoDeContinuidade, referenciasDeContinuidade, type Elenco } from "../../cf-shared/continuidade";
 import {
   aprovada as cenaAprovada,
   cenasParaGerar,
@@ -111,6 +111,7 @@ const BYTEPLUS_IMAGE_MODELS = [{ id: "seedream-4-5-251128", label: "Seedream 4.5
 const BYTEPLUS_VIDEO_MODELS = [{ id: "seedance-1-5-pro-251215", label: "Seedance 1.5 Pro — melhor qualidade" }, { id: "seedance-1-0-pro-250528", label: "Seedance 1.0 Pro — reserva" }, { id: "seedance-1-0-pro-fast-251015", label: "Seedance 1.0 Pro Fast — mais rápido" }];
 
 type StudioScene = TemplateSceneInput & {
+  continuityIds?: string[];
   query: string;
   credit?: string;
   sourcePage?: string;
@@ -709,11 +710,12 @@ export default function HyperframesStudio() {
     bytePlusCancelRef.current = false;
     setGerandoVideoUnico(true);
     try {
-      const prompt = promptDeVideoUnico({ roteiro: script, marca: brand, cta });
+      const prompt = promptDeVideoUnico({ roteiro: script, marca: brand, cta }) + sufixoDeContinuidade(elenco);
       let { job } = await generateBytePlusMedia("video", prompt, {
         ratio: aspectRatio,
         duration: segundos,
         model: modeloVideo,
+        imageUrls: imageUrl.trim() ? [imageUrl.trim()] : referenciasDeContinuidade(elenco),
       });
 
       let falhasDeRede = 0;
@@ -747,7 +749,7 @@ export default function HyperframesStudio() {
     } finally {
       setGerandoVideoUnico(false);
     }
-  }, [script, duracao, brand, cta, aspectRatio, modeloVideo]);
+  }, [script, duracao, brand, cta, aspectRatio, modeloVideo, elenco, imageUrl]);
 
   const montarCenasBytePlus = useCallback(
     async (kind: "image" | "video") => {
@@ -821,7 +823,7 @@ export default function HyperframesStudio() {
               [scene.headline, scene.body, scene.query, "cinematic realistic social media visual, no text, no watermark"]
                 .filter(Boolean)
                 .join(". ") +
-              sufixoDeContinuidade(elenco) +
+              sufixoDeContinuidade(elenco, scene.continuityIds) +
               sufixoDeCinema(cinema);
             let generatedJobId = "";
             try {
@@ -829,6 +831,8 @@ export default function HyperframesStudio() {
                 ratio: aspectRatio,
                 duration: kind === "video" ? secondsPerVideoScene : Math.max(2, Math.round(duracao / aprovadas.length)),
                 model: kind === "image" ? modeloImagem : modeloVideo,
+                imageUrls: kind === "video" && scene.mediaType === "image" && scene.mediaUrl
+                  ? [scene.mediaUrl] : referenciasDeContinuidade(elenco, scene.continuityIds),
               });
               generatedJobId = generated.id;
               bytePlusResumeRef.current.add(generated.id);
@@ -1432,6 +1436,15 @@ export default function HyperframesStudio() {
                     onChange={(event) => updateScene(index, { headline: event.target.value })}
                     placeholder="Manchete da cena"
                   />
+                  {elenco.elementos.length > 0 && <div className="flex flex-wrap gap-2">
+                    {elenco.elementos.map((element) => <label key={element.id} className="text-xs flex items-center gap-1">
+                      <input type="checkbox" checked={!scene.continuityIds || scene.continuityIds.includes(element.id)}
+                        onChange={(event) => {
+                          const selected = scene.continuityIds || elenco.elementos.map((e) => e.id);
+                          updateScene(index, { continuityIds: event.target.checked ? [...selected, element.id] : selected.filter((id) => id !== element.id) });
+                        }} />{element.nome || element.tipo}
+                    </label>)}
+                  </div>}
                   <Textarea
                     value={scene.body || ""}
                     onChange={(event) => updateScene(index, { body: event.target.value })}

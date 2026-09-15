@@ -17,6 +17,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useIdioma } from "@/contexts/IdiomaContext";
+import { ReferenceImages } from "@/components/ReferenceImages";
 import type { ChaveDeTexto } from "@/lib/i18n";
 import {
   elementosSemDescricao,
@@ -44,9 +45,11 @@ const TRAVAS: { id: keyof Travas; nome: ChaveDeTexto }[] = [
 export default function PainelDeContinuidade({
   elenco,
   aoMudar,
+  showLocks = true,
 }: {
   elenco: Elenco;
   aoMudar: (proximo: Elenco) => void;
+  showLocks?: boolean;
 }) {
   const { t } = useIdioma();
   const incompletos = elementosSemDescricao(elenco);
@@ -136,6 +139,9 @@ export default function PainelDeContinuidade({
               onChange={(e) => mudarElemento(elemento.id, { descricao: e.target.value })}
             />
             <p className="text-[11px] text-[var(--text-muted)]">{t("continuidade.descricao")}</p>
+            <ReferenceImages urls={elemento.referenciaUrl ? [elemento.referenciaUrl] : []}
+              onChange={(urls) => mudarElemento(elemento.id, { referenciaUrl: urls[0] })} max={1}
+              hint="Imagem oficial deste personagem, cenário ou objeto." />
           </div>
         ))}
       </div>
@@ -145,7 +151,7 @@ export default function PainelDeContinuidade({
         {t("continuidade.adicionar")}
       </Button>
 
-      <div className="space-y-1.5">
+      {showLocks && <div className="space-y-1.5">
         <Label className="text-xs">{t("continuidade.travas")}</Label>
         <div className="flex flex-wrap gap-1.5">
           {TRAVAS.map((trava) => {
@@ -172,16 +178,16 @@ export default function PainelDeContinuidade({
             );
           })}
         </div>
-      </div>
+      </div>}
 
-      <div className="space-y-1.5">
+      {showLocks && <div className="space-y-1.5">
         <Label className="text-xs">{t("continuidade.nota")}</Label>
         <Input
           placeholder={t("continuidade.notaDica")}
           value={elenco.notaFixa || ""}
           onChange={(e) => aoMudar({ ...elenco, notaFixa: e.target.value })}
         />
-      </div>
+      </div>}
     </div>
   );
 }

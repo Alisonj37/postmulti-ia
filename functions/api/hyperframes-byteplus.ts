@@ -8,6 +8,7 @@ import { fetchWithTimeout, withTimeout } from "../../cf-shared/timeout";
 import { MEDIA_JOURNAL_PREFIX, MEDIA_KEY, addItems, type MediaItem } from "../../cf-shared/mediaLibrary";
 import { readList, writeList } from "../../cf-shared/kvStore";
 import { timingSafeEqual } from "../../cf-shared/session";
+import { byteplusReferences } from "../../cf-shared/byteplusReferences";
 
 interface KvNamespace {
   get(key: string): Promise<string | null>;
@@ -210,23 +211,23 @@ async function registerCompletedMedia(env: Env, job: BytePlusJob, origin: string
   }
 }
 
-async function createImage(env: Env, prompt: string, ratio: string, model?: string): Promise<BytePlusJob> {
+async function createImage(env: Env, prompt: string, ratio: string, model?: string, imageUrls: string[] = []): Promise<BytePlusJob> {
   const size = ratio === "16:9" ? "2560x1440" : ratio === "1:1" ? "1920x1920" : ratio === "4:5" ? "1728x2160" : "1440x2560";
   const payload = await byteplus(env, "/images/generations", {
     method: "POST",
-    body: JSON.stringify({ model: technicalModelId(model || env.BYTEPLUS_IMAGE_MODEL, "seedream-4-5-251128"), prompt, size, response_format: "url" }),
+    body: JSON.stringify({ model: technicalModelId(model || env.BYTEPLUS_IMAGE_MODEL, "seedream-4-5-251128"), prompt, size, response_format: "url", ...(imageUrls.length ? { image: imageUrls } : {}) }),
   });
   const url = resultUrl(payload);
   if (!url) throw new Error("BytePlus não devolveu a imagem gerada.");
   return { id: crypto.randomUUID(), kind: "image", status: "completed", prompt, url, createdAt: Date.now(), updatedAt: Date.now() };
 }
 
-async function createVideo(env: Env, prompt: string, ratio: string, duration: number, model?: string): Promise<BytePlusJob> {
+async function createVideo(env: Env, prompt: string, ratio: string, duration: number, model?: string, imageUrls: string[] = []): Promise<BytePlusJob> {
   const payload = await byteplus(env, "/contents/generations/tasks", {
     method: "POST",
     body: JSON.stringify({
       model: technicalModelId(model || env.BYTEPLUS_VIDEO_MODEL, "seedance-1-5-pro-251215"),
-      content: [{ type: "text", text: prompt }],
+      content: [{ type: "text", text: prompt }, ...imageUrls.map((url) => ({ type: "image_url", image_url: { url }, role: "first_frame" }))],
       ratio,
       duration: Math.max(2, Math.min(12, duration)),
     }),
@@ -296,7 +297,7 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   const envDaConta: Env = { ...env, PMIA_KV: scopedKv };
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const action = String(body.action || "create");
-  const configuredEnv = await appBytePlusConfig(envDaConta, podeHerdarChaveDoDono(env, identidade));
+  const configuredEnv = await appBytePlusConfig(envDaConta, !internalScope && podeHerdarChaveDoDono(env, identidade));
 
   if (action === "cancel") {
     const id = String(body.jobId || "");
@@ -326,16 +327,20 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   if (missing) return json({ error: missing }, 503);
 
   const kind = body.kind === "video" ? "video" : "image";
-  const prompt = String(body.prompt || "").trim().slice(0, 1800);
+  const prompt = String(body.prompt || "").trim();
   if (!prompt) return json({ error: "Informe o prompt da mídia." }, 400);
+  if (prompt.length > 12000) return json({ error: "O prompt ultrapassa 12.000 caracteres. Reduza o texto antes de gerar." }, 400);
+  let imageUrls: string[];
+  try { imageUrls = byteplusReferences(body.imageUrls, kind); }
+  catch (error) { return json({ error: (error as Error).message }, 400); }
   const ratio = ["9:16", "16:9", "1:1", "4:5"].includes(String(body.ratio)) ? String(body.ratio) : "9:16";
   const requestedModel = String(body.model || "").trim();
   const allowedModels = kind === "image" ? ["seedream-4-5-251128", "seedream-4-0-250828"] : ["seedance-1-5-pro-251215", "seedance-1-0-pro-250528", "seedance-1-0-pro-fast-251015"];
   if (requestedModel && !allowedModels.includes(requestedModel)) return json({ error: "Modelo BytePlus não permitido." }, 400);
   try {
     const job = kind === "image"
-      ? await createImage(configuredEnv, prompt, ratio, requestedModel || undefined)
-      : await createVideo(configuredEnv, prompt, ratio, Number(body.duration) || 5, requestedModel || undefined);
+      ? await createImage(configuredEnv, prompt, ratio, requestedModel || undefined, imageUrls)
+      : await createVideo(configuredEnv, prompt, ratio, Number(body.duration) || 5, requestedModel || undefined, imageUrls);
     if (job.url) job.url = await downloadToR2(configuredEnv, job.url, kind, new URL(request.url).origin, job.id);
     job.updatedAt = Date.now();
     await save(configuredEnv, job);

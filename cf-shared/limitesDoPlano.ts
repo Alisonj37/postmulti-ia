@@ -355,6 +355,8 @@ export function consumoDaRota(caminho: string): Recurso | null {
  * incômodo que se contorna trocando de porta.
  */
 export const CONSUMO_POR_FERRAMENTA: Record<string, Recurso> = {
+  generate_hyperframes_image: "ia",
+  generate_hyperframes_video: "ia",
   create_post: "posts",
   publish_to_meta: "posts",
   publish_to_youtube: "posts",
