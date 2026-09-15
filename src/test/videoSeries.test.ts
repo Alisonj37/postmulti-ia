@@ -10,7 +10,8 @@ function fixture(): VideoSeries {
     { id: "victor", tipo: "personagem" as const, nome: "Victor", descricao: "Man, age 40, dark hair", referenciaUrl: "https://media.example/victor.jpg" },
   ];
   return { id: "series", title: "PostMulti IA", revision: 0, note: "Warm cinematic lighting", language: "Português brasileiro",
-    aspectRatio: "9:16", elements, updatedAt: 0, episodes: [{ id: "ep1", title: "Apresentação", summary: "",
+    aspectRatio: "9:16", generationProvider: "byteplus", kieImageModel: "gpt-image-2-text-to-image",
+    kieVideoModel: "bytedance/seedance-2", elements, updatedAt: 0, episodes: [{ id: "ep1", title: "Apresentação", summary: "",
       secondsPerScene: 8, elements: structuredClone(elements), scenes: [{ id: "scene1", title: "Sofia",
         direction: "Sofia enters her kitchen. Medium shot.", dialogue: "Sofia: Olá!", elementIds: ["sofia"], wardrobe: "Sofia wears a blue dress", emotion: "Happy", props: "Coffee mug" }] }] };
 }
@@ -91,5 +92,20 @@ describe("episodic continuity", () => {
   });
   it("keeps episode metadata in the newly created render project", () => {
     expect(newProject("project",{files:{"series-episode.json":"snapshot"}}).files).toEqual({"series-episode.json":"snapshot"});
+  });
+  it("routes a Kie.ai series through the selected models and reviewed first frame", async () => {
+    const kv = memoryKv(), series = fixture();
+    series.generationProvider = "kieai"; series.kieVideoModel = "bytedance/seedance-2-fast";
+    series.episodes[0].secondsPerScene = 5;
+    await executeVideoSeries(kv,"save",{series});
+    const media = vi.fn(async (body: Record<string,unknown>) => body.kind === "image"
+      ? {job:{id:"kie-image",status:"completed",url:"https://media.example/kie-frame.jpg"}}
+      : {job:{id:"kie-video",status:"queued"}});
+    const deps: SeriesDependencies = { media, compose: vi.fn() };
+    await executeVideoSeries(kv,"image",args,deps);
+    await executeVideoSeries(kv,"video",args,deps);
+    expect(media.mock.calls[0][0]).toMatchObject({ provider:"kieai", model:"gpt-image-2-text-to-image" });
+    expect(media.mock.calls[1][0]).toMatchObject({ provider:"kieai", model:"bytedance/seedance-2-fast",
+      imageMode:"first_last", imageUrls:["https://media.example/kie-frame.jpg"], duration:5 });
   });
 });

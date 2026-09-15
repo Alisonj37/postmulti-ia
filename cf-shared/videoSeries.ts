@@ -8,6 +8,20 @@ import type { ElementoDeContinuidade } from "./continuidade";
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
 const text = z.string().max(4000);
 const url = z.string().url().max(2048).refine((v) => /^https:\/\//i.test(v), "Use uma URL HTTPS de imagem.");
+export const SERIES_GENERATION_PROVIDERS = ["byteplus", "kieai"] as const;
+export type SeriesGenerationProvider = typeof SERIES_GENERATION_PROVIDERS[number];
+const SERIES_KIE_IMAGE_IDS = ["gpt-image-2-text-to-image"] as const;
+const SERIES_KIE_VIDEO_IDS = ["bytedance/seedance-2", "bytedance/seedance-2-fast", "veo3_fast"] as const;
+export const SERIES_KIE_IMAGE_MODELS = [
+  { id: SERIES_KIE_IMAGE_IDS[0], label: "GPT Image 2 — referências múltiplas" },
+] as const;
+export const SERIES_KIE_VIDEO_MODELS = [
+  { id: SERIES_KIE_VIDEO_IDS[0], label: "Seedance 2.0 — qualidade" },
+  { id: SERIES_KIE_VIDEO_IDS[1], label: "Seedance 2.0 Fast — econômico" },
+  { id: SERIES_KIE_VIDEO_IDS[2], label: "Veo 3.1 Fast — áudio e movimento" },
+] as const;
+const kieImageModel = z.enum(SERIES_KIE_IMAGE_IDS);
+const kieVideoModel = z.enum(SERIES_KIE_VIDEO_IDS);
 const element = z.object({
   id, tipo: z.enum(["personagem", "cenario", "objeto", "estilo"]),
   nome: z.string().min(1).max(120), descricao: text,
@@ -22,6 +36,9 @@ export const seriesSchema = z.object({
   id, title: z.string().min(1).max(160), revision: z.number().int().nonnegative(),
   note: text.default(""), language: z.string().min(1).max(80).default("Português brasileiro"),
   aspectRatio: z.enum(["9:16", "16:9", "1:1", "4:5"]).default("9:16"),
+  generationProvider: z.enum(SERIES_GENERATION_PROVIDERS).default("byteplus"),
+  kieImageModel: kieImageModel.default("gpt-image-2-text-to-image"),
+  kieVideoModel: kieVideoModel.default("bytedance/seedance-2"),
   elements: z.array(element).max(100),
   episodes: z.array(z.object({
     id, title: z.string().min(1).max(160), summary: text.default(""),
@@ -36,7 +53,13 @@ export const seriesSchema = z.object({
   };
   unique(value.elements.map((e) => e.id), "elenco");
   unique(value.episodes.map((e) => e.id), "episódios");
+  if (value.generationProvider === "kieai" && !["9:16", "16:9"].includes(value.aspectRatio)) {
+    ctx.addIssue({ code: "custom", message: "Na Kie.ai, use o formato 9:16 ou 16:9 para manter imagem e vídeo compatíveis." });
+  }
   for (const ep of value.episodes) {
+    if (value.generationProvider === "kieai" && ![5, 10].includes(ep.secondsPerScene)) {
+      ctx.addIssue({ code: "custom", message: "Na Kie.ai, escolha 5 ou 10 segundos por cena." });
+    }
     unique(ep.elements.map((e) => e.id), "elenco do episódio");
     unique(ep.scenes.map((s) => s.id), "cenas");
     for (const s of ep.scenes) {
@@ -58,6 +81,9 @@ export interface SeriesEpisode {
 export interface VideoSeries {
   id: string; title: string; revision: number; note: string; language: string;
   aspectRatio: "9:16" | "16:9" | "1:1" | "4:5";
+  generationProvider: SeriesGenerationProvider;
+  kieImageModel: typeof SERIES_KIE_IMAGE_MODELS[number]["id"];
+  kieVideoModel: typeof SERIES_KIE_VIDEO_MODELS[number]["id"];
   elements: ElementoDeContinuidade[]; episodes: SeriesEpisode[]; updatedAt: number;
 }
 export type SeriesSummary = Pick<VideoSeries, "id" | "title" | "revision" | "updatedAt">;
@@ -75,7 +101,8 @@ const INDEX = "video_series_index";
 export function newEpisode(series: VideoSeries): SeriesEpisode {
   return {
     id: crypto.randomUUID(), title: `Episódio ${series.episodes.length + 1}`, summary: "",
-    secondsPerScene: 8, elements: series.elements.map((e) => ({ ...e })), scenes: [],
+    secondsPerScene: series.generationProvider === "kieai" ? 5 : 8,
+    elements: series.elements.map((e) => ({ ...e })), scenes: [],
   };
 }
 
@@ -119,7 +146,8 @@ async function mediaKey(series: VideoSeries, episodeId: string, sceneId: string,
   const plan = prepareSeriesScene(series, episodeId, sceneId);
   // Immutable content-addressed media: later edits cannot overwrite previous clips.
   const signature = await fingerprint({ prompt: kind === "image" ? plan.imagePrompt : plan.videoPrompt,
-    refs: plan.imageUrls, ratio: series.aspectRatio, seconds: plan.episode.secondsPerScene });
+    refs: plan.imageUrls, ratio: series.aspectRatio, seconds: plan.episode.secondsPerScene,
+    provider: series.generationProvider, model: kind === "image" ? series.kieImageModel : series.kieVideoModel });
   return { key: `series_media:${series.id}:${episodeId}:${sceneId}:${kind}:${signature}`, signature, plan };
 }
 
@@ -142,8 +170,11 @@ export async function executeVideoSeries(
     await kv.put(INDEX, JSON.stringify([{ id: key, title, revision, updatedAt }, ...all.filter((s) => s.id !== key)]));
     return { series: saved };
   }
-  const series = await readRecord<VideoSeries>(kv, seriesKey(String(args.series_id || "")));
-  if (!series) throw new Error("Série não encontrada nesta conta.");
+  const stored = await readRecord<VideoSeries>(kv, seriesKey(String(args.series_id || "")));
+  if (!stored) throw new Error("Série não encontrada nesta conta.");
+  const normalized = seriesSchema.safeParse(stored);
+  if (!normalized.success) throw new Error("A série salva precisa ser revisada antes de gerar mídia.");
+  const series = normalized.data as VideoSeries;
   if (action === "get") return { series };
   const episodeId = id.parse(args.episode_id);
   if (action === "compose") {
@@ -174,7 +205,9 @@ export async function executeVideoSeries(
   if (action === "prepare") {
     const plan = prepareSeriesScene(series, episodeId, sceneId);
     return { imagePrompt: plan.imagePrompt, videoPrompt: plan.videoPrompt, imageUrls: plan.imageUrls,
-      duration: plan.episode.secondsPerScene, ratio: series.aspectRatio };
+      duration: plan.episode.secondsPerScene, ratio: series.aspectRatio, provider: series.generationProvider,
+      imageModel: series.generationProvider === "kieai" ? series.kieImageModel : "seedream-4-5-251128",
+      videoModel: series.generationProvider === "kieai" ? series.kieVideoModel : "seedance-1-5-pro-251215" };
   }
   if (!["image", "video", "status", "cancel"].includes(action)) throw new Error("Ação não suportada.");
   const kind = action === "image" ? "image" : action === "video" ? "video" : args.kind === "image" ? "image" : "video";
@@ -184,7 +217,7 @@ export async function executeVideoSeries(
     if (!current) return { job: null };
     if (["completed", "failed", "cancelled"].includes(current.job.status)) return { job: current.job };
     if (!deps) throw new Error("Geração indisponível.");
-    const result = await deps.media({ action, jobId: current.job.id });
+    const result = await deps.media({ action, jobId: current.job.id, provider: series.generationProvider });
     await kv.put(key, JSON.stringify({ signature, job: result.job }));
     return result;
   }
@@ -198,20 +231,23 @@ export async function executeVideoSeries(
     if (!frame?.job.url || frame.job.status !== "completed") throw new Error("Gere e revise a imagem desta cena antes de animar.");
     imageUrls = [frame.job.url];
   }
-  const result = await deps.media({ kind, prompt: kind === "image" ? plan.imagePrompt : plan.videoPrompt,
+  const result = await deps.media({ provider: series.generationProvider, kind, prompt: kind === "image" ? plan.imagePrompt : plan.videoPrompt,
     imageUrls, ratio: series.aspectRatio, duration: plan.episode.secondsPerScene,
-    model: kind === "image" ? "seedream-4-5-251128" : "seedance-1-5-pro-251215" });
+    model: series.generationProvider === "kieai"
+      ? (kind === "image" ? series.kieImageModel : series.kieVideoModel)
+      : (kind === "image" ? "seedream-4-5-251128" : "seedance-1-5-pro-251215"),
+    imageMode: kind === "video" && series.generationProvider === "kieai" ? "first_last" : undefined });
   await kv.put(key, JSON.stringify({ signature, job: result.job }));
   return result;
 }
 
 export const VIDEO_SERIES_MCP_TOOLS = [{
   name: "manage_video_series",
-  description: "Séries com elenco e referências oficiais por episódio. list/get/save organizam; prepare mostra prompts; image gera quadro; video anima o quadro revisado; status/cancel acompanham; compose monta os clipes concluídos no HyperFrames. Chamadas image/video usam créditos BytePlus. save recebe o documento inteiro com revision atual; get antes de editar. Episódios guardam snapshot de elements, scenes selecionam elementIds e têm direction, dialogue, wardrobe, emotion e props.",
+  description: "Séries com elenco e referências oficiais por episódio. O documento escolhe generationProvider=byteplus ou kieai; a montagem final continua no HyperFrames. list/get/save organizam; prepare mostra prompts; image gera quadro; video anima o quadro revisado; status/cancel acompanham; compose monta os clipes concluídos. Chamadas image/video usam créditos do provedor escolhido. save recebe o documento inteiro com revision atual; get antes de editar.",
   inputSchema: { type: "object", properties: {
     action: { type: "string", enum: ["list", "get", "save", "prepare", "image", "video", "status", "cancel", "compose"] },
     series_id: { type: "string" }, episode_id: { type: "string" }, scene_id: { type: "string" },
     kind: { type: "string", enum: ["image", "video"] },
-    series: { type: "object", description: "Documento: id, title, revision(0 ao criar), note, language, aspectRatio, elements[{id,tipo:personagem|cenario|objeto|estilo,nome,descricao,referenciaUrl?}], episodes[{id,title,summary,secondsPerScene:4..12,elements,scenes:[{id,title,direction,dialogue,elementIds,wardrobe,emotion,props}]}]. Máximo 10 cenas por episódio." },
+    series: { type: "object", description: "Documento: id, title, revision(0 ao criar), note, language, aspectRatio, generationProvider(byteplus|kieai), kieImageModel, kieVideoModel, elements e episodes. Na Kie.ai, secondsPerScene deve ser 5 ou 10; no BytePlus, 4..12. Máximo 10 cenas por episódio." },
   }, required: ["action"], additionalProperties: false },
 }];
