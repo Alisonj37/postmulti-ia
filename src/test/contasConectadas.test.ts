@@ -17,6 +17,7 @@ import {
   CONEXOES_POR_FAIXA,
   PROVEDORES,
   avaliarConexao,
+  recusaDeConexao,
   conexoesDaConta,
   type Provedor,
 } from "../../cf-shared/contasConectadas";
@@ -115,9 +116,26 @@ describe("a tranca está ligada em todas as rotas de conexão", () => {
     expect(CHAVE_DO_PROVEDOR.linkedin).toBe("linkedin_accounts");
   });
 
-  it("o dono nunca é trancado", () => {
+  it("o dono nunca é trancado — e a regra vem de planoEfetivo", () => {
+    // Antes esta porta tinha o seu próprio `if (dono)`, e por isso ficou de
+    // fora quando a tranca passou a se desligar sem dono configurável: o
+    // cliente conectava pela tela e era barrado aqui.
     const fonte = readFileSync("cf-shared/contasConectadas.ts", "utf-8");
-    expect(fonte).toContain("identidade.dono");
+    expect(fonte).toContain("planoEfetivo(identidade)");
+    expect(fonte, "voltou a decidir por conta própria").not.toContain("identidade.conta.plano");
+  });
+
+  it("sem dono configurável, conectar deixa de ser limitado", () => {
+    // O par do teste acima, do lado do comportamento.
+    const semDono = { conta: { plano: "free" }, dono: false, donoConfigurado: false };
+    expect(recusaDeConexao(semDono, "linkedin", 0, false), "LinkedIn deveria abrir").toBeNull();
+    expect(recusaDeConexao(semDono, "tiktok", 5, false), "o teto não deveria valer").toBeNull();
+  });
+
+  it("MAS com dono configurável ela volta a valer", () => {
+    const comDono = { conta: { plano: "free" }, dono: false, donoConfigurado: true };
+    expect(recusaDeConexao(comDono, "linkedin", 0, false)).not.toBeNull();
+    expect(recusaDeConexao(comDono, "tiktok", 1, false)).not.toBeNull();
   });
 });
 

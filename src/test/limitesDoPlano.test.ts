@@ -278,8 +278,10 @@ describe("as duas portas cobram", () => {
     // numa chave global e o KV virou o da conta. Sem carregar o plano ali, a
     // cobrança cairia na faixa padrão e ninguém seria barrado nunca.
     expect(middleware).toContain("PMIA_ACCOUNT_PLAN: quem.plano");
+    // O agente Max lê pelo `planoEfetivo`, não pelo campo cru: ler cru foi o
+    // que deixou esta porta de fora das regras do dono.
     const maxAgent = readFileSync("functions/api/max-agent.ts", "utf-8");
-    expect(maxAgent).toContain("PMIA_ACCOUNT_PLAN: identidade?.conta?.plano");
+    expect(maxAgent).toContain("PMIA_ACCOUNT_PLAN: planoEfetivo(identidade)");
   });
 });
 

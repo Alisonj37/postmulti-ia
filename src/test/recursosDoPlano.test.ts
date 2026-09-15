@@ -178,13 +178,74 @@ describe("o dono nunca é trancado", () => {
 
   it("a porta do MCP também isenta o dono", () => {
     // Sem isto ele seria barrado pelo próprio produto ao usar o assistente.
+    // O guarda cobra a FUNÇÃO, não a expressão: montar a isenção à mão aqui foi
+    // o que deixou o MCP para trás quando a regra do dono não configurável
+    // chegou.
     const middleware = readFileSync("functions/_middleware.ts", "utf-8");
-    expect(middleware).toContain("ehDono(conta, env) ? undefined : conta.plano");
+    expect(middleware).toContain("planoEfetivo({");
+    expect(middleware).toContain("dono: ehDono(conta, env)");
   });
 
   it("a tela deixa o dono passar", () => {
     const rota = readFileSync("src/components/ProtectedRoute.tsx", "utf-8");
     expect(rota).toContain("!conta.dono");
+  });
+});
+
+describe("TODA porta lê o plano pela mesma função", () => {
+  // ESTE GUARDA NASCEU DE ERRAR TRÊS VEZES O MESMO JEITO.
+  //
+  // O produto tem três portas: a tela, as rotas e as ferramentas (MCP e agente
+  // Max). Cada regra nova sobre o plano — a isenção do dono, e depois o
+  // desligamento quando não há dono configurável — foi aplicada numa porta e
+  // esquecida noutra. O sintoma era sempre o mesmo: o cliente passava por um
+  // caminho e era barrado pelo outro, sem explicação.
+  //
+  // A varredura abaixo não confere UMA regra: confere que ninguém leia o plano
+  // por fora de `planoEfetivo`. Regra nova passa a chegar nas três de graça.
+
+  it("nenhum arquivo do servidor lê conta.plano por fora de planoEfetivo", () => {
+    const arquivos = [
+      "functions/_middleware.ts",
+      "functions/api/max-agent.ts",
+      "cf-shared/travaDeLimite.ts",
+      "cf-shared/contasConectadas.ts",
+    ];
+    const culpados: string[] = [];
+    for (const arquivo of arquivos) {
+      const fonte = readFileSync(arquivo, "utf-8")
+        .replace(/\/\*[\s\S]*?\*\//g, " ")
+        .replace(/^\s*\/\/.*$/gm, " ");
+      // `planoEfetivo` é a única leitura legítima, e ela recebe o objeto
+      // inteiro — não `identidade.conta.plano`.
+      if (/identidade[?.]*\.conta[?.]*\.plano/.test(fonte)) culpados.push(arquivo);
+    }
+    expect(culpados, `lê o plano por fora de planoEfetivo: ${culpados.join(", ")}`).toEqual([]);
+  });
+
+  it("PMIA_ACCOUNT_PLAN só é preenchido por planoEfetivo", () => {
+    // É o campo que carrega o plano até as ferramentas. Preenchê-lo com o
+    // valor cru é o caminho exato pelo qual o MCP ficou para trás duas vezes.
+    for (const arquivo of ["functions/_middleware.ts", "functions/api/max-agent.ts"]) {
+      const fonte = readFileSync(arquivo, "utf-8");
+      const atribuicoes = [...fonte.matchAll(/PMIA_ACCOUNT_PLAN:\s*([^,\n}]+)/g)].map((m) => m[1].trim());
+      for (const valor of atribuicoes) {
+        expect(
+          valor,
+          `${arquivo}: PMIA_ACCOUNT_PLAN recebe "${valor}" em vez de planoEfetivo(...)`,
+        ).toMatch(/planoEfetivo\(|quem\.plano/);
+      }
+    }
+  });
+
+  it("e o `quem.plano` do MCP também sai de planoEfetivo", () => {
+    // `quem.plano` é aceito acima porque vem de authorizeMcp — que precisa,
+    // ele próprio, usar a função.
+    const middleware = readFileSync("functions/_middleware.ts", "utf-8");
+    const trecho = middleware.slice(middleware.indexOf("async function authorizeMcp"));
+    const corpo = trecho.slice(0, trecho.indexOf("\n// Accept either"));
+    expect(corpo).toContain("planoEfetivo({");
+    expect(corpo, "voltou a montar o plano à mão").not.toMatch(/plano = ehDono\([^)]*\) \? undefined/);
   });
 });
 

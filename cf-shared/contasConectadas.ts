@@ -23,6 +23,7 @@
 // com isso — que é justamente quem deve pagar.
 
 import { faixaDaConta, type Faixa } from "./limitesDoPlano";
+import { planoEfetivo } from "./recursosDoPlano";
 
 export type Provedor = "meta" | "youtube" | "tiktok" | "linkedin" | "wordpress";
 
@@ -133,14 +134,17 @@ export function avaliarConexao(
  * por falta de sessão antes de chegar aqui.
  */
 export function recusaDeConexao(
-  identidade: { conta?: { plano?: string } | null; dono?: boolean } | null,
+  identidade: { conta?: { plano?: string } | null; dono?: boolean; donoConfigurado?: boolean } | null,
   provedor: Provedor,
   jaConectadas: number,
   substituindo: boolean,
 ): Response | null {
-  if (!identidade?.conta || identidade.dono) return null;
+  if (!identidade?.conta) return null;
 
-  const veredicto = avaliarConexao(identidade.conta.plano, provedor, jaConectadas, { substituindo });
+  // O plano sai de `planoEfetivo`, como nas outras portas: ele já sabe do dono
+  // E do caso em que a instalação não consegue reconhecer dono nenhum. Ler
+  // `conta.plano` aqui deixava esta porta de fora de toda regra nova.
+  const veredicto = avaliarConexao(planoEfetivo(identidade), provedor, jaConectadas, { substituindo });
   if (veredicto.permitido) return null;
 
   return new Response(
