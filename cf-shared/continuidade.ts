@@ -186,3 +186,9 @@ export function elementosSemDescricao(elenco: Elenco | null | undefined): Elemen
 export function elencoAtivo(elenco: Elenco | null | undefined): boolean {
   return promptDeContinuidade(elenco).length > 0;
 }
+
+/** References follow the same scene selection as the text, without silently truncating. */
+export function referenciasDeContinuidade(elenco: Elenco, apenas?: string[]): string[] {
+  return [...new Set(elenco.elementos.filter((e) => !apenas || apenas.includes(e.id))
+    .flatMap((e) => e.referenciaUrl ? [e.referenciaUrl] : []))];
+}

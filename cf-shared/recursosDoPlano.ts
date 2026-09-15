@@ -201,6 +201,7 @@ export function recursoDaTela(caminho: string): RecursoDoPlano | null {
  * direto. A tela é conveniência; ISTO é a tranca.
  */
 export const RECURSO_DA_ROTA: Record<string, RecursoDoPlano> = {
+  "/api/video-series": "video",
   "/api/content-automations": "contentStudio",
   "/api/content-batches": "contentStudio",
   "/api/content-editorial-assets": "contentStudio",
@@ -237,6 +238,7 @@ export function recursoDaRota(caminho: string): RecursoDoPlano | null {
  * tranca da tela viraria um incômodo que se contorna trocando de porta.
  */
 export const RECURSO_DA_FERRAMENTA: Record<string, RecursoDoPlano> = {
+  manage_video_series: "video",
   generate_criativos: "criativos",
   get_criativos_job: "criativos",
 

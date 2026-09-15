@@ -128,6 +128,7 @@ import { parseSearchResults, searchRequest } from "../cf-shared/productLookup";
 import { generateServerText } from "../cf-shared/serverAi";
 import { analyzeViralForMcp, generateViralBriefForMcp, listViralForMcp } from "../cf-shared/viralMcp";
 import { CONTENT_STUDIO_MCP_TOOLS, executeContentStudioMcpTool, isContentStudioMcpTool } from "../cf-shared/contentStudioMcp";
+import { VIDEO_SERIES_MCP_TOOLS, executeVideoSeries } from "../cf-shared/videoSeries";
 import { publishToLinkedIn } from "../cf-shared/linkedinApi";
 import { readList, writeList, type KVNamespace } from "../cf-shared/kvStore";
 import {
@@ -3109,6 +3110,7 @@ async function toolSearchWeb(env: Env, args: Record<string, unknown>): Promise<u
  * entrasse. Uma lista só, dois consumidores.
  */
 export const TOOLS = [
+  ...VIDEO_SERIES_MCP_TOOLS,
   {
     name: "list_accounts",
     description:
@@ -4590,6 +4592,7 @@ export const TOOLS = [
       type: "object",
       properties: {
         prompt: { type: "string", description: "Descrição detalhada da imagem." },
+        image_urls: { type: "array", items: { type: "string" }, maxItems: 10, description: "Referências oficiais dos personagens, cenário e objetos para compor a imagem de cena." },
         ratio: { type: "string", enum: ["9:16", "16:9", "1:1", "4:5"], description: "Proporção; padrão 9:16." },
         model: { type: "string", enum: ["seedream-4-5-251128", "seedream-4-0-250828"], description: "Modelo Seedream; padrão seedream-4-5-251128." },
       },
@@ -4604,6 +4607,7 @@ export const TOOLS = [
       type: "object",
       properties: {
         prompt: { type: "string", description: "Descrição da cena, movimento e estilo." },
+        image_urls: { type: "array", items: { type: "string" }, maxItems: 1, description: "Quadro inicial da cena revisado; Seedance 1.x anima uma imagem. Para vários personagens, componha o quadro no Seedream primeiro." },
         ratio: { type: "string", enum: ["9:16", "16:9", "1:1", "4:5"], description: "Proporção; padrão 9:16." },
         duration: { type: "number", minimum: 4, maximum: 12, description: "Duração da cena em segundos, de 4 a 12; padrão 5." },
         model: { type: "string", enum: ["seedance-1-5-pro-251215", "seedance-1-0-pro-250528", "seedance-1-0-pro-fast-251015"], description: "Modelo Seedance; padrão seedance-1-5-pro-251215." },
@@ -4725,6 +4729,7 @@ export const TOOLS = [
 
 async function toolHyperframes(env: Env, origin: string, path: string, method = "GET", body?: Record<string, unknown>) {
   if (!env.MCP_ACCESS_TOKEN) throw new Error("MCP_ACCESS_TOKEN não está configurado.");
+  if (env.PMIA_ACCOUNT_SCOPE && !env.HYPERFRAMES_SECRET) throw new Error("Configure HYPERFRAMES_SECRET para acessar os projetos desta conta.");
   const response = await fetch(`${origin}/api/hyperframes/${path}`, {
     method,
     headers: {
@@ -4742,6 +4747,7 @@ async function toolHyperframes(env: Env, origin: string, path: string, method = 
 
 async function toolHyperframesBytePlus(env: Env, origin: string, body: Record<string, unknown>) {
   if (!env.MCP_ACCESS_TOKEN) throw new Error("MCP_ACCESS_TOKEN não está configurado.");
+  if (env.PMIA_ACCOUNT_SCOPE && !env.HYPERFRAMES_SECRET) throw new Error("Configure HYPERFRAMES_SECRET para gerar mídia no escopo desta conta.");
   const response = await fetch(`${origin}/api/hyperframes-byteplus`, {
     method: "POST",
     headers: { authorization: `Bearer ${env.MCP_ACCESS_TOKEN}`, "content-type": "application/json", ...(env.PMIA_ACCOUNT_SCOPE ? { "x-pmia-account-scope": env.PMIA_ACCOUNT_SCOPE } : {}), ...(env.PMIA_ACCOUNT_SCOPE && env.HYPERFRAMES_SECRET ? { "x-pmia-internal-secret": env.HYPERFRAMES_SECRET } : {}) },
@@ -4941,6 +4947,16 @@ export async function callTool(env: Env, name: string, args: Record<string, unkn
 
 async function executarFerramenta(env: Env, name: string, args: Record<string, unknown>, origin: string): Promise<unknown> {
   switch (name) {
+    case "manage_video_series":
+      return executeVideoSeries(env.PMIA_KV, String(args.action), args, {
+        media: async (body) => {
+          if (!body.kind) return toolHyperframesBytePlus(env, origin, body);
+          const result = await callTool(env, body.kind === "image" ? "generate_hyperframes_image" : "generate_hyperframes_video",
+            { prompt: body.prompt, model: body.model, ratio: body.ratio, duration: body.duration, image_urls: body.imageUrls }, origin);
+          return result as { job: import("../cf-shared/videoSeries").SceneMedia };
+        },
+        compose: (body) => toolHyperframes(env, origin, "projects", "POST", body),
+      });
     case "list_video_projects":
       return toolHyperframes(env, origin, "projects");
     case "create_video_project":
@@ -4954,9 +4970,9 @@ async function executarFerramenta(env: Env, name: string, args: Record<string, u
     case "get_render_status":
       return toolHyperframes(env, origin, `render/${String(args.job_id)}`);
     case "generate_hyperframes_image":
-      return toolHyperframesBytePlus(env, origin, { kind: "image", prompt: args.prompt, ratio: args.ratio, model: args.model });
+      return toolHyperframesBytePlus(env, origin, { kind: "image", prompt: args.prompt, ratio: args.ratio, model: args.model, imageUrls: args.image_urls });
     case "generate_hyperframes_video":
-      return toolHyperframesBytePlus(env, origin, { kind: "video", prompt: args.prompt, ratio: args.ratio, duration: args.duration, model: args.model });
+      return toolHyperframesBytePlus(env, origin, { kind: "video", prompt: args.prompt, ratio: args.ratio, duration: args.duration, model: args.model, imageUrls: args.image_urls });
     case "get_hyperframes_media_status":
       return toolHyperframesBytePlus(env, origin, { action: "status", jobId: args.job_id });
     case "generate_hyperframes_narration":
