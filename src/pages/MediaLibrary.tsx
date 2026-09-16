@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import {
   Images, Loader2, RefreshCw, Trash2, Search, Download, Copy, Send,
   Film, Music, ImageIcon, CheckSquare, Square, X, ImageOff, HardDrive, CloudOff, ShieldCheck, Crop,
-  Upload, Pencil, Check, FolderOpen,
+  Upload, Pencil, Check, FolderOpen, Play, ExternalLink,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -57,6 +57,13 @@ const KIND_ICON: Record<MediaKind, typeof ImageIcon> = {
   audio: Music,
 };
 
+/** Título do player quando o item não tem nome. Mesma regra do FILTERS: guarda a CHAVE. */
+const KIND_LABEL: Record<MediaKind, ChaveDeTexto> = {
+  image: "bib.imagens",
+  video: "bib.videos",
+  audio: "bib.audios",
+};
+
 function formatDate(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
@@ -105,6 +112,12 @@ export default function MediaLibrary() {
   const [movingFolder, setMovingFolder] = useState("");
   const [savingFolder, setSavingFolder] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  // O item aberto no player. Assistir aqui dentro é o caminho normal: antes, a
+  // única forma de ver um vídeo era baixá-lo para a galeria do aparelho.
+  const [preview, setPreview] = useState<MediaItem | null>(null);
+  // O player tem o seu próprio "não carregou", separado de `broken`: a
+  // miniatura pode ter aparecido e o arquivo inteiro falhar mesmo assim.
+  const [previewFalhou, setPreviewFalhou] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -314,6 +327,11 @@ export default function MediaLibrary() {
     } finally {
       setDownloadingId(null);
     }
+  };
+
+  const abrirPlayer = (item: MediaItem) => {
+    setPreviewFalhou(false);
+    setPreview(item);
   };
 
   const startRename = (item: MediaItem) => {
@@ -593,7 +611,22 @@ export default function MediaLibrary() {
                   )}
                 </button>
 
-                <div className="aspect-square bg-black/30 flex items-center justify-center overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => !broken.has(item.id) && abrirPlayer(item)}
+                  disabled={broken.has(item.id)}
+                  aria-label={item.kind === "video" ? t("bib.assistir") : item.kind === "audio" ? t("bib.ouvir") : t("bib.verMaior")}
+                  className="relative w-full aspect-square bg-black/30 flex items-center justify-center overflow-hidden disabled:cursor-default"
+                >
+                  {/* O losango de play só aparece no que TEM o que tocar. Numa
+                      imagem ele prometeria um vídeo que não existe. */}
+                  {!broken.has(item.id) && (item.kind === "video" || item.kind === "audio") && (
+                    <span className="absolute inset-0 z-[1] flex items-center justify-center bg-black/25 opacity-90 group-hover:opacity-100 transition">
+                      <span className="rounded-full bg-black/60 p-2.5 backdrop-blur">
+                        <Play className="w-5 h-5 text-white fill-white" />
+                      </span>
+                    </span>
+                  )}
                   {broken.has(item.id) ? (
                     <div className="flex flex-col items-center gap-1.5 px-2 text-center">
                       <ImageOff className="w-7 h-7 text-muted-foreground" />
@@ -622,7 +655,7 @@ export default function MediaLibrary() {
                   ) : (
                     <Music className="w-10 h-10 text-muted-foreground" />
                   )}
-                </div>
+                </button>
 
                 <div className="p-2.5 space-y-1.5">
                   {editingId === item.id ? (
@@ -771,6 +804,94 @@ export default function MediaLibrary() {
       <p className="text-xs text-muted-foreground">
         <TextoRico texto={t("bib.rodape")} />
       </p>
+
+      {/* O PLAYER.
+          Existe para poder assistir aqui dentro. Antes a biblioteca mostrava o
+          primeiro quadro do vídeo e mais nada: para ver o que tinha sido
+          gerado, era preciso baixar o arquivo para a galeria do aparelho.
+
+          `playsInline` importa no iPhone: sem ele o Safari toma a tela inteira
+          e sai do aplicativo. O `key` na URL força um elemento novo a cada
+          item, senão o navegador reaproveita o anterior e continua tocando o
+          vídeo antigo. */}
+      <Dialog open={!!preview} onOpenChange={(open) => !open && setPreview(null)}>
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle className="truncate pr-6">
+              {preview?.title || (preview ? t(KIND_LABEL[preview.kind]) : "")}
+            </DialogTitle>
+          </DialogHeader>
+
+          {preview && (
+            <div className="space-y-3">
+              {previewFalhou ? (
+                <div className="rounded-lg bg-accent/20 p-6 text-center space-y-3">
+                  <ImageOff className="w-8 h-8 text-muted-foreground mx-auto" />
+                  <p className="text-sm text-muted-foreground">{t("bib.naoTocou")}</p>
+                  <Button variant="outline" size="sm" onClick={() => window.open(bestUrl(preview), "_blank", "noopener")}>
+                    <ExternalLink className="w-3.5 h-3.5 mr-1.5" />
+                    {t("bib.abrirEmAba")}
+                  </Button>
+                </div>
+              ) : preview.kind === "video" ? (
+                <video
+                  key={bestUrl(preview)}
+                  src={bestUrl(preview)}
+                  poster={preview.thumbnailUrl}
+                  controls
+                  autoPlay
+                  playsInline
+                  controlsList="nodownload"
+                  onError={() => setPreviewFalhou(true)}
+                  className="w-full max-h-[70vh] rounded-lg bg-black"
+                />
+              ) : preview.kind === "audio" ? (
+                <audio
+                  key={bestUrl(preview)}
+                  src={bestUrl(preview)}
+                  controls
+                  autoPlay
+                  onError={() => setPreviewFalhou(true)}
+                  className="w-full"
+                />
+              ) : (
+                <img
+                  key={bestUrl(preview)}
+                  src={bestUrl(preview)}
+                  alt={preview.title || ""}
+                  onError={() => setPreviewFalhou(true)}
+                  className="w-full max-h-[70vh] object-contain rounded-lg bg-black/30"
+                />
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" onClick={() => { const item = preview; setPreview(null); openInCompose(item); }}>
+                  <Send className="w-3.5 h-3.5 mr-1.5" />
+                  {t("bib.usar")}
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => copyUrl(bestUrl(preview))}>
+                  <Copy className="w-3.5 h-3.5 mr-1.5" />
+                  {t("bib.copiarLink")}
+                </Button>
+                {/* Baixar continua existindo — deixou de ser o ÚNICO jeito de ver. */}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={downloadingId === preview.id}
+                  onClick={() => handleDownload(preview)}
+                >
+                  {downloadingId === preview.id ? (
+                    <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5 mr-1.5" />
+                  )}
+                  {t("bib.baixarDica")}
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!reformatTarget} onOpenChange={(open) => !open && !reformatBusy && setReformatTarget(null)}>
         <DialogContent>
