@@ -1,9 +1,14 @@
 import { hyperframesEnabled } from "../../cf-shared/hyperframes";
 import { mediaSegura } from "../../cf-shared/hyperframesTemplates";
 import { copyToBucket, type R2Bucket } from "../../cf-shared/mediaStore";
-import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { contaDaIdentidade, identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { kvDaConta } from "../../cf-shared/kvDaConta";
 import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
 import { fetchWithTimeout, withTimeout } from "../../cf-shared/timeout";
+import { MEDIA_JOURNAL_PREFIX, MEDIA_KEY, addItems, type MediaItem } from "../../cf-shared/mediaLibrary";
+import { readList, writeList } from "../../cf-shared/kvStore";
+import { timingSafeEqual } from "../../cf-shared/session";
+import { byteplusReferences } from "../../cf-shared/byteplusReferences";
 
 interface KvNamespace {
   get(key: string): Promise<string | null>;
@@ -13,6 +18,7 @@ interface KvNamespace {
 interface Env extends AcessoEnv {
   HYPERFRAMES_ENABLED?: string;
   MCP_ACCESS_TOKEN?: string;
+  HYPERFRAMES_SECRET?: string;
   BYTEPLUS_API_KEY?: string;
   BYTEPLUS_API_BASE_URL?: string;
   BYTEPLUS_IMAGE_MODEL?: string;
@@ -25,10 +31,11 @@ type BytePlusJob = {
   id: string;
   kind: MediaKind;
   providerTaskId?: string;
-  status: "queued" | "processing" | "completed" | "failed";
+  status: "queued" | "processing" | "completed" | "failed" | "cancelled";
   prompt: string;
   url?: string;
   error?: string;
+  pollFailures?: number;
   createdAt: number;
   updatedAt: number;
 };
@@ -164,23 +171,63 @@ async function downloadToR2(env: Env, source: string, kind: MediaKind, origin: s
   return copied.url;
 }
 
-async function createImage(env: Env, prompt: string, ratio: string, model?: string): Promise<BytePlusJob> {
+function titleForLibrary(job: BytePlusJob): string {
+  const provider = job.kind === "image" ? "Seedream" : "Seedance";
+  const summary = job.prompt.replace(/\s+/g, " ").trim().slice(0, 100);
+  return summary ? `${provider} — ${summary}` : `${provider} — geração do HyperFrames Studio`;
+}
+
+/**
+ * Uma geração BytePlus só fica reaproveitável quando também entra no acervo.
+ * O registro é idempotente por URL e falhar aqui nunca invalida a mídia já
+ * entregue ao usuário.
+ */
+async function registerCompletedMedia(env: Env, job: BytePlusJob, origin: string): Promise<void> {
+  if (!env.PMIA_KV || job.status !== "completed" || !job.url) return;
+  try {
+    const mediaPrefix = `${origin.replace(/\/$/, "")}/media/`;
+    const isStoredCopy = job.url.startsWith(mediaPrefix);
+    await env.PMIA_KV.put(`${MEDIA_JOURNAL_PREFIX}${job.id}`, JSON.stringify({
+      id: job.id, url: job.url, kind: job.kind, title: job.prompt.slice(0, 120), source: "byteplus",
+      folder: "HyperFrames Studio", createdAt: new Date(job.createdAt).toISOString(),
+      storedKey: isStoredCopy ? job.url.slice(mediaPrefix.length) : undefined,
+      storedUrl: isStoredCopy ? job.url : undefined,
+    }), { expirationTtl: JOB_TTL });
+    const current = await readList<MediaItem>(env.PMIA_KV, MEDIA_KEY);
+    const next = addItems(current, [{
+      url: job.url,
+      kind: job.kind,
+      title: titleForLibrary(job),
+      source: job.kind === "image" ? "BytePlus / Seedream" : "BytePlus / Seedance",
+      folder: "HyperFrames Studio",
+      storedUrl: isStoredCopy ? job.url : undefined,
+      storedKey: isStoredCopy ? job.url.slice(mediaPrefix.length) : undefined,
+    }]);
+    if (next !== current) await writeList(env.PMIA_KV, MEDIA_KEY, next);
+  } catch (error) {
+    // A Biblioteca é um passo de conveniência; não pode transformar uma geração
+    // válida em erro para quem está criando a mídia.
+    console.warn("Não foi possível registrar a mídia BytePlus na Biblioteca.", error);
+  }
+}
+
+async function createImage(env: Env, prompt: string, ratio: string, model?: string, imageUrls: string[] = []): Promise<BytePlusJob> {
   const size = ratio === "16:9" ? "2560x1440" : ratio === "1:1" ? "1920x1920" : ratio === "4:5" ? "1728x2160" : "1440x2560";
   const payload = await byteplus(env, "/images/generations", {
     method: "POST",
-    body: JSON.stringify({ model: technicalModelId(model || env.BYTEPLUS_IMAGE_MODEL, "seedream-4-5-251128"), prompt, size, response_format: "url" }),
+    body: JSON.stringify({ model: technicalModelId(model || env.BYTEPLUS_IMAGE_MODEL, "seedream-4-5-251128"), prompt, size, response_format: "url", ...(imageUrls.length ? { image: imageUrls } : {}) }),
   });
   const url = resultUrl(payload);
   if (!url) throw new Error("BytePlus não devolveu a imagem gerada.");
   return { id: crypto.randomUUID(), kind: "image", status: "completed", prompt, url, createdAt: Date.now(), updatedAt: Date.now() };
 }
 
-async function createVideo(env: Env, prompt: string, ratio: string, duration: number, model?: string): Promise<BytePlusJob> {
+async function createVideo(env: Env, prompt: string, ratio: string, duration: number, model?: string, imageUrls: string[] = []): Promise<BytePlusJob> {
   const payload = await byteplus(env, "/contents/generations/tasks", {
     method: "POST",
     body: JSON.stringify({
       model: technicalModelId(model || env.BYTEPLUS_VIDEO_MODEL, "seedance-1-5-pro-251215"),
-      content: [{ type: "text", text: prompt }],
+      content: [{ type: "text", text: prompt }, ...imageUrls.map((url) => ({ type: "image_url", image_url: { url }, role: "first_frame" }))],
       ratio,
       duration: Math.max(2, Math.min(12, duration)),
     }),
@@ -191,7 +238,7 @@ async function createVideo(env: Env, prompt: string, ratio: string, duration: nu
 }
 
 async function refreshVideo(env: Env, job: BytePlusJob, origin: string): Promise<BytePlusJob> {
-  if (!job.providerTaskId || job.status === "completed" || job.status === "failed") return job;
+  if (!job.providerTaskId || ["completed", "failed", "cancelled"].includes(job.status)) return job;
   try {
     const payload = await byteplus(env, `/contents/generations/tasks/${encodeURIComponent(job.providerTaskId)}`, { method: "GET" });
     const status = providerStatus(payload);
@@ -205,9 +252,22 @@ async function refreshVideo(env: Env, job: BytePlusJob, origin: string): Promise
     } else {
       job.status = "processing";
     }
+    job.pollFailures = 0;
   } catch (error) {
-    job.status = "failed";
-    job.error = error instanceof Error ? error.message : "Falha ao consultar o BytePlus.";
+    const message = error instanceof Error ? error.message : "Falha ao consultar o BytePlus.";
+    const transient = /timeout|tempo limite|\b408\b|\b409\b|\b425\b|\b429\b|\b5\d\d\b|network|fetch/i.test(message);
+    job.pollFailures = (job.pollFailures || 0) + 1;
+    // Uma oscilação da BytePlus ou da rede não pode destruir um vídeo que
+    // continua sendo processado no provedor. Só encerramos erros transitórios
+    // depois de três consultas consecutivas; erros de parâmetro/acesso são
+    // definitivos e aparecem imediatamente.
+    if (!transient || job.pollFailures >= 3) {
+      job.status = "failed";
+      job.error = message;
+    } else {
+      job.status = "processing";
+      job.error = `Consulta temporariamente indisponível (${job.pollFailures}/3). Tentando novamente.`;
+    }
   }
   job.updatedAt = Date.now();
   await save(env, job);
@@ -219,45 +279,72 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   if (request.method !== "POST") return json({ error: "Método não suportado" }, 405);
   if (!hyperframesEnabled(env.HYPERFRAMES_ENABLED)) return json({ error: "HyperFrames está desligado" }, 503);
   const bearer = request.headers.get("authorization");
-  const peloMcp = !!env.MCP_ACCESS_TOKEN && bearer === `Bearer ${env.MCP_ACCESS_TOKEN}`;
+  const peloMcp = !!env.MCP_ACCESS_TOKEN && timingSafeEqual(bearer || "", `Bearer ${env.MCP_ACCESS_TOKEN}`);
   const identidade = await identificar(request, env);
   if (!peloMcp && !identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
-  // A chave da BytePlus e os trabalhos de geração são do cliente. Tudo aqui
-  // dentro recebe `env`, então o escopo é aplicado UMA vez, no env que segue
-  // adiante — em vez de em cada função que ele atravessa.
-  //
-  // Pelo token do MCP ainda não há conta: o MCP por cliente é a fase seguinte,
-  // e até lá esse caminho continua vendo o KV inteiro, como sempre viu.
-  const envDaConta: Env = { ...env, PMIA_KV: kvDoPedido(env, identidade) };
-  const configuredEnv = await appBytePlusConfig(envDaConta, podeHerdarChaveDoDono(env, identidade));
-  const missing = configured(configuredEnv);
-  if (missing) return json({ error: missing }, 503);
-
+  const internalSecret = request.headers.get("x-pmia-internal-secret") || "";
+  const requestedScope = request.headers.get("x-pmia-account-scope") || "";
+  // Comparação em tempo constante, como em toda outra porta do aplicativo
+  // (login, cron do Instagram, fila de comentários). `===` sai no primeiro
+  // byte diferente, e essa diferença de tempo, medida muitas vezes, entrega
+  // o segredo byte a byte. Estas três rotas eram as únicas fora do padrão.
+  const internalScope = peloMcp && !!env.HYPERFRAMES_SECRET && timingSafeEqual(internalSecret, env.HYPERFRAMES_SECRET)
+    ? requestedScope.trim()
+    : "";
+  const tenantId = internalScope || contaDaIdentidade(identidade) || undefined;
+  const scopedKv = tenantId ? kvDaConta(env.PMIA_KV, tenantId, { herdarGlobais: identidade?.dono }) : kvDoPedido(env, identidade);
+  const envDaConta: Env = { ...env, PMIA_KV: scopedKv };
   const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
   const action = String(body.action || "create");
+  const configuredEnv = await appBytePlusConfig(envDaConta, !internalScope && podeHerdarChaveDoDono(env, identidade));
+
+  if (action === "cancel") {
+    const id = String(body.jobId || "");
+    const raw = await configuredEnv.PMIA_KV?.get(jobKey(id));
+    if (!raw) return json({ error: "Geração não encontrada." }, 404);
+    const job = JSON.parse(raw) as BytePlusJob;
+    if (!["completed", "failed", "cancelled"].includes(job.status)) {
+      job.status = "cancelled";
+      job.error = "Geração cancelada pelo usuário.";
+      job.updatedAt = Date.now();
+      await save(configuredEnv, job);
+    }
+    return json({ job });
+  }
+
   if (action === "status") {
     const id = String(body.jobId || "");
     const raw = await configuredEnv.PMIA_KV?.get(jobKey(id));
     if (!raw) return json({ error: "Geração não encontrada." }, 404);
-    const job = await refreshVideo(configuredEnv, JSON.parse(raw) as BytePlusJob, new URL(request.url).origin);
+    const origin = new URL(request.url).origin;
+    const job = await refreshVideo(configuredEnv, JSON.parse(raw) as BytePlusJob, origin);
+    await registerCompletedMedia(configuredEnv, job, origin);
     return json({ job });
   }
 
+  const missing = configured(configuredEnv);
+  if (missing) return json({ error: missing }, 503);
+
   const kind = body.kind === "video" ? "video" : "image";
-  const prompt = String(body.prompt || "").trim().slice(0, 1800);
+  const prompt = String(body.prompt || "").trim();
   if (!prompt) return json({ error: "Informe o prompt da mídia." }, 400);
+  if (prompt.length > 12000) return json({ error: "O prompt ultrapassa 12.000 caracteres. Reduza o texto antes de gerar." }, 400);
+  let imageUrls: string[];
+  try { imageUrls = byteplusReferences(body.imageUrls, kind); }
+  catch (error) { return json({ error: (error as Error).message }, 400); }
   const ratio = ["9:16", "16:9", "1:1", "4:5"].includes(String(body.ratio)) ? String(body.ratio) : "9:16";
   const requestedModel = String(body.model || "").trim();
   const allowedModels = kind === "image" ? ["seedream-4-5-251128", "seedream-4-0-250828"] : ["seedance-1-5-pro-251215", "seedance-1-0-pro-250528", "seedance-1-0-pro-fast-251015"];
   if (requestedModel && !allowedModels.includes(requestedModel)) return json({ error: "Modelo BytePlus não permitido." }, 400);
   try {
     const job = kind === "image"
-      ? await createImage(configuredEnv, prompt, ratio, requestedModel || undefined)
-      : await createVideo(configuredEnv, prompt, ratio, Number(body.duration) || 5, requestedModel || undefined);
+      ? await createImage(configuredEnv, prompt, ratio, requestedModel || undefined, imageUrls)
+      : await createVideo(configuredEnv, prompt, ratio, Number(body.duration) || 5, requestedModel || undefined, imageUrls);
     if (job.url) job.url = await downloadToR2(configuredEnv, job.url, kind, new URL(request.url).origin, job.id);
     job.updatedAt = Date.now();
     await save(configuredEnv, job);
+    await registerCompletedMedia(configuredEnv, job, new URL(request.url).origin);
     return json({ job }, kind === "video" ? 202 : 201);
   } catch (error) {
     return json({ error: error instanceof Error ? error.message : "Não foi possível gerar a mídia no BytePlus." }, 502);

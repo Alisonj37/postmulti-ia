@@ -109,7 +109,16 @@ export const DESIGN_THEMES: DesignTheme[] = [
   },
 ];
 
-export function getDesignTheme(id?: string): DesignTheme {
+/**
+ * O tema de um id.
+ *
+ * `extra` existe para o KIT DE MARCA: um tema montado das cores do cliente não
+ * mora nesta lista fixa — ele nasce em tempo de execução, por perfil. Sem este
+ * parâmetro, escolher "Minha marca" cairia silenciosamente no primeiro tema da
+ * lista, e o carrossel sairia com a cor do aplicativo em vez da cor da marca.
+ */
+export function getDesignTheme(id?: string, extra?: DesignTheme | null): DesignTheme {
+  if (extra && extra.id === id) return extra;
   return DESIGN_THEMES.find((t) => t.id === id) || DESIGN_THEMES[0];
 }
 
@@ -184,6 +193,8 @@ function displaySize(text: string, max: number, min: number): number {
 // ────────────────────────────────────────── opções e assinatura
 
 export interface DesignSlideOptions {
+  /** Tema vindo do kit de marca, montado em tempo de execução. Ver getDesignTheme. */
+  temaExtra?: DesignTheme | null;
   type: SlideKind;
   title: string;
   body?: string;
@@ -479,7 +490,7 @@ export function getLayout(id?: string): LayoutInfo | undefined {
 
 /** Monta o HTML do slide: 1080×1080, pronto para virar PNG. */
 export function buildDesignSlide(o: DesignSlideOptions): string {
-  const theme = getDesignTheme(o.themeId);
+  const theme = getDesignTheme(o.themeId, o.temaExtra);
   const forced = getLayout(o.layoutId);
   const layout = forced && forced.kinds.includes(o.type)
     ? forced

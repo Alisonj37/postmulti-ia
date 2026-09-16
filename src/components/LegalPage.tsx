@@ -1,6 +1,9 @@
 import { Link } from "react-router-dom";
 import { ArrowLeft, Zap } from "lucide-react";
 import { LEGAL } from "@/config/legal";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import SeletorDeIdioma from "@/components/SeletorDeIdioma";
+import type { ChaveDeTexto } from "@/lib/i18n";
 
 /**
  * Casca compartilhada das páginas institucionais e legais.
@@ -19,6 +22,7 @@ export default function LegalPage({
   subtitle?: string;
   children: React.ReactNode;
 }) {
+  const { t } = useIdioma();
   return (
     <div className="min-h-screen" style={{ background: "var(--bg-base)" }}>
       <header
@@ -41,12 +45,17 @@ export default function LegalPage({
             </span>
           </Link>
           <div className="flex-1" />
+          {/* O seletor aqui não é enfeite: quem abre esta página costuma estar
+              DESLOGADO — um revisor da Meta ou do Google, ou alguém decidindo
+              se cria conta. Sem ele, essa pessoa não teria como ler a política
+              no idioma dela. */}
+          <SeletorDeIdioma />
           <Link
             to="/"
             className="flex items-center gap-1.5 text-sm text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition shrink-0"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span className="hidden sm:inline">Voltar ao início</span>
+            <span className="hidden sm:inline">{t("legal.voltar")}</span>
           </Link>
         </div>
       </header>
@@ -60,7 +69,7 @@ export default function LegalPage({
         </h1>
         {subtitle && <p className="mt-2 text-[var(--text-secondary)]">{subtitle}</p>}
         <p className="mt-3 text-xs text-[var(--text-muted)]">
-          Última atualização: {LEGAL.lastUpdated}
+          {t("legal.ultimaAtualizacao", { data: LEGAL.lastUpdated })}
         </p>
 
         <div className="mt-8 space-y-7 text-[15px] leading-relaxed text-[var(--text-secondary)]">
@@ -74,16 +83,17 @@ export default function LegalPage({
 }
 
 const LINKS = [
-  { to: "/sobre", label: "Sobre nós" },
-  { to: "/faq", label: "Perguntas frequentes" },
-  { to: "/privacidade", label: "Política de Privacidade" },
-  { to: "/termos", label: "Termos de Uso" },
-  { to: "/cookies", label: "Política de Cookies" },
-  { to: "/exclusao-de-dados", label: "Exclusão de Dados" },
-  { to: "/contato", label: "Contato" },
-];
+  { to: "/sobre", label: "legal.link.sobre" },
+  { to: "/faq", label: "legal.link.faq" },
+  { to: "/privacidade", label: "legal.link.privacidade" },
+  { to: "/termos", label: "legal.link.termos" },
+  { to: "/cookies", label: "legal.link.cookies" },
+  { to: "/exclusao-de-dados", label: "legal.link.exclusao" },
+  { to: "/contato", label: "legal.link.contato" },
+] as const satisfies readonly { to: string; label: ChaveDeTexto }[];
 
 export function LegalFooter() {
+  const { t } = useIdioma();
   return (
     <footer className="border-t mt-4" style={{ borderColor: "var(--border-subtle)" }}>
       <div className="max-w-3xl mx-auto px-4 sm:px-6 py-8">
@@ -94,13 +104,13 @@ export function LegalFooter() {
               to={l.to}
               className="text-sm text-[var(--text-secondary)] hover:text-[var(--accent-primary)] transition"
             >
-              {l.label}
+              {t(l.label)}
             </Link>
           ))}
         </nav>
         <p className="mt-5 text-xs text-[var(--text-muted)]">
           © {new Date().getFullYear()} {LEGAL.legalEntity}
-          {LEGAL.taxId && ` · ${LEGAL.taxId}`} · Todos os direitos reservados.
+          {LEGAL.taxId && ` · ${LEGAL.taxId}`} · {t("legal.direitos")}
         </p>
       </div>
     </footer>

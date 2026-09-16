@@ -47,6 +47,14 @@ export interface Identidade {
   conta: ContaPublica | null;
   dono: boolean;
   veredito: VeredictoDaConta;
+  /**
+   * Esta instalação consegue reconhecer ALGUÉM como dono?
+   *
+   * É `false` quando PMIA_DONO_EMAIL não está configurada — e aí `dono` é
+   * falso para todo mundo, inclusive para quem administra o produto. Ver
+   * `planoEfetivo`, que é quem usa isto para não trancar ninguém nesse estado.
+   */
+  donoConfigurado: boolean;
 }
 
 const DONO: VeredictoDaConta = { liberado: true, motivo: "ativa", texto: "Sessão do dono." };
@@ -62,7 +70,9 @@ export async function identificar(request: Request, env: AcessoEnv): Promise<Ide
   const sessao = await sessaoDaRequisicao(request, env);
   if (!sessao) return null;
 
-  if (!sessao.uid) return { conta: null, dono: true, veredito: DONO };
+  const donoConfigurado = Boolean((env.PMIA_DONO_EMAIL || "").trim());
+
+  if (!sessao.uid) return { conta: null, dono: true, veredito: DONO, donoConfigurado };
 
   const conta = await lerConta(env.PMIA_KV, sessao.uid);
   if (!conta) return null;
@@ -72,6 +82,7 @@ export async function identificar(request: Request, env: AcessoEnv): Promise<Ide
     conta: semSegredos(conta),
     dono,
     veredito: dono ? DONO : avaliarConta(conta),
+    donoConfigurado,
   };
 }
 

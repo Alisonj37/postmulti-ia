@@ -5,7 +5,8 @@
 // o veredito mesmo quando o acesso está bloqueado — um 403 aqui deixaria a tela
 // sem ter o que explicar.
 
-import { contasHabilitadas, identificar, type AcessoEnv } from "../../cf-shared/acesso";
+import { contasHabilitadas, identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { lerUso, limitesDaConta, mesDe } from "../../cf-shared/limitesDoPlano";
 import { autenticar, lerConta, semSegredos, trocarSenha } from "../../cf-shared/contas";
 
 type Env = AcessoEnv;
@@ -31,7 +32,12 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   if (!identidade) return json({ error: "Não autorizado — entre na sua conta." }, 401);
 
   if (request.method === "GET") {
-    return json({ contas: true, ...identidade });
+    // O uso do mês vai junto. Sem isto, a pessoa só descobre o teto ao ser
+    // barrada — e barrar sem mostrar o quanto já foi gasto vira suporte, não
+    // venda.
+    const limites = limitesDaConta(identidade.conta?.plano);
+    const uso = await lerUso(kvDoPedido(env, identidade));
+    return json({ contas: true, ...identidade, limites, uso, mes: mesDe() });
   }
 
   if (request.method === "POST") {

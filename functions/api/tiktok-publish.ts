@@ -9,6 +9,7 @@
 //   POST { accountId, publishId }                       -> consulta o andamento
 
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { contarPublicacao, recusaDePublicacao } from "../../cf-shared/travaDeLimite";
 import { readList, writeList, type KVNamespace } from "../../cf-shared/kvStore";
 import {
   TIKTOK_AUDIT_NOTICE,
@@ -104,6 +105,9 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       // respeita a escolha e, se o TikTok recusar, o erro dele chega inteiro.
     }
 
+    const recusa = await recusaDePublicacao(kv, identidade, ["tiktok"]);
+    if (recusa) return recusa;
+
     const { publishId, warnings } = await publishVideo(
       accessToken,
       body.videoUrl.trim(),
@@ -116,6 +120,8 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       },
       privacyOptions,
     );
+
+    await contarPublicacao(kv, identidade, ["tiktok"]);
 
     return json({
       ok: true,

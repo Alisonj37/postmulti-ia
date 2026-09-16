@@ -26,6 +26,7 @@ import {
   probeWarnings,
   resolveRenderProfile,
 } from "./renderProfile.mjs";
+import { audioMixStage, fetchPublicAudio, finiteAudioInputArgs } from "./audioMix.mjs";
 
 const PORT = Number(process.env.PORT || 8080);
 
@@ -39,7 +40,11 @@ const TMP_ROOT = "/tmp/postmulti";
  * nunca volta para a fila. O valor é generoso porque render é lento por
  * natureza; o que não pode é ser infinito.
  */
-const RENDER_TIMEOUT_MS = 10 * 60 * 1000;
+// O render agora é disparado por Queue/Worker, não por uma requisição Pages.
+// Em standard-4, um final vertical de 60s mediu pouco mais de 10 minutos; o
+// teto antigo matava um trabalho saudável perto do fim. Quatorze minutos
+// cobrem 60s mantendo um limite finito para Chrome realmente travado.
+const RENDER_TIMEOUT_MS = 14 * 60 * 1000;
 const MAX_BUNDLED_FILE_BYTES = 16 * 1024 * 1024;
 
 /**
@@ -131,6 +136,19 @@ async function probeOutput(outputPath) {
   return parseFfprobe(JSON.parse(result.stdout));
 }
 
+async function measuredAudioDuration(bytes) {
+  const file = path.join(TMP_ROOT, `tts-${randomUUID()}.mp3`);
+  await mkdir(TMP_ROOT, { recursive: true });
+  try {
+    await writeFile(file, bytes);
+    const result = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", file], { timeoutMs: 15_000 });
+    const seconds = Number(result.stdout.trim());
+    return result.code === 0 && Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
+  } finally {
+    await rm(file, { force: true }).catch(() => {});
+  }
+}
+
 function progressFromOutput(text) {
   let latest = null;
   const framePattern = /(?:Capturing|Streaming|composite) frame\s+(\d+)\/(\d+)/gi;
@@ -143,7 +161,7 @@ function progressFromOutput(text) {
 }
 
 /**
- * O HyperFrames 0.8.17 tem um defeito no mux interno quando a composição
+ * Versões anteriores do HyperFrames têm um defeito no mux interno quando a composição
  * contém <audio>: os quadros são capturados, mas a etapa final pode truncar ou
  * nunca terminar. A composição manda um manifesto JSON; capturamos vídeo puro
  * e criamos a única faixa AAC aqui, com FFmpeg.
@@ -183,6 +201,7 @@ function audioManifest(html, totalSeconds) {
       start: Math.min(start, totalSeconds),
       duration: Math.min(duration, totalSeconds),
       volume: Number.isFinite(volume) ? Math.max(0, Math.min(volume, 2)) : 1,
+      kind: item?.kind === "narration" || item?.kind === "music" ? item.kind : "media",
       loop: item?.loop === true,
     };
   }).filter((track) => track.duration > 0 && track.start < totalSeconds);
@@ -204,7 +223,7 @@ async function downloadAudio(track, destination, projectDir) {
   const control = new AbortController();
   const alarm = setTimeout(() => control.abort(), 60_000);
   try {
-    const response = await fetch(track.src, { signal: control.signal });
+    const response = await fetchPublicAudio(track.src, { signal: control.signal });
     if (!response.ok) throw new Error(`não respondeu (${response.status})`);
     const advertised = Number(response.headers.get("content-length") || 0);
     if (advertised > MAX_AUDIO_BYTES) throw new Error("passa de 32 MiB");
@@ -226,10 +245,11 @@ async function muxAudio(videoPath, tracks, totalSeconds, profile, workDir, outpu
     localTracks.push({ ...track, file });
   }
 
-  const args = ["-hide_banner", "-loglevel", "error", "-y", "-i", videoPath];
+  const args = ["-nostdin", "-hide_banner", "-loglevel", "error", "-y", "-i", videoPath];
   for (const track of localTracks) {
-    if (track.loop) args.push("-stream_loop", "-1");
-    args.push("-i", track.file);
+    // Cada entrada recebe o próprio -t. Só atrim na saída não encerra o
+    // demuxer de uma música em loop e foi isso que deixava o job infinito.
+    args.push(...finiteAudioInputArgs(track, track.file));
   }
   // Uma faixa de silêncio com duração exata mantém a stream AAC até o último
   // quadro sem depender de apad — a combinação apad+adelay quebra no FFmpeg 7.
@@ -253,6 +273,9 @@ async function muxAudio(videoPath, tracks, totalSeconds, profile, workDir, outpu
     "-c:a", "aac",
     "-ar", String(profile.audioSampleRate),
     "-b:a", profile.audioBitrate,
+    // Segunda trava: mesmo que um codec ignore o limite da entrada, o mux
+    // encerra junto do vídeo e nunca fica esperando uma faixa em loop.
+    "-shortest",
     "-t", totalSeconds.toFixed(3),
     "-movflags", "+faststart",
     outputPath,
@@ -371,7 +394,7 @@ async function renderJob(body, aoProgredir) {
     const totalSeconds = rawProbe.duration && rawProbe.duration > 0 ? rawProbe.duration : Number(body.durationSeconds) || 10;
     const tracks = audioManifest(body.html, totalSeconds);
 
-    aoProgredir?.(tracks.length ? "mixando narração e música" : "finalizando codec", "rendering", 92);
+    aoProgredir?.(tracks.length ? audioMixStage(tracks) : "finalizando codec", "rendering", 92);
     if (tracks.length) {
       await muxAudio(rawPath, tracks, totalSeconds, profile, workDir, outPath);
     } else {
@@ -471,12 +494,15 @@ const server = createServer(async (req, res) => {
 
     try {
       const r = await narrar(texto, String(body.voice || VOZ_PADRAO));
+      const measuredSeconds = await measuredAudioDuration(r.mp3);
       json(200, {
         audioBase64: r.mp3.toString("base64"),
         contentType: "audio/mpeg",
         bytes: r.mp3.byteLength,
         voice: r.voz,
-        seconds: r.segundos,
+        // A última WordBoundary pode terminar antes do padding real do MP3.
+        // A duração medida impede que a sílaba/fade final seja cortada.
+        seconds: Math.max(r.segundos, measuredSeconds),
         words: r.palavras,
         captions: r.legendas,
       });

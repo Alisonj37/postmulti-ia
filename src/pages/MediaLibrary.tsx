@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import {
   Images, Loader2, RefreshCw, Trash2, Search, Download, Copy, Send,
   Film, Music, ImageIcon, CheckSquare, Square, X, ImageOff, HardDrive, CloudOff, ShieldCheck, Crop,
-  Upload, Pencil, Check, FolderOpen,
+  Upload, Pencil, Check, FolderOpen, Play, ExternalLink,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,6 +11,9 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import { TextoRico } from "@/components/TextoRico";
+import type { ChaveDeTexto } from "@/lib/i18n";
 import {
   listMedia,
   deleteMedia,
@@ -27,6 +30,7 @@ import { suggestFileName, TITLE_MAX, FOLDER_MAX, listFolders } from "../../cf-sh
 import { formatBytes } from "../../cf-shared/mediaStore";
 import { reformatImage, SMART_CROP_FORMATS } from "@/services/smartCropService";
 import { uploadMedia } from "@/services/cloudinaryService";
+import { CabecalhoDaPagina } from "@/components/CascaDaPagina";
 
 /**
  * Acervo de tudo que o aplicativo gerou ou recebeu.
@@ -39,17 +43,25 @@ import { uploadMedia } from "@/services/cloudinaryService";
 
 type Filter = "all" | MediaKind;
 
-const FILTERS: { id: Filter; label: string }[] = [
-  { id: "all", label: "Tudo" },
-  { id: "image", label: "Imagens" },
-  { id: "video", label: "Vídeos" },
-  { id: "audio", label: "Áudios" },
+// Guarda a CHAVE: constante de módulo roda antes de existir idioma escolhido.
+const FILTERS: { id: Filter; label: ChaveDeTexto }[] = [
+  { id: "all", label: "bib.tudo" },
+  { id: "image", label: "bib.imagens" },
+  { id: "video", label: "bib.videos" },
+  { id: "audio", label: "bib.audios" },
 ];
 
 const KIND_ICON: Record<MediaKind, typeof ImageIcon> = {
   image: ImageIcon,
   video: Film,
   audio: Music,
+};
+
+/** Título do player quando o item não tem nome. Mesma regra do FILTERS: guarda a CHAVE. */
+const KIND_LABEL: Record<MediaKind, ChaveDeTexto> = {
+  image: "bib.imagens",
+  video: "bib.videos",
+  audio: "bib.audios",
 };
 
 function formatDate(iso: string): string {
@@ -59,6 +71,7 @@ function formatDate(iso: string): string {
 }
 
 export default function MediaLibrary() {
+  const { t } = useIdioma();
   const navigate = useNavigate();
   const [items, setItems] = useState<MediaItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -99,6 +112,12 @@ export default function MediaLibrary() {
   const [movingFolder, setMovingFolder] = useState("");
   const [savingFolder, setSavingFolder] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  // O item aberto no player. Assistir aqui dentro é o caminho normal: antes, a
+  // única forma de ver um vídeo era baixá-lo para a galeria do aparelho.
+  const [preview, setPreview] = useState<MediaItem | null>(null);
+  // O player tem o seu próprio "não carregou", separado de `broken`: a
+  // miniatura pode ter aparecido e o arquivo inteiro falhar mesmo assim.
+  const [previewFalhou, setPreviewFalhou] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -160,10 +179,10 @@ export default function MediaLibrary() {
     try {
       const remaining = await deleteMedia([...selected]);
       setItems(remaining);
-      toast.success(`${selected.size} item(ns) apagado(s)`);
+      toast.success(t("bib.apagados", { quantos: selected.size }));
       clearSelection();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao apagar");
+      toast.error(err instanceof Error ? err.message : t("bib.erroApagar"));
     } finally {
       setDeleting(false);
     }
@@ -177,12 +196,12 @@ export default function MediaLibrary() {
       setItems(r.items);
       // O servidor copia um número limitado por chamada; dizer quantos ficaram
       // evita a impressão de que o botão não fez nada.
-      const parts = [`${r.copied} cópia(s) guardada(s)`];
-      if (r.pending > 0) parts.push(`${r.pending} na fila — clique de novo`);
-      if (r.errors.length > 0) parts.push(`${r.errors.length} falhou/falharam`);
+      const parts = [t("bib.copiasGuardadas", { quantas: r.copied })];
+      if (r.pending > 0) parts.push(t("bib.naFila", { quantas: r.pending }));
+      if (r.errors.length > 0) parts.push(t("bib.falharam", { quantas: r.errors.length }));
       toast.success(parts.join(" · "));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao guardar as cópias");
+      toast.error(err instanceof Error ? err.message : t("bib.erroGuardarCopias"));
     } finally {
       setCopying(false);
     }
@@ -204,7 +223,7 @@ export default function MediaLibrary() {
   const handleReformat = async () => {
     if (!reformatTarget) return;
     if (reformatFormats.size === 0) {
-      toast.error("Escolha ao menos um formato");
+      toast.error(t("bib.escolhaFormato"));
       return;
     }
     setReformatBusy(true);
@@ -222,10 +241,10 @@ export default function MediaLibrary() {
         }))
       );
       setItems(saved);
-      toast.success(`${images.length} formato(s) adicionado(s) à biblioteca — recorte com IA (g_auto).`);
+      toast.success(t("bib.formatosAdicionados", { quantos: images.length }));
       setReformatTarget(null);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao reformatar a imagem", { duration: 9000 });
+      toast.error(err instanceof Error ? err.message : t("bib.erroReformatar"), { duration: 9000 });
     } finally {
       setReformatBusy(false);
     }
@@ -262,11 +281,11 @@ export default function MediaLibrary() {
           setItems(saved);
           ok++;
         } catch (err) {
-          failures.push(`${file.name}: ${err instanceof Error ? err.message : "falhou"}`);
+          failures.push(`${file.name}: ${err instanceof Error ? err.message : t("bib.falhou")}`);
         }
         setUploading((n) => n - 1);
       }
-      if (ok > 0) toast.success(`${ok} arquivo(s) enviado(s) para a biblioteca`);
+      if (ok > 0) toast.success(t("bib.enviados", { quantos: ok }));
       // Um arquivo que falhou não pode sumir em silêncio no meio de um lote.
       if (failures.length > 0) toast.error(failures.join(" · "), { duration: 12000 });
     } finally {
@@ -299,15 +318,20 @@ export default function MediaLibrary() {
       a.click();
       a.remove();
       URL.revokeObjectURL(objectUrl);
-      toast.success(`Baixado como ${name}`);
+      toast.success(t("bib.baixadoComo", { nome: name }));
     } catch {
       window.open(url, "_blank", "noopener");
-      toast.info("A origem não deixou baixar direto — abri numa aba nova para você salvar por lá.", {
+      toast.info(t("bib.semDownloadDireto"), {
         duration: 9000,
       });
     } finally {
       setDownloadingId(null);
     }
+  };
+
+  const abrirPlayer = (item: MediaItem) => {
+    setPreviewFalhou(false);
+    setPreview(item);
   };
 
   const startRename = (item: MediaItem) => {
@@ -326,10 +350,10 @@ export default function MediaLibrary() {
     setSavingTitle(true);
     try {
       setItems(await renameMedia(editingId, editingTitle));
-      toast.success("Título salvo");
+      toast.success(t("bib.tituloSalvo"));
       setEditingId(null);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao renomear");
+      toast.error(err instanceof Error ? err.message : t("bib.erroRenomear"));
     } finally {
       setSavingTitle(false);
     }
@@ -350,10 +374,10 @@ export default function MediaLibrary() {
     setSavingFolder(true);
     try {
       setItems(await moveMedia(movingId, movingFolder));
-      toast.success("Pasta atualizada");
+      toast.success(t("bib.pastaAtualizada"));
       setMovingId(null);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao mover");
+      toast.error(err instanceof Error ? err.message : t("bib.erroMover"));
     } finally {
       setSavingFolder(false);
     }
@@ -365,9 +389,9 @@ export default function MediaLibrary() {
   const copyUrl = async (url: string) => {
     try {
       await navigator.clipboard.writeText(url);
-      toast.success("Link copiado");
+      toast.success(t("bib.linkCopiado"));
     } catch {
-      toast.error("Não consegui copiar o link");
+      toast.error(t("bib.erroCopiar"));
     }
   };
 
@@ -381,24 +405,20 @@ export default function MediaLibrary() {
 
   return (
     <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
-            <Images className="w-6 h-6 text-primary" />
-            Biblioteca de Mídia
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Tudo que você gerou ou enviou fica aqui para reaproveitar.
-          </p>
-        </div>
+      <CabecalhoDaPagina
+        titulo={t("bib.titulo")}
+        subtitulo={t("bib.subtitulo")}
+        Icone={Images}
+      />
+      <div className="flex flex-wrap items-center justify-end gap-3">
         <div className="flex flex-wrap gap-2 items-center">
         <div className="relative">
           <FolderOpen className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={uploadFolder}
             onChange={(e) => setUploadFolder(e.target.value.slice(0, FOLDER_MAX))}
-            placeholder="Pasta (opcional)"
-            title="Nome do projeto/pasta para os próximos arquivos enviados — ex.: Frutas em Cena"
+            placeholder={t("bib.pastaOpcional")}
+            title={t("bib.pastaDica")}
             className="pl-7 h-9 w-40 bg-accent/30 border-border text-xs"
           />
         </div>
@@ -432,10 +452,10 @@ export default function MediaLibrary() {
           onClick={() => audioUploadRef.current?.click()}
           disabled={uploading > 0}
           className="gap-2"
-          title="Enviar um áudio (abre os arquivos do aparelho, não a galeria)"
+          title={t("bib.audioDica")}
         >
           <Music className="w-4 h-4" />
-          Áudio
+          {t("bib.audio")}
         </Button>
         <input
           ref={audioUploadRef}
@@ -456,12 +476,12 @@ export default function MediaLibrary() {
             disabled={copying}
           >
             {copying ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <HardDrive className="w-4 h-4 mr-2" />}
-            Guardar cópias ({withoutCopy(items).length})
+            {t("bib.guardarCopias", { quantas: withoutCopy(items).length })}
           </Button>
         )}
         <Button variant="outline" size="sm" onClick={load} disabled={loading}>
           {loading ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <RefreshCw className="w-4 h-4 mr-2" />}
-          Atualizar
+          {t("bib.atualizar")}
         </Button>
         </div>
       </div>
@@ -470,10 +490,7 @@ export default function MediaLibrary() {
         <div className="glass rounded-xl p-4 flex items-start gap-3">
           <CloudOff className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
           <p className="text-xs text-muted-foreground leading-relaxed">
-            <strong className="text-foreground">Guardando só os links.</strong> Para o aplicativo manter
-            uma cópia própria de cada arquivo, crie um bucket R2 na Cloudflare e ligue-o a este projeto
-            com o nome <code>PMIA_MEDIA</code> (Settings → Functions → R2 bucket bindings). Enquanto isso,
-            um item deixa de abrir se o serviço de origem apagar o arquivo.
+            <TextoRico texto={t("bib.soLinks")} />
           </p>
         </div>
       )}
@@ -493,7 +510,7 @@ export default function MediaLibrary() {
                     : "bg-accent/30 text-muted-foreground hover:text-foreground"
                 )}
               >
-                {f.label} ({count})
+                {t(f.label)} ({count})
               </button>
             );
           })}
@@ -502,10 +519,10 @@ export default function MediaLibrary() {
               value={folderFilter}
               onChange={(e) => setFolderFilter(e.target.value)}
               className="h-8 px-2.5 rounded-lg text-xs font-medium bg-accent/30 text-muted-foreground border-0 focus:outline-none focus:ring-1 focus:ring-primary"
-              title="Filtrar por pasta/projeto"
+              title={t("bib.filtrarPasta")}
             >
-              <option value="">Todas as pastas</option>
-              <option value="__none__">Sem pasta</option>
+              <option value="">{t("bib.todasPastas")}</option>
+              <option value="__none__">{t("bib.semPasta")}</option>
               {folders.map((f) => (
                 <option key={f} value={f}>
                   {f}
@@ -518,7 +535,7 @@ export default function MediaLibrary() {
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Buscar por título ou origem"
+              placeholder={t("bib.buscar")}
               className="pl-8 h-9 bg-accent/30 border-border text-sm"
             />
           </div>
@@ -527,14 +544,14 @@ export default function MediaLibrary() {
         {selected.size > 0 && (
           <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-border">
             <span className="text-xs text-muted-foreground mt-2">
-              {selected.size} selecionado(s)
+              {t("bib.selecionados", { quantos: selected.size })}
             </span>
             <div className="flex gap-2 mt-2 ml-auto">
               <Button variant="ghost" size="sm" className="text-xs" onClick={clearSelection}>
-                <X className="w-3 h-3 mr-1" /> Limpar
+                <X className="w-3 h-3 mr-1" /> {t("bib.limpar")}
               </Button>
               <Button variant="outline" size="sm" className="text-xs" onClick={selectAllVisible}>
-                <CheckSquare className="w-3 h-3 mr-1" /> Selecionar visíveis
+                <CheckSquare className="w-3 h-3 mr-1" /> {t("bib.selecionarVisiveis")}
               </Button>
               <Button
                 variant={confirming ? "destructive" : "outline"}
@@ -544,7 +561,7 @@ export default function MediaLibrary() {
                 disabled={deleting}
               >
                 {deleting ? (
-                  <><Loader2 className="w-3 h-3 mr-1 animate-spin" /> Apagando...</>
+                  <><Loader2 className="w-3 h-3 mr-1 animate-spin" /> {t("bib.apagando")}</>
                 ) : confirming ? (
                   <><Trash2 className="w-3 h-3 mr-1" /> Confirmar: apagar {selected.size}</>
                 ) : (
@@ -565,8 +582,8 @@ export default function MediaLibrary() {
           <Images className="w-10 h-10 text-muted-foreground mx-auto mb-3 opacity-50" />
           <p className="text-sm text-muted-foreground">
             {items.length === 0
-              ? "A biblioteca está vazia. Gere uma imagem, um vídeo ou um carrossel — a partir de agora tudo é guardado aqui automaticamente."
-              : "Nenhum item bate com esse filtro."}
+              ? t("bib.vazia")
+              : t("bib.semFiltro")}
           </p>
         </div>
       ) : (
@@ -594,12 +611,27 @@ export default function MediaLibrary() {
                   )}
                 </button>
 
-                <div className="aspect-square bg-black/30 flex items-center justify-center overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => !broken.has(item.id) && abrirPlayer(item)}
+                  disabled={broken.has(item.id)}
+                  aria-label={item.kind === "video" ? t("bib.assistir") : item.kind === "audio" ? t("bib.ouvir") : t("bib.verMaior")}
+                  className="relative w-full aspect-square bg-black/30 flex items-center justify-center overflow-hidden disabled:cursor-default"
+                >
+                  {/* O losango de play só aparece no que TEM o que tocar. Numa
+                      imagem ele prometeria um vídeo que não existe. */}
+                  {!broken.has(item.id) && (item.kind === "video" || item.kind === "audio") && (
+                    <span className="absolute inset-0 z-[1] flex items-center justify-center bg-black/25 opacity-90 group-hover:opacity-100 transition">
+                      <span className="rounded-full bg-black/60 p-2.5 backdrop-blur">
+                        <Play className="w-5 h-5 text-white fill-white" />
+                      </span>
+                    </span>
+                  )}
                   {broken.has(item.id) ? (
                     <div className="flex flex-col items-center gap-1.5 px-2 text-center">
                       <ImageOff className="w-7 h-7 text-muted-foreground" />
                       <span className="text-[10px] text-muted-foreground leading-tight">
-                        Arquivo indisponível na origem
+                        {t("bib.indisponivel")}
                       </span>
                     </div>
                   ) : item.kind === "image" ? (
@@ -623,7 +655,7 @@ export default function MediaLibrary() {
                   ) : (
                     <Music className="w-10 h-10 text-muted-foreground" />
                   )}
-                </div>
+                </button>
 
                 <div className="p-2.5 space-y-1.5">
                   {editingId === item.id ? (
@@ -637,14 +669,14 @@ export default function MediaLibrary() {
                           if (e.key === "Enter") commitRename();
                           if (e.key === "Escape") setEditingId(null);
                         }}
-                        placeholder="Nome do arquivo"
+                        placeholder={t("bib.nomeArquivo")}
                         className="h-7 text-xs bg-background/60 border-border px-1.5"
                       />
                       <button
                         onClick={commitRename}
                         disabled={savingTitle}
                         className="p-1 rounded bg-primary/20 text-primary hover:bg-primary/30 transition shrink-0"
-                        title="Salvar título"
+                        title={t("bib.salvarTitulo")}
                       >
                         {savingTitle ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
                       </button>
@@ -653,7 +685,7 @@ export default function MediaLibrary() {
                     <button
                       onClick={() => startRename(item)}
                       className="group/title w-full text-left flex items-start gap-1 min-h-[2rem]"
-                      title="Clique para dar um nome a este arquivo"
+                      title={t("bib.cliqueNome")}
                     >
                       <span
                         className={cn(
@@ -661,7 +693,7 @@ export default function MediaLibrary() {
                           item.title ? "text-foreground" : "text-muted-foreground italic"
                         )}
                       >
-                        {item.title || "Sem título"}
+                        {item.title || t("bib.semTitulo")}
                       </span>
                       <Pencil className="w-3 h-3 mt-0.5 shrink-0 text-muted-foreground opacity-0 group-hover/title:opacity-100 group-hover:opacity-60 transition" />
                     </button>
@@ -682,14 +714,14 @@ export default function MediaLibrary() {
                           if (e.key === "Enter") commitMove();
                           if (e.key === "Escape") setMovingId(null);
                         }}
-                        placeholder="Nome da pasta"
+                        placeholder={t("bib.nomePasta")}
                         className="h-6 text-[10px] bg-background/60 border-border px-1.5"
                       />
                       <button
                         onClick={commitMove}
                         disabled={savingFolder}
                         className="p-1 rounded bg-primary/20 text-primary hover:bg-primary/30 transition shrink-0"
-                        title="Salvar pasta"
+                        title={t("bib.salvarPasta")}
                       >
                         {savingFolder ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
                       </button>
@@ -698,16 +730,16 @@ export default function MediaLibrary() {
                     <button
                       onClick={() => startMove(item)}
                       className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-foreground transition"
-                      title="Clique para mudar a pasta/projeto"
+                      title={t("bib.cliquePasta")}
                     >
                       <FolderOpen className="w-3 h-3 shrink-0" />
-                      <span className={cn("truncate", !item.folder && "italic")}>{item.folder || "Sem pasta"}</span>
+                      <span className={cn("truncate", !item.folder && "italic")}>{item.folder || t("bib.semPasta")}</span>
                     </button>
                   )}
                   <div className="flex items-center gap-1.5 text-[10px]">
                     {item.storedUrl ? (
-                      <span className="flex items-center gap-1 text-emerald-500" title="Cópia guardada no seu armazenamento">
-                        <ShieldCheck className="w-3 h-3" /> Cópia guardada
+                      <span className="flex items-center gap-1 text-emerald-500" title={t("bib.copiaGuardadaDica")}>
+                        <ShieldCheck className="w-3 h-3" /> {t("bib.copiaGuardada")}
                         {item.bytes ? <span className="text-muted-foreground">· {formatBytes(item.bytes)}</span> : null}
                       </span>
                     ) : storageReady ? (
@@ -715,13 +747,13 @@ export default function MediaLibrary() {
                         onClick={() => handleCopy([item.id])}
                         disabled={copying}
                         className="flex items-center gap-1 text-amber-500 hover:underline"
-                        title="Baixar e guardar uma cópia própria deste arquivo"
+                        title={t("bib.guardarCopiaDica")}
                       >
-                        <HardDrive className="w-3 h-3" /> Guardar cópia
+                        <HardDrive className="w-3 h-3" /> {t("bib.guardarCopia")}
                       </button>
                     ) : (
                       <span className="flex items-center gap-1 text-muted-foreground">
-                        <CloudOff className="w-3 h-3" /> Só o link
+                        <CloudOff className="w-3 h-3" /> {t("bib.soOLink")}
                       </span>
                     )}
                   </div>
@@ -729,15 +761,15 @@ export default function MediaLibrary() {
                     <button
                       onClick={() => openInCompose(item)}
                       className="flex-1 text-[10px] py-1.5 rounded bg-primary/15 text-primary hover:bg-primary/25 transition flex items-center justify-center gap-1"
-                      title="Usar num post novo"
+                      title={t("bib.usarDica")}
                     >
-                      <Send className="w-3 h-3" /> Usar
+                      <Send className="w-3 h-3" /> {t("bib.usar")}
                     </button>
                     {item.kind === "image" && (
                       <button
                         onClick={() => openReformatDialog(item)}
                         className="p-1.5 rounded bg-accent/40 hover:bg-accent text-muted-foreground transition"
-                        title="Adaptar pra cada formato de rede (recorte com IA)"
+                        title={t("bib.adaptarDica")}
                       >
                         <Crop className="w-3 h-3" />
                       </button>
@@ -745,7 +777,7 @@ export default function MediaLibrary() {
                     <button
                       onClick={() => copyUrl(bestUrl(item))}
                       className="p-1.5 rounded bg-accent/40 hover:bg-accent text-muted-foreground transition"
-                      title="Copiar link"
+                      title={t("bib.copiarLink")}
                     >
                       <Copy className="w-3 h-3" />
                     </button>
@@ -753,7 +785,7 @@ export default function MediaLibrary() {
                       onClick={() => handleDownload(item)}
                       disabled={downloadingId === item.id}
                       className="p-1.5 rounded bg-accent/40 hover:bg-accent text-muted-foreground transition"
-                      title="Baixar para o dispositivo"
+                      title={t("bib.baixarDica")}
                     >
                       {downloadingId === item.id ? (
                         <Loader2 className="w-3 h-3 animate-spin" />
@@ -770,18 +802,104 @@ export default function MediaLibrary() {
       )}
 
       <p className="text-xs text-muted-foreground">
-        Com o armazenamento ligado, cada peça ganha uma <strong>cópia própria</strong> que continua no ar
-        mesmo depois de o link do gerador expirar — é essa cópia que o botão "Usar" leva para o post.
-        Itens marcados como "Só o link" dependem do serviço de origem.
+        <TextoRico texto={t("bib.rodape")} />
       </p>
+
+      {/* O PLAYER.
+          Existe para poder assistir aqui dentro. Antes a biblioteca mostrava o
+          primeiro quadro do vídeo e mais nada: para ver o que tinha sido
+          gerado, era preciso baixar o arquivo para a galeria do aparelho.
+
+          `playsInline` importa no iPhone: sem ele o Safari toma a tela inteira
+          e sai do aplicativo. O `key` na URL força um elemento novo a cada
+          item, senão o navegador reaproveita o anterior e continua tocando o
+          vídeo antigo. */}
+      <Dialog open={!!preview} onOpenChange={(open) => !open && setPreview(null)}>
+        <DialogContent className="max-w-3xl">
+          <DialogHeader>
+            <DialogTitle className="truncate pr-6">
+              {preview?.title || (preview ? t(KIND_LABEL[preview.kind]) : "")}
+            </DialogTitle>
+          </DialogHeader>
+
+          {preview && (
+            <div className="space-y-3">
+              {previewFalhou ? (
+                <div className="rounded-lg bg-accent/20 p-6 text-center space-y-3">
+                  <ImageOff className="w-8 h-8 text-muted-foreground mx-auto" />
+                  <p className="text-sm text-muted-foreground">{t("bib.naoTocou")}</p>
+                  <Button variant="outline" size="sm" onClick={() => window.open(bestUrl(preview), "_blank", "noopener")}>
+                    <ExternalLink className="w-3.5 h-3.5 mr-1.5" />
+                    {t("bib.abrirEmAba")}
+                  </Button>
+                </div>
+              ) : preview.kind === "video" ? (
+                <video
+                  key={bestUrl(preview)}
+                  src={bestUrl(preview)}
+                  poster={preview.thumbnailUrl}
+                  controls
+                  autoPlay
+                  playsInline
+                  controlsList="nodownload"
+                  onError={() => setPreviewFalhou(true)}
+                  className="w-full max-h-[70vh] rounded-lg bg-black"
+                />
+              ) : preview.kind === "audio" ? (
+                <audio
+                  key={bestUrl(preview)}
+                  src={bestUrl(preview)}
+                  controls
+                  autoPlay
+                  onError={() => setPreviewFalhou(true)}
+                  className="w-full"
+                />
+              ) : (
+                <img
+                  key={bestUrl(preview)}
+                  src={bestUrl(preview)}
+                  alt={preview.title || ""}
+                  onError={() => setPreviewFalhou(true)}
+                  className="w-full max-h-[70vh] object-contain rounded-lg bg-black/30"
+                />
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" onClick={() => { const item = preview; setPreview(null); openInCompose(item); }}>
+                  <Send className="w-3.5 h-3.5 mr-1.5" />
+                  {t("bib.usar")}
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => copyUrl(bestUrl(preview))}>
+                  <Copy className="w-3.5 h-3.5 mr-1.5" />
+                  {t("bib.copiarLink")}
+                </Button>
+                {/* Baixar continua existindo — deixou de ser o ÚNICO jeito de ver. */}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={downloadingId === preview.id}
+                  onClick={() => handleDownload(preview)}
+                >
+                  {downloadingId === preview.id ? (
+                    <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />
+                  ) : (
+                    <Download className="w-3.5 h-3.5 mr-1.5" />
+                  )}
+                  {t("bib.baixarDica")}
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={!!reformatTarget} onOpenChange={(open) => !open && !reformatBusy && setReformatTarget(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>Adaptar pra cada formato</DialogTitle>
+            <DialogTitle>{t("bib.adaptar")}</DialogTitle>
           </DialogHeader>
           <p className="text-xs text-muted-foreground -mt-2">
-            Recorte com IA (g_auto) — a Cloudinary escolhe o que fica no quadro em vez de cortar sempre do centro. Escolha os formatos que quer gerar.
+            {t("bib.adaptarTexto")}
           </p>
           <div className="space-y-2 py-2">
             {Object.entries(SMART_CROP_FORMATS).map(([id, format]) => (
@@ -794,11 +912,11 @@ export default function MediaLibrary() {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setReformatTarget(null)} disabled={reformatBusy}>
-              Cancelar
+              {t("comum.cancelar")}
             </Button>
             <Button onClick={handleReformat} disabled={reformatBusy || reformatFormats.size === 0} className="gap-2">
               {reformatBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Crop className="w-4 h-4" />}
-              Gerar {reformatFormats.size > 0 ? `(${reformatFormats.size})` : ""}
+              {t("bib.gerar")} {reformatFormats.size > 0 ? `(${reformatFormats.size})` : ""}
             </Button>
           </DialogFooter>
         </DialogContent>

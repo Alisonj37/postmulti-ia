@@ -31,6 +31,39 @@ export interface R2Bucket {
  */
 export const MAX_COPY_BYTES = 100 * 1024 * 1024;
 
+export function publicHttpUrl(value: string): URL {
+  let url: URL;
+  try { url = new URL(value); } catch { throw new Error("A URL de origem é inválida."); }
+  if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("A URL de origem precisa usar HTTPS ou HTTP.");
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const blocked = host === "localhost" || host === "0.0.0.0" || host === "::" || host === "::1" ||
+    host.endsWith(".local") || host.endsWith(".internal") || /^127\./.test(host) || /^10\./.test(host) ||
+    /^192\.168\./.test(host) || /^169\.254\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
+    /^f[cd][0-9a-f]{2}:/i.test(host) || /^fe[89ab][0-9a-f]:/i.test(host);
+  if (blocked) throw new Error("A URL de origem aponta para uma rede privada e foi bloqueada.");
+  return url;
+}
+
+/**
+ * Faz o download sem seguir redirecionamentos automaticamente.
+ *
+ * Validar apenas `response.url` é tarde demais: nesse ponto o `fetch` já teria
+ * alcançado localhost/metadata. Cada salto é validado ANTES da próxima
+ * requisição, bloqueando esse contorno de SSRF.
+ */
+async function fetchPublic(sourceUrl: string, maxRedirects = 4): Promise<Response> {
+  let current = publicHttpUrl(sourceUrl);
+  for (let hop = 0; hop <= maxRedirects; hop += 1) {
+    const response = await fetch(current.toString(), { redirect: "manual" });
+    if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+    if (hop === maxRedirects) throw new Error("A origem redirecionou vezes demais.");
+    const location = response.headers.get("location");
+    if (!location) throw new Error("A origem respondeu com redirecionamento sem destino.");
+    current = publicHttpUrl(new URL(location, current).toString());
+  }
+  throw new Error("Não foi possível resolver a URL de origem.");
+}
+
 const EXT_BY_TYPE: Record<string, string> = {
   "image/png": "png",
   "image/jpeg": "jpg",
@@ -99,7 +132,8 @@ export async function copyToBucket(
   sourceUrl: string,
   origin: string,
 ): Promise<CopyResult> {
-  const res = await fetch(sourceUrl);
+  const safeSource = publicHttpUrl(sourceUrl).toString();
+  const res = await fetchPublic(safeSource);
   if (!res.ok || !res.body) {
     throw new Error(`Não consegui baixar o arquivo de origem (${res.status})`);
   }
@@ -121,7 +155,7 @@ export async function copyToBucket(
     );
   }
 
-  const key = makeObjectKey(extensionFor(contentType, sourceUrl));
+  const key = makeObjectKey(extensionFor(contentType, safeSource));
   await bucket.put(key, buffer, { httpMetadata: { contentType } });
 
   return {

@@ -6,6 +6,7 @@
 // Route: /api/meta-accounts   GET | POST {account} | DELETE {id}
 
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { recusaDeConexao } from "../../cf-shared/contasConectadas";
 import { filterAccountsByProfile, loadAssignments, resolveProfileId } from "../../cf-shared/profiles";
 import { readList, writeList, removeById, maskSecret, resolveSecret, type KVNamespace } from "../../cf-shared/kvStore";
 
@@ -69,6 +70,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       }
       const accounts = await readList<MetaAccount>(kv, KV_KEY);
       const existing = body.id ? accounts.find((a) => a.id === body.id) : undefined;
+      // O teto do plano, antes de gravar. Regravar uma conta que já existe
+      // não conta como nova — senão o cliente do gratuito não conseguiria
+      // nem corrigir um token vencido.
+      const recusa = recusaDeConexao(identidade, "meta", accounts.length, !!existing);
+      if (recusa) return recusa;
       const pageAccessToken = resolveSecret(body.pageAccessToken, existing?.pageAccessToken);
       const igAccessToken = resolveSecret(body.igAccessToken, existing?.igAccessToken);
       if (!pageAccessToken) return json({ error: "pageAccessToken é obrigatório" }, 400);

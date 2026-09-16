@@ -92,7 +92,7 @@ conhece o R2 nem token de rede social nenhum.**
 
 ## Versões
 
-Fixas no `Dockerfile`: `hyperframes@0.8.17`, Node 22.
+Fixas no `Dockerfile`: `hyperframes@0.8.31`, Node 22.
 
 O `chrome-headless-shell` ainda está em `stable`, que é alvo móvel. A build
 grava a versão que realmente baixou em `/app-renderer-version.json` dentro da
@@ -138,7 +138,7 @@ Constrói a imagem, sobe o container, espera o `/ready` e renderiza
 
 ### O que já foi verificado, e o que não foi
 
-A composição foi validada de verdade com `hyperframes check` na versão 0.8.17:
+A composição foi validada de verdade com `hyperframes check` na versão 0.8.31:
 **0 erros, 0 avisos, 9 amostras de layout, 12/12 de contraste**. Duas correções
 saíram dessa verificação, e as duas valem para qualquer composição futura:
 

@@ -20,6 +20,7 @@ import {
   type CheckStatus,
   type StatusLevel,
 } from "@/services/statusService";
+import { CabecalhoDaPagina } from "@/components/CascaDaPagina";
 
 const chartConfig = {
   disponibilidade: { label: "Disponibilidade", color: "hsl(142 71% 45%)" },
@@ -84,20 +85,16 @@ export default function Status() {
 
   return (
     <div className="p-6 space-y-6 max-w-6xl">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-foreground flex items-center gap-2">
-            <Activity className="w-7 h-7 text-primary" />
-            Painel de Status
-          </h1>
-          <p className="text-muted-foreground text-sm">
-            Saúde da infraestrutura, problemas recentes e histórico de disponibilidade
-          </p>
-        </div>
-        <Button variant="outline" size="icon" onClick={() => load(true)} disabled={refreshing} title="Atualizar">
-          <RefreshCw className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`} />
-        </Button>
-      </div>
+      <CabecalhoDaPagina
+        titulo="Painel de Status"
+        subtitulo="Saúde da infraestrutura, problemas recentes e histórico de disponibilidade"
+        Icone={Activity}
+        acoes={
+          <Button variant="outline" size="icon" onClick={() => load(true)} disabled={refreshing} title="Atualizar">
+            <RefreshCw className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`} />
+          </Button>
+        }
+      />
 
       {/* Three headline cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

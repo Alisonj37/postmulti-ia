@@ -53,6 +53,15 @@ id = "228a01dec7344e4c8909350d3e9f3512"
 binding = "PMIA_MEDIA"
 bucket_name = "postmulti-media"
 
+# Fila de admissão: desacopla o clique/MCP do Container e aplica até três
+# novas entregas quando o Worker não consegue iniciar o Durable Object.
+[[queues.consumers]]
+queue = "postmulti-hyperframes-render"
+max_batch_size = 1
+max_batch_timeout = 1
+max_retries = 3
+dead_letter_queue = "postmulti-hyperframes-render-dlq"
+
 # Ambiente compartilhável para validar branches sem substituir o Worker que
 # atende a produção. O sufixo `-preview` é aplicado pelo Wrangler e cria outro
 # Worker, outro namespace de Durable Objects e outros Containers. KV e R2 são
@@ -79,3 +88,10 @@ id = "228a01dec7344e4c8909350d3e9f3512"
 [[env.preview.r2_buckets]]
 binding = "PMIA_MEDIA"
 bucket_name = "postmulti-media"
+
+[[env.preview.queues.consumers]]
+queue = "postmulti-hyperframes-render-preview"
+max_batch_size = 1
+max_batch_timeout = 1
+max_retries = 3
+dead_letter_queue = "postmulti-hyperframes-render-preview-dlq"

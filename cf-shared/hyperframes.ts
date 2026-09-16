@@ -64,6 +64,7 @@ export interface HyperframesProject {
 
 export const projectKey = (id: string) => `hf_project:${id}`;
 export const PROJECTS_INDEX = "hf_projects";
+export const JOBS_INDEX = "hf_jobs";
 export const jobKey = (id: string) => `hf_job:${id}`;
 export const idempotencyKey = (hash: string) => `hf_idem:${hash}`;
 
@@ -133,7 +134,7 @@ export function hyperframesEnabled(valor: string | undefined): boolean {
 /** Cria um projeto com os padrões do formato escolhido. */
 export function newProject(
   id: string,
-  entrada: { title?: string; templateId?: string; aspectRatio?: AspectRatio; fps?: number; html?: string },
+  entrada: { title?: string; templateId?: string; aspectRatio?: AspectRatio; fps?: number; html?: string; files?: Record<string, string> },
   agora = Date.now(),
 ): HyperframesProject {
   const aspectRatio = entrada.aspectRatio && FORMATOS[entrada.aspectRatio] ? entrada.aspectRatio : "9:16";
@@ -148,6 +149,7 @@ export function newProject(
     fps: entrada.fps && entrada.fps >= 1 && entrada.fps <= 240 ? entrada.fps : 30,
     compositionVersion: 1,
     html: entrada.html || "",
+    ...(entrada.files ? { files: entrada.files } : {}),
     createdAt: agora,
     updatedAt: agora,
   };

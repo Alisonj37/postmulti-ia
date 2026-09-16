@@ -64,6 +64,12 @@ export interface WpPublishParams {
   metaTitle?: string;
   /** Palavra-chave principal, que é o que o plugin usa para pontuar o texto. */
   focusKeyword?: string;
+  /** Contexto usado pelo quality gate do Content Studio; não substitui a validação do servidor. */
+  mode?: "review" | "article" | "comparativo";
+  experience?: "research" | "hands_on";
+  quickAnswer?: string;
+  keyTakeaways?: string[];
+  sourceMaterial?: string;
 }
 
 export interface WpPublishResult {

@@ -14,8 +14,9 @@
 // consiga buscar depois. Guardar no R2 aqui resolve as duas coisas de uma vez.
 
 import { hyperframesEnabled } from "../../cf-shared/hyperframes";
-import { requireSession } from "../../cf-shared/session";
+import { contaDaIdentidade, identificar, type AcessoEnv } from "../../cf-shared/acesso";
 import { fetchWithTimeout } from "../../cf-shared/timeout";
+import { timingSafeEqual } from "../../cf-shared/session";
 
 interface R2Bucket {
   put(
@@ -25,8 +26,9 @@ interface R2Bucket {
   ): Promise<unknown>;
 }
 
-interface Env {
-  APP_PASSWORD?: string;
+interface Env extends AcessoEnv {
+  /** Mesmo token que autentica o MCP; permite que a ferramenta use a rota sem cookie. */
+  MCP_ACCESS_TOKEN?: string;
   HYPERFRAMES_ENABLED?: string;
   HYPERFRAMES_WORKER_URL?: string;
   HYPERFRAMES_SECRET?: string;
@@ -73,7 +75,26 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
   if (request.method !== "POST") return json({ error: "Método não suportado" }, 405);
   if (!hyperframesEnabled(env.HYPERFRAMES_ENABLED)) return json({ error: "HyperFrames está desligado" }, 503);
-  if (!(await requireSession(request, env))) return json({ error: "Não autorizado — faça login" }, 401);
+
+  // A tela usa sessão; o MCP usa o mesmo bearer token que protege todas as
+  // demais ferramentas. Ambos passam pelo mesmo fluxo de TTS e R2.
+  const bearer = request.headers.get("authorization") || "";
+  const autorizadoPeloMcp =
+    Boolean(env.MCP_ACCESS_TOKEN) && timingSafeEqual(bearer || "", `Bearer ${env.MCP_ACCESS_TOKEN}`);
+  const identidade = await identificar(request, env);
+  if (!autorizadoPeloMcp && !identidade) {
+    return json({ error: "Não autorizado — faça login" }, 401);
+  }
+  const internalSecret = request.headers.get("x-pmia-internal-secret") || "";
+  const requestedScope = request.headers.get("x-pmia-account-scope") || "";
+  // Comparação em tempo constante, como em toda outra porta do aplicativo
+  // (login, cron do Instagram, fila de comentários). `===` sai no primeiro
+  // byte diferente, e essa diferença de tempo, medida muitas vezes, entrega
+  // o segredo byte a byte. Estas três rotas eram as únicas fora do padrão.
+  const internalScope = autorizadoPeloMcp && !!env.HYPERFRAMES_SECRET && timingSafeEqual(internalSecret, env.HYPERFRAMES_SECRET)
+    ? requestedScope.trim()
+    : "";
+  const tenantId = internalScope || contaDaIdentidade(identidade) || "owner";
 
   if (!env.HYPERFRAMES_WORKER_URL || !env.HYPERFRAMES_SECRET) {
     return json(
@@ -125,7 +146,8 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   }
 
   const bytes = bytesDeBase64(dados.audioBase64);
-  const chave = `hyperframes/narracao/${crypto.randomUUID()}.mp3`;
+  const tenantPath = tenantId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 100) || "owner";
+  const chave = `hyperframes/tenants/${tenantPath}/narracao/${crypto.randomUUID()}.mp3`;
   try {
     await env.PMIA_MEDIA.put(chave, bytes, { httpMetadata: { contentType: "audio/mpeg" } });
   } catch (e) {

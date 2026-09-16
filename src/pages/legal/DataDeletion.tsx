@@ -1,131 +1,86 @@
 import LegalPage, { Section, Bullets } from "@/components/LegalPage";
+import { Destacado } from "@/components/Destacado";
 import { LEGAL } from "@/config/legal";
+import { useIdioma } from "@/contexts/IdiomaContext";
 import { Link } from "react-router-dom";
 
 /**
  * A Meta exige uma URL pública de exclusão de dados para aprovar o App Review,
  * e ela é verificada por um revisor que não tem conta no app. Por isso a
- * página precisa explicar o processo por inteiro sem exigir login.
+ * página precisa explicar o processo por inteiro sem exigir login — e, agora,
+ * no idioma de quem revisa.
  */
 export default function DataDeletion() {
-  const subject = encodeURIComponent("Solicitação de exclusão de dados");
-  const body = encodeURIComponent(
-    "Olá,\n\nSolicito a exclusão dos meus dados do PostMulti IA.\n\n" +
-      "E-mail cadastrado: \n" +
-      "Contas conectadas (se souber): \n\n" +
-      "Obrigado."
-  );
+  const { t } = useIdioma();
+
+  // O assunto e o corpo do e-mail acompanham o idioma: um pedido de exclusão
+  // escrito em português chegando de quem lê a página em inglês faria a pessoa
+  // reescrever tudo à mão — e boa parte desiste nesse ponto.
+  const subject = encodeURIComponent(t("del.assunto"));
+  const body = encodeURIComponent(t("del.corpoEmail", { app: LEGAL.appName }));
 
   return (
-    <LegalPage
-      title="Exclusão de Dados"
-      subtitle="Como apagar suas informações do PostMulti IA — por conta própria ou mediante solicitação."
-    >
-      <p>
-        Você pode remover seus dados a qualquer momento. Há duas formas: apagar por conta própria
-        dentro do aplicativo, com efeito imediato, ou solicitar a exclusão completa por e-mail.
-      </p>
+    <LegalPage title={t("del.titulo")} subtitle={t("del.subtitulo", { app: LEGAL.appName })}>
+      <p>{t("del.intro")}</p>
 
-      <Section id="imediato" title="1. Apagar você mesmo, agora">
-        <p>
-          Estas ações têm efeito imediato e não dependem de nós:
-        </p>
+      <Section id="imediato" title={t("del.s1")}>
+        <p>{t("del.s1p")}</p>
         <Bullets
-          items={[
-            <>
-              <strong className="text-[var(--text-primary)]">Desconectar uma rede social.</strong> Vá em{" "}
-              <em>Canais</em>, ou nas páginas Meta Business Direto, YouTube Direto e LinkedIn Direto, e
-              remova a conta. O token de acesso é apagado do armazenamento na hora, e o aplicativo perde
-              qualquer acesso àquela rede.
-            </>,
-            <>
-              <strong className="text-[var(--text-primary)]">Remover chaves de API.</strong> Em{" "}
-              <em>Configurações</em>, apague as chaves cadastradas (OpenAI, Kie.ai, Cloudinary e outras).
-            </>,
-            <>
-              <strong className="text-[var(--text-primary)]">Excluir publicações e perfis.</strong> Em{" "}
-              <em>Perfis</em> você remove agrupamentos de contas; nas páginas de publicação você exclui
-              o conteúdo criado.
-            </>,
-          ]}
+          items={(["del.s1b1", "del.s1b2", "del.s1b3"] as const).map((chave) => (
+            <Destacado key={chave} texto={t(chave)} />
+          ))}
         />
       </Section>
 
-      <Section id="completa" title="2. Solicitar a exclusão completa">
+      <Section id="completa" title={t("del.s2")}>
         <p>
-          Para apagar <strong className="text-[var(--text-primary)]">tudo</strong> — incluindo históricos
-          de publicação, registros de erro e qualquer dado residual — envie um e-mail para{" "}
+          <Destacado texto={t("del.s2p1")} />{" "}
           <a href={`mailto:${LEGAL.contactEmail}`} className="text-[var(--accent-primary)] hover:underline">
             {LEGAL.contactEmail}
           </a>{" "}
-          com o assunto <strong className="text-[var(--text-primary)]">"Solicitação de exclusão de dados"</strong>.
+          <Destacado texto={t("del.s2p2")} />
         </p>
         <a
           href={`mailto:${LEGAL.contactEmail}?subject=${subject}&body=${body}`}
           className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg text-white font-medium text-sm transition hover:opacity-90"
           style={{ background: "var(--gradient-accent)" }}
         >
-          Enviar solicitação por e-mail
+          {t("del.s2botao")}
         </a>
         <p>
-          Confirmamos o recebimento em até 5 dias úteis e concluímos a exclusão em até{" "}
-          <strong className="text-[var(--text-primary)]">30 dias</strong>, avisando você por e-mail quando
-          terminar.
+          <Destacado texto={t("del.s2p3")} />
         </p>
       </Section>
 
-      <Section id="o-que-apagamos" title="3. O que é apagado">
-        <Bullets
-          items={[
-            "Tokens de acesso de todas as redes sociais conectadas.",
-            "Chaves de API de terceiros cadastradas por você.",
-            "Perfis, atribuições de conta e configurações.",
-            "Histórico de publicações, automações e registros de erro.",
-            "Mídias geradas e hospedadas por nós em seu nome.",
-          ]}
-        />
+      <Section id="o-que-apagamos" title={t("del.s3")}>
+        <Bullets items={(["del.s3b1", "del.s3b2", "del.s3b3", "del.s3b4", "del.s3b5"] as const).map((c) => t(c))} />
       </Section>
 
-      <Section id="o-que-nao-apagamos" title="4. O que NÃO é apagado (e por quê)">
+      <Section id="o-que-nao-apagamos" title={t("del.s4")}>
         <p>
-          <strong className="text-[var(--text-primary)]">As publicações já feitas nas suas redes.</strong>{" "}
-          Um post publicado no seu Instagram ou no seu canal do YouTube pertence à sua conta naquela
-          rede, não ao nosso aplicativo — nós não temos como removê-lo depois de apagar o acesso, e
-          não seria correto fazê-lo sem seu pedido explícito. Para excluir essas publicações, apague-as
-          diretamente na rede social, ou use a função de despublicar no app <em>antes</em> de solicitar
-          a exclusão.
+          <Destacado texto={t("del.s4p1")} />
         </p>
         <p>
-          <strong className="text-[var(--text-primary)]">Dados exigidos por lei.</strong> Se houver
-          obrigação legal de retenção, esses registros são mantidos pelo prazo mínimo exigido e
-          apagados em seguida.
+          <Destacado texto={t("del.s4p2")} />
         </p>
       </Section>
 
-      <Section id="meta" title="5. Para usuários vindos do Facebook ou Instagram">
+      <Section id="meta" title={t("del.s5")}>
         <p>
-          Se você conectou uma conta da Meta e quer que o aplicativo perca o acesso imediatamente, sem
-          esperar por nós, você pode revogar direto na origem: acesse{" "}
-          <strong className="text-[var(--text-primary)]">
-            Facebook → Configurações e privacidade → Configurações → Aplicativos e sites
-          </strong>{" "}
-          e remova o {LEGAL.appName}. O acesso é cortado na hora pela própria Meta.
+          <Destacado texto={t("del.s5p1", { app: LEGAL.appName })} />
         </p>
-        <p>
-          Feito isso, envie ainda assim o e-mail acima se quiser que apaguemos os dados já armazenados
-          — revogar o acesso impede novas leituras, mas não apaga o que já foi guardado.
-        </p>
+        <p>{t("del.s5p2")}</p>
       </Section>
 
-      <Section id="duvidas" title="6. Dúvidas">
+      <Section id="duvidas" title={t("del.s6")}>
         <p>
-          Qualquer pergunta sobre este processo pode ser enviada para{" "}
+          {t("del.s6p1")}{" "}
           <a href={`mailto:${LEGAL.contactEmail}`} className="text-[var(--accent-primary)] hover:underline">
             {LEGAL.contactEmail}
           </a>
-          . Veja também a{" "}
+          {t("del.s6p2")}{" "}
           <Link to="/privacidade" className="text-[var(--accent-primary)] hover:underline">
-            Política de Privacidade
+            {t("legal.link.privacidade")}
           </Link>
           .
         </p>

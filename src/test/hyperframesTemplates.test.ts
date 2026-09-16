@@ -163,6 +163,15 @@ describe("buildComposition", () => {
     expect(html).toContain("hfZoomSlow");
   });
 
+  it("respeita slots iguais na montagem manual", () => {
+    const timeline = buildAdaptiveTimeline(60, 6, true);
+    expect(timeline).toHaveLength(6);
+    for (const [index, scene] of timeline.entries()) {
+      expect(scene.logicalStart).toBeCloseTo(index * 10, 3);
+      expect(scene.logicalEnd).toBeCloseTo((index + 1) * 10, 3);
+    }
+  });
+
   it.each([10, 15, 30, 60])("adapta a timeline a %ss sem alterar a duração total", (duration) => {
     const timeline = buildAdaptiveTimeline(duration);
     expect(timeline).toHaveLength(3);
@@ -210,6 +219,8 @@ describe("buildComposition", () => {
     expect(html).toContain('id="hf-audio-tracks"');
     expect(html).toContain('"src":"https://cdn.example.com/voice.mp3"');
     expect(html).toContain('"src":"https://cdn.example.com/music.wav"');
+    expect(html).toContain('"kind":"narration"');
+    expect(html).toContain('"kind":"music"');
     expect(html).toContain('"loop":true');
     expect(html).toContain('class="hf-logo"');
     expect(html).toContain('id="hf-captions"');

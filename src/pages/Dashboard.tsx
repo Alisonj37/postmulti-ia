@@ -16,6 +16,7 @@ import EmptyState from "@/components/EmptyState";
 import { apiFetch } from "@/lib/apiClient";
 import { fetchDirectAnalytics } from "@/services/directAnalyticsService";
 import { pickAnalytics, type AnalyticsSource } from "@/services/mergedAnalytics";
+import { useIdioma } from "@/contexts/IdiomaContext";
 
 const periods = ["7d", "14d", "30d"] as const;
 
@@ -113,6 +114,7 @@ interface DashboardProps {
 }
 
 export default function Dashboard({ embedded = false }: DashboardProps) {
+  const { t } = useIdioma();
   const [period, setPeriod] = useState<typeof periods[number]>("30d");
   const [loading, setLoading] = useState(true);
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
@@ -256,7 +258,7 @@ export default function Dashboard({ embedded = false }: DashboardProps) {
 
       {source === "direct" && (
         <p className="text-xs text-muted-foreground -mt-2">
-          Números vindos das <strong>conexões diretas</strong> (Meta, YouTube, LinkedIn) — o plano da
+          Números vindos das <strong>{t("painel.conexoesDiretas")}</strong> (Meta, YouTube, LinkedIn) — o plano da
           Zernio não inclui o painel de métricas.
         </p>
       )}
@@ -264,24 +266,24 @@ export default function Dashboard({ embedded = false }: DashboardProps) {
       {noAccounts ? (
         <EmptyState
           title="Nenhuma conta conectada"
-          description="Conecte suas redes sociais em Contas para ver seus dados reais de impressões, engajamento e posts aqui."
+          description={t("painel.conecteParaVer")}
         />
       ) : (
         <>
           {/* METRIC CARDS (real) */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <MetricCard icon={Eye} label="Impressões" value={fmt(totals?.impressions)} change={changes?.impressions ?? 0} color="#00C8FF" sparkData={sparkImpr} />
-            <MetricCard icon={Heart} label="Engajamento" value={fmt(totals?.engagement)} change={changes?.engagement ?? 0} color="#E1306C" sparkData={sparkEng} />
+            <MetricCard icon={Eye} label={t("painel.impressoes")} value={fmt(totals?.impressions)} change={changes?.impressions ?? 0} color="#00C8FF" sparkData={sparkImpr} />
+            <MetricCard icon={Heart} label={t("painel.engajamento")} value={fmt(totals?.engagement)} change={changes?.engagement ?? 0} color="#E1306C" sparkData={sparkEng} />
             {/* Nenhuma API grátis de rede (Meta, YouTube, LinkedIn) expõe
                 clique de verdade sem permissões de anúncios — mas curtida
                 sim. Mostrar "Cliques" zerado nas contas diretas parecia o
                 aplicativo quebrado; "Curtidas" aqui é um número real. */}
             {source === "direct" ? (
-              <MetricCard icon={ThumbsUp} label="Curtidas" value={fmt(totals?.likes)} change={0} color="#3B82F6" sparkData={sparkReach} />
+              <MetricCard icon={ThumbsUp} label={t("painel.curtidas")} value={fmt(totals?.likes)} change={0} color="#3B82F6" sparkData={sparkReach} />
             ) : (
-              <MetricCard icon={MousePointerClick} label="Cliques" value={fmt(totals?.clicks)} change={changes?.clicks ?? 0} color="#3B82F6" sparkData={sparkReach} />
+              <MetricCard icon={MousePointerClick} label={t("painel.cliques")} value={fmt(totals?.clicks)} change={changes?.clicks ?? 0} color="#3B82F6" sparkData={sparkReach} />
             )}
-            <MetricCard icon={Users} label="Seguidores" value={fmt(totals?.followers)} change={0} color="#8B5CF6" sparkData={sparkReach} />
+            <MetricCard icon={Users} label={t("painel.seguidores")} value={fmt(totals?.followers)} change={0} color="#8B5CF6" sparkData={sparkReach} />
           </div>
 
           {/* AREA CHART (real daily) */}
@@ -306,7 +308,7 @@ export default function Dashboard({ embedded = false }: DashboardProps) {
               </div>
             </div>
             {chartData.length === 0 ? (
-              <p className="text-sm text-muted-foreground py-16 text-center">Sem dados de desempenho ainda. Publique posts para começar a ver números aqui.</p>
+              <p className="text-sm text-muted-foreground py-16 text-center">{t("painel.semDesempenho")}</p>
             ) : (
               <ChartContainer config={chartConfig} className="h-[280px] w-full">
                 <AreaChart data={chartData} margin={{ top: 5, right: 10, left: -10, bottom: 0 }}>
@@ -349,7 +351,7 @@ export default function Dashboard({ embedded = false }: DashboardProps) {
             <div className="glass rounded-xl p-5">
               <div className="flex items-center gap-2 mb-4">
                 <Clock className="w-5 h-5 text-secondary" />
-                <h2 className="text-lg font-bold text-foreground">Próximos Agendamentos</h2>
+                <h2 className="text-lg font-bold text-foreground">{t("painel.proximosAgendamentos")}</h2>
               </div>
               {upcoming.length === 0 ? (
                 <p className="text-sm text-muted-foreground py-10 text-center">Nenhum post agendado.</p>

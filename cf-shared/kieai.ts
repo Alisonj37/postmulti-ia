@@ -194,24 +194,6 @@ async function jobsCreate(apiKey: string, model: string, input: Record<string, u
   return data.taskId;
 }
 
-async function jobsPoll(apiKey: string, taskId: string, maxAttempts: number, intervalMs: number): Promise<string[]> {
-  for (let i = 0; i < maxAttempts; i++) {
-    await new Promise((r) => setTimeout(r, intervalMs));
-    const data = await kieGet<JobsRecord>(`/jobs/recordInfo?taskId=${encodeURIComponent(taskId)}`, apiKey);
-    if (!data) continue;
-    if (data.state === "fail") {
-      throw new Error(`Kie.ai falhou ao gerar: ${data.failMsg || data.failCode || "motivo não informado"}`);
-    }
-    if (data.state === "success") {
-      const urls = parseResultUrls(data.resultJson);
-      if (urls.length > 0) return urls;
-      throw new Error("Kie.ai concluiu a tarefa mas não retornou nenhuma URL de resultado.");
-    }
-    // waiting | queuing | generating -> keep polling
-  }
-  throw new Error("Tempo esgotado aguardando o Kie.ai concluir a geração. Tente novamente.");
-}
-
 // ---- Dedicated Veo family ----
 
 interface VeoRecord {
@@ -227,26 +209,57 @@ async function veoCreate(apiKey: string, body: Record<string, unknown>): Promise
   return data.taskId;
 }
 
-async function veoPoll(apiKey: string, taskId: string, maxAttempts: number, intervalMs: number): Promise<string[]> {
-  for (let i = 0; i < maxAttempts; i++) {
-    await new Promise((r) => setTimeout(r, intervalMs));
-    const data = await kieGet<VeoRecord>(`/veo/record-info?taskId=${encodeURIComponent(taskId)}`, apiKey);
-    if (!data) continue;
-    // Presence of a URL is the success signal, and an error message the
-    // failure one — more robust than relying on successFlag's exact numeric
-    // convention, which isn't consistently documented.
+// ---- Public helpers ----
+
+export interface KieTaskRef {
+  taskId: string;
+  family: KieFamily;
+}
+
+export interface KieTaskStatus {
+  status: "processing" | "completed" | "failed";
+  urls: string[];
+  error?: string;
+}
+
+/** Consulta única, própria para jobs persistentes e polling curto no navegador. */
+export async function getKieTaskStatus(apiKey: string, task: KieTaskRef): Promise<KieTaskStatus> {
+  if (task.family === "veo") {
+    const data = await kieGet<VeoRecord>(`/veo/record-info?taskId=${encodeURIComponent(task.taskId)}`, apiKey);
+    if (!data) return { status: "processing", urls: [] };
     const urls = Array.isArray(data.response?.resultUrls)
       ? (data.response!.resultUrls as unknown[]).map((u) => String(u))
       : Array.isArray(data.resultUrls)
         ? (data.resultUrls as unknown[]).map((u) => String(u))
         : [];
-    if (urls.length > 0) return urls;
-    if (data.errorMessage) throw new Error(`Kie.ai falhou ao gerar o vídeo: ${data.errorMessage}`);
+    if (urls.length > 0) return { status: "completed", urls };
+    if (data.errorMessage) return { status: "failed", urls: [], error: `Kie.ai falhou ao gerar o vídeo: ${data.errorMessage}` };
+    return { status: "processing", urls: [] };
   }
-  throw new Error("Tempo esgotado aguardando o Kie.ai concluir o vídeo. Tente novamente.");
+
+  const data = await kieGet<JobsRecord>(`/jobs/recordInfo?taskId=${encodeURIComponent(task.taskId)}`, apiKey);
+  if (!data) return { status: "processing", urls: [] };
+  if (data.state === "fail") {
+    return { status: "failed", urls: [], error: `Kie.ai falhou ao gerar: ${data.failMsg || data.failCode || "motivo não informado"}` };
+  }
+  if (data.state === "success") {
+    const urls = parseResultUrls(data.resultJson);
+    return urls.length > 0
+      ? { status: "completed", urls }
+      : { status: "failed", urls: [], error: "Kie.ai concluiu a tarefa mas não retornou nenhuma URL de resultado." };
+  }
+  return { status: "processing", urls: [] };
 }
 
-// ---- Public helpers ----
+async function waitKieTask(apiKey: string, task: KieTaskRef, attempts: number, intervalMs: number): Promise<string[]> {
+  for (let index = 0; index < attempts; index += 1) {
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    const result = await getKieTaskStatus(apiKey, task);
+    if (result.status === "completed") return result.urls;
+    if (result.status === "failed") throw new Error(result.error || "Kie.ai não concluiu a geração.");
+  }
+  throw new Error("Tempo esgotado aguardando o Kie.ai concluir a geração. A tarefa pode continuar no provedor.");
+}
 
 export interface GenerateKieImageParams {
   prompt: string;
@@ -254,22 +267,31 @@ export interface GenerateKieImageParams {
   model?: string;
   /** Reference image — switches to the model's image-to-image variant when it has one. */
   inputImage?: string;
+  /** Multiple ordered references for series/character continuity. */
+  inputImages?: string[];
+}
+
+export async function createKieImageTask(apiKey: string, params: GenerateKieImageParams): Promise<KieTaskRef> {
+  const def = findImageModel(params.model);
+  const inputImages = [...new Set([...(params.inputImages ?? []), ...(params.inputImage ? [params.inputImage] : [])]
+    .map((value) => value.trim()).filter(Boolean))];
+  if (inputImages.length > 10) throw new Error("A geração de imagem Kie.ai aceita no máximo 10 referências neste fluxo.");
+  if (inputImages.some((value) => !/^https:\/\//i.test(value))) throw new Error("As referências da Kie.ai precisam usar URLs HTTPS.");
+  const useEdit = inputImages.length > 0 && !!def.editId;
+  const model = useEdit ? def.editId! : def.id;
+  const input: Record<string, unknown> = { prompt: params.prompt, aspect_ratio: params.aspectRatio || "1:1" };
+  if (inputImages.length > 0) {
+    // GPT Image 2 documents `input_urls`; Nano Banana keeps its own `image_urls` shape.
+    if (model.startsWith("gpt-image-")) input.input_urls = inputImages;
+    else input.image_urls = inputImages;
+  }
+  return { taskId: await jobsCreate(apiKey, model, input), family: "jobs" };
 }
 
 /** ~2min budget: image generation is the fastest of the three media types. */
 export async function generateKieImage(apiKey: string, params: GenerateKieImageParams): Promise<string> {
-  const def = findImageModel(params.model);
-  const useEdit = !!params.inputImage && !!def.editId;
-  const model = useEdit ? def.editId! : def.id;
-
-  const input: Record<string, unknown> = {
-    prompt: params.prompt,
-    aspect_ratio: params.aspectRatio || "1:1",
-  };
-  if (params.inputImage) input.image_urls = [params.inputImage];
-
-  const taskId = await jobsCreate(apiKey, model, input);
-  const urls = await jobsPoll(apiKey, taskId, 40, 3000);
+  const task = await createKieImageTask(apiKey, params);
+  const urls = await waitKieTask(apiKey, task, 40, 3000);
   return urls[0];
 }
 
@@ -283,38 +305,45 @@ export interface GenerateKieVideoParams {
   duration?: 5 | 10;
 }
 
-/** ~5min budget: Veo/Seedance routinely take 1-3 minutes. */
-export async function generateKieVideo(apiKey: string, params: GenerateKieVideoParams): Promise<string> {
+export async function createKieVideoTask(apiKey: string, params: GenerateKieVideoParams): Promise<KieTaskRef> {
   const def = findVideoModel(params.model);
-  const imageUrls = params.imageUrls?.filter(Boolean) ?? [];
+  const imageUrls = [...new Set((params.imageUrls ?? []).map((value) => value.trim()).filter(Boolean))];
+  if (imageUrls.some((value) => !/^https:\/\//i.test(value))) throw new Error("As referências de vídeo Kie.ai precisam usar URLs HTTPS.");
   const aspectRatio = params.aspectRatio || "16:9";
   const duration = params.duration || 5;
-
   if (def.family === "veo") {
-    // generationType é o que diz à API se as imagens são referência de
-    // identidade ou quadros inicial/final. Sem ele, imagens enviadas não viram
-    // referência e o vídeo sai com outra pessoa.
     const plan = planVeoGeneration(imageUrls, params.imageMode);
-    const taskId = await veoCreate(apiKey, {
-      prompt: params.prompt,
-      model: def.id,
-      aspectRatio,
-      generationType: plan.generationType,
-      ...(plan.imageUrls.length > 0 ? { imageUrls: plan.imageUrls } : {}),
-    });
-    const urls = await veoPoll(apiKey, taskId, 60, 5000);
-    return urls[0];
+    return {
+      taskId: await veoCreate(apiKey, {
+        prompt: params.prompt,
+        model: def.id,
+        aspectRatio,
+        generationType: plan.generationType,
+        ...(plan.imageUrls.length > 0 ? { imageUrls: plan.imageUrls } : {}),
+      }),
+      family: "veo",
+    };
   }
+  const input: Record<string, unknown> = { prompt: params.prompt, aspect_ratio: aspectRatio, duration };
+  if (def.id.startsWith("bytedance/seedance-2")) {
+    if (params.imageMode === "first_last") {
+      if (imageUrls.length > 2) throw new Error("O Seedance da Kie.ai aceita no máximo o primeiro e o último quadro.");
+      if (imageUrls[0]) input.first_frame_url = imageUrls[0];
+      if (imageUrls[1]) input.last_frame_url = imageUrls[1];
+    } else {
+      if (imageUrls.length > 3) throw new Error("Escolha no máximo 3 referências para o Seedance da Kie.ai.");
+      if (imageUrls.length > 0) input.reference_image_urls = imageUrls;
+    }
+  } else if (imageUrls.length > 0) {
+    input.input_urls = imageUrls;
+  }
+  return { taskId: await jobsCreate(apiKey, def.id, input), family: "jobs" };
+}
 
-  const input: Record<string, unknown> = {
-    prompt: params.prompt,
-    aspect_ratio: aspectRatio,
-    duration: String(duration),
-  };
-  if (imageUrls.length > 0) input.input_urls = imageUrls;
-
-  const taskId = await jobsCreate(apiKey, def.id, input);
-  const urls = await jobsPoll(apiKey, taskId, 60, 5000);
+/** ~5min budget: Veo/Seedance routinely take 1-3 minutes. */
+export async function generateKieVideo(apiKey: string, params: GenerateKieVideoParams): Promise<string> {
+  const task = await createKieVideoTask(apiKey, params);
+  const urls = await waitKieTask(apiKey, task, 60, 5000);
   return urls[0];
 }
 
@@ -324,15 +353,15 @@ export interface GenerateKieTalkingVideoParams {
   prompt?: string;
 }
 
+export async function createKieTalkingVideoTask(apiKey: string, params: GenerateKieTalkingVideoParams): Promise<KieTaskRef> {
+  const input: Record<string, unknown> = { image_url: params.imageUrl, audio_url: params.audioUrl };
+  if (params.prompt) input.prompt = params.prompt;
+  return { taskId: await jobsCreate(apiKey, KIE_TALKING_MODEL, input), family: "jobs" };
+}
+
 /** ~5min budget: InfiniteTalk is on the same order as video generation. */
 export async function generateKieTalkingVideo(apiKey: string, params: GenerateKieTalkingVideoParams): Promise<string> {
-  const input: Record<string, unknown> = {
-    image_url: params.imageUrl,
-    audio_url: params.audioUrl,
-  };
-  if (params.prompt) input.prompt = params.prompt;
-
-  const taskId = await jobsCreate(apiKey, KIE_TALKING_MODEL, input);
-  const urls = await jobsPoll(apiKey, taskId, 60, 5000);
+  const task = await createKieTalkingVideoTask(apiKey, params);
+  const urls = await waitKieTask(apiKey, task, 60, 5000);
   return urls[0];
 }

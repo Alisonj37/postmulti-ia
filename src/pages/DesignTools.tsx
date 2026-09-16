@@ -1,12 +1,14 @@
 import { ExternalLink } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import type { ChaveDeTexto } from "@/lib/i18n";
 
 const TOOLS = [
   {
     name: "Penpot",
     icon: "https://cdn.simpleicons.org/penpot",
     badge: "100% Grátis · Open Source",
-    description: "Crie wireframes e protótipos das telas da PostMulti IA. Alternativa gratuita ao Figma sem limite de arquivos.",
+    descKey: "design.wireframes" as ChaveDeTexto,
     url: "https://penpot.app",
     tag: "Design de UI",
   },
@@ -14,7 +16,7 @@ const TOOLS = [
     name: "Framer",
     icon: "https://cdn.simpleicons.org/framer",
     badge: "Plano Grátis Disponível",
-    description: "Crie a landing page da PostMulti IA com animações profissionais. Publica o site direto, sem código.",
+    descKey: "design.landing" as ChaveDeTexto,
     url: "https://framer.com",
     tag: "Landing Page",
   },
@@ -22,13 +24,14 @@ const TOOLS = [
     name: "Canva",
     icon: "https://cdn.simpleicons.org/canva",
     badge: "100% Grátis",
-    description: "Crie posts, banners e thumbnails para divulgar a PostMulti IA nas redes sociais.",
+    descKey: "design.canva" as ChaveDeTexto,
     url: "https://canva.com",
     tag: "Marketing Visual",
   },
 ];
 
 export default function DesignTools() {
+  const { t } = useIdioma();
   return (
     <div className="p-6 space-y-6 max-w-4xl">
       <div>
@@ -66,7 +69,7 @@ export default function DesignTools() {
               </div>
             </div>
 
-            <p className="text-sm text-muted-foreground flex-1">{tool.description}</p>
+            <p className="text-sm text-muted-foreground flex-1">{t(tool.descKey)}</p>
 
             <div className="flex items-center justify-between">
               <span className="text-[10px] px-2 py-0.5 rounded-full bg-accent text-muted-foreground font-medium">

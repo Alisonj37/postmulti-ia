@@ -6,6 +6,7 @@ import { Loader2 } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { ContaProvider } from "@/contexts/ContaContext";
+import { IdiomaProvider } from "@/contexts/IdiomaContext";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import AppLayout from "@/components/AppLayout";
 
@@ -32,9 +33,11 @@ const TikTokDirect = lazy(() => import("@/pages/TikTokDirect"));
 const LinkedInDirect = lazy(() => import("@/pages/LinkedInDirect"));
 const DirectCompose = lazy(() => import("@/pages/DirectCompose"));
 const ScrapingHub = lazy(() => import("@/pages/ScrapingHub"));
+const ViralIntelligence = lazy(() => import("@/pages/ViralIntelligence"));
 const ContentStudio = lazy(() => import("@/pages/ContentStudio"));
 const MaxAgent = lazy(() => import("@/pages/MaxAgent"));
 const DesignTools = lazy(() => import("@/pages/DesignTools"));
+const Criativos = lazy(() => import("@/pages/Criativos"));
 const MediaLibrary = lazy(() => import("@/pages/MediaLibrary"));
 const Plans = lazy(() => import("@/pages/Plans"));
 // O painel do dono. Fica junto das outras páginas protegidas, mas a própria
@@ -65,6 +68,10 @@ function PageFallback() {
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
+      {/* O idioma envolve TUDO, inclusive a autenticação: a tela de entrada é
+          justamente onde alguém de fora do Brasil chega primeiro, e ela
+          precisa poder ser lida (e trocada) antes de existir uma conta. */}
+      <IdiomaProvider>
       <AuthProvider>
         <ContaProvider>
         <TooltipProvider>
@@ -116,12 +123,14 @@ export default function App() {
                   <Route path="/tiktok-direto" element={<TikTokDirect />} />
                   <Route path="/linkedin-direto" element={<LinkedInDirect />} />
                   <Route path="/scraping" element={<ScrapingHub />} />
+                  <Route path="/inteligencia-viral" element={<ViralIntelligence />} />
                   <Route path="/estudio" element={<ContentStudio />} />
                   <Route path="/automations" element={<Automations />} />
                   <Route path="/comment-automations" element={<CommentAutomations />} />
                   <Route path="/status" element={<Status />} />
                   <Route path="/perfis" element={<Profiles />} />
                   <Route path="/design-tools" element={<DesignTools />} />
+                  <Route path="/criativos" element={<Criativos />} />
                   <Route path="/biblioteca" element={<MediaLibrary />} />
                   <Route path="/settings" element={<Settings />} />
                   <Route path="/planos" element={<Plans />} />
@@ -136,6 +145,7 @@ export default function App() {
         </TooltipProvider>
         </ContaProvider>
       </AuthProvider>
+      </IdiomaProvider>
     </QueryClientProvider>
   );
 }

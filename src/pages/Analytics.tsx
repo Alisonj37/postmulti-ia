@@ -17,6 +17,7 @@ import { apiFetch } from "@/lib/apiClient";
 import DirectAnalyticsPanel from "@/components/DirectAnalyticsPanel";
 import { fetchDirectAnalytics } from "@/services/directAnalyticsService";
 import { pickAnalytics, type AnalyticsSource } from "@/services/mergedAnalytics";
+import { useIdioma } from "@/contexts/IdiomaContext";
 
 
 const tooltipStyle = {
@@ -152,6 +153,7 @@ interface AnalyticsProps {
 }
 
 export default function Analytics({ embedded = false }: AnalyticsProps) {
+  const { t } = useIdioma();
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("all");
@@ -264,7 +266,7 @@ export default function Analytics({ embedded = false }: AnalyticsProps) {
       <div className={embedded ? "space-y-6" : "mx-auto max-w-[1400px] space-y-6 p-4 md:p-6"}>
         <div>
           <h2 className="text-2xl font-bold text-foreground">{embedded ? "Desempenho detalhado" : "Analytics"}</h2>
-          <p className="text-muted-foreground text-sm">Métricas de desempenho por rede social</p>
+          <p className="text-muted-foreground text-sm">{t("analytics.subtitulo")}</p>
         </div>
         {/* The server explains when the emptiness is a profile with no
             accounts — telling that user to "connect a network" is wrong. */}
@@ -273,7 +275,7 @@ export default function Analytics({ embedded = false }: AnalyticsProps) {
         ) : (
           <EmptyState
             title="Sem dados ainda"
-            description="Conecte uma rede social e publique seu primeiro post para ver métricas de desempenho aqui."
+            description={t("analytics.vazio")}
             ctaLabel="Criar primeiro post"
             ctaHref="/compose"
           />
@@ -315,7 +317,7 @@ export default function Analytics({ embedded = false }: AnalyticsProps) {
         <div className="flex items-start gap-3 rounded-lg border border-yellow-500/30 bg-yellow-500/10 p-3">
           <AlertTriangle className="w-5 h-5 text-yellow-400 shrink-0 mt-0.5" />
           <div className="text-sm text-yellow-200">
-            <p className="font-semibold mb-0.5">Os zeros abaixo significam "sem dados", não "sem desempenho"</p>
+            <p className="font-semibold mb-0.5">{t("analytics.zeros")}</p>
             <p className="text-yellow-200/80 text-xs leading-relaxed">
               {data.metricsNote ||
                 "As publicações voltaram da API, mas sem nenhum campo de métrica. Verifique se as contas têm permissão de insights concedida na rede de origem."}
@@ -405,21 +407,21 @@ export default function Analytics({ embedded = false }: AnalyticsProps) {
           <>
             <KpiCard
               icon={Eye}
-              label="Impressões"
+              label={t("painel.impressoes")}
               value={formatNumber(activeData.impressions)}
               change={activeData.changes?.impressions ?? 0}
               color="hsl(193, 100%, 50%)"
             />
             <KpiCard
               icon={MousePointerClick}
-              label="Alcance"
+              label={t("painel.alcance")}
               value={formatNumber(activeData.reach)}
               change={activeData.changes?.reach ?? 0}
               color="hsl(24, 100%, 50%)"
             />
             <KpiCard
               icon={Heart}
-              label="Engajamento"
+              label={t("painel.engajamento")}
               value={formatNumber(activeData.engagement)}
               change={activeData.changes?.engagement ?? 0}
               subtitle={activeData.reach > 0 ? `Taxa: ${((activeData.engagement / activeData.reach) * 100).toFixed(1)}%` : undefined}
@@ -427,7 +429,7 @@ export default function Analytics({ embedded = false }: AnalyticsProps) {
             />
             <KpiCard
               icon={UserPlus}
-              label="Seguidores"
+              label={t("painel.seguidores")}
               value={formatNumber(activeData.followers)}
               subtitle={activeData.followersGained !== 0 ? `${activeData.followersGained >= 0 ? "+" : ""}${formatNumber(activeData.followersGained)} no período` : undefined}
               color="hsl(145, 63%, 49%)"
@@ -484,9 +486,9 @@ export default function Analytics({ embedded = false }: AnalyticsProps) {
                 labelFormatter={(label) => `Dia ${label}`}
               />
               <Legend wrapperStyle={{ color: "hsl(210, 20%, 90%)", fontSize: 12 }} />
-              <Line type="monotone" dataKey="reach" name="Alcance" stroke="hsl(193, 100%, 50%)" strokeWidth={2.5} dot={false} />
-              <Line type="monotone" dataKey="engagement" name="Engajamento" stroke="hsl(330, 80%, 55%)" strokeWidth={2.5} dot={false} />
-              <Line type="monotone" dataKey="impressions" name="Impressões" stroke="hsl(24, 100%, 50%)" strokeWidth={2} dot={false} strokeDasharray="5 5" />
+              <Line type="monotone" dataKey="reach" name={t("painel.alcance")} stroke="hsl(193, 100%, 50%)" strokeWidth={2.5} dot={false} />
+              <Line type="monotone" dataKey="engagement" name={t("painel.engajamento")} stroke="hsl(330, 80%, 55%)" strokeWidth={2.5} dot={false} />
+              <Line type="monotone" dataKey="impressions" name={t("painel.impressoes")} stroke="hsl(24, 100%, 50%)" strokeWidth={2} dot={false} strokeDasharray="5 5" />
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -537,7 +539,7 @@ export default function Analytics({ embedded = false }: AnalyticsProps) {
               <thead>
                 <tr className="text-left text-muted-foreground border-b border-border">
                   <th className="pb-2 pr-3 font-medium">Rede</th>
-                  <th className="pb-2 pr-3 font-medium">Conteúdo</th>
+                  <th className="pb-2 pr-3 font-medium">{t("analytics.conteudo")}</th>
                   <th className="pb-2 pr-3 font-medium">Data</th>
                   <th className="pb-2 pr-3 font-medium text-right">Alcance</th>
                   <th className="pb-2 pr-3 font-medium text-right">Engajamento</th>

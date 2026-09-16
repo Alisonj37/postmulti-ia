@@ -87,6 +87,7 @@ export const requestRender = (projectId: string, quality: RenderQuality) =>
   );
 
 export const getRenderStatus = (jobId: string) => chamar<{ job: RenderJob }>(`/render/${jobId}`);
+export const listRenderJobs = () => chamar<{ jobs: RenderJob[] }>("/render");
 
 /** Cancela um job em andamento e libera o Container associado a ele. */
 export const cancelRender = (jobId: string) =>
@@ -259,7 +260,7 @@ export type BytePlusMediaKind = "image" | "video";
 export interface BytePlusMediaJob {
   id: string;
   kind: BytePlusMediaKind;
-  status: "queued" | "processing" | "completed" | "failed";
+  status: "queued" | "processing" | "completed" | "failed" | "cancelled";
   prompt: string;
   url?: string;
   error?: string;
@@ -291,9 +292,13 @@ async function bytePlusRequest<T>(body: Record<string, unknown>): Promise<T> {
 export const generateBytePlusMedia = (
   kind: BytePlusMediaKind,
   prompt: string,
-  options: { ratio: AspectRatio; duration?: number; model?: string },
+  options: { ratio: AspectRatio; duration?: number; model?: string; imageUrls?: string[] },
 ) => bytePlusRequest<{ job: BytePlusMediaJob }>({ action: "create", kind, prompt, ...options });
 
 /** Consulta o vídeo Seedance e devolve a URL R2 assim que ele estiver pronto. */
 export const getBytePlusMediaStatus = (jobId: string) =>
   bytePlusRequest<{ job: BytePlusMediaJob }>({ action: "status", jobId });
+
+/** Interrompe o acompanhamento local sem permitir que consultas futuras revivam o job. */
+export const cancelBytePlusMedia = (jobId: string) =>
+  bytePlusRequest<{ job: BytePlusMediaJob }>({ action: "cancel", jobId });

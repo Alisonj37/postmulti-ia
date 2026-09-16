@@ -18,8 +18,11 @@
 // reading ZERNIO_API_KEY from a Cloudflare environment variable.
 
 import { bloquearSeNaoLiberado } from "../cf-shared/bloqueio";
+import { comLimiteDoPlano } from "../cf-shared/travaDeLimite";
+import { avaliarLimiteDeIa, avaliarLimiteDePosts, consumoDaFerramenta, lerUso, redesDaFerramenta, somarIa, somarPost } from "../cf-shared/limitesDoPlano";
+import { planoEfetivo, podeUsar, recadoDeRecursoTrancado, recursoDaFerramenta } from "../cf-shared/recursosDoPlano";
 import { contasHabilitadas, type AcessoEnv } from "../cf-shared/acesso";
-import { avaliarConta, lerConta } from "../cf-shared/contas";
+import { avaliarConta, ehDono, lerConta } from "../cf-shared/contas";
 import { contaDoToken } from "../cf-shared/mcpDaConta";
 import { kvDaConta } from "../cf-shared/kvDaConta";
 import { chaveGuardada } from "../cf-shared/chavesDaConta";
@@ -27,7 +30,14 @@ import { zernioProxy, unpublishPostRaw, deletePostRaw } from "../cf-shared/zerni
 import { fetchAnalytics } from "../cf-shared/analytics";
 import { publishToMetaTargets, type MetaPostType } from "../cf-shared/metaGraph";
 import { extractAuto, searchAuto, extractUrl, searchQuery, PROVIDERS, type Provider, type ScrapeKeys, type SearchTopic } from "../cf-shared/scraping";
-import { publishToYouTube, deleteYouTubeVideo, commentOnYouTubeVideo, type YouTubeAccount as YouTubeApiAccount } from "../cf-shared/youtubeApi";
+import {
+  publishToYouTube,
+  deleteYouTubeVideo,
+  commentOnYouTubeVideo,
+  getYouTubeChannelInfo,
+  updateYouTubeChannelBranding,
+  type YouTubeAccount as YouTubeApiAccount,
+} from "../cf-shared/youtubeApi";
 import {
   createPost,
   resolveTermIds,
@@ -112,9 +122,13 @@ import { ambiguousMatches, findInCatalog } from "../cf-shared/affiliateCatalog";
 import { resolveProductForReview, type AmazonSearchHit } from "../cf-shared/affiliateResolve";
 import { loadAffiliateLinks, saveAffiliateLink } from "../cf-shared/affiliateStore";
 import { runPreflight } from "../cf-shared/preflight";
+import { evaluateContentQuality, qualityAsPreflightIssues } from "../cf-shared/contentQuality";
 import { VIDEO_URL_HELP, buildVideoEmbed } from "../cf-shared/videoEmbed";
 import { parseSearchResults, searchRequest } from "../cf-shared/productLookup";
 import { generateServerText } from "../cf-shared/serverAi";
+import { analyzeViralForMcp, generateViralBriefForMcp, listViralForMcp } from "../cf-shared/viralMcp";
+import { CONTENT_STUDIO_MCP_TOOLS, executeContentStudioMcpTool, isContentStudioMcpTool } from "../cf-shared/contentStudioMcp";
+import { VIDEO_SERIES_MCP_TOOLS, executeVideoSeries } from "../cf-shared/videoSeries";
 import { publishToLinkedIn } from "../cf-shared/linkedinApi";
 import { readList, writeList, type KVNamespace } from "../cf-shared/kvStore";
 import {
@@ -164,6 +178,8 @@ import {
   generateKieImage,
   generateKieVideo,
   generateKieTalkingVideo,
+  createKieImageTask,
+  getKieTaskStatus,
   KIE_IMAGE_MODELS,
   KIE_VIDEO_MODELS,
   VEO_MAX_REFERENCE_IMAGES,
@@ -184,6 +200,28 @@ import {
 import { wordsFromSegments, type SubtitleSegment } from "../cf-shared/subtitles";
 import { startVideoEditJob, runVideoEditJobAndWait } from "../cf-shared/videoEditor";
 import { SMART_CROP_FORMATS, reformatImage } from "../cf-shared/smartCrop";
+import { buildComposition, TEMPLATES, type TemplateSceneInput } from "../cf-shared/hyperframesTemplates";
+import {
+  chaveDoJobDeCriativos,
+  estadoDoJob,
+  recadoDoJob,
+  TTL_DO_JOB,
+  urlsProntas,
+  type JobDeCriativos,
+  type PecaDoCriativo,
+} from "../cf-shared/criativosJob";
+import {
+  analisarProdutoComVisao,
+  ESTILOS_DE_CRIATIVO,
+  fotoAceitavel,
+  lerAnaliseDoProduto,
+  lerPromptsGerados,
+  MAXIMO_DE_IMAGENS,
+  MODELOS_COM_REFERENCIA,
+  modeloComReferencia,
+  promptDosCriativos,
+  quantidadeValida,
+} from "../cf-shared/criativos";
 
 interface StoredMetaAccount {
   id: string;
@@ -214,6 +252,17 @@ interface StoredLinkedInAccount {
 }
 export interface Env extends AcessoEnv {
   MCP_ACCESS_TOKEN?: string;
+  HYPERFRAMES_SECRET?: string;
+  /** Escopo efêmero definido somente após autenticar um token MCP de cliente. */
+  PMIA_ACCOUNT_SCOPE?: string;
+  /**
+   * O plano da conta que está chamando, carregado junto com o escopo.
+   *
+   * Viaja aqui porque depois da troca do KV não dá mais para ler a conta: o
+   * KV passa a ser o da conta, e o registro da conta mora numa chave global.
+   * Ausente é o dono ou o modo sem contas — os dois sem plano e sem teto.
+   */
+  PMIA_ACCOUNT_PLAN?: string;
   /** "true" reabre o `?token=` na URL — desligado por padrão, ver authorizeMcp. */
   MCP_ALLOW_URL_TOKEN?: string;
   ZERNIO_API_KEY?: string;
@@ -225,6 +274,7 @@ export interface Env extends AcessoEnv {
   VIDEO_EDITOR_URL?: string;
   /** Shared secret authenticating this project's calls to the video-editor Worker. */
   VIDEO_EDITOR_SECRET?: string;
+  VIRAL_INTELLIGENCE_ENABLED?: string;
 }
 
 // Read a key the app saved in Settings (Cloudflare KV "api_keys" blob).
@@ -1026,6 +1076,36 @@ async function toolCommentYouTubeVideo(env: Env, args: Record<string, unknown>):
   };
 }
 
+async function toolGetYouTubeChannelInfo(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const accountId = String(args.account_id ?? "").trim();
+  if (!accountId) throw new Error("O campo 'account_id' é obrigatório (use list_youtube_accounts para ver as contas).");
+
+  const accounts = await getYouTubeAccounts(env);
+  const account = accounts.find((a) => a.id === accountId);
+  if (!account) throw new Error("Conta do YouTube não encontrada. Use list_youtube_accounts para ver as contas disponíveis.");
+
+  const apiAccount: YouTubeApiAccount = { clientId: account.clientId, clientSecret: account.clientSecret, refreshToken: account.refreshToken };
+  const info = await getYouTubeChannelInfo(apiAccount);
+  return { account: account.label, ...info };
+}
+
+async function toolUpdateYouTubeChannelBranding(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const accountId = String(args.account_id ?? "").trim();
+  if (!accountId) throw new Error("O campo 'account_id' é obrigatório (use list_youtube_accounts para ver as contas).");
+
+  const accounts = await getYouTubeAccounts(env);
+  const account = accounts.find((a) => a.id === accountId);
+  if (!account) throw new Error("Conta do YouTube não encontrada. Use list_youtube_accounts para ver as contas disponíveis.");
+
+  const apiAccount: YouTubeApiAccount = { clientId: account.clientId, clientSecret: account.clientSecret, refreshToken: account.refreshToken };
+  const info = await updateYouTubeChannelBranding(apiAccount, {
+    title: args.title !== undefined ? String(args.title) : undefined,
+    description: args.description !== undefined ? String(args.description) : undefined,
+    keywords: Array.isArray(args.keywords) ? args.keywords.map(String) : undefined,
+  });
+  return { account: account.label, updated: true, ...info };
+}
+
 // ---- Content Studio — artigos de review e artigos comuns nos sites do usuário ----
 //
 // As quatro ferramentas cobrem o ciclo inteiro sem passar pela tela: achar o
@@ -1535,6 +1615,23 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
     monetized: monetizado,
     metaDescription: content.metaDescription,
   });
+  const quality = evaluateContentQuality({
+    mode,
+    experience,
+    title: content.title,
+    metaTitle: content.metaTitle,
+    metaDescription: content.metaDescription,
+    focusKeyword: content.focusKeyword,
+    quickAnswer: content.quickAnswer,
+    keyTakeaways: content.keyTakeaways,
+    faq: content.faq,
+    bodyHtml: content.bodyHtml,
+    finalHtml: html,
+    featuredImageUrl,
+    imageAlt: content.imageAlt,
+    sourceMaterial,
+  });
+  const qualityIssues = qualityAsPreflightIssues(quality);
 
   return {
     title: content.title,
@@ -1559,10 +1656,11 @@ async function toolCreateArticle(env: Env, args: Record<string, unknown>): Promi
     affiliate_url: affiliate?.url,
     affiliate_problem: affiliate?.problem,
     avisos,
-    preflight: issues,
+    preflight: [...issues, ...qualityIssues],
+    quality,
     // O agente precisa saber que ainda não publicou nada.
     proximo_passo:
-      issues.some((i) => i.level === "block")
+      [...issues, ...qualityIssues].some((i) => i.level === "block")
         ? "Há bloqueios no preflight — corrija o html e chame publish_article com o texto corrigido."
         : "Revise o html e chame publish_article para enviar ao site (como rascunho por padrão).",
   };
@@ -1587,7 +1685,20 @@ async function toolPublishArticle(env: Env, args: Record<string, unknown>): Prom
   // O preflight roda de novo aqui, e não só no create_article: um agente pode
   // ter editado o html no meio do caminho, e as regras que ele protege
   // (divulgação, afirmação de teste) valem para o texto que vai ao ar.
-  const issues = runPreflight({
+  const quality = evaluateContentQuality({
+    mode: monetized ? "review" : "article",
+    experience: args.experience === "hands_on" ? "hands_on" : "research",
+    title,
+    metaTitle: args.meta_title ? String(args.meta_title) : undefined,
+    metaDescription: args.excerpt ? String(args.excerpt) : undefined,
+    focusKeyword: args.focus_keyword ? String(args.focus_keyword) : undefined,
+    bodyHtml: content,
+    finalHtml: content,
+    featuredImageUrl: args.featured_image_url ? String(args.featured_image_url) : undefined,
+  });
+  const qualityIssues = qualityAsPreflightIssues(quality);
+  const issues = [
+    ...runPreflight({
     mode: monetized ? "review" : "article",
     experience: args.experience === "hands_on" ? "hands_on" : "research",
     title,
@@ -1595,7 +1706,9 @@ async function toolPublishArticle(env: Env, args: Record<string, unknown>): Prom
     siteId,
     monetized,
     metaDescription: args.excerpt ? String(args.excerpt) : undefined,
-  });
+  }),
+    ...qualityIssues,
+  ];
   const blockers = issues.filter((i) => i.level === "block");
   if (blockers.length > 0) {
     throw new Error(`Publicação bloqueada pelo preflight:\n${blockers.map((b) => `• ${b.message}`).join("\n")}`);
@@ -1708,6 +1821,7 @@ async function toolPublishArticle(env: Env, args: Record<string, unknown>): Prom
     indexnow,
     warnings,
     avisos_preflight: issues.filter((i) => i.level === "warn").map((i) => i.message),
+    quality,
   };
 }
 
@@ -2491,6 +2605,200 @@ async function toolGenerateImage(env: Env, args: Record<string, unknown>): Promi
   return { imageUrl, note: "Publique com create_post usando media_urls, ou use como input_image aqui / image_url em generate_talking_video." };
 }
 
+/**
+ * O Robô de Criativos pelo MCP: a foto de um produto vira anúncio.
+ *
+ * POR QUE ISTO NÃO É O generate_image COM UMA FOTO:
+ *
+ * O generate_image já aceita `input_image`, e com ele o assistente consegue
+ * gerar uma imagem BONITA do produto. O que ele não consegue é gerar um
+ * ANÚNCIO — porque não olha a foto para descobrir persona, benefício visual e
+ * cenário, e não tem a engenharia de prompt que transforma essa análise em
+ * peça de venda. É essa diferença que esta ferramenta entrega.
+ *
+ * TODA A INTELIGÊNCIA VEM DO cf-shared, A MESMA DA TELA. Se ela fosse
+ * reescrita aqui, tela e assistente passariam a produzir anúncios diferentes
+ * da mesma foto — e as duas continuariam "funcionando", que é o tipo de
+ * divergência que ninguém percebe. Há teste sobre exatamente isso.
+ *
+ * OS LIMITES DE GASTO VALEM AQUI TAMBÉM, e com mais razão: por conversa é
+ * fácil pedir "faz uns dez" sem pensar que cada imagem é uma chamada paga na
+ * conta do cliente. O teto é o mesmo da tela, e pedido estragado cai no
+ * MÍNIMO, não no máximo.
+ */
+/**
+ * O KV onde o pedido do Robô de Criativos vive.
+ *
+ * É exigido ANTES de gastar: sem ele o job não tem onde ser gravado, e a
+ * pessoa pagaria pela visão, pela escrita e por seis imagens para receber um
+ * job_id que nenhuma consulta encontra depois. Falhar na primeira linha custa
+ * nada; falhar no fim custa a geração inteira.
+ */
+function kvDosCriativos(env: Env): NonNullable<Env["PMIA_KV"]> {
+  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare — sem ele não dá para acompanhar a geração.");
+  return env.PMIA_KV;
+}
+
+async function toolGenerateCriativos(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const fotoUrl = String(args.photo_url ?? "").trim();
+  if (!fotoUrl) throw new Error("O campo 'photo_url' é obrigatório: é a foto do produto que vira anúncio.");
+  if (!fotoAceitavel(fotoUrl)) throw new Error("A foto precisa ser um endereço http(s) de até 2000 caracteres.");
+
+  const chaveOpenai = (await getStoredKey(env, "openai")) || "";
+  if (!chaveOpenai) {
+    throw new Error("Cadastre a chave da OpenAI em Configurações — é ela que olha a foto do produto.");
+  }
+  const chaveKie = await getStoredKey(env, "kieai");
+  if (!chaveKie) {
+    throw new Error("Cadastre a chave do Kie.ai em Configurações — é ela que gera as imagens do anúncio.");
+  }
+  const kv = kvDosCriativos(env);
+
+  const detalhe = String(args.product_detail ?? "").trim();
+  const estilo = String(args.style ?? "auto");
+  const formato = (typeof args.aspect_ratio === "string" ? args.aspect_ratio : "1:1") as KieAspectRatio;
+  const quantos = quantidadeValida(args.count);
+  const modeloImagem = modeloComReferencia(String(args.model ?? ""))
+    ? String(args.model)
+    : MODELOS_COM_REFERENCIA[0].id;
+
+  // 1. O modelo olha a foto — a mesma chamada que a tela faz.
+  const analise = lerAnaliseDoProduto(await analisarProdutoComVisao({ chaveOpenai, fotoUrl, detalhe }));
+
+  // 2. O modelo escreve os anúncios, com o roteador barato do servidor.
+  const modelo = resolveServerModel(await getStoredKey(env, "modelo_servidor"));
+  const bruto = await generateServerText(
+    { openrouter: await getStoredKey(env, "openrouter"), openai: chaveOpenai, model: modelo.model },
+    promptDosCriativos({
+      detalheDoProduto: detalhe,
+      analise,
+      formato,
+      quantidade: quantos,
+      estilo,
+      instrucaoPropria: String(args.extra_instruction ?? ""),
+    }),
+    2000,
+  );
+  const prompts = lerPromptsGerados(bruto, quantos);
+  if (prompts.length === 0) throw new Error("O modelo não devolveu nenhum prompt de anúncio utilizável.");
+
+  // 3. Cada prompt vira imagem COM a foto do produto como referência. É a
+  //    linha que faz o anúncio mostrar o produto DA PESSOA, e não um produto
+  //    genérico parecido.
+  // 3. As tarefas são CRIADAS, não esperadas.
+  //
+  //    `createKieImageTask` devolve o identificador na hora; quem esperava era
+  //    o nosso código. Guardando os identificadores, esta ferramenta responde
+  //    em segundos em vez de segurar o cliente MCP por até doze minutos — que
+  //    é mais do que qualquer cliente espera.
+  //
+  //    A foto vai como referência em cada uma. É a linha que faz o anúncio
+  //    mostrar o produto DA PESSOA, e não um genérico parecido.
+  const pecas: PecaDoCriativo[] = [];
+  for (const p of prompts) {
+    try {
+      const tarefa = await createKieImageTask(chaveKie, {
+        prompt: p.prompt,
+        model: modeloImagem,
+        aspectRatio: formato,
+        inputImage: fotoUrl,
+      });
+      pecas.push({ taskId: tarefa.taskId, prompt: p.prompt, estado: "gerando" });
+    } catch (erro) {
+      // Uma tarefa recusada não derruba as outras, e a recusa fica registrada
+      // no job em vez de sumir.
+      pecas.push({
+        taskId: "",
+        prompt: p.prompt,
+        estado: "falhou",
+        erro: erro instanceof Error ? erro.message : "O Kie.ai recusou a tarefa.",
+      });
+    }
+  }
+  if (!pecas.some((peca) => peca.estado === "gerando")) {
+    throw new Error(
+      `Nenhuma imagem entrou na fila. ${pecas.map((peca) => peca.erro).filter(Boolean).join(" · ") || "Confira a chave do Kie.ai e o saldo da conta."}`,
+    );
+  }
+
+  const agora = Date.now();
+  const job: JobDeCriativos = {
+    jobId: crypto.randomUUID(),
+    criadoEm: agora,
+    atualizadoEm: agora,
+    fotoUrl,
+    estilo,
+    analise: analise as unknown as Record<string, unknown>,
+    pecas,
+  };
+  await kv.put(chaveDoJobDeCriativos(job.jobId), JSON.stringify(job), { expirationTtl: TTL_DO_JOB });
+
+  return {
+    job_id: job.jobId,
+    status: estadoDoJob(pecas),
+    pedidas: pecas.length,
+    analise,
+    estiloUsado: estilo,
+    note: recadoDoJob(pecas),
+  };
+}
+
+/**
+ * O andamento de um pedido do Robô de Criativos.
+ *
+ * A consulta é barata: pergunta ao Kie.ai o estado de cada tarefa que ainda
+ * não terminou e grava o que mudou. Peça pronta nunca é perguntada de novo —
+ * o resultado fica no job, então consultar dez vezes não custa dez vezes.
+ */
+async function toolGetCriativosJob(env: Env, args: Record<string, unknown>): Promise<unknown> {
+  const jobId = String(args.job_id ?? "").trim();
+  if (!jobId) throw new Error("O campo 'job_id' é obrigatório — ele vem de generate_criativos.");
+
+  const kv = kvDosCriativos(env);
+  const cru = await kv.get(chaveDoJobDeCriativos(jobId));
+  if (!cru) throw new Error("Pedido não encontrado. Ele expira em sete dias, ou o identificador está errado.");
+  const job = JSON.parse(cru) as JobDeCriativos;
+
+  const chaveKie = await getStoredKey(env, "kieai");
+  if (!chaveKie) throw new Error("Cadastre a chave do Kie.ai em Configurações para acompanhar a geração.");
+
+  let mudou = false;
+  for (const peca of job.pecas) {
+    if (peca.estado !== "gerando" || !peca.taskId) continue;
+    try {
+      const situacao = await getKieTaskStatus(chaveKie, { taskId: peca.taskId, family: "jobs" });
+      if (situacao.status === "completed" && situacao.urls[0]) {
+        peca.estado = "pronta";
+        peca.url = situacao.urls[0];
+        mudou = true;
+      } else if (situacao.status === "failed") {
+        peca.estado = "falhou";
+        peca.erro = situacao.error || "O Kie.ai não concluiu esta peça.";
+        mudou = true;
+      }
+    } catch (erro) {
+      // Falha de REDE não é falha da peça: o Kie.ai continua trabalhando, e
+      // marcar "falhou" aqui descartaria uma imagem que talvez já esteja
+      // pronta. A peça segue "gerando" e a próxima consulta tenta de novo.
+      peca.erro = erro instanceof Error ? erro.message : "Consulta indisponível.";
+    }
+  }
+
+  if (mudou) {
+    job.atualizadoEm = Date.now();
+    await kv.put(chaveDoJobDeCriativos(jobId), JSON.stringify(job), { expirationTtl: TTL_DO_JOB });
+  }
+
+  return {
+    job_id: job.jobId,
+    status: estadoDoJob(job.pecas),
+    imageUrls: urlsProntas(job.pecas),
+    pecas: job.pecas.map((peca) => ({ estado: peca.estado, url: peca.url, erro: peca.erro })),
+    analise: job.analise,
+    note: recadoDoJob(job.pecas),
+  };
+}
+
 async function toolGenerateVideo(env: Env, args: Record<string, unknown>): Promise<unknown> {
   const kieaiKey = await getStoredKey(env, "kieai");
   if (!kieaiKey) throw new Error("Kie.ai não configurado. Defina a chave em Configurações no app.");
@@ -2802,6 +3110,7 @@ async function toolSearchWeb(env: Env, args: Record<string, unknown>): Promise<u
  * entrasse. Uma lista só, dois consumidores.
  */
 export const TOOLS = [
+  ...VIDEO_SERIES_MCP_TOOLS,
   {
     name: "list_accounts",
     description:
@@ -3023,6 +3332,39 @@ export const TOOLS = [
     },
   },
   {
+    name: "get_youtube_channel_info",
+    description:
+      "Lê o perfil do canal do YouTube (via list_youtube_accounts): título, descrição, palavras-chave do canal, idioma/país, capa e estatísticas (inscritos, visualizações, vídeos). Não existe 'hashtag de canal' na API do YouTube — palavras-chave (keywords) é o campo mais próximo disso, usado para busca; hashtag de verdade só existe em título/descrição de vídeo. Use esta ferramenta para descobrir o nicho do canal lendo descrição e palavras-chave antes de sugerir mudanças.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        account_id: { type: "string", description: "ID da conta do YouTube (via list_youtube_accounts)." },
+      },
+      required: ["account_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "update_youtube_channel_branding",
+    description:
+      "Reescreve título, descrição e/ou palavras-chave do CANAL (não de um vídeo) — via list_youtube_accounts. Envie só os campos que quer mudar; os demais (idioma, país, capa) ficam como estavam. Exige o escopo youtube.force-ssl (ou youtube) no refresh token da conta; se der 403, a mensagem explica como reautorizar. Use get_youtube_channel_info antes para ver o estado atual e não sobrescrever por engano.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        account_id: { type: "string", description: "ID da conta do YouTube (via list_youtube_accounts)." },
+        title: { type: "string", description: "Novo título/nome do canal (opcional)." },
+        description: { type: "string", description: "Nova descrição do canal (opcional)." },
+        keywords: {
+          type: "array",
+          items: { type: "string" },
+          description: "Novas palavras-chave do canal (opcional) — lista de termos/frases; frases com mais de uma palavra são aceitas. Substitui a lista inteira, não soma às existentes. Máx. 500 caracteres somados.",
+        },
+      },
+      required: ["account_id"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "list_linkedin_accounts",
     description:
       "Lista as contas do LinkedIn cadastradas diretamente no app — separadas do Zernio. Para clientes que já têm seu próprio app do LinkedIn conectado (perfil pessoal ou Página da empresa).",
@@ -3041,6 +3383,45 @@ export const TOOLS = [
       },
       required: ["account_id"],
       additionalProperties: false,
+    },
+  },
+  {
+    name: "generate_criativos",
+    description:
+      "Robô de Criativos: transforma a FOTO DE UM PRODUTO em anúncios prontos. Diferente de generate_image, aqui o modelo primeiro OLHA a foto e extrai persona, benefício visual e cenário ideal; só então escreve os prompts de anúncio e põe as imagens para gerar usando a própria foto como referência — por isso a peça mostra o produto do cliente, e não um parecido. RODA EM SEGUNDO PLANO: devolve um job_id na hora, e as imagens ficam prontas depois; acompanhe com get_criativos_job. Use quando o pedido for anúncio/criativo de venda a partir de uma foto que já existe. Para uma imagem a partir de texto, use generate_image. Cada imagem é uma chamada paga: o teto é " +
+      MAXIMO_DE_IMAGENS + " por vez e o padrão é 1.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        photo_url: { type: "string", description: "URL http(s) da foto do produto. É dela que o anúncio é feito." },
+        product_detail: { type: "string", description: "O que é o produto e para quem (ex.: 'suplemento proteico, público fitness'). Muda a persona que a análise devolve." },
+        style: {
+          type: "string",
+          enum: ESTILOS_DE_CRIATIVO.map((e) => e.id),
+          description: `Estilo do anúncio: ${ESTILOS_DE_CRIATIVO.map((e) => e.id).join(", ")}. Padrão "auto", que deixa a análise escolher.`,
+        },
+        count: { type: "number", description: `Quantos anúncios gerar (1 a ${MAXIMO_DE_IMAGENS}). Padrão 1 — cada um custa uma geração paga.` },
+        aspect_ratio: { type: "string", enum: ["1:1", "9:16", "16:9", "4:5"], description: "Proporção da peça (padrão 1:1). 9:16 para Stories/Reels, 4:5 para feed do Instagram." },
+        model: {
+          type: "string",
+          enum: MODELOS_COM_REFERENCIA.map((m) => m.id),
+          description: `Modelo de imagem. Só entram os que aceitam foto de referência: ${MODELOS_COM_REFERENCIA.map((m) => `${m.id} = ${m.nome}`).join("; ")}.`,
+        },
+        extra_instruction: { type: "string", description: "Instrução extra para os prompts (ex.: 'fundo branco', 'com modelo segurando')." },
+      },
+      required: ["photo_url"],
+    },
+  },
+  {
+    name: "get_criativos_job",
+    description:
+      "Consulta um pedido feito com generate_criativos. Devolve as imagens já prontas em imageUrls — publique com create_post usando media_urls. Enquanto o status for \"gerando\", espere o intervalo indicado em note antes de perguntar de novo: cada imagem leva de meio minuto a dois minutos, e consultar em laço não acelera nada. O status \"parcial\" significa que algumas peças ficaram prontas e outras falharam; as prontas servem do mesmo jeito.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        job_id: { type: "string", description: "O identificador devolvido por generate_criativos." },
+      },
+      required: ["job_id"],
     },
   },
   {
@@ -4211,6 +4592,7 @@ export const TOOLS = [
       type: "object",
       properties: {
         prompt: { type: "string", description: "Descrição detalhada da imagem." },
+        image_urls: { type: "array", items: { type: "string" }, maxItems: 10, description: "Referências oficiais dos personagens, cenário e objetos para compor a imagem de cena." },
         ratio: { type: "string", enum: ["9:16", "16:9", "1:1", "4:5"], description: "Proporção; padrão 9:16." },
         model: { type: "string", enum: ["seedream-4-5-251128", "seedream-4-0-250828"], description: "Modelo Seedream; padrão seedream-4-5-251128." },
       },
@@ -4225,6 +4607,7 @@ export const TOOLS = [
       type: "object",
       properties: {
         prompt: { type: "string", description: "Descrição da cena, movimento e estilo." },
+        image_urls: { type: "array", items: { type: "string" }, maxItems: 1, description: "Quadro inicial da cena revisado; Seedance 1.x anima uma imagem. Para vários personagens, componha o quadro no Seedream primeiro." },
         ratio: { type: "string", enum: ["9:16", "16:9", "1:1", "4:5"], description: "Proporção; padrão 9:16." },
         duration: { type: "number", minimum: 4, maximum: 12, description: "Duração da cena em segundos, de 4 a 12; padrão 5." },
         model: { type: "string", enum: ["seedance-1-5-pro-251215", "seedance-1-0-pro-250528", "seedance-1-0-pro-fast-251015"], description: "Modelo Seedance; padrão seedance-1-5-pro-251215." },
@@ -4243,13 +4626,118 @@ export const TOOLS = [
       additionalProperties: false,
     },
   },
+
+  {
+    name: "generate_hyperframes_narration",
+    description:
+      "Gera uma narração pt-BR gratuita pelo HyperFrames Studio, guarda o MP3 no R2 e devolve audio_url, duração real e legendas sincronizadas. Use o resultado em create_hyperframes_composition para montar e renderizar o vídeo completo.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "Texto exato que será falado (até 4.000 caracteres)." },
+        voice: { type: "string", enum: ["francisca", "antonio", "thalita"], description: "Voz pt-BR; padrão francisca." },
+      },
+      required: ["text"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "create_hyperframes_composition",
+    description:
+      "Monta um projeto pronto do HyperFrames Studio sem precisar escrever HTML. Para vídeo com voz e legenda, chame primeiro generate_hyperframes_narration e passe audio_url, narration_seconds e captions retornados. Depois use render_video com o project_id.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string", description: "Título do vídeo/projeto." },
+        duration_seconds: { type: "number", minimum: 2, maximum: 120, description: "Duração planejada do vídeo." },
+        aspect_ratio: { type: "string", enum: ["9:16", "16:9", "1:1", "4:5"], description: "Padrão 9:16." },
+        template_id: { type: "string", enum: ["news-vertical-v1", "product-review-v1", "short-video-v1", "article-to-video-v1"], description: "Padrão short-video-v1." },
+        fps: { type: "number", enum: [24, 30], description: "Padrão 30." },
+        subtitle: { type: "string" },
+        brand: { type: "string" },
+        cta: { type: "string" },
+        narration_url: { type: "string", description: "audio_url devolvida por generate_hyperframes_narration." },
+        narration_seconds: { type: "number", description: "seconds devolvido por generate_hyperframes_narration." },
+        captions: {
+          type: "array",
+          description: "captions devolvidas por generate_hyperframes_narration; preserva a sincronia da fala.",
+          items: {
+            type: "object",
+            properties: { texto: { type: "string" }, inicio: { type: "number" }, fim: { type: "number" } },
+            required: ["texto", "inicio", "fim"],
+            additionalProperties: false,
+          },
+        },
+        music_url: { type: "string", description: "URL pública opcional de música. A música é mixada sob a narração." },
+        scenes: {
+          type: "array",
+          description: "Uma ou mais cenas. Use media_url gerada por generate_hyperframes_image ou enviada à Biblioteca.",
+          items: {
+            type: "object",
+            properties: {
+              headline: { type: "string" },
+              body: { type: "string" },
+              media_url: { type: "string" },
+              media_type: { type: "string", enum: ["image", "video"] },
+              media_fit: { type: "string", enum: ["cover", "contain"] },
+              layout: { type: "string", enum: ["media-fullscreen", "media-top", "split-media-text", "headline-overlay", "breaking-news", "closing-card"] },
+              motion: { type: "string", enum: ["fadeIn", "fadeOut", "slideUp", "slideLeft", "slideRight", "scaleIn", "zoomSlow", "panLeft", "panRight"] },
+              transition: { type: "string", enum: ["fade", "crossfade", "slide", "zoom"] },
+            },
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["title", "duration_seconds", "scenes"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "analyze_viral_opportunity",
+    description: "Avalia uma oportunidade editorial com score explicável e salva o histórico isolado da conta. Usa somente sinais informados; não faz scraping.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        topic: { type: "string", description: "Tema da oportunidade." },
+        niche: { type: "string", description: "Nicho." },
+        country: { type: "string", description: "País ou mercado." },
+        platform: { type: "string", description: "Plataforma-alvo." },
+        signals: { type: "object", properties: { growth: { type: "number" }, competition: { type: "number" }, freshness: { type: "number" }, formatFit: { type: "number" }, evidenceQuality: { type: "number" } }, required: ["growth","competition","freshness","formatFit","evidenceQuality"], additionalProperties: false },
+        source_urls: { type: "array", items: { type: "string" }, description: "Somente URLs públicas https autorizadas (opcional)." },
+      },
+      required: ["topic","niche","country","platform","signals"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "list_viral_opportunities",
+    description: "Lista o histórico de oportunidades Viral Intelligence da conta autenticada, sem expor dados de outras contas.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "generate_viral_script",
+    description: "Gera briefing e roteiro original a partir de uma oportunidade salva, usando a chave BYOK da conta; não publica nem renderiza.",
+    inputSchema: {
+      type: "object",
+      properties: { opportunity_id: { type: "string", description: "ID retornado por analyze_viral_opportunity ou list_viral_opportunities." } },
+      required: ["opportunity_id"],
+      additionalProperties: false,
+    },
+  },
+  ...CONTENT_STUDIO_MCP_TOOLS,
 ];
 
 async function toolHyperframes(env: Env, origin: string, path: string, method = "GET", body?: Record<string, unknown>) {
   if (!env.MCP_ACCESS_TOKEN) throw new Error("MCP_ACCESS_TOKEN não está configurado.");
+  if (env.PMIA_ACCOUNT_SCOPE && !env.HYPERFRAMES_SECRET) throw new Error("Configure HYPERFRAMES_SECRET para acessar os projetos desta conta.");
   const response = await fetch(`${origin}/api/hyperframes/${path}`, {
     method,
-    headers: { authorization: `Bearer ${env.MCP_ACCESS_TOKEN}`, ...(body ? { "content-type": "application/json" } : {}) },
+    headers: {
+      authorization: `Bearer ${env.MCP_ACCESS_TOKEN}`,
+      ...(env.PMIA_ACCOUNT_SCOPE ? { "x-pmia-account-scope": env.PMIA_ACCOUNT_SCOPE } : {}),
+      ...(env.PMIA_ACCOUNT_SCOPE && env.HYPERFRAMES_SECRET ? { "x-pmia-internal-secret": env.HYPERFRAMES_SECRET } : {}),
+      ...(body ? { "content-type": "application/json" } : {}),
+    },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await response.json().catch(() => ({}));
@@ -4259,9 +4747,10 @@ async function toolHyperframes(env: Env, origin: string, path: string, method = 
 
 async function toolHyperframesBytePlus(env: Env, origin: string, body: Record<string, unknown>) {
   if (!env.MCP_ACCESS_TOKEN) throw new Error("MCP_ACCESS_TOKEN não está configurado.");
+  if (env.PMIA_ACCOUNT_SCOPE && !env.HYPERFRAMES_SECRET) throw new Error("Configure HYPERFRAMES_SECRET para gerar mídia no escopo desta conta.");
   const response = await fetch(`${origin}/api/hyperframes-byteplus`, {
     method: "POST",
-    headers: { authorization: `Bearer ${env.MCP_ACCESS_TOKEN}`, "content-type": "application/json" },
+    headers: { authorization: `Bearer ${env.MCP_ACCESS_TOKEN}`, "content-type": "application/json", ...(env.PMIA_ACCOUNT_SCOPE ? { "x-pmia-account-scope": env.PMIA_ACCOUNT_SCOPE } : {}), ...(env.PMIA_ACCOUNT_SCOPE && env.HYPERFRAMES_SECRET ? { "x-pmia-internal-secret": env.HYPERFRAMES_SECRET } : {}) },
     body: JSON.stringify(body),
   });
   const data = await response.json().catch(() => ({}));
@@ -4269,9 +4758,214 @@ async function toolHyperframesBytePlus(env: Env, origin: string, body: Record<st
   return data;
 }
 
+
+/** O MCP usa a mesma rota do Studio, portanto voz, cortes de legenda e R2 são idênticos ao modo manual. */
+async function toolHyperframesNarration(env: Env, origin: string, body: Record<string, unknown>) {
+  if (!env.MCP_ACCESS_TOKEN) throw new Error("MCP_ACCESS_TOKEN não está configurado.");
+  const response = await fetch(`${origin}/api/hyperframes-tts`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${env.MCP_ACCESS_TOKEN}`, "content-type": "application/json", ...(env.PMIA_ACCOUNT_SCOPE ? { "x-pmia-account-scope": env.PMIA_ACCOUNT_SCOPE } : {}), ...(env.PMIA_ACCOUNT_SCOPE && env.HYPERFRAMES_SECRET ? { "x-pmia-internal-secret": env.HYPERFRAMES_SECRET } : {}) },
+    body: JSON.stringify(body),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data?.error || `A narração do HyperFrames respondeu ${response.status}`);
+  return data;
+}
+
+const MCP_HYPERFRAMES_LAYOUTS = new Set(["media-fullscreen", "media-top", "split-media-text", "headline-overlay", "breaking-news", "closing-card"]);
+const MCP_HYPERFRAMES_MOTIONS = new Set(["fadeIn", "fadeOut", "slideUp", "slideLeft", "slideRight", "scaleIn", "zoomSlow", "panLeft", "panRight"]);
+const MCP_HYPERFRAMES_TRANSITIONS = new Set(["fade", "crossfade", "slide", "zoom"]);
+
+function mcpText(value: unknown, max = 300): string | undefined {
+  const text = typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
+  return text ? text.slice(0, max) : undefined;
+}
+
+function mcpScene(raw: unknown): TemplateSceneInput {
+  const source = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const layout = mcpText(source.layout, 40);
+  const motion = mcpText(source.motion, 40);
+  const transition = mcpText(source.transition, 40);
+  return {
+    headline: mcpText(source.headline),
+    body: mcpText(source.body, 1000),
+    mediaUrl: mcpText(source.media_url, 2000),
+    mediaType: source.media_type === "video" ? "video" : "image",
+    mediaFit: source.media_fit === "contain" ? "contain" : "cover",
+    layout: layout && MCP_HYPERFRAMES_LAYOUTS.has(layout) ? (layout as TemplateSceneInput["layout"]) : undefined,
+    motion: motion && MCP_HYPERFRAMES_MOTIONS.has(motion) ? (motion as TemplateSceneInput["motion"]) : undefined,
+    transition: transition && MCP_HYPERFRAMES_TRANSITIONS.has(transition) ? (transition as TemplateSceneInput["transition"]) : undefined,
+  };
+}
+
+function mcpTimedCaptions(value: unknown): Array<{ texto: string; inicio: number; fim: number }> {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((raw) => {
+    if (!raw || typeof raw !== "object") return [];
+    const item = raw as Record<string, unknown>;
+    const texto = mcpText(item.texto, 240);
+    const inicio = Number(item.inicio);
+    const fim = Number(item.fim);
+    return texto && Number.isFinite(inicio) && Number.isFinite(fim) && inicio >= 0 && fim > inicio
+      ? [{ texto, inicio, fim }]
+      : [];
+  }).slice(0, 160);
+}
+
+async function toolCreateHyperframesComposition(env: Env, origin: string, args: Record<string, unknown>) {
+  const title = mcpText(args.title, 160);
+  if (!title) throw new Error("Informe o título do vídeo.");
+  const durationSeconds = Number(args.duration_seconds);
+  if (!Number.isFinite(durationSeconds) || durationSeconds < 2 || durationSeconds > 120) {
+    throw new Error("duration_seconds deve estar entre 2 e 120.");
+  }
+  if (!Array.isArray(args.scenes) || args.scenes.length === 0) {
+    throw new Error("Informe ao menos uma cena.");
+  }
+
+  const aspectRatio = mcpText(args.aspect_ratio, 10) || "9:16";
+  const dimensions =
+    aspectRatio === "16:9" ? { width: 1920, height: 1080 } :
+    aspectRatio === "1:1" ? { width: 1080, height: 1080 } :
+    aspectRatio === "4:5" ? { width: 1080, height: 1350 } :
+    { width: 1080, height: 1920 };
+  const templateId = mcpText(args.template_id, 80) || "short-video-v1";
+  if (!TEMPLATES.some((template) => template.id === templateId)) {
+    throw new Error("template_id não é um template do HyperFrames Studio.");
+  }
+
+  const narrationSeconds = Number(args.narration_seconds);
+  const html = buildComposition(templateId, {
+    title,
+    subtitle: mcpText(args.subtitle),
+    brand: mcpText(args.brand),
+    cta: mcpText(args.cta),
+    narrationUrl: mcpText(args.narration_url, 2000),
+    narrationSeconds: Number.isFinite(narrationSeconds) && narrationSeconds > 0 ? narrationSeconds : undefined,
+    musicUrl: mcpText(args.music_url, 2000),
+    timedCaptions: mcpTimedCaptions(args.captions),
+    scenes: args.scenes.slice(0, 10).map(mcpScene),
+    width: dimensions.width,
+    height: dimensions.height,
+    durationSeconds: Math.round(durationSeconds * 10) / 10,
+  });
+
+  return toolHyperframes(env, origin, "projects", "POST", {
+    title,
+    templateId,
+    aspectRatio,
+    fps: Number(args.fps) === 24 ? 24 : 30,
+    html,
+  });
+}
+
 /** Executa uma ferramenta pelo nome. Compartilhada com o agente Max — ver TOOLS. */
+function requireViralKv(env: Env): NonNullable<Env["PMIA_KV"]> {
+  if (env.VIRAL_INTELLIGENCE_ENABLED !== "true") throw new Error("Viral Intelligence está desligada no momento.");
+  if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare.");
+  return env.PMIA_KV;
+}
+
+async function toolAnalyzeViral(env: Env, args: Record<string, unknown>) {
+  const sourceUrls = Array.isArray(args.source_urls) ? args.source_urls.map(String) : [];
+  return analyzeViralForMcp(requireViralKv(env), args, sourceUrls);
+}
+
+function toolListViral(env: Env) {
+  return listViralForMcp(requireViralKv(env));
+}
+
+async function toolGenerateViralScript(env: Env, args: Record<string, unknown>) {
+  const id = String(args.opportunity_id || "").trim();
+  if (!id) throw new Error("Informe opportunity_id.");
+  return generateViralBriefForMcp(requireViralKv(env), id);
+}
+
+/**
+ * Executa uma ferramenta respeitando o limite do plano.
+ *
+ * ESTE é o ponto de cobrança das duas portas que chamam ferramenta — o MCP e o
+ * agente Max. Cobrar dentro de cada `case` seria dezesseis lugares para
+ * lembrar, e o décimo sétimo nasceria de graça.
+ *
+ * O débito vem DEPOIS da ferramenta terminar: a que estourou não gastou nada
+ * do cliente, e cobrar pela tentativa faria o contador subir sem peça nenhuma
+ * publicada.
+ */
+/**
+ * As ferramentas que este plano alcança.
+ *
+ * Sem plano (o dono, ou a instalação sem contas) recebe tudo — ver o comentário
+ * em `callTool`.
+ */
+export function ferramentasDoPlano(plano: string | undefined): typeof TOOLS {
+  if (!plano) return TOOLS;
+  return TOOLS.filter((t) => {
+    const trancavel = recursoDaFerramenta(t.name);
+    return !trancavel || podeUsar(plano, trancavel);
+  });
+}
+
 export async function callTool(env: Env, name: string, args: Record<string, unknown>, origin: string): Promise<unknown> {
+  // AS DUAS TRAVAS LEEM O MESMO SINAL.
+  //
+  // `PMIA_ACCOUNT_PLAN` ausente é o dono ou o modo sem contas — nos dois, sem
+  // plano, sem tranca e sem teto.
+  //
+  // Antes só a tranca de RECURSO honrava isso. A de VOLUME logo abaixo passava
+  // o mesmo `undefined` para `faixaDaConta`, que traduz vazio para a faixa
+  // padrão — "free" —, e o dono entrando pelo token mestre do MCP levava
+  // "15 de 15 publicações usadas neste mês". Duas travas lendo o mesmo campo e
+  // discordando do que a ausência dele significa.
+  const semConta = !env.PMIA_ACCOUNT_PLAN;
+
+  // A TRANCA DE RECURSO vem antes da de volume: não adianta contar quantas
+  // vezes o cliente Pro pode gerar criativos se ele não deveria alcançar o
+  // Robô de Criativos de porta nenhuma. Sem isto, trancar a tela seria um
+  // incômodo que se contorna pedindo ao assistente.
+  const trancavel = recursoDaFerramenta(name);
+  if (trancavel && !semConta && !podeUsar(env.PMIA_ACCOUNT_PLAN, trancavel)) {
+    throw new Error(recadoDeRecursoTrancado(trancavel));
+  }
+
+  const recurso = consumoDaFerramenta(name);
+  if (!recurso || semConta) return executarFerramenta(env, name, args, origin);
+
+  if (recurso === "ia") {
+    const veredicto = avaliarLimiteDeIa(env.PMIA_ACCOUNT_PLAN, await lerUso(env.PMIA_KV));
+    if (!veredicto.permitido) throw new Error(veredicto.texto || "Limite do plano atingido.");
+    const saida = await executarFerramenta(env, name, args, origin);
+    await somarIa(env.PMIA_KV);
+    return saida;
+  }
+
+  // Publicação: o teto é POR DESTINO, então a ferramenta que manda para duas
+  // redes de uma vez precisa caber nas duas antes de sair. Barrar depois de
+  // publicar numa delas deixaria a peça pela metade.
+  const redes = redesDaFerramenta(name, args);
+  const uso = await lerUso(env.PMIA_KV);
+  for (const rede of redes) {
+    const veredicto = avaliarLimiteDePosts(env.PMIA_ACCOUNT_PLAN, uso, rede);
+    if (!veredicto.permitido) throw new Error(veredicto.texto || "Limite do plano atingido.");
+  }
+
+  const saida = await executarFerramenta(env, name, args, origin);
+  for (const rede of redes) await somarPost(env.PMIA_KV, rede);
+  return saida;
+}
+
+async function executarFerramenta(env: Env, name: string, args: Record<string, unknown>, origin: string): Promise<unknown> {
   switch (name) {
+    case "manage_video_series":
+      return executeVideoSeries(env.PMIA_KV, String(args.action), args, {
+        media: async (body) => {
+          if (!body.kind) return toolHyperframesBytePlus(env, origin, body);
+          const result = await callTool(env, body.kind === "image" ? "generate_hyperframes_image" : "generate_hyperframes_video",
+            { prompt: body.prompt, model: body.model, ratio: body.ratio, duration: body.duration, image_urls: body.imageUrls }, origin);
+          return result as { job: import("../cf-shared/videoSeries").SceneMedia };
+        },
+        compose: (body) => toolHyperframes(env, origin, "projects", "POST", body),
+      });
     case "list_video_projects":
       return toolHyperframes(env, origin, "projects");
     case "create_video_project":
@@ -4285,11 +4979,15 @@ export async function callTool(env: Env, name: string, args: Record<string, unkn
     case "get_render_status":
       return toolHyperframes(env, origin, `render/${String(args.job_id)}`);
     case "generate_hyperframes_image":
-      return toolHyperframesBytePlus(env, origin, { kind: "image", prompt: args.prompt, ratio: args.ratio, model: args.model });
+      return toolHyperframesBytePlus(env, origin, { kind: "image", prompt: args.prompt, ratio: args.ratio, model: args.model, imageUrls: args.image_urls });
     case "generate_hyperframes_video":
-      return toolHyperframesBytePlus(env, origin, { kind: "video", prompt: args.prompt, ratio: args.ratio, duration: args.duration, model: args.model });
+      return toolHyperframesBytePlus(env, origin, { kind: "video", prompt: args.prompt, ratio: args.ratio, duration: args.duration, model: args.model, imageUrls: args.image_urls });
     case "get_hyperframes_media_status":
       return toolHyperframesBytePlus(env, origin, { action: "status", jobId: args.job_id });
+    case "generate_hyperframes_narration":
+      return toolHyperframesNarration(env, origin, { text: args.text, voice: args.voice });
+    case "create_hyperframes_composition":
+      return toolCreateHyperframesComposition(env, origin, args);
     case "list_accounts":
       return toolListAccounts(env, args);
     case "create_post":
@@ -4316,6 +5014,10 @@ export async function callTool(env: Env, name: string, args: Record<string, unkn
       return toolDeleteYouTubeVideo(env, args);
     case "comment_youtube_video":
       return toolCommentYouTubeVideo(env, args);
+    case "get_youtube_channel_info":
+      return toolGetYouTubeChannelInfo(env, args);
+    case "update_youtube_channel_branding":
+      return toolUpdateYouTubeChannelBranding(env, args);
     case "list_sites":
       return toolListSites(env);
     case "search_products":
@@ -4424,6 +5126,10 @@ export async function callTool(env: Env, name: string, args: Record<string, unkn
       return toolMoveMediaItem(env, args);
     case "generate_image":
       return toolGenerateImage(env, args);
+    case "generate_criativos":
+      return toolGenerateCriativos(env, args);
+    case "get_criativos_job":
+      return toolGetCriativosJob(env, args);
     case "generate_video":
       return toolGenerateVideo(env, args);
     case "generate_speech":
@@ -4450,6 +5156,12 @@ export async function callTool(env: Env, name: string, args: Record<string, unkn
       return toolScrapeUrl(env, args);
     case "search_web":
       return toolSearchWeb(env, args);
+    case "analyze_viral_opportunity":
+      return toolAnalyzeViral(env, args);
+    case "list_viral_opportunities":
+      return toolListViral(env);
+    case "generate_viral_script":
+      return toolGenerateViralScript(env, args);
     case "list_automations":
       return toolListAutomations(env);
     case "create_automation":
@@ -4459,6 +5171,7 @@ export async function callTool(env: Env, name: string, args: Record<string, unkn
     case "delete_automation":
       return toolDeleteAutomation(env, args);
     default:
+      if (isContentStudioMcpTool(name)) return executeContentStudioMcpTool(env, name, args);
       throw new Error(`Ferramenta desconhecida: ${name}`);
   }
 }
@@ -4508,6 +5221,7 @@ async function handleRpc(env: Env, message: JsonRpcRequest, origin: string): Pro
             "Servidor MCP do PostMulti IA. Zernio: list_accounts, create_post (publicar/agendar), list_posts (pesquisa), delete_post (despublicar/cancelar), get_analytics, remix_and_publish_video. " +
             "Direto (sem Zernio): list_meta_accounts/publish_to_meta (Facebook/Instagram), list_youtube_accounts/publish_to_youtube, list_linkedin_accounts/publish_to_linkedin. " +
             "Gestão de vídeo já publicado no YouTube: delete_youtube_video apaga em definitivo (irreversível); comment_youtube_video publica um comentário fixo no topo (a API não fixa/pin automaticamente, isso é um clique manual no YouTube Studio). Ambos exigem o escopo youtube.force-ssl no refresh token da conta — youtube.upload sozinho não é suficiente e dá 403. " +
+            "Perfil do canal (não do vídeo): get_youtube_channel_info lê título, descrição, palavras-chave, idioma/país e estatísticas do canal — use para analisar o nicho a partir da descrição/palavras-chave antes de sugerir mudança; update_youtube_channel_branding reescreve título/descrição/palavras-chave do canal, só os campos enviados (o resto fica como estava) — mesmo escopo youtube.force-ssl das ações acima. Não existe hashtag de canal na API do YouTube; palavras-chave é o equivalente mais próximo. " +
             "Sites e artigos (Content Studio): list_sites mostra os sites WordPress conectados; search_products acha produtos na Amazon para review (o preço volta só como referência e NÃO deve ir para o texto); create_article escreve o artigo — review com CTA de afiliado ou artigo comum — otimizado para SEO/AEO/GEO e devolve o html SEM publicar; publish_article envia ao site, como rascunho por padrão. A divulgação de afiliado e a proibição de fingir teste pessoal são verificadas antes de publicar e bloqueiam o envio. " +
             "Para review NÃO é preciso ter link de produto em mãos: create_article descobre sozinho pelo nome em 'topic', procurando primeiro no catálogo de links do usuário (list_affiliate_links / save_affiliate_link) e depois na busca da Amazon. Quando não dá para descobrir com segurança, o artigo volta com o aviso dizendo o que falta em vez de sair sem rastrear comissão. " +
             "Gestão de site já publicado (além de criar com publish_article): list_wordpress_posts/get_wordpress_post acham e leem posts existentes; update_wordpress_post edita um post JÁ PUBLICADO (título/conteúdo/status/categorias/tags/reagendamento); delete_wordpress_post remove. Plugins: list_wordpress_plugins, install_wordpress_plugin (só de uma lista vetada de plugins seguros), activate_wordpress_plugin/deactivate_wordpress_plugin. SEO num post existente: update_wordpress_seo (título/description/palavra-chave/canonical do Rank Math/Yoast). robots.txt: get_wordpress_robots_txt/update_wordpress_robots_txt (ex.: liberar crawlers de IA). Identidade do site (schema Organization/Person — Knowledge Graph): get_wordpress_rank_math_options lê as opções cruas do Rank Math (use antes de gravar, pra conferir os nomes de campo reais em uso no site); update_wordpress_rank_math_options grava só os campos informados dentro de titles/general, sempre fazendo merge — nunca apaga o resto da configuração de SEO já feita. Configurar QUALQUER OUTRO plugin (não só Rank Math): get_wordpress_plugin_options/update_wordpress_plugin_options leem e gravam qualquer option do WordPress pelo nome exato (wp_options) — é como configurar WP-Optimize, Akismet, WP Super Cache etc. sem precisar de uma ferramenta feita sob medida para cada um; options do núcleo do WordPress (endereço do site, tema, plugins ativos) são bloqueadas por segurança. robots.txt, SEO, rank-math-options e plugin-options exigem o conector wordpress-connector/postmulti-connector.php instalado no site (mu-plugins, versão 1.3.0+ para plugin-options) — sem ele, a ferramenta avisa pra instalar em vez de falhar em silêncio. " +
@@ -4515,6 +5229,7 @@ async function handleRpc(env: Env, message: JsonRpcRequest, origin: string): Pro
             "Reformatar foto: reformat_image adapta uma foto já existente pra proporção de cada rede via recorte com IA da Cloudinary (g_auto) — não gera imagem nova, só reenquadra. " +
             "Mídia com IA (Cloudflare/Kie.ai/OpenAI): generate_image (engine=\"workers-ai\" é grátis pela cota diária da Cloudflare; engine=\"kieai\" é pago), generate_video (Veo 3.1), generate_speech (narração) e generate_talking_video (Talking Objects — combina imagem+áudio com lip-sync) — mesmos motores das páginas do app, sem precisar abrir a UI. " +
             "Publicar um arquivo que você mesmo gerou (não uma URL): upload_media hospeda os bytes em base64 e devolve o endereço público — é o caminho para um design/artifact criado nesta conversa virar media_urls em create_post. " +
+            "Anúncio a partir de foto de produto: generate_criativos — o modelo OLHA a foto (persona, benefício visual, cenário), escreve os prompts de anúncio e gera as peças usando a própria foto como referência, então o resultado mostra o produto do cliente e não um parecido. Use este, e não generate_image, quando o pedido for criativo/anúncio de venda a partir de uma foto que já existe. " +
             "Legenda: add_subtitles_to_video queima legendas no vídeo (transcrição automática via Whisper) — use ANTES de create_post ao publicar vídeo falado no TikTok/Reels/Shorts, passando a URL retornada em media_urls. " +
             "Edição profissional: edit_video roda ffmpeg de verdade (corte, legenda com karaokê real, marca d'água, transição entre clipes, faixa de áudio, ou filtro cru avançado) — é assíncrono, retorna job_id na hora; acompanhe e pegue a URL final com get_video_job. " +
             "Automações: list_automations/create_automation/set_automation_active/delete_automation — repost nativo ou webhook n8n disparado ao publicar. " +
@@ -4526,7 +5241,10 @@ async function handleRpc(env: Env, message: JsonRpcRequest, origin: string): Pro
     case "ping":
       return jsonResponse(rpcResult(id, {}));
     case "tools/list":
-      return jsonResponse(rpcResult(id, { tools: TOOLS }));
+      // A lista já sai filtrada pelo plano. Mostrar uma ferramenta trancada
+      // faria o assistente tentar, tomar erro, e provavelmente tentar de novo
+      // de outro jeito — em vez de simplesmente não a oferecer.
+      return jsonResponse(rpcResult(id, { tools: ferramentasDoPlano(env.PMIA_ACCOUNT_PLAN) }));
     case "tools/call": {
       const params = (message.params ?? {}) as Record<string, unknown>;
       const name = String(params.name ?? "");
@@ -4554,6 +5272,8 @@ async function handleRpc(env: Env, message: JsonRpcRequest, origin: string): Pro
 interface QuemChamaOMcp {
   autorizado: boolean;
   contaId?: string;
+  /** O plano da conta, para o limite saber de que faixa ela é. */
+  plano?: string;
   /** Motivo em português quando a conta existe mas não pode usar. */
   recusa?: string;
 }
@@ -4580,7 +5300,10 @@ async function authorizeMcp(request: Request, env: Env): Promise<QuemChamaOMcp> 
   const urlToken = env.MCP_ALLOW_URL_TOKEN === "true" ? url.searchParams.get("token") || "" : "";
   const token = bearer || urlToken;
   if (!token) return { autorizado: false };
-  if (timingSafeEqual(token, expected)) return { autorizado: true };
+  // O TOKEN MESTRE DECLARA A FAIXA EM VEZ DE OMITI-LA. Ele é do dono e
+  // enxerga o KV inteiro; deixar o campo vazio fazia a trava de volume tratá-lo
+  // como conta gratuita, que é o oposto do que ele é.
+  if (timingSafeEqual(token, expected)) return { autorizado: true, plano: "agency" };
 
   // TOKEN DE CLIENTE. Sem isto, um cliente com token de MCP trabalharia sobre
   // os dados de todos: a mesma biblioteca, as mesmas contas conectadas, as
@@ -4593,12 +5316,23 @@ async function authorizeMcp(request: Request, env: Env): Promise<QuemChamaOMcp> 
       if (!conta) return { autorizado: false };
       const veredito = avaliarConta(conta);
       if (!veredito.liberado) return { autorizado: false, recusa: veredito.texto };
-      return { autorizado: true, contaId };
+      // O PLANO SAI DE `planoEfetivo`, a MESMA função que a tela e as rotas
+      // usam. Ler `conta.plano` direto aqui já custou duas vezes: cada regra
+      // nova (a isenção do dono, e depois o desligamento quando não há dono
+      // configurável) chegava numa porta e esquecia a outra, e o MCP seguia
+      // barrando quem a web já tinha liberado.
+      const plano = planoEfetivo({
+        conta: { plano: conta.plano },
+        dono: ehDono(conta, env),
+        donoConfigurado: Boolean((env.PMIA_DONO_EMAIL || "").trim()),
+      });
+      return { autorizado: true, contaId, plano };
     }
   }
 
   const payload = await verifyPayload(expected, token);
-  return { autorizado: !!payload && payload.typ === "at" };
+  // Mesmo caso do token mestre: é o OAuth do dono, não a conta de um cliente.
+  return { autorizado: !!payload && payload.typ === "at", plano: "agency" };
 }
 
 async function handleMcp(request: Request, env: Env): Promise<Response> {
@@ -4630,13 +5364,17 @@ async function handleMcp(request: Request, env: Env): Promise<Response> {
   // env.PMIA_KV — chaves de API, contas conectadas, biblioteca, projetos de
   // vídeo. Trocando o KV neste ponto, todas passam a enxergar só a conta de
   // quem chamou, sem que nenhuma delas precise saber que contas existem.
+  // O PLANO ENTRA SEMPRE, o escopo só quando há conta. Antes o plano só era
+  // gravado dentro deste `if`, então quem chamava sem conta chegava em
+  // `callTool` sem campo nenhum — e caía na faixa padrão.
+  env = { ...env, PMIA_ACCOUNT_PLAN: quem.plano };
   if (quem.contaId) {
     const doCliente = kvDaConta(env.PMIA_KV, quem.contaId);
     // A CHAVE DO ZERNIO TAMBÉM É TROCADA. Ela mora em variável de ambiente e é
     // do dono: sem isto, a ferramenta list_accounts do cliente devolveria as
     // contas conectadas do dono — um vazamento que o KV escopado não pega,
     // porque não passa pelo KV.
-    env = { ...env, PMIA_KV: doCliente, ZERNIO_API_KEY: await chaveGuardada(doCliente, "zernio") };
+    env = { ...env, PMIA_KV: doCliente, PMIA_ACCOUNT_SCOPE: quem.contaId, PMIA_ACCOUNT_PLAN: quem.plano, ZERNIO_API_KEY: await chaveGuardada(doCliente, "zernio") };
   }
 
   let message: JsonRpcRequest | JsonRpcRequest[];
@@ -4888,7 +5626,11 @@ export const onRequest = async (context: Ctx): Promise<Response> => {
       const travado = await bloquearSeNaoLiberado(request, env, path);
       if (travado) return travado;
     }
-    return context.next();
+    // E o LIMITE do plano logo depois da trava de acesso, pela mesma razão de
+    // morar aqui: a rota que gasta cota não pode depender de alguém lembrar de
+    // contar. A diferença é que este precisa ver a resposta — ele só debita o
+    // que deu certo — então embrulha o `next` em vez de rodar antes dele.
+    return comLimiteDoPlano(request, env, path, () => context.next());
   }
 
   if (request.method === "OPTIONS") {

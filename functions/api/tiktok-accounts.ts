@@ -6,6 +6,7 @@
 // Rota: /api/tiktok-accounts   GET | POST {account} | DELETE {id}
 
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { recusaDeConexao } from "../../cf-shared/contasConectadas";
 import { filterAccountsByProfile, loadAssignments, resolveProfileId } from "../../cf-shared/profiles";
 import { readList, writeList, removeById, maskSecret, resolveSecret, type KVNamespace } from "../../cf-shared/kvStore";
 import type { TikTokAccount } from "../../cf-shared/tiktokApi";
@@ -59,6 +60,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       }
       const accounts = await readList<TikTokAccount>(kv, TIKTOK_KV_KEY);
       const existing = body.id ? accounts.find((a) => a.id === body.id) : undefined;
+      // O teto do plano, antes de gravar. Regravar uma conta que já existe
+      // não conta como nova — senão o cliente do gratuito não conseguiria
+      // nem corrigir um token vencido.
+      const recusa = recusaDeConexao(identidade, "tiktok", accounts.length, !!existing);
+      if (recusa) return recusa;
 
       // Mascarado de volta significa "não mexi neste campo" — sobrescrever com
       // a máscara apagaria a credencial de verdade.

@@ -34,6 +34,11 @@ export interface ArticleSchemaInput {
   datePublished?: string;
   dateModified?: string;
   authorName?: string;
+  authorUrl?: string;
+  authorJobTitle?: string;
+  authorDescription?: string;
+  authorSameAs?: string[];
+  authorCredentials?: string;
   siteName?: string;
   siteUrl?: string;
   /** Palavras-chave e assuntos tratados — ajudam a desambiguar a entidade. */
@@ -115,7 +120,18 @@ export function buildArticleJsonLd(input: ArticleSchemaInput): string {
   }
 
   if (input.authorName) {
-    graph.push(clean({ "@type": "Person", "@id": authorId, name: input.authorName }));
+    graph.push(clean({
+      "@type": "Person",
+      "@id": authorId,
+      name: input.authorName,
+      url: input.authorUrl,
+      jobTitle: input.authorJobTitle,
+      description: input.authorDescription,
+      sameAs: input.authorSameAs,
+      hasCredential: input.authorCredentials
+        ? [{ "@type": "EducationalOccupationalCredential", credentialCategory: input.authorCredentials }]
+        : undefined,
+    }));
   }
 
   graph.push(

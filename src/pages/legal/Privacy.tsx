@@ -1,25 +1,27 @@
 import LegalPage, { Section, Bullets } from "@/components/LegalPage";
+import { Destacado } from "@/components/Destacado";
 import { LEGAL, SUBPROCESSORS } from "@/config/legal";
+import { useIdioma } from "@/contexts/IdiomaContext";
 import { Link } from "react-router-dom";
 
 export default function Privacy() {
+  const { t } = useIdioma();
+
   return (
     <LegalPage
-      title="Política de Privacidade"
-      subtitle={`Como o ${LEGAL.appName} coleta, usa, armazena e protege os seus dados.`}
+      title={t("priv.titulo")}
+      subtitle={t("priv.subtitulo", { app: LEGAL.appName })}
     >
-      <p>
-        Esta política explica, em linguagem direta, o que o {LEGAL.appName} faz com os seus dados.
-        Ela se aplica ao aplicativo disponível em {LEGAL.siteUrl} e a todas as integrações com redes
-        sociais feitas por ele.
-      </p>
+      <p>{t("priv.intro", { app: LEGAL.appName, site: LEGAL.siteUrl })}</p>
 
-      <Section id="responsavel" title="1. Quem é o responsável">
+      <Section id="responsavel" title={t("priv.s1")}>
         <p>
-          O responsável pelo tratamento dos seus dados (controlador, nos termos da LGPD —
-          Lei nº 13.709/2018) é <strong className="text-[var(--text-primary)]">{LEGAL.legalEntity}</strong>
-          {LEGAL.taxId && `, inscrito sob ${LEGAL.taxId}`}. Para qualquer assunto relacionado a
-          privacidade, o canal é{" "}
+          <Destacado
+            texto={t("priv.s1p", {
+              entidade: LEGAL.legalEntity,
+              documento: LEGAL.taxId ? t("priv.inscritoSob", { documento: LEGAL.taxId }) : "",
+            })}
+          />{" "}
           <a href={`mailto:${LEGAL.contactEmail}`} className="text-[var(--accent-primary)] hover:underline">
             {LEGAL.contactEmail}
           </a>
@@ -27,166 +29,92 @@ export default function Privacy() {
         </p>
       </Section>
 
-      <Section id="dados" title="2. Quais dados são coletados">
-        <p>Só coletamos o necessário para o app funcionar. Concretamente:</p>
+      <Section id="dados" title={t("priv.s2")}>
+        <p>{t("priv.s2p")}</p>
         <Bullets
-          items={[
-            <>
-              <strong className="text-[var(--text-primary)]">Credenciais de acesso às redes sociais.</strong>{" "}
-              Tokens de acesso do Facebook, Instagram, YouTube, LinkedIn, TikTok e Pinterest que você
-              autoriza. São usados exclusivamente para publicar e ler métricas em seu nome.
-            </>,
-            <>
-              <strong className="text-[var(--text-primary)]">Conteúdo que você cria.</strong> Textos,
-              imagens, vídeos, legendas e agendamentos que você produz ou envia ao app.
-            </>,
-            <>
-              <strong className="text-[var(--text-primary)]">Métricas das suas publicações.</strong>{" "}
-              Curtidas, comentários, compartilhamentos, alcance e seguidores, lidos das APIs das redes.
-            </>,
-            <>
-              <strong className="text-[var(--text-primary)]">Chaves de API de terceiros.</strong> As
-              chaves que você cadastra em Configurações (OpenAI, Kie.ai, Cloudinary e outras), guardadas
-              para que o app possa usá-las em seu nome.
-            </>,
-            <>
-              <strong className="text-[var(--text-primary)]">Dados técnicos de operação.</strong> Registros
-              de erros e de publicações, usados para diagnosticar problemas.
-            </>,
-          ]}
+          items={(["priv.s2b1", "priv.s2b2", "priv.s2b3", "priv.s2b4", "priv.s2b5"] as const).map((chave) => (
+            <Destacado key={chave} texto={t(chave)} />
+          ))}
         />
-        <p className="text-[var(--text-muted)]">
-          Não coletamos dados de navegação para publicidade, não usamos rastreadores de terceiros e não
-          criamos perfis comportamentais.
+        <p className="text-[var(--text-muted)]">{t("priv.s2fim")}</p>
+      </Section>
+
+      <Section id="uso" title={t("priv.s3")}>
+        <Bullets items={(["priv.s3b1", "priv.s3b2", "priv.s3b3", "priv.s3b4", "priv.s3b5"] as const).map((c) => t(c))} />
+        <p>
+          <Destacado texto={t("priv.s3fim")} />
         </p>
       </Section>
 
-      <Section id="uso" title="3. Para que usamos">
-        <Bullets
-          items={[
-            "Publicar e agendar conteúdo nas contas que você conectou.",
-            "Gerar textos, imagens, vídeos e legendas com inteligência artificial, quando você solicita.",
-            "Exibir as métricas das suas publicações no painel de Analytics.",
-            "Executar as automações que você configurar, como responder comentários por mensagem direta.",
-            "Manter o serviço no ar e corrigir falhas.",
-          ]}
-        />
+      <Section id="base-legal" title={t("priv.s4")}>
         <p>
-          <strong className="text-[var(--text-primary)]">O que nunca fazemos:</strong> vender seus dados,
-          compartilhá-los para publicidade de terceiros, ou publicar qualquer coisa sem que você tenha
-          pedido ou programado.
+          <Destacado texto={t("priv.s4p")} />
         </p>
       </Section>
 
-      <Section id="base-legal" title="4. Base legal (LGPD)">
-        <p>
-          O tratamento se apoia no <strong className="text-[var(--text-primary)]">consentimento</strong>{" "}
-          que você dá ao conectar cada conta e ao cadastrar cada chave, e na{" "}
-          <strong className="text-[var(--text-primary)]">execução do contrato</strong> — sem tratar esses
-          dados, o serviço que você contratou simplesmente não funciona.
-        </p>
+      <Section id="armazenamento" title={t("priv.s5")}>
+        <p>{t("priv.s5p1")}</p>
+        <p>{t("priv.s5p2")}</p>
       </Section>
 
-      <Section id="armazenamento" title="5. Onde os dados ficam">
-        <p>
-          Os dados ficam na infraestrutura da Cloudflare, em um banco de chave-valor (Workers KV)
-          associado à sua instalação do aplicativo. As mídias que você gera podem ser hospedadas na
-          Cloudinary para poderem ser buscadas pelas redes sociais no momento da publicação.
-        </p>
-        <p>
-          O acesso ao aplicativo é protegido por senha, e as chamadas às APIs das redes acontecem sempre
-          no servidor — os tokens não trafegam para o navegador.
-        </p>
-      </Section>
-
-      <Section id="terceiros" title="6. Com quem compartilhamos">
-        <p>
-          Apenas com os serviços necessários para entregar cada função, e somente o dado necessário
-          para aquela função:
-        </p>
+      <Section id="terceiros" title={t("priv.s6")}>
+        <p>{t("priv.s6p")}</p>
         <div className="overflow-x-auto rounded-lg border" style={{ borderColor: "var(--border-subtle)" }}>
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b" style={{ borderColor: "var(--border-subtle)" }}>
-                <th className="text-left p-3 font-semibold text-[var(--text-primary)]">Serviço</th>
-                <th className="text-left p-3 font-semibold text-[var(--text-primary)]">Para quê</th>
+                <th className="text-left p-3 font-semibold text-[var(--text-primary)]">{t("priv.s6servico")}</th>
+                <th className="text-left p-3 font-semibold text-[var(--text-primary)]">{t("priv.s6paraQue")}</th>
               </tr>
             </thead>
             <tbody>
               {SUBPROCESSORS.map((s) => (
                 <tr key={s.name} className="border-b last:border-0" style={{ borderColor: "var(--border-subtle)" }}>
                   <td className="p-3 text-[var(--text-primary)] whitespace-nowrap">{s.name}</td>
-                  <td className="p-3">{s.role}</td>
+                  <td className="p-3">{t(s.roleKey)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
-        <p className="text-[var(--text-muted)]">
-          Alguns desses serviços operam fora do Brasil. Ao usar o aplicativo, você concorda com a
-          transferência internacional dos dados estritamente necessários para essas funções.
-        </p>
+        <p className="text-[var(--text-muted)]">{t("priv.s6fim")}</p>
       </Section>
 
-      <Section id="retencao" title="7. Por quanto tempo guardamos">
-        <p>
-          Enquanto sua conta estiver ativa. Os registros de publicações e de erros são limitados aos
-          últimos 200 eventos, e as amostras de disponibilidade aos últimos 30 dias — o que passa disso
-          é descartado automaticamente.
-        </p>
-        <p>
-          Ao desconectar uma rede social, o token correspondente é apagado imediatamente do
-          armazenamento.
-        </p>
+      <Section id="retencao" title={t("priv.s7")}>
+        <p>{t("priv.s7p1")}</p>
+        <p>{t("priv.s7p2")}</p>
       </Section>
 
-      <Section id="direitos" title="8. Os seus direitos">
-        <p>A LGPD garante a você, a qualquer momento:</p>
+      <Section id="direitos" title={t("priv.s8")}>
+        <p>{t("priv.s8p")}</p>
         <Bullets
-          items={[
-            "Confirmar se tratamos seus dados e acessar quais são.",
-            "Corrigir dados incompletos ou desatualizados.",
-            "Solicitar a exclusão dos dados tratados com base no seu consentimento.",
-            "Revogar o consentimento, desconectando as contas dentro do app.",
-            "Pedir a portabilidade dos dados para outro fornecedor.",
-            "Saber com quais terceiros compartilhamos seus dados — a tabela acima é essa resposta.",
-          ]}
+          items={(["priv.s8b1", "priv.s8b2", "priv.s8b3", "priv.s8b4", "priv.s8b5", "priv.s8b6"] as const).map((c) => t(c))}
         />
         <p>
-          Para exercer qualquer um deles, escreva para{" "}
+          {t("priv.s8fim1")}{" "}
           <a href={`mailto:${LEGAL.contactEmail}`} className="text-[var(--accent-primary)] hover:underline">
             {LEGAL.contactEmail}
           </a>
-          . Respondemos em até 15 dias. Para apagar tudo de uma vez, veja a página de{" "}
+          {t("priv.s8fim2")}{" "}
           <Link to="/exclusao-de-dados" className="text-[var(--accent-primary)] hover:underline">
-            Exclusão de Dados
+            {t("legal.link.exclusao")}
           </Link>
           .
         </p>
       </Section>
 
-      <Section id="meta" title="9. Uso dos dados das plataformas conectadas">
+      <Section id="meta" title={t("priv.s9")}>
         <p>
-          O aplicativo segue as políticas de plataforma da Meta, do Google e do LinkedIn. Os dados
-          obtidos das APIs dessas empresas são usados <strong className="text-[var(--text-primary)]">
-          somente</strong> para exibir a você as funções do aplicativo — publicar, agendar e mostrar
-          métricas das suas próprias contas. Esses dados não são vendidos, não são usados para treinar
-          modelos de inteligência artificial e não são transferidos para corretores de dados.
+          <Destacado texto={t("priv.s9p")} />
         </p>
       </Section>
 
-      <Section id="menores" title="10. Menores de idade">
-        <p>
-          O aplicativo não se destina a menores de 18 anos e não coletamos intencionalmente dados de
-          crianças ou adolescentes.
-        </p>
+      <Section id="menores" title={t("priv.s10")}>
+        <p>{t("priv.s10p")}</p>
       </Section>
 
-      <Section id="mudancas" title="11. Mudanças nesta política">
-        <p>
-          Se esta política mudar de forma relevante, a data de atualização no topo será alterada e
-          avisaremos dentro do aplicativo. Recomendamos revisá-la periodicamente.
-        </p>
+      <Section id="mudancas" title={t("priv.s11")}>
+        <p>{t("priv.s11p")}</p>
       </Section>
     </LegalPage>
   );

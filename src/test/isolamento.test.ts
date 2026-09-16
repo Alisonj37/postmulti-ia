@@ -118,7 +118,7 @@ describe("dois clientes de verdade, pela rota das chaves", () => {
       request: json("https://app/api/admin/contas", { acao: "liberar", contaId: conta.id, dias: 30 }, dono),
       env,
     });
-    return token;
+    return { token, contaId: conta.id };
   }
 
   it("A CHAVE DE API DE UM NÃO APARECE PARA O OUTRO", async () => {
@@ -126,25 +126,35 @@ describe("dois clientes de verdade, pela rota das chaves", () => {
     const a = await clienteLiberado(env, "a@x.com");
     const b = await clienteLiberado(env, "b@x.com");
 
-    await chaves({ request: json("https://app/api/keys", { name: "OPENAI_API_KEY", value: "sk-do-a" }, a), env });
-    await chaves({ request: json("https://app/api/keys", { name: "OPENAI_API_KEY", value: "sk-do-b" }, b), env });
+    await chaves({ request: json("https://app/api/keys", { name: "OPENAI_API_KEY", value: "sk-do-a" }, a.token), env });
+    await chaves({ request: json("https://app/api/keys", { name: "OPENAI_API_KEY", value: "sk-do-b" }, b.token), env });
 
-    const lidasPorA = await chaves({ request: new Request("https://app/api/keys", { headers: { authorization: `Bearer ${a}` } }), env });
+    const lidasPorA = await chaves({ request: new Request("https://app/api/keys", { headers: { authorization: `Bearer ${a.token}` } }), env });
     const textoDeA = await lidasPorA.text();
-    expect(textoDeA).toContain("sk-do-a");
+    expect(textoDeA).toContain('"OPENAI_API_KEY":true');
+    expect(textoDeA).not.toContain("sk-do-a");
     expect(textoDeA).not.toContain("sk-do-b");
 
-    const lidasPorB = await chaves({ request: new Request("https://app/api/keys", { headers: { authorization: `Bearer ${b}` } }), env });
+    const lidasPorB = await chaves({ request: new Request("https://app/api/keys", { headers: { authorization: `Bearer ${b.token}` } }), env });
     const textoDeB = await lidasPorB.text();
-    expect(textoDeB).toContain("sk-do-b");
+    expect(textoDeB).toContain('"OPENAI_API_KEY":true');
+    expect(textoDeB).not.toContain("sk-do-b");
     expect(textoDeB).not.toContain("sk-do-a");
+
+    // A resposta nunca revela segredos, então o isolamento também é provado
+    // no armazenamento: cada valor está somente sob o prefixo da sua conta.
+    const kv = env.PMIA_KV as unknown as ReturnType<typeof kvFalso>;
+    expect(kv.dados.get(`${prefixoDaConta(a.contaId)}api_keys`)).toContain("sk-do-a");
+    expect(kv.dados.get(`${prefixoDaConta(a.contaId)}api_keys`)).not.toContain("sk-do-b");
+    expect(kv.dados.get(`${prefixoDaConta(b.contaId)}api_keys`)).toContain("sk-do-b");
+    expect(kv.dados.get(`${prefixoDaConta(b.contaId)}api_keys`)).not.toContain("sk-do-a");
   });
 
   it("cliente novo abre a tela de chaves VAZIA, mesmo havendo chave global antiga", async () => {
     const env = ambiente();
     await (env.PMIA_KV as unknown as ReturnType<typeof kvFalso>).put("api_keys", '{"OPENAI_API_KEY":"sk-DO-DONO"}');
     const novo = await clienteLiberado(env, "novo@x.com");
-    const r = await chaves({ request: new Request("https://app/api/keys", { headers: { authorization: `Bearer ${novo}` } }), env });
+    const r = await chaves({ request: new Request("https://app/api/keys", { headers: { authorization: `Bearer ${novo.token}` } }), env });
     expect(await r.text()).not.toContain("sk-DO-DONO");
   });
 });
@@ -167,6 +177,16 @@ const GLOBAIS_DE_PROPOSITO = [
   "minha-conta.ts", // a própria conta
   "status.ts", // saúde da instalação, não de um cliente
   "process-comment-queue.ts", // a amostra de disponibilidade é da instalação; a fila em si já é por conta
+
+  // Os dois avisos de pagamento. Aqui NÃO existe sessão — quem chama é o
+  // Stripe ou o Mercado Pago —, então não há `kvDoPedido` para usar: o dono do
+  // dado é descoberto DEPOIS, pela referência que veio com o pagamento.
+  //
+  // E o que eles escrevem é justamente o que mora no KV global: o registro da
+  // conta (`conta:<id>`) e a trava de crédito repetido. Nada de conteúdo de
+  // cliente passa por estas duas rotas.
+  "pagamento/mercadopago.ts",
+  "pagamento/stripe.ts",
 ];
 
 /**

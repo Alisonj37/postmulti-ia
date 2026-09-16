@@ -80,6 +80,9 @@ const WRITE_PREFIXES = [
   "create_post",
   "remix_and_publish_video",
   "comment_youtube_video",
+  // Reescreve a identidade pública do canal (título/descrição/keywords) —
+  // visível para todo mundo, e o valor antigo não fica guardado em lugar nenhum.
+  "update_youtube_channel_branding",
   // Apaga. Nada aqui volta atrás.
   "delete_",
   // Mexe no site de verdade: página, categoria, menu, tema, plugin, SEO.
@@ -121,7 +124,12 @@ export function isHeavyTool(name: string): boolean {
   // Estas duas ações chamam o HyperFrames diretamente: imagem retorna o
   // resultado e vídeo só cria o job para polling. Portanto não prendem o Max
   // numa espera longa e devem permanecer disponíveis no MCP.
-  if (name === "generate_hyperframes_image" || name === "generate_hyperframes_video") return false;
+  if (
+    name === "generate_hyperframes_image" ||
+    name === "generate_hyperframes_video" ||
+    name === "generate_hyperframes_narration" ||
+    name === "generate_viral_script"
+  ) return false;
   return HEAVY_PREFIXES.some((p) => name === p || name.startsWith(p));
 }
 
@@ -137,6 +145,9 @@ const TELA_POR_FERRAMENTA: [string, string][] = [
   ["remix_and_publish_video", "Remix de Vídeo (/remix)"],
   ["generate_talking_video", "Talking Objects (/talking-objects)"],
   ["generate_video", "Criar Vídeo (/create-video)"],
+  // Antes de generate_c* nenhum outro casa com este nome, mas a entrada fica
+  // aqui junto das irmãs para quem ler a lista achar na hora.
+  ["generate_criativos", "Robô de Criativos (/criativos)"],
   ["generate_carousel", "Criar Post (/compose)"],
   ["generate_speech", "Criar Vídeo (/create-video)"],
   ["generate_image", "Ferramentas de Design (/design-tools)"],
@@ -149,6 +160,7 @@ const TELA_POR_FERRAMENTA: [string, string][] = [
   ["delete_post", "Criar Post (/compose)"],
   ["delete_youtube_video", "YouTube Direto (/youtube-direto)"],
   ["comment_youtube_video", "YouTube Direto (/youtube-direto)"],
+  ["update_youtube_channel_branding", "YouTube Direto (/youtube-direto)"],
   ["delete_profile", "Perfis (/perfis)"],
   ["ping_indexnow", "Content Studio (/estudio)"],
   ["create_automation", "Automações (/automations)"],

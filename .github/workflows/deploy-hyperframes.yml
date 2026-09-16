@@ -45,25 +45,10 @@ jobs:
       # O plano manda não publicar sem smoke test, e a razão é concreta: uma
       # imagem que nem sobe seria publicada e só falharia no primeiro vídeo do
       # usuário. Construir e checar o /ready leva ~90s e evita isso.
-      - name: Portão — a imagem sobe e está pronta?
+      - name: Portão — render completo com vídeo e áudio
+        timeout-minutes: 20
         run: |
-          docker build --platform linux/amd64 -t hf-check .
-          docker run -d --rm --name hfcheck -p 8098:8080 hf-check
-          for i in $(seq 1 40); do
-            if curl -sf http://localhost:8098/ready > /tmp/ready.json; then
-              echo "### Portão: container pronto" >> "$GITHUB_STEP_SUMMARY"
-              echo '```json' >> "$GITHUB_STEP_SUMMARY"
-              cat /tmp/ready.json | tee -a "$GITHUB_STEP_SUMMARY"
-              echo '```' >> "$GITHUB_STEP_SUMMARY"
-              docker stop hfcheck > /dev/null
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "PORTÃO REPROVOU: o container não ficou pronto — deploy cancelado." | tee -a "$GITHUB_STEP_SUMMARY"
-          docker logs hfcheck || true
-          docker stop hfcheck || true
-          exit 1
+          bash smoke/run.sh
 
       # Os secrets chegam por env, e não interpolados no script: valor colado
       # direto no shell pode vazar em rastreamento de comando, e é justamente
@@ -85,6 +70,34 @@ jobs:
           fi
           echo "credenciais presentes"
 
+      - name: Criar fila de render (idempotente)
+        continue-on-error: true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler queues create postmulti-hyperframes-render
+
+      - name: Criar fila de descarte (idempotente)
+        continue-on-error: true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler queues create postmulti-hyperframes-render-dlq
+
+      - name: Criar fila de homologação (idempotente)
+        continue-on-error: true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler queues create postmulti-hyperframes-render-preview
+
+      - name: Criar fila de descarte da homologação (idempotente)
+        continue-on-error: true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx wrangler queues create postmulti-hyperframes-render-preview-dlq
+
       # Envia o segredo compartilhado Worker↔Pages quando ele existe aqui. Sem
       # ele o Worker recusa TODA chamada — o que é o comportamento correto, e
       # não uma falha de deploy.
@@ -100,6 +113,21 @@ jobs:
             exit 0
           fi
           printf '%s' "$SEGREDO" | npx wrangler secret put HYPERFRAMES_SECRET
+          printf '%s' "$SEGREDO" | npx wrangler secret put HYPERFRAMES_SECRET --env preview
+
+      - name: Deploy de homologação
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -o pipefail
+          npx wrangler deploy --env preview 2>&1 | tee /tmp/deploy-preview.log
+
+      - name: Smoke HTTP da homologação
+        run: |
+          URL=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' /tmp/deploy-preview.log | head -1)
+          test -n "$URL"
+          curl --fail --show-error --retry 5 --retry-delay 3 "$URL/health"
 
       - name: Deploy
         id: deploy

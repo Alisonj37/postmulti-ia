@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: PostMulti IA Connector
- * Description: Libera, para a REST API do WordPress, o que o PostMulti IA precisa para gestão completa do site: campos de SEO do Rank Math/Yoast, robots.txt, opções gerais do Rank Math (organização, logo, perfis sociais, sitemap de notícias), IndexNow (indexação instantânea no Bing/Yandex a cada publicação), leitura/gravação genérica de opções de plugin (para configurar plugins além do Rank Math, ex.: WP-Optimize, Akismet) e leitura/gravação de arquivos do tema ativo (functions.php, style.css etc., com checagem de sintaxe PHP antes de gravar). Sem isso instalado, o WordPress descarta esses campos silenciosamente e os recursos acima não funcionam pela API.
- * Version: 1.4.0
+ * Description: Libera, para a REST API do WordPress, o que o PostMulti IA precisa para gestão completa do site: campos de SEO do Rank Math/Yoast, robots.txt, opções gerais do Rank Math (organização, logo, perfis sociais, sitemap de notícias), IndexNow (indexação instantânea no Bing/Yandex a cada publicação), leitura/gravação genérica de opções de plugin (para configurar plugins além do Rank Math, ex.: WP-Optimize, Akismet) llms.txt e leitura/gravação de arquivos do tema ativo (functions.php, style.css etc., com checagem de sintaxe PHP antes de gravar). Sem isso instalado, o WordPress descarta esses campos silenciosamente e os recursos acima não funcionam pela API.
+ * Version: 1.5.0
  *
  * INSTALAÇÃO (2 minutos, sem precisar de FTP se seu host tiver Gerenciador de Arquivos):
  *   1. Copie este arquivo para wp-content/mu-plugins/postmulti-connector.php no site
@@ -513,6 +513,66 @@ add_action(
 						'host'         => wp_parse_url( home_url(), PHP_URL_HOST ),
 					);
 				},
+			)
+		);
+	}
+);
+
+
+// ---- 9. llms.txt — resumo editorial para mecanismos de resposta e agentes.
+// O arquivo é servido na raiz sem criar uma Página WordPress e pode ser
+// atualizado pelo Content Studio. É texto puro; nenhuma marcação é executada.
+const POSTMULTI_LLMS_OPTION = 'postmulti_llms_txt';
+
+add_action(
+	'template_redirect',
+	function () {
+		$path = trim( (string) parse_url( $_SERVER['REQUEST_URI'] ?? '', PHP_URL_PATH ), '/' );
+		if ( $path === 'llms.txt' ) {
+			$content = (string) get_option( POSTMULTI_LLMS_OPTION, '' );
+			if ( $content === '' ) {
+				status_header( 404 );
+				$content = 'llms.txt ainda não configurado.';
+			}
+			header( 'Content-Type: text/plain; charset=utf-8' );
+			header( 'X-Content-Type-Options: nosniff' );
+			echo $content; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- resposta text/plain.
+			exit;
+		}
+	},
+	1
+);
+
+add_action(
+	'rest_api_init',
+	function () {
+		register_rest_route(
+			'postmulti/v1',
+			'/llms-txt',
+			array(
+				array(
+					'methods'             => 'GET',
+					'permission_callback' => function () {
+						return current_user_can( 'manage_options' );
+					},
+					'callback'            => function () {
+						return array( 'content' => (string) get_option( POSTMULTI_LLMS_OPTION, '' ) );
+					},
+				),
+				array(
+					'methods'             => 'POST',
+					'permission_callback' => function () {
+						return current_user_can( 'manage_options' );
+					},
+					'args'                => array(
+						'content' => array( 'required' => true, 'type' => 'string' ),
+					),
+					'callback'            => function ( WP_REST_Request $request ) {
+						$content = sanitize_textarea_field( (string) $request->get_param( 'content' ) );
+						update_option( POSTMULTI_LLMS_OPTION, $content );
+						return array( 'content' => $content, 'url' => home_url( '/llms.txt' ) );
+					},
+				),
 			)
 		);
 	}

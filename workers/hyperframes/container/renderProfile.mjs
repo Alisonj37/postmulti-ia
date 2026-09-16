@@ -62,9 +62,17 @@ export function hyperframesArgs(profile, outputPath) {
   ];
 }
 
-/** Finalizes audio/faststart and downsizes only the draft profile. */
+/**
+ * Fecha o MP4 bruto produzido pelo HyperFrames antes da etapa de áudio.
+ *
+ * A composição bruta é sempre vídeo-only: narração e música entram somente
+ * depois em muxAudio. O perfil Final mapeava `0:a?` e inicializava AAC mesmo
+ * sem haver stream de áudio, caminho que pode deixar o FFmpeg preso ao
+ * realocar o moov atom. `-an` elimina essa faixa fantasma e o mux posterior
+ * continua responsável por inserir AAC quando realmente houver áudio.
+ */
 export function finalizeArgs(profile, inputPath, outputPath) {
-  const args = ["-hide_banner", "-loglevel", "error", "-i", inputPath, "-map", "0:v:0", "-map", "0:a?"];
+  const args = ["-nostdin", "-hide_banner", "-loglevel", "error", "-i", inputPath, "-map", "0:v:0"];
 
   if (profile.name === "draft") {
     args.push(
@@ -84,23 +92,12 @@ export function finalizeArgs(profile, inputPath, outputPath) {
       "cfr",
     );
   } else {
-    // The HyperFrames pass already encoded libx264/medium/CRF 18/yuv420p.
-    // Stream-copy avoids a second lossy encode while this pass normalizes audio.
+    // HyperFrames já entregou libx264/medium/CRF 18/yuv420p neste ponto.
+    // Stream-copy evita uma segunda compactação com perda.
     args.push("-c:v", "copy");
   }
 
-  args.push(
-    "-c:a",
-    "aac",
-    "-ar",
-    String(profile.audioSampleRate),
-    "-b:a",
-    profile.audioBitrate,
-    "-movflags",
-    "+faststart",
-    "-y",
-    outputPath,
-  );
+  args.push("-an", "-movflags", "+faststart", "-y", outputPath);
   return args;
 }
 

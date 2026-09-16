@@ -2,15 +2,17 @@ import { lazy, Suspense } from "react";
 import { Film, Loader2, MessageSquareText, Sparkles } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useIdioma } from "@/contexts/IdiomaContext";
 
 const HyperframesStudio = lazy(() => import("@/pages/HyperframesStudio"));
 const KieAiVideoSection = lazy(() => import("@/components/KieAiVideoSection"));
 const KieAiTalkingSection = lazy(() => import("@/components/KieAiTalkingSection"));
+const SeriesStudio = lazy(() => import("@/pages/SeriesStudio"));
 
-type StudioMode = "automatic" | "ai" | "talking";
+type StudioMode = "automatic" | "ai" | "talking" | "series";
 
 function normalizeMode(value: string | null): StudioMode {
-  if (value === "ai" || value === "talking") return value;
+  if (value === "ai" || value === "talking" || value === "series") return value;
   return "automatic";
 }
 
@@ -23,6 +25,7 @@ function ModeFallback() {
 }
 
 export default function VideoStudio() {
+  const { t } = useIdioma();
   const [searchParams, setSearchParams] = useSearchParams();
   const mode = normalizeMode(searchParams.get("mode"));
 
@@ -45,14 +48,17 @@ export default function VideoStudio() {
       </div>
 
       <Tabs value={mode} onValueChange={changeMode} className="space-y-5">
-        <TabsList className="grid h-auto w-full grid-cols-1 gap-2 bg-transparent p-0 sm:grid-cols-3">
+        <TabsList className="grid h-auto w-full grid-cols-1 gap-2 bg-transparent p-0 sm:grid-cols-2 xl:grid-cols-4">
+          <TabsTrigger value="series" className="h-auto justify-start gap-3 rounded-xl border border-border bg-card px-4 py-3 text-left data-[state=active]:border-primary data-[state=active]:bg-primary/10">
+            <Film className="h-5 w-5 shrink-0" /><span><span className="block font-semibold">Séries e personagens</span><span className="block text-xs font-normal text-muted-foreground">Referências, episódios e cenas</span></span>
+          </TabsTrigger>
           <TabsTrigger
             value="automatic"
             className="h-auto justify-start gap-3 rounded-xl border border-border bg-card px-4 py-3 text-left data-[state=active]:border-primary data-[state=active]:bg-primary/10"
           >
             <Sparkles className="h-5 w-5 shrink-0" />
             <span>
-              <span className="block font-semibold">Vídeo automático</span>
+              <span className="block font-semibold">{t("videoStudio.automatico")}</span>
               <span className="block text-xs font-normal text-muted-foreground">Roteiro, cenas, voz e legendas</span>
             </span>
           </TabsTrigger>
@@ -64,7 +70,7 @@ export default function VideoStudio() {
             <Film className="h-5 w-5 shrink-0" />
             <span>
               <span className="block font-semibold">Cena realista com IA</span>
-              <span className="block text-xs font-normal text-muted-foreground">Veo, Seedance e fotos de referência</span>
+              <span className="block text-xs font-normal text-muted-foreground">{t("videoStudio.veo")}</span>
             </span>
           </TabsTrigger>
 
@@ -75,11 +81,12 @@ export default function VideoStudio() {
             <MessageSquareText className="h-5 w-5 shrink-0" />
             <span>
               <span className="block font-semibold">Foto ou objeto falando</span>
-              <span className="block text-xs font-normal text-muted-foreground">Narração e lip-sync com InfiniteTalk</span>
+              <span className="block text-xs font-normal text-muted-foreground">{t("videoStudio.lipsync")}</span>
             </span>
           </TabsTrigger>
         </TabsList>
 
+        <TabsContent value="series" className="mt-0"><Suspense fallback={<ModeFallback />}><SeriesStudio /></Suspense></TabsContent>
         <TabsContent value="automatic" className="mt-0 [&>div]:max-w-none [&>div]:p-0">
           <Suspense fallback={<ModeFallback />}>
             <HyperframesStudio />

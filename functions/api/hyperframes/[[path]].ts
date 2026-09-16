@@ -15,12 +15,14 @@
 //   GET    /api/hyperframes/render/:jobId       estado
 //   GET    /api/hyperframes/formats             formatos disponíveis
 
-import { identificar, kvDoPedido, type AcessoEnv } from "../../../cf-shared/acesso";
+import { contaDaIdentidade, identificar, kvDoPedido, type AcessoEnv } from "../../../cf-shared/acesso";
+import { kvDaConta } from "../../../cf-shared/kvDaConta";
 import { readList, readRecord, writeList, type KVNamespace } from "../../../cf-shared/kvStore";
 import { MEDIA_KEY, addItems, type MediaItem } from "../../../cf-shared/mediaLibrary";
 import { fetchWithTimeout } from "../../../cf-shared/timeout";
 import {
   FORMATOS,
+  JOBS_INDEX,
   PROJECTS_INDEX,
   applyEdit,
   emAndamento,
@@ -36,6 +38,7 @@ import {
   type RenderQuality,
 } from "../../../cf-shared/hyperframes";
 import { renderIdentity } from "../../../cf-shared/hyperframes";
+import { timingSafeEqual } from "../../../cf-shared/session";
 
 interface Env extends AcessoEnv {
   APP_PASSWORD?: string;
@@ -47,6 +50,8 @@ interface Env extends AcessoEnv {
   HYPERFRAMES_WORKER_URL?: string;
   /** Segredo compartilhado com o Worker — ele recusa qualquer chamada sem ele. */
   HYPERFRAMES_SECRET?: string;
+  /** Fila de admissão do renderer. Obrigatória em produção; fallback direto apenas para preview local. */
+  HYPERFRAMES_QUEUE?: { send(message: unknown): Promise<void> };
 }
 
 const cors: Record<string, string> = {
@@ -56,7 +61,7 @@ const cors: Record<string, string> = {
 };
 
 function json(payload: unknown, status = 200): Response {
-  return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
+  return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json", "Cache-Control": "no-store" } });
 }
 
 /** Guarda o projeto e mantém o índice da listagem. */
@@ -65,6 +70,79 @@ async function saveProject(kv: KVNamespace, p: HyperframesProject): Promise<void
   const index = await readList<ProjectSummary>(kv, PROJECTS_INDEX);
   const outros = index.filter((s) => s.id !== p.id);
   await writeList(kv, PROJECTS_INDEX, [summarizeProject(p), ...outros].slice(0, 200));
+}
+
+/**
+ * Põe na Biblioteca o vídeo de um render que terminou.
+ *
+ * ── POR QUE AQUI, E NÃO NO WORKER
+ *
+ * A Biblioteca é do aplicativo: reimplementá-la no Worker criaria duas
+ * verdades sobre o mesmo acervo, e a primeira correção só chegaria numa delas.
+ *
+ * ── POR QUE ISTO VIROU UMA FUNÇÃO
+ *
+ * Antes o registro morava SÓ na rota de um job, aquela que a tela chama
+ * enquanto pergunta "ficou pronto?". Parecia bastar, porque é quando o usuário
+ * está olhando — mas nem sempre ele está.
+ *
+ * Foi o que aconteceu de verdade: a consulta de andamento falhou cinco vezes
+ * seguidas, a tela desistiu de perguntar (de propósito, para não martelar o
+ * servidor), e o render terminou no servidor sem ninguém ler o resultado. O
+ * arquivo ficou no R2, pago e invisível — a Biblioteca não sabia dele, e a
+ * mensagem "o render continua no servidor" virou uma promessa que ninguém
+ * cumpria.
+ *
+ * Agora a LISTAGEM faz o mesmo trabalho. Como a tela lista os renders ao
+ * abrir, reabrir o aplicativo basta para recuperar qualquer vídeo pronto —
+ * sem depender de alguém estar olhando na hora certa.
+ *
+ * A marca `libraryRegistered` faz isso valer uma vez, e o addItems ainda
+ * descarta URL repetida: nem duas execuções simultâneas duplicariam o item.
+ */
+async function registrarNaBiblioteca(
+  kv: NonNullable<ReturnType<typeof kvDoPedido>>,
+  job: Record<string, unknown>,
+  jobId: string,
+  origem: string,
+): Promise<Record<string, unknown>> {
+  if (job.status !== "completed" || job.libraryRegistered || typeof job.outputKey !== "string") return job;
+
+  const url = `${origem}/media/${job.outputKey}`;
+  try {
+    const acervo = await readList<MediaItem>(kv, MEDIA_KEY);
+    const proximo = addItems(acervo, [
+      {
+        url,
+        kind: "video",
+        title: typeof job.title === "string" ? job.title : "Vídeo do HyperFrames",
+        source: "hyperframes",
+        // Pasta própria para não misturar com o resto do acervo — o
+        // agrupamento por projeto é o que o dono já usa para as séries.
+        folder: "HyperFrames",
+        width: typeof job.width === "number" ? job.width : undefined,
+        height: typeof job.height === "number" ? job.height : undefined,
+        // O arquivo JÁ está no bucket: declarar isso evita que a biblioteca
+        // faça uma segunda cópia do mesmo vídeo.
+        storedKey: job.outputKey,
+        storedUrl: url,
+        thumbnailUrl: typeof job.coverUrl === "string" ? job.coverUrl : undefined,
+      },
+    ]);
+    if (proximo !== acervo) await writeList(kv, MEDIA_KEY, proximo);
+    job.libraryRegistered = true;
+    job.outputUrl = url;
+    if (typeof job.coverKey === "string") job.coverUrl = `${origem}/media/${job.coverKey}`;
+    if (typeof job.downloadName === "string") {
+      job.downloadUrl = `${url}?download=1&filename=${encodeURIComponent(job.downloadName)}`;
+    }
+    await kv.put(jobKey(jobId), JSON.stringify(job), { expirationTtl: 60 * 60 * 24 * 7 });
+  } catch {
+    // Entrar na biblioteca é melhoria; o vídeo existe no R2 de qualquer jeito
+    // e a tela já sabe mostrá-lo. Falhar aqui não pode transformar um render
+    // bem-sucedido em erro.
+  }
+  return job;
 }
 
 export const onRequest = async (context: {
@@ -91,14 +169,21 @@ export const onRequest = async (context: {
   }
 
   const bearer = request.headers.get("authorization");
-  const peloMcp = !!env.MCP_ACCESS_TOKEN && bearer === `Bearer ${env.MCP_ACCESS_TOKEN}`;
+  const peloMcp = !!env.MCP_ACCESS_TOKEN && timingSafeEqual(bearer || "", `Bearer ${env.MCP_ACCESS_TOKEN}`);
   const identidade = await identificar(request, env);
   if (!peloMcp && !identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
-  // Projetos e renders de vídeo são do cliente. Pelo token do MCP ainda não há
-  // conta — o MCP por cliente é a fase seguinte, e até lá esse caminho enxerga
-  // o KV inteiro, como sempre enxergou.
-  const kv = kvDoPedido(env, identidade);
+  const internalSecret = request.headers.get("x-pmia-internal-secret") || "";
+  const requestedScope = request.headers.get("x-pmia-account-scope") || "";
+  // Comparação em tempo constante, como em toda outra porta do aplicativo
+  // (login, cron do Instagram, fila de comentários). `===` sai no primeiro
+  // byte diferente, e essa diferença de tempo, medida muitas vezes, entrega
+  // o segredo byte a byte. Estas três rotas eram as únicas fora do padrão.
+  const internalScope = peloMcp && !!env.HYPERFRAMES_SECRET && timingSafeEqual(internalSecret, env.HYPERFRAMES_SECRET)
+    ? requestedScope.trim()
+    : "";
+  const tenantId = internalScope || contaDaIdentidade(identidade) || undefined;
+  const kv = tenantId ? kvDaConta(env.PMIA_KV, tenantId, { herdarGlobais: identidade?.dono }) : kvDoPedido(env, identidade);
   if (!kv) return json({ error: "Armazenamento (KV) não configurado no Cloudflare" }, 503);
 
   const partes = (Array.isArray(context.params.path) ? context.params.path : [context.params.path || ""]).filter(
@@ -127,6 +212,7 @@ export const onRequest = async (context: {
         aspectRatio: body.aspectRatio as AspectRatio | undefined,
         fps: typeof body.fps === "number" ? body.fps : undefined,
         html: typeof body.html === "string" ? body.html : undefined,
+        files: body.files as Record<string, string> | undefined,
       });
       await saveProject(kv, projeto);
       return json({ project: projeto }, 201);
@@ -158,11 +244,11 @@ export const onRequest = async (context: {
       if (!projeto.html.trim()) {
         return json({ error: "Este projeto ainda não tem composição — escreva o conteúdo antes de renderizar." }, 400);
       }
-      if (!env.HYPERFRAMES_WORKER_URL || !env.HYPERFRAMES_SECRET) {
+      if ((!env.HYPERFRAMES_QUEUE && !env.HYPERFRAMES_WORKER_URL) || !env.HYPERFRAMES_SECRET) {
         return json(
           {
             error: "O renderer não está configurado.",
-            comoLigar: "Defina HYPERFRAMES_WORKER_URL e HYPERFRAMES_SECRET nas variáveis do projeto Pages.",
+            comoLigar: "Ligue HYPERFRAMES_QUEUE e HYPERFRAMES_SECRET (ou HYPERFRAMES_WORKER_URL somente em preview).",
           },
           503,
         );
@@ -177,14 +263,14 @@ export const onRequest = async (context: {
       // Clicar duas vezes em "Renderizar" é o comportamento NORMAL de quem não
       // vê resposta imediata — e cada clique custa um container. Se já existe
       // um trabalho igual em andamento, devolvemos ele em vez de abrir outro.
-      const identidade = await renderIdentity(projeto.id, projeto.compositionVersion, {
+      const renderHash = await renderIdentity(projeto.id, projeto.compositionVersion, {
         quality,
         fps: projeto.fps,
         width: projeto.width,
         height: projeto.height,
       });
 
-      const jobExistente = await kv.get(idempotencyKey(identidade));
+      const jobExistente = await kv.get(idempotencyKey(renderHash));
       if (jobExistente) {
         const job = await readRecord<{ status: string }>(kv, jobKey(jobExistente));
         if (job && emAndamento(job.status as never)) {
@@ -193,16 +279,10 @@ export const onRequest = async (context: {
       }
 
       const jobId = crypto.randomUUID();
-      const resposta = await fetchWithTimeout(
-        `${env.HYPERFRAMES_WORKER_URL.replace(/\/$/, "")}/render`,
-        {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            authorization: `Bearer ${env.HYPERFRAMES_SECRET}`,
-          },
-          body: JSON.stringify({
+      const renderPayload = {
             jobId,
+            tenantId,
+            publicOrigin: new URL(request.url).origin,
             projectId: projeto.id,
             templateId: projeto.templateId,
             title: projeto.title,
@@ -212,19 +292,39 @@ export const onRequest = async (context: {
             width: projeto.width,
             height: projeto.height,
             quality,
-          }),
-        },
-        20_000,
-      );
+      };
+      const agora = Date.now();
+      await kv.put(jobKey(jobId), JSON.stringify({
+        jobId, tenantId, projectId: projeto.id, templateId: projeto.templateId, title: projeto.title,
+        status: "queued", progress: 0, stage: "na fila", width: projeto.width, height: projeto.height,
+        fps: projeto.fps, quality, retryCount: 0, createdAt: agora, updatedAt: agora,
+      }), { expirationTtl: 60 * 60 * 24 * 7 });
+      const jobs = await readList<string>(kv, JOBS_INDEX);
+      await writeList(kv, JOBS_INDEX, [jobId, ...jobs.filter((id) => id !== jobId)].slice(0, 100));
 
-      if (!resposta.ok) {
-        const detalhe = await resposta.text().catch(() => "");
-        return json({ error: `O renderer recusou o pedido (${resposta.status}): ${detalhe.slice(0, 300)}` }, 502);
+      try {
+        if (env.HYPERFRAMES_QUEUE) {
+          await env.HYPERFRAMES_QUEUE.send(renderPayload);
+        } else {
+          const resposta = await fetchWithTimeout(
+            `${env.HYPERFRAMES_WORKER_URL!.replace(/\/$/, "")}/render`,
+            { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${env.HYPERFRAMES_SECRET}` }, body: JSON.stringify(renderPayload) },
+            20_000,
+          );
+          if (!resposta.ok) throw new Error(`renderer ${resposta.status}: ${(await resposta.text().catch(() => "")).slice(0, 300)}`);
+        }
+      } catch (error) {
+        await kv.put(jobKey(jobId), JSON.stringify({
+          jobId, tenantId, projectId: projeto.id, title: projeto.title, status: "failed", progress: 0,
+          stage: "falhou ao entrar na fila", failedStage: "queued", retryCount: 0,
+          errorMessage: error instanceof Error ? error.message : "Falha ao enfileirar", createdAt: agora, updatedAt: Date.now(),
+        }), { expirationTtl: 60 * 60 * 24 * 7 });
+        return json({ error: "Não foi possível colocar a renderização na fila. Tente novamente." }, 503);
       }
 
       // A chave de idempotência expira: um trabalho abandonado não pode
       // bloquear para sempre um pedido igual feito amanhã.
-      await kv.put(idempotencyKey(identidade), jobId, { expirationTtl: 60 * 60 });
+      await kv.put(idempotencyKey(renderHash), jobId, { expirationTtl: 60 * 60 });
 
       return json({ ok: true, jobId, status: "queued" }, 202);
     }
@@ -238,11 +338,22 @@ export const onRequest = async (context: {
   // Object e interrompe a chamada ao Container. Marcar no KV antes evita que
   // um progresso atrasado ressuscite o job na tela.
   if (request.method === "POST" && recurso === "render" && id && acao === "cancel") {
-    if (!env.HYPERFRAMES_WORKER_URL || !env.HYPERFRAMES_SECRET) {
-      return json({ error: "O renderer não está configurado para cancelar trabalhos." }, 503);
-    }
     const job = await readRecord<Record<string, unknown>>(kv, jobKey(id));
     if (!job) return json({ error: "Renderização não encontrada" }, 404);
+    const cancelado = {
+      ...job,
+      status: "cancelled",
+      stage: "cancelado pelo usuário",
+      updatedAt: Date.now(),
+    };
+    await kv.put(jobKey(id), JSON.stringify(cancelado), { expirationTtl: 60 * 60 * 24 * 7 });
+
+    // Se ainda estava apenas na Queue, a marca acima basta: o Durable Object
+    // lê o KV antes de iniciar. A URL direta é usada para interromper também
+    // um Container que já esteja ativo.
+    if (!env.HYPERFRAMES_WORKER_URL || !env.HYPERFRAMES_SECRET) {
+      return json({ job: cancelado });
+    }
 
     const resposta = await fetchWithTimeout(
       `${env.HYPERFRAMES_WORKER_URL.replace(/\/$/, "")}/jobs/${encodeURIComponent(id)}/cancel`,
@@ -252,13 +363,28 @@ export const onRequest = async (context: {
           "content-type": "application/json",
           authorization: `Bearer ${env.HYPERFRAMES_SECRET}`,
         },
-        body: "{}",
+        body: JSON.stringify({ tenantId }),
       },
       15_000,
     );
     const body = (await resposta.json().catch(() => ({}))) as { error?: string; job?: Record<string, unknown> };
-    if (!resposta.ok) return json({ error: body.error || `Não foi possível cancelar o render (${resposta.status}).` }, 502);
-    return json({ job: body.job || job });
+    if (!resposta.ok) return json({ error: body.error || `O job foi marcado como cancelado, mas o Container não confirmou (${resposta.status}).` }, 502);
+    return json({ job: body.job || cancelado });
+  }
+
+  if (request.method === "GET" && recurso === "render" && !id) {
+    const origem = new URL(request.url).origin;
+    const ids = await readList<string>(kv, JOBS_INDEX);
+    const lidos = await Promise.all(
+      ids.map(async (jobId) => {
+        const job = await readRecord<Record<string, unknown>>(kv, jobKey(jobId));
+        // É AQUI que um vídeo esquecido volta. A tela lista os renders ao
+        // abrir, então reabrir o aplicativo recupera o que terminou enquanto
+        // ninguém perguntava — ver registrarNaBiblioteca.
+        return job ? await registrarNaBiblioteca(kv, job, jobId, origem) : null;
+      }),
+    );
+    return json({ jobs: lidos.filter((job): job is Record<string, unknown> => Boolean(job)) });
   }
 
   // ── Estado da renderização.
@@ -269,53 +395,7 @@ export const onRequest = async (context: {
     const job = await readRecord<Record<string, unknown>>(kv, jobKey(id));
     if (!job) return json({ error: "Renderização não encontrada" }, 404);
 
-    // ── O vídeo pronto entra na biblioteca AQUI, e não no Worker.
-    //
-    // A biblioteca é do aplicativo: reimplementá-la no Worker criaria duas
-    // verdades sobre o mesmo acervo, e a primeira correção só chegaria numa
-    // delas. Como o registro depende de uma leitura, ele acontece no exato
-    // momento em que a tela pergunta "ficou pronto?" — que é quando o usuário
-    // está olhando.
-    //
-    // A marca no job faz isso valer uma vez. O addItems ainda descarta URL
-    // repetida, então nem duas execuções simultâneas duplicariam o item.
-    if (job.status === "completed" && !job.libraryRegistered && typeof job.outputKey === "string") {
-      const origem = new URL(request.url).origin;
-      const url = `${origem}/media/${job.outputKey}`;
-      try {
-        const acervo = await readList<MediaItem>(kv, MEDIA_KEY);
-        const proximo = addItems(acervo, [
-          {
-            url,
-            kind: "video",
-            title: typeof job.title === "string" ? job.title : "Vídeo do HyperFrames",
-            source: "hyperframes",
-            // Pasta própria para não misturar com o resto do acervo — o
-            // agrupamento por projeto é o que o dono já usa para as séries.
-            folder: "HyperFrames",
-            width: typeof job.width === "number" ? job.width : undefined,
-            height: typeof job.height === "number" ? job.height : undefined,
-            // O arquivo JÁ está no bucket: declarar isso evita que a
-            // biblioteca faça uma segunda cópia do mesmo vídeo.
-            storedKey: job.outputKey,
-            storedUrl: url,
-            thumbnailUrl: typeof job.coverUrl === "string" ? job.coverUrl : undefined,
-          },
-        ]);
-        if (proximo !== acervo) await writeList(kv, MEDIA_KEY, proximo);
-        job.libraryRegistered = true;
-        job.outputUrl = url;
-        if (typeof job.coverKey === "string") job.coverUrl = `${origem}/media/${job.coverKey}`;
-        if (typeof job.downloadName === "string") {
-          job.downloadUrl = `${url}?download=1&filename=${encodeURIComponent(job.downloadName)}`;
-        }
-        await kv.put(jobKey(id), JSON.stringify(job), { expirationTtl: 60 * 60 * 24 * 7 });
-      } catch {
-        // Entrar na biblioteca é melhoria; o vídeo existe no R2 de qualquer
-        // jeito e a tela já sabe mostrá-lo. Falhar aqui não pode transformar
-        // um render bem-sucedido em erro.
-      }
-    }
+    await registrarNaBiblioteca(kv, job, id, new URL(request.url).origin);
 
     return json({ job });
   }

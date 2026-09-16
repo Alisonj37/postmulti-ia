@@ -242,6 +242,13 @@ export async function uploadFeaturedImage(site: WordPressSite, imageUrl: string,
   return created.id;
 }
 
+/** Devolve a URL local de um attachment já hospedado na Biblioteca do WordPress. */
+export async function getMediaSourceUrl(site: WordPressSite, mediaId: number): Promise<string> {
+  const media = await wpRequest<{ source_url?: string }>(site, `media/${mediaId}?context=edit`);
+  if (!media.source_url) throw new Error("O WordPress recebeu a imagem, mas não devolveu a URL local do attachment.");
+  return media.source_url;
+}
+
 export async function createPost(site: WordPressSite, input: WpPostInput): Promise<WpPostResult> {
   if (!input.title.trim()) throw new Error("O artigo precisa de um título.");
   if (input.status === "future" && !input.dateGmt) {
@@ -375,6 +382,9 @@ export interface WpPostDetail extends WpPostSummary {
   excerptRaw: string;
   categories: number[];
   tags: number[];
+  featuredMediaId?: number;
+  /** Meta registrada no REST (Rank Math/Yoast e integrações compatíveis). */
+  meta?: Record<string, unknown>;
 }
 
 export async function getPost(site: WordPressSite, id: number): Promise<WpPostDetail> {
@@ -389,6 +399,8 @@ export async function getPost(site: WordPressSite, id: number): Promise<WpPostDe
     excerpt?: { raw?: string; rendered?: string };
     categories?: number[];
     tags?: number[];
+    featured_media?: number;
+    meta?: Record<string, unknown>;
   }>(site, `posts/${id}?context=edit`);
 
   return {
@@ -402,6 +414,8 @@ export async function getPost(site: WordPressSite, id: number): Promise<WpPostDe
     excerptRaw: p.excerpt?.raw ?? p.excerpt?.rendered ?? "",
     categories: p.categories ?? [],
     tags: p.tags ?? [],
+    featuredMediaId: p.featured_media || undefined,
+    meta: p.meta,
   };
 }
 
@@ -414,6 +428,8 @@ export interface UpdatePostInput {
   dateGmt?: string;
   categoryIds?: number[];
   tagIds?: number[];
+  /** Attachment da biblioteca do WordPress usado como imagem destacada. */
+  featuredMediaId?: number;
   /** Post meta (Rank Math / Yoast). Só grava se o site registrou no REST — ver seoMeta.ts. */
   meta?: Record<string, string>;
 }
@@ -429,6 +445,7 @@ export async function updatePost(site: WordPressSite, id: number, input: UpdateP
   if (input.dateGmt !== undefined) body.date_gmt = input.dateGmt;
   if (input.categoryIds !== undefined) body.categories = input.categoryIds;
   if (input.tagIds !== undefined) body.tags = input.tagIds;
+  if (input.featuredMediaId !== undefined) body.featured_media = input.featuredMediaId;
   if (input.meta && Object.keys(input.meta).length > 0) body.meta = input.meta;
   if (Object.keys(body).length === 0) throw new Error("Nada para atualizar — informe ao menos um campo.");
 
@@ -543,6 +560,18 @@ export async function getRobotsTxt(site: WordPressSite): Promise<{ content: stri
 
 export async function updateRobotsTxt(site: WordPressSite, content: string): Promise<{ content: string }> {
   return connectorRequest(site, "robots-txt", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content }),
+  });
+}
+
+export async function getLlmsTxt(site: WordPressSite): Promise<{ content: string }> {
+  return connectorRequest(site, "llms-txt");
+}
+
+export async function updateLlmsTxt(site: WordPressSite, content: string): Promise<{ content: string; url: string }> {
+  return connectorRequest(site, "llms-txt", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ content }),
