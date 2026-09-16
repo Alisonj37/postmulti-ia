@@ -128,7 +128,7 @@ import { parseSearchResults, searchRequest } from "../cf-shared/productLookup";
 import { generateServerText } from "../cf-shared/serverAi";
 import { analyzeViralForMcp, generateViralBriefForMcp, listViralForMcp } from "../cf-shared/viralMcp";
 import { CONTENT_STUDIO_MCP_TOOLS, executeContentStudioMcpTool, isContentStudioMcpTool } from "../cf-shared/contentStudioMcp";
-import { VIDEO_SERIES_MCP_TOOLS, executeVideoSeries } from "../cf-shared/videoSeries";
+import { VIDEO_SERIES_MCP_TOOLS, SERIES_BYTEPLUS_VIDEO_MODELS, executeVideoSeries } from "../cf-shared/videoSeries";
 import { publishToLinkedIn } from "../cf-shared/linkedinApi";
 import { readList, writeList, type KVNamespace } from "../cf-shared/kvStore";
 import {
@@ -2815,6 +2815,9 @@ async function toolGenerateVideo(env: Env, args: Record<string, unknown>): Promi
     imageUrls,
     imageMode: args.image_mode === "first_last" ? "first_last" : "reference",
     duration,
+    generateAudio: args.generate_audio === true,
+    characterIds: Array.isArray(args.character_ids) ? args.character_ids.map((value) => String(value)) : undefined,
+    audioIds: Array.isArray(args.audio_ids) ? args.audio_ids.map((value) => String(value)) : undefined,
   });
   return { videoUrl, note: "Pode levar de 1 a 3 minutos. Publique com create_post usando media_urls, ou use como image_url em generate_talking_video." };
 }
@@ -3634,6 +3637,9 @@ export const TOOLS = [
             "O que fazer com as fotos. \"reference\" (padrão) = referência de identidade, a pessoa se mantém igual. \"first_last\" = a 1ª foto é o quadro inicial e a 2ª o final, e o vídeo é a transição entre elas (máximo 2).",
         },
         duration: { type: "number", enum: [5, 10], description: "Duração em segundos (padrão: 5)." },
+        generate_audio: { type: "boolean", description: "Gera áudio, diálogo e lip-sync nativos quando o modelo suporta. Aumenta o consumo de créditos." },
+        character_ids: { type: "array", items: { type: "string" }, maxItems: 3, description: "IDs persistentes do Gemini Omni Character." },
+        audio_ids: { type: "array", items: { type: "string" }, maxItems: 7, description: "IDs produzidos pelo Gemini Omni Audio." },
       },
       required: ["prompt"],
       additionalProperties: false,
@@ -4610,7 +4616,8 @@ export const TOOLS = [
         image_urls: { type: "array", items: { type: "string" }, maxItems: 1, description: "Quadro inicial da cena revisado; Seedance 1.x anima uma imagem. Para vários personagens, componha o quadro no Seedream primeiro." },
         ratio: { type: "string", enum: ["9:16", "16:9", "1:1", "4:5"], description: "Proporção; padrão 9:16." },
         duration: { type: "number", minimum: 4, maximum: 12, description: "Duração da cena em segundos, de 4 a 12; padrão 5." },
-        model: { type: "string", enum: ["seedance-1-5-pro-251215", "seedance-1-0-pro-250528", "seedance-1-0-pro-fast-251015"], description: "Modelo Seedance; padrão seedance-1-5-pro-251215." },
+        model: { type: "string", enum: SERIES_BYTEPLUS_VIDEO_MODELS.map((model) => model.id), description: `Modelo Seedance BytePlus; padrão seedance-1-5-pro-251215. Opções: ${SERIES_BYTEPLUS_VIDEO_MODELS.map((model) => model.label).join("; ")}.` },
+        generate_audio: { type: "boolean", description: "Ativa fala e lip-sync nativos. Só é aceito no Seedance 1.5 Pro; padrão false." },
       },
       required: ["prompt"],
       additionalProperties: false,
@@ -4959,9 +4966,30 @@ async function executarFerramenta(env: Env, name: string, args: Record<string, u
     case "manage_video_series":
       return executeVideoSeries(env.PMIA_KV, String(args.action), args, {
         media: async (body) => {
+          if (body.provider === "kieai" && body.kind) {
+            const kieaiKey = await getStoredKey(env, "kieai");
+            if (!kieaiKey) throw new Error("Kie.ai não configurado. Defina a chave da conta em Configurações.");
+            const url = body.kind === "image"
+              ? await generateKieImage(kieaiKey, {
+                  prompt: String(body.prompt || ""), model: String(body.model || ""),
+                  aspectRatio: body.ratio as KieAspectRatio,
+                  inputImages: Array.isArray(body.imageUrls) ? body.imageUrls.map(String) : undefined,
+                })
+              : await generateKieVideo(kieaiKey, {
+                  prompt: String(body.prompt || ""), model: String(body.model || ""),
+                  aspectRatio: body.ratio as KieVideoAspectRatio,
+                  duration: Number(body.duration) || 5,
+                  imageUrls: Array.isArray(body.imageUrls) ? body.imageUrls.map(String) : undefined,
+                  imageMode: body.imageMode === "first_last" ? "first_last" : "reference",
+                  generateAudio: body.generateAudio === true,
+                  characterIds: Array.isArray(body.characterIds) ? body.characterIds.map(String) : undefined,
+                  audioIds: Array.isArray(body.audioIds) ? body.audioIds.map(String) : undefined,
+                });
+            return { job: { id: crypto.randomUUID(), status: "completed", url } };
+          }
           if (!body.kind) return toolHyperframesBytePlus(env, origin, body);
           const result = await callTool(env, body.kind === "image" ? "generate_hyperframes_image" : "generate_hyperframes_video",
-            { prompt: body.prompt, model: body.model, ratio: body.ratio, duration: body.duration, image_urls: body.imageUrls }, origin);
+            { prompt: body.prompt, model: body.model, ratio: body.ratio, duration: body.duration, image_urls: body.imageUrls, generate_audio: body.generateAudio }, origin);
           return result as { job: import("../cf-shared/videoSeries").SceneMedia };
         },
         compose: (body) => toolHyperframes(env, origin, "projects", "POST", body),
@@ -4981,7 +5009,7 @@ async function executarFerramenta(env: Env, name: string, args: Record<string, u
     case "generate_hyperframes_image":
       return toolHyperframesBytePlus(env, origin, { kind: "image", prompt: args.prompt, ratio: args.ratio, model: args.model, imageUrls: args.image_urls });
     case "generate_hyperframes_video":
-      return toolHyperframesBytePlus(env, origin, { kind: "video", prompt: args.prompt, ratio: args.ratio, duration: args.duration, model: args.model, imageUrls: args.image_urls });
+      return toolHyperframesBytePlus(env, origin, { kind: "video", prompt: args.prompt, ratio: args.ratio, duration: args.duration, model: args.model, imageUrls: args.image_urls, generateAudio: args.generate_audio });
     case "get_hyperframes_media_status":
       return toolHyperframesBytePlus(env, origin, { action: "status", jobId: args.job_id });
     case "generate_hyperframes_narration":

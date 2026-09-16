@@ -6,7 +6,8 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/apiClient";
 import PainelDeContinuidade from "@/components/PainelDeContinuidade";
-import { newEpisode, SERIES_KIE_IMAGE_MODELS, SERIES_KIE_VIDEO_MODELS, type VideoSeries, type SeriesEpisode, type SeriesScene, type SeriesSummary, type SceneMedia, type SeriesGenerationProvider } from "../../cf-shared/videoSeries";
+import { newEpisode, SERIES_BYTEPLUS_VIDEO_MODELS, SERIES_KIE_IMAGE_MODELS, SERIES_KIE_VIDEO_MODELS, type VideoSeries, type SeriesEpisode, type SeriesScene, type SeriesSummary, type SceneMedia, type SeriesGenerationProvider } from "../../cf-shared/videoSeries";
+import { findSeriesVideoModel } from "../../cf-shared/videoModelCatalog";
 import { requestRender, getRenderStatus, cancelRender, type RenderJob } from "@/services/hyperframesService";
 
 async function seriesRequest<T>(action: string, body: Record<string, unknown> = {}): Promise<T> {
@@ -21,6 +22,8 @@ const blankScene = (index: number): SeriesScene => ({ id: crypto.randomUUID(), t
   direction: "", dialogue: "", elementIds: [], wardrobe: "", emotion: "", props: "" });
 const emptySeries = (): VideoSeries => ({ id: crypto.randomUUID(), title: "Nova série", revision: 0,
   note: "", language: "Português brasileiro", aspectRatio: "9:16", generationProvider: "byteplus",
+  byteplusVideoModel: "seedance-1-5-pro-251215", speechMode: "native", characterVoices: {},
+  omniCharacterIds: [], omniAudioIds: [],
   kieImageModel: "gpt-image-2-text-to-image", kieVideoModel: "bytedance/seedance-2",
   elements: [], episodes: [], updatedAt: 0 });
 type MediaByScene = Record<string, Partial<Record<"image" | "video", SceneMedia>>>;
@@ -37,6 +40,10 @@ export default function SeriesStudio() {
   const [render, setRender] = useState<RenderJob | null>(null);
   const [project, setProject] = useState<string | null>(null);
   const episode = series?.episodes.find((e) => e.id === episodeId);
+  const selectedVideoModel = series ? findSeriesVideoModel(
+    series.generationProvider,
+    series.generationProvider === "kieai" ? series.kieVideoModel : series.byteplusVideoModel,
+  ) : null;
 
   async function reloadList() { setList((await seriesRequest<{ series: SeriesSummary[] }>("list")).series); }
   useEffect(() => { void reloadList().catch((e) => setError(e.message)); }, []);
@@ -46,8 +53,18 @@ export default function SeriesStudio() {
     if (!series) return;
     change({ ...series, generationProvider: provider,
       aspectRatio: provider === "kieai" && !["9:16", "16:9"].includes(series.aspectRatio) ? "9:16" : series.aspectRatio,
-      episodes: series.episodes.map((item) => provider === "kieai" && ![5, 10].includes(item.secondsPerScene)
-        ? { ...item, secondsPerScene: 10 } : item) });
+      episodes: series.episodes.map((item) => ({ ...item, secondsPerScene: 10 })) });
+  }
+  function changeVideoModel(modelId: string) {
+    if (!series) return;
+    const model = findSeriesVideoModel(series.generationProvider, modelId);
+    change({
+      ...series,
+      ...(series.generationProvider === "kieai" ? { kieVideoModel: model.id } : { byteplusVideoModel: model.id }),
+      speechMode: model.nativeAudio ? series.speechMode : "silent",
+      episodes: series.episodes.map((item) => model.durations.includes(item.secondsPerScene)
+        ? item : { ...item, secondsPerScene: model.durations.includes(10) ? 10 : model.durations[0] }),
+    });
   }
   function changeEpisode(next: SeriesEpisode) {
     if (series) change({ ...series, episodes: series.episodes.map((e) => e.id === next.id ? next : e) });
@@ -151,10 +168,31 @@ export default function SeriesStudio() {
             onChange={(e) => change({ ...series, kieImageModel: e.target.value as VideoSeries["kieImageModel"] })}>
             {SERIES_KIE_IMAGE_MODELS.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}</select></Label>
           <Label>Modelo de vídeo<select className="mt-1 block w-full rounded-md border bg-background p-2" value={series.kieVideoModel}
-            onChange={(e) => change({ ...series, kieVideoModel: e.target.value as VideoSeries["kieVideoModel"] })}>
+            onChange={(e) => changeVideoModel(e.target.value)}>
             {SERIES_KIE_VIDEO_MODELS.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}</select></Label>
-          <p className="sm:col-span-2 text-xs text-muted-foreground">Usa a sua chave Kie.ai salva em Configurações. As referências e resultados são copiados para a mídia do PostMulti IA; a montagem final continua no HyperFrames.</p>
-        </div> : <p className="text-xs text-muted-foreground">Seedream cria o quadro com as referências; Seedance anima o quadro aprovado; HyperFrames monta o episódio.</p>}
+          <p className="sm:col-span-2 text-xs text-muted-foreground">Usa créditos da sua chave Kie.ai salva em Configurações. As referências e resultados são copiados para a mídia do PostMulti IA; a montagem final continua no HyperFrames.</p>
+        </div> : <div className="space-y-2">
+          <Label>Modelo Seedance no BytePlus<select className="mt-1 block w-full rounded-md border bg-background p-2" value={series.byteplusVideoModel}
+            onChange={(e) => changeVideoModel(e.target.value)}>
+            {SERIES_BYTEPLUS_VIDEO_MODELS.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}</select></Label>
+          <p className="text-xs text-muted-foreground">Usa primeiro a cota promocional disponível e depois a cobrança da sua própria conta BytePlus. O PostMulti IA nunca troca para a chave do dono.</p>
+        </div>}
+        {selectedVideoModel && <div className="rounded-md bg-muted p-3 space-y-2">
+          <p className="text-sm">{selectedVideoModel.note}</p>
+          <Label>Áudio da cena<select className="mt-1 block w-full rounded-md border bg-background p-2" value={series.speechMode}
+            onChange={(e) => change({ ...series, speechMode: e.target.value as VideoSeries["speechMode"] })}>
+            {selectedVideoModel.nativeAudio && <option value="native">Fala nativa com sincronia labial</option>}
+            <option value="silent">Sem fala / vídeo mudo</option>
+          </select></Label>
+          {!selectedVideoModel.nativeAudio && <p className="text-xs text-amber-700">Este modelo não fala. Para série com diálogo, escolha Seedance 1.5/2.x, Veo ou Gemini Omni.</p>}
+        </div>}
+        {selectedVideoModel?.family === "gemini-omni" && <details className="rounded-md border p-3">
+          <summary className="cursor-pointer text-sm font-medium">IDs persistentes do Gemini Omni</summary>
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <Label>Character IDs (até 3, separados por vírgula)<Input value={series.omniCharacterIds.join(", ")} onChange={(e) => change({ ...series, omniCharacterIds: e.target.value.split(",").map((v) => v.trim()).filter(Boolean).slice(0, 3) })} /></Label>
+            <Label>Audio IDs do Omni (separados por vírgula)<Input value={series.omniAudioIds.join(", ")} onChange={(e) => change({ ...series, omniAudioIds: e.target.value.split(",").map((v) => v.trim()).filter(Boolean).slice(0, 7) })} /></Label>
+          </div>
+        </details>}
       </section>
       <Label className="block">Orientações visuais permanentes (em inglês)<Textarea value={series.note} onChange={(e) => change({ ...series, note: e.target.value })} /></Label>
       <details className="rounded-xl border p-4" open={!series.elements.length}>
@@ -163,6 +201,12 @@ export default function SeriesStudio() {
         <PainelDeContinuidade showLocks={false} elenco={{ elementos: series.elements, travas: { rosto: true } }}
           aoMudar={(next) => change({ ...series, elements: next.elementos })} />
       </details>
+      {series.elements.some((element) => element.tipo === "personagem") && <section className="rounded-xl border p-4 space-y-3">
+        <div><h3 className="font-medium">Voz fixa dos personagens</h3><p className="text-xs text-muted-foreground">Repita a mesma descrição vocal em todas as cenas para reduzir mudanças de voz.</p></div>
+        <div className="grid gap-3 sm:grid-cols-2">{series.elements.filter((element) => element.tipo === "personagem").map((character) =>
+          <Label key={character.id}>{character.nome || "Personagem"}<Input placeholder="Ex.: voz masculina grave, calma, 35 anos" value={series.characterVoices[character.id] || ""}
+            onChange={(e) => change({ ...series, characterVoices: { ...series.characterVoices, [character.id]: e.target.value } })} /></Label>)}</div>
+      </section>}
       <div className="flex flex-wrap gap-2">
         {series.episodes.map((ep) => <Button key={ep.id} variant={ep.id === episodeId ? "default" : "outline"} onClick={() => { setEpisodeId(ep.id); setMedia({}); setRender(null); setProject(null); }}>{ep.title}</Button>)}
         <Button variant="outline" onClick={() => { const next = newEpisode(series); next.scenes = [blankScene(0)]; change({ ...series, episodes: [...series.episodes, next] }); setEpisodeId(next.id); }}>Novo episódio</Button>
@@ -171,7 +215,7 @@ export default function SeriesStudio() {
         <div className="grid sm:grid-cols-2 gap-3">
           <Label>Título do episódio<Input value={episode.title} onChange={(e) => changeEpisode({ ...episode, title: e.target.value })} /></Label>
           <Label>Segundos por cena<select className="block w-full rounded-md border bg-background p-2" value={episode.secondsPerScene} onChange={(e) => changeEpisode({ ...episode, secondsPerScene: Number(e.target.value) })}>
-            {(series.generationProvider === "kieai" ? [5, 10] : [4,5,6,7,8,9,10,11,12]).map((n) => <option key={n}>{n}</option>)}</select></Label>
+            {(selectedVideoModel?.durations || [10]).map((n) => <option key={n}>{n}</option>)}</select></Label>
         </div>
         <Label className="block">Resumo e continuidade da história<Textarea value={episode.summary} onChange={(e) => changeEpisode({ ...episode, summary: e.target.value })} /></Label>
         <details className="rounded-xl border p-4"><summary className="cursor-pointer font-medium">Elenco e cenários deste episódio</summary>
@@ -195,10 +239,10 @@ export default function SeriesStudio() {
             <Label>Emoção e objetivo da cena (em inglês)<Textarea value={scene.emotion} onChange={(e) => changeScene(scene.id, { emotion: e.target.value })} /></Label>
           </div>
           <Label className="block">Acessórios importantes (em inglês)<Input value={scene.props} onChange={(e) => changeScene(scene.id, { props: e.target.value })} /></Label>
-          <Label className="block">Falas, identificando quem fala<Textarea value={scene.dialogue} onChange={(e) => changeScene(scene.id, { dialogue: e.target.value })} /></Label>
+          <Label className="block">Falas reais — uma por linha no formato Personagem: texto<Textarea placeholder={"Alison: Vamos transformar esta ideia em resultado.\nMaria: Eu preparo a próxima cena."} value={scene.dialogue} onChange={(e) => changeScene(scene.id, { dialogue: e.target.value })} /></Label>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" disabled={!!media[scene.id]?.image?.url} onClick={() => void generate(scene, "image")}>1. Gerar imagem da cena</Button>
-            <Button disabled={!media[scene.id]?.image?.url || ["queued", "processing", "completed"].includes(media[scene.id]?.video?.status || "")} onClick={() => void generate(scene, "video")}>2. Animar imagem revisada</Button>
+            <Button disabled={(selectedVideoModel?.inputKind !== "text" && !media[scene.id]?.image?.url) || ["queued", "processing", "completed"].includes(media[scene.id]?.video?.status || "")} onClick={() => void generate(scene, "video")}>2. {selectedVideoModel?.inputKind === "text" ? "Gerar vídeo da cena" : "Animar imagem revisada"}</Button>
             {["queued", "processing"].includes(media[scene.id]?.video?.status || "") && <Button variant="destructive" onClick={() => void run(async () => {
               const result = await seriesRequest<{ job: SceneMedia }>("cancel", { series_id: series.id, episode_id: episode.id, scene_id: scene.id });
               setMedia((old) => ({ ...old, [scene.id]: { ...old[scene.id], video: result.job } }));
@@ -206,7 +250,7 @@ export default function SeriesStudio() {
           </div>
           <p className="text-xs text-muted-foreground">{series.generationProvider === "kieai"
             ? "GPT Image 2 e o modelo de vídeo escolhido usam os créditos da sua chave Kie.ai. O resultado é conservado no PostMulti IA."
-            : "Seedream e Seedance usam os créditos da sua chave BytePlus."} Revise o quadro antes de animar; a fidelidade visual e as falas precisam ser conferidas no resultado.</p>
+            : "Seedream e Seedance usam a cota ou cobrança da sua chave BytePlus."} {series.speechMode === "native" ? "O vídeo recebe fala nativa e lip-sync; não é narração nem legenda." : "O vídeo será gerado sem fala."}</p>
           <div className="grid sm:grid-cols-2 gap-3">
             {media[scene.id]?.image?.url && <a href={media[scene.id].image!.url} target="_blank" rel="noreferrer"><img className="max-h-72 rounded-lg object-contain" src={media[scene.id].image!.url} alt={`Imagem de ${scene.title}`} /></a>}
             {media[scene.id]?.video?.url && <div><video src={media[scene.id].video!.url} controls className="max-h-72 rounded-lg" /><a className="text-sm underline" href={media[scene.id].video!.url} target="_blank" rel="noreferrer">Abrir / baixar cena</a></div>}

@@ -4,6 +4,11 @@ import { readList, readRecord } from "./kvStore";
 import { FORMATOS } from "./hyperframes";
 import { buildComposition } from "./hyperframesTemplates";
 import type { ElementoDeContinuidade } from "./continuidade";
+import {
+  SERIES_BYTEPLUS_VIDEO_MODELS,
+  SERIES_KIE_VIDEO_MODELS as VIDEO_CATALOG_KIE_MODELS,
+  findSeriesVideoModel,
+} from "./videoModelCatalog";
 
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/);
 const text = z.string().max(4000);
@@ -11,17 +16,18 @@ const url = z.string().url().max(2048).refine((v) => /^https:\/\//i.test(v), "Us
 export const SERIES_GENERATION_PROVIDERS = ["byteplus", "kieai"] as const;
 export type SeriesGenerationProvider = typeof SERIES_GENERATION_PROVIDERS[number];
 const SERIES_KIE_IMAGE_IDS = ["gpt-image-2-text-to-image"] as const;
-const SERIES_KIE_VIDEO_IDS = ["bytedance/seedance-2", "bytedance/seedance-2-fast", "veo3_fast"] as const;
+const SERIES_KIE_VIDEO_IDS = VIDEO_CATALOG_KIE_MODELS.map((model) => model.id);
 export const SERIES_KIE_IMAGE_MODELS = [
   { id: SERIES_KIE_IMAGE_IDS[0], label: "GPT Image 2 — referências múltiplas" },
 ] as const;
-export const SERIES_KIE_VIDEO_MODELS = [
-  { id: SERIES_KIE_VIDEO_IDS[0], label: "Seedance 2.0 — qualidade" },
-  { id: SERIES_KIE_VIDEO_IDS[1], label: "Seedance 2.0 Fast — econômico" },
-  { id: SERIES_KIE_VIDEO_IDS[2], label: "Veo 3.1 Fast — áudio e movimento" },
-] as const;
+export const SERIES_KIE_VIDEO_MODELS = VIDEO_CATALOG_KIE_MODELS;
+export { SERIES_BYTEPLUS_VIDEO_MODELS };
 const kieImageModel = z.enum(SERIES_KIE_IMAGE_IDS);
-const kieVideoModel = z.enum(SERIES_KIE_VIDEO_IDS);
+const kieVideoModel = z.string().refine((value) => SERIES_KIE_VIDEO_IDS.includes(value), "Modelo de vídeo Kie.ai inválido.");
+const byteplusVideoModel = z.string().refine(
+  (value) => SERIES_BYTEPLUS_VIDEO_MODELS.some((model) => model.id === value),
+  "Modelo de vídeo BytePlus inválido.",
+);
 const element = z.object({
   id, tipo: z.enum(["personagem", "cenario", "objeto", "estilo"]),
   nome: z.string().min(1).max(120), descricao: text,
@@ -37,8 +43,13 @@ export const seriesSchema = z.object({
   note: text.default(""), language: z.string().min(1).max(80).default("Português brasileiro"),
   aspectRatio: z.enum(["9:16", "16:9", "1:1", "4:5"]).default("9:16"),
   generationProvider: z.enum(SERIES_GENERATION_PROVIDERS).default("byteplus"),
+  byteplusVideoModel: byteplusVideoModel.default("seedance-1-5-pro-251215"),
   kieImageModel: kieImageModel.default("gpt-image-2-text-to-image"),
   kieVideoModel: kieVideoModel.default("bytedance/seedance-2"),
+  speechMode: z.enum(["native", "silent"]).default("native"),
+  characterVoices: z.record(id, z.string().max(500)).default({}),
+  omniCharacterIds: z.array(z.string().min(1).max(200)).max(3).default([]),
+  omniAudioIds: z.array(z.string().min(1).max(200)).max(7).default([]),
   elements: z.array(element).max(100),
   episodes: z.array(z.object({
     id, title: z.string().min(1).max(160), summary: text.default(""),
@@ -57,8 +68,15 @@ export const seriesSchema = z.object({
     ctx.addIssue({ code: "custom", message: "Na Kie.ai, use o formato 9:16 ou 16:9 para manter imagem e vídeo compatíveis." });
   }
   for (const ep of value.episodes) {
-    if (value.generationProvider === "kieai" && ![5, 10].includes(ep.secondsPerScene)) {
-      ctx.addIssue({ code: "custom", message: "Na Kie.ai, escolha 5 ou 10 segundos por cena." });
+    const videoModel = findSeriesVideoModel(
+      value.generationProvider,
+      value.generationProvider === "kieai" ? value.kieVideoModel : value.byteplusVideoModel,
+    );
+    if (!videoModel.durations.includes(ep.secondsPerScene)) {
+      ctx.addIssue({ code: "custom", message: `${videoModel.label} aceita cenas de ${videoModel.durations.join(", ")} segundos.` });
+    }
+    if (value.speechMode === "native" && !videoModel.nativeAudio && ep.scenes.some((item) => item.dialogue.trim())) {
+      ctx.addIssue({ code: "custom", message: `${videoModel.label} não gera fala. Escolha Seedance 1.5/2.x, Veo ou Gemini Omni.` });
     }
     unique(ep.elements.map((e) => e.id), "elenco do episódio");
     unique(ep.scenes.map((s) => s.id), "cenas");
@@ -82,8 +100,13 @@ export interface VideoSeries {
   id: string; title: string; revision: number; note: string; language: string;
   aspectRatio: "9:16" | "16:9" | "1:1" | "4:5";
   generationProvider: SeriesGenerationProvider;
+  byteplusVideoModel: string;
   kieImageModel: typeof SERIES_KIE_IMAGE_MODELS[number]["id"];
-  kieVideoModel: typeof SERIES_KIE_VIDEO_MODELS[number]["id"];
+  kieVideoModel: string;
+  speechMode: "native" | "silent";
+  characterVoices: Record<string, string>;
+  omniCharacterIds: string[];
+  omniAudioIds: string[];
   elements: ElementoDeContinuidade[]; episodes: SeriesEpisode[]; updatedAt: number;
 }
 export type SeriesSummary = Pick<VideoSeries, "id" | "title" | "revision" | "updatedAt">;
@@ -101,9 +124,28 @@ const INDEX = "video_series_index";
 export function newEpisode(series: VideoSeries): SeriesEpisode {
   return {
     id: crypto.randomUUID(), title: `Episódio ${series.episodes.length + 1}`, summary: "",
-    secondsPerScene: series.generationProvider === "kieai" ? 5 : 8,
+    secondsPerScene: 10,
     elements: series.elements.map((e) => ({ ...e })), scenes: [],
   };
+}
+
+export interface ParsedDialogueLine { speakerId: string; speakerName: string; text: string }
+
+/** Converte `Personagem: fala` em turnos verificáveis para impedir bocas simultâneas. */
+export function parseSceneDialogue(dialogue: string, characters: ElementoDeContinuidade[]): ParsedDialogueLine[] {
+  const raw = dialogue.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (!raw.length) return [];
+  const byName = new Map(characters.map((character) => [character.nome.trim().toLocaleLowerCase(), character]));
+  return raw.map((line, index) => {
+    const match = /^([^:]{1,120}):\s*(.+)$/.exec(line);
+    if (!match) {
+      if (characters.length === 1) return { speakerId: characters[0].id, speakerName: characters[0].nome, text: line };
+      throw new Error(`Fala ${index + 1}: use o formato "Personagem: texto" para o modelo saber qual boca deve se mover.`);
+    }
+    const character = byName.get(match[1].trim().toLocaleLowerCase());
+    if (!character) throw new Error(`Fala ${index + 1}: "${match[1].trim()}" não é um personagem selecionado nesta cena.`);
+    return { speakerId: character.id, speakerName: character.nome, text: match[2].trim() };
+  });
 }
 
 export function prepareSeriesScene(series: VideoSeries, episodeId: string, sceneId: string) {
@@ -117,6 +159,15 @@ export function prepareSeriesScene(series: VideoSeries, episodeId: string, scene
     throw new Error("Cada personagem da cena precisa de uma imagem oficial de referência.");
   }
   const imageUrls = [...new Set(selected.flatMap((e) => e.referenciaUrl ? [e.referenciaUrl] : []))];
+  const characters = selected.filter((element) => element.tipo === "personagem");
+  const dialogueLines = parseSceneDialogue(shot.dialogue, characters);
+  const selectedModel = findSeriesVideoModel(
+    series.generationProvider,
+    series.generationProvider === "kieai" ? series.kieVideoModel : series.byteplusVideoModel,
+  );
+  if (series.speechMode === "native" && dialogueLines.length > 0 && !selectedModel.nativeAudio) {
+    throw new Error(`${selectedModel.label} cria vídeo mudo. Escolha um modelo com fala e lip-sync nativos.`);
+  }
   const lines = [
     "Cinematic scene. Preserve the identity and apparent age of each selected character. No captions or poster lettering.",
     ...selected.map((e) => {
@@ -130,11 +181,20 @@ export function prepareSeriesScene(series: VideoSeries, episodeId: string, scene
     shot.props && `Props: ${shot.props}`,
   ].filter(Boolean);
   const imagePrompt = lines.join("\n");
-  const videoPrompt = [imagePrompt, `Spoken language: ${series.language}.`,
-    shot.dialogue ? `Dialogue (speak exactly; finish before the final frame): ${shot.dialogue}` : "No dialogue.",
-  ].join("\n");
+  const dialoguePrompt = dialogueLines.length && series.speechMode === "native"
+    ? [
+        `Native synchronized production audio. Spoken language: ${series.language}. No narrator, no voice-over, no captions, no subtitles and no on-screen dialogue text.`,
+        "Perform the following dialogue verbatim. Only one character speaks at a time. During each turn, only the named speaker moves their lips; every other visible character keeps their mouth naturally closed and reacts silently.",
+        ...dialogueLines.map((line, index) => {
+          const voice = series.characterVoices[line.speakerId]?.trim();
+          return `${index + 1}. ${line.speakerName}${voice ? ` (stable voice: ${voice})` : ""}: "${line.text}"`;
+        }),
+        "Finish every spoken line before the final frame. Match mouth shapes and timing precisely to the spoken words.",
+      ].join("\n")
+    : "No spoken dialogue. No narration. Keep all mouths naturally closed.";
+  const videoPrompt = [imagePrompt, dialoguePrompt].join("\n");
   if (videoPrompt.length > 12000) throw new Error("A cena e suas descrições ultrapassam 12.000 caracteres. Reduza o texto antes de gerar.");
-  return { episode, shot, imageUrls, imagePrompt, videoPrompt };
+  return { episode, shot, imageUrls, imagePrompt, videoPrompt, dialogueLines, selectedModel };
 }
 
 async function fingerprint(value: unknown) {
@@ -147,7 +207,9 @@ async function mediaKey(series: VideoSeries, episodeId: string, sceneId: string,
   // Immutable content-addressed media: later edits cannot overwrite previous clips.
   const signature = await fingerprint({ prompt: kind === "image" ? plan.imagePrompt : plan.videoPrompt,
     refs: plan.imageUrls, ratio: series.aspectRatio, seconds: plan.episode.secondsPerScene,
-    provider: series.generationProvider, model: kind === "image" ? series.kieImageModel : series.kieVideoModel });
+    provider: series.generationProvider,
+    model: kind === "image" ? series.kieImageModel : (series.generationProvider === "kieai" ? series.kieVideoModel : series.byteplusVideoModel),
+    speechMode: series.speechMode, voices: series.characterVoices, omniCharacterIds: series.omniCharacterIds, omniAudioIds: series.omniAudioIds });
   return { key: `series_media:${series.id}:${episodeId}:${sceneId}:${kind}:${signature}`, signature, plan };
 }
 
@@ -207,7 +269,9 @@ export async function executeVideoSeries(
     return { imagePrompt: plan.imagePrompt, videoPrompt: plan.videoPrompt, imageUrls: plan.imageUrls,
       duration: plan.episode.secondsPerScene, ratio: series.aspectRatio, provider: series.generationProvider,
       imageModel: series.generationProvider === "kieai" ? series.kieImageModel : "seedream-4-5-251128",
-      videoModel: series.generationProvider === "kieai" ? series.kieVideoModel : "seedance-1-5-pro-251215" };
+      videoModel: series.generationProvider === "kieai" ? series.kieVideoModel : series.byteplusVideoModel,
+      generateAudio: series.speechMode === "native" && plan.dialogueLines.length > 0,
+      billing: plan.selectedModel.billing, modelNote: plan.selectedModel.note };
   }
   if (!["image", "video", "status", "cancel"].includes(action)) throw new Error("Ação não suportada.");
   const kind = action === "image" ? "image" : action === "video" ? "video" : args.kind === "image" ? "image" : "video";
@@ -226,17 +290,24 @@ export async function executeVideoSeries(
   if (!deps) throw new Error("Geração indisponível.");
   let imageUrls = plan.imageUrls;
   if (kind === "video") {
-    const frameKey = await mediaKey(series, episodeId, sceneId, "image");
-    const frame = await readRecord<SavedMedia>(kv, frameKey.key);
-    if (!frame?.job.url || frame.job.status !== "completed") throw new Error("Gere e revise a imagem desta cena antes de animar.");
-    imageUrls = [frame.job.url];
+    if (plan.selectedModel.inputKind === "text") {
+      imageUrls = [];
+    } else {
+      const frameKey = await mediaKey(series, episodeId, sceneId, "image");
+      const frame = await readRecord<SavedMedia>(kv, frameKey.key);
+      if (!frame?.job.url || frame.job.status !== "completed") throw new Error("Gere e revise a imagem desta cena antes de animar.");
+      imageUrls = [frame.job.url];
+    }
   }
   const result = await deps.media({ provider: series.generationProvider, kind, prompt: kind === "image" ? plan.imagePrompt : plan.videoPrompt,
     imageUrls, ratio: series.aspectRatio, duration: plan.episode.secondsPerScene,
     model: series.generationProvider === "kieai"
       ? (kind === "image" ? series.kieImageModel : series.kieVideoModel)
-      : (kind === "image" ? "seedream-4-5-251128" : "seedance-1-5-pro-251215"),
-    imageMode: kind === "video" && series.generationProvider === "kieai" ? "first_last" : undefined });
+      : (kind === "image" ? "seedream-4-5-251128" : series.byteplusVideoModel),
+    imageMode: kind === "video" && series.generationProvider === "kieai" ? "first_last" : undefined,
+    generateAudio: kind === "video" && series.speechMode === "native" && plan.dialogueLines.length > 0,
+    characterIds: kind === "video" ? series.omniCharacterIds : undefined,
+    audioIds: kind === "video" ? series.omniAudioIds : undefined });
   await kv.put(key, JSON.stringify({ signature, job: result.job }));
   return result;
 }
@@ -248,6 +319,6 @@ export const VIDEO_SERIES_MCP_TOOLS = [{
     action: { type: "string", enum: ["list", "get", "save", "prepare", "image", "video", "status", "cancel", "compose"] },
     series_id: { type: "string" }, episode_id: { type: "string" }, scene_id: { type: "string" },
     kind: { type: "string", enum: ["image", "video"] },
-    series: { type: "object", description: "Documento: id, title, revision(0 ao criar), note, language, aspectRatio, generationProvider(byteplus|kieai), kieImageModel, kieVideoModel, elements e episodes. Na Kie.ai, secondsPerScene deve ser 5 ou 10; no BytePlus, 4..12. Máximo 10 cenas por episódio." },
+    series: { type: "object", description: "Documento: id, title, revision(0 ao criar), note, language, aspectRatio, generationProvider(byteplus|kieai), byteplusVideoModel, kieImageModel, kieVideoModel, speechMode(native|silent), characterVoices, omniCharacterIds, omniAudioIds, elements e episodes. Em diálogo com vários personagens, use uma linha por turno no formato Personagem: fala. Máximo 10 cenas por episódio." },
   }, required: ["action"], additionalProperties: false },
 }];
