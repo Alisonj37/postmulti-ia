@@ -140,10 +140,10 @@ export function parseSceneDialogue(dialogue: string, characters: ElementoDeConti
     const match = /^([^:]{1,120}):\s*(.+)$/.exec(line);
     if (!match) {
       if (characters.length === 1) return { speakerId: characters[0].id, speakerName: characters[0].nome, text: line };
-      throw new Error(`Fala ${index + 1}: use o formato \"Personagem: texto\" para o modelo saber qual boca deve se mover.`);
+      throw new Error(`Fala ${index + 1}: use o formato "Personagem: texto" para o modelo saber qual boca deve se mover.`);
     }
     const character = byName.get(match[1].trim().toLocaleLowerCase());
-    if (!character) throw new Error(`Fala ${index + 1}: \"${match[1].trim()}\" não é um personagem selecionado nesta cena.`);
+    if (!character) throw new Error(`Fala ${index + 1}: "${match[1].trim()}" não é um personagem selecionado nesta cena.`);
     return { speakerId: character.id, speakerName: character.nome, text: match[2].trim() };
   });
 }
@@ -187,7 +187,7 @@ export function prepareSeriesScene(series: VideoSeries, episodeId: string, scene
         "Perform the following dialogue verbatim. Only one character speaks at a time. During each turn, only the named speaker moves their lips; every other visible character keeps their mouth naturally closed and reacts silently.",
         ...dialogueLines.map((line, index) => {
           const voice = series.characterVoices[line.speakerId]?.trim();
-          return `${index + 1}. ${line.speakerName}${voice ? ` (stable voice: ${voice})` : ""}: \"${line.text}\"`;
+          return `${index + 1}. ${line.speakerName}${voice ? ` (stable voice: ${voice})` : ""}: "${line.text}"`;
         }),
         "Finish every spoken line before the final frame. Match mouth shapes and timing precisely to the spoken words.",
       ].join("\n")
