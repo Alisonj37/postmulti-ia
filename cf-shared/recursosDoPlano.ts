@@ -212,6 +212,11 @@ export const RECURSO_DA_ROTA: Record<string, RecursoDoPlano> = {
   "/api/analisar-produto": "criativos",
   "/api/viral-intelligence": "inteligenciaViral",
   "/api/viral-intelligence-script": "inteligenciaViral",
+  // A porta que EMITE a chave da API. A que a USA não passa por aqui: quem
+  // chega com PMIA API key não tem sessão, então `comLimiteDoPlano` não o
+  // reconhece e o deixa seguir. Por isso a trava da API está também dentro de
+  // `autenticarApi` — são duas portas, e cada uma precisa da sua.
+  "/api/minha-api-key": "apiPropria",
 
   "/api/automations": "automacoes",
   "/api/comment-rules": "automacoes",

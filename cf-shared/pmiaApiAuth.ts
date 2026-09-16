@@ -1,13 +1,15 @@
-import { avaliarConta, lerConta, semSegredos, type ContaPublica } from "./contas";
+import { avaliarConta, ehDono, lerConta, semSegredos, type ContaPublica } from "./contas";
 import { registroDaApiKey, type RegistroDaApiKey } from "./pmiaApiKey";
 import { type AcessoEnv } from "./acesso";
+import { planoEfetivo, podeUsar } from "./recursosDoPlano";
 
 export interface IdentidadeDaApi {
   conta: ContaPublica;
   apiKey: RegistroDaApiKey;
 }
 
-export interface ApiAuthEnv extends AcessoEnv {}
+/** O mesmo ambiente das rotas com sessão: a API lê conta, plano e dono do mesmo KV. */
+export type ApiAuthEnv = AcessoEnv;
 
 function bearer(request: Request): string {
   const header = request.headers.get("authorization") || "";
@@ -40,6 +42,33 @@ export async function autenticarApi(
     return {
       resposta: json(
         { error: "account_blocked", reason: veredito.motivo, message: veredito.texto },
+        403,
+      ),
+    };
+  }
+
+  // A API DO POSTMULTI IA É DO PLANO AGENCY.
+  //
+  // Conferir aqui, e não só na porta que emite a chave, porque a chave
+  // sobrevive à mudança de plano: quem assinou o Agency, gerou a chave e
+  // depois caiu para o Pro continuaria entrando com ela para sempre.
+  //
+  // O plano sai de `planoEfetivo` — a mesma função que a tela, as rotas e o
+  // MCP usam. Ler `conta.plano` direto aqui repetiria o erro que já barrou o
+  // dono no próprio produto duas vezes.
+  const plano = planoEfetivo({
+    conta: { plano: conta.plano },
+    dono: ehDono(conta, env),
+    donoConfigurado: Boolean((env.PMIA_DONO_EMAIL || "").trim()),
+  });
+  if (!podeUsar(plano, "apiPropria")) {
+    return {
+      resposta: json(
+        {
+          error: "plan_required",
+          required_plan: "agency",
+          message: "A API do PostMulti IA faz parte do plano Agency.",
+        },
         403,
       ),
     };
