@@ -97,7 +97,19 @@ const DISPLAY_MODEL_IDS: Record<string, string> = {
   "bytedance-seedance-1.5-pro": "seedance-1-5-pro-251215",
   "bytedance-seedance-1.0-pro": "seedance-1-0-pro-250528",
   "bytedance-seedance-1.0-pro-fast": "seedance-1-0-pro-fast-251015",
+  "bytedance-seedance-2.5": "dreamina-seedance-2-5-260628",
+  "bytedance-seedance-2.0": "dreamina-seedance-2-0-260128",
+  "bytedance-seedance-2.0-fast": "dreamina-seedance-2-0-fast-260128",
+  "bytedance-seedance-2.0-mini": "dreamina-seedance-2-0-mini-260615",
 };
+
+const BYTEPLUS_NATIVE_AUDIO_MODELS = new Set([
+  "seedance-1-5-pro-251215",
+  "dreamina-seedance-2-5-260628",
+  "dreamina-seedance-2-0-260128",
+  "dreamina-seedance-2-0-fast-260128",
+  "dreamina-seedance-2-0-mini-260615",
+]);
 
 function technicalModelId(value: string | undefined, fallback: string): string {
   return DISPLAY_MODEL_IDS[(value || "").trim().toLowerCase()] || value?.trim() || fallback;
@@ -222,14 +234,27 @@ async function createImage(env: Env, prompt: string, ratio: string, model?: stri
   return { id: crypto.randomUUID(), kind: "image", status: "completed", prompt, url, createdAt: Date.now(), updatedAt: Date.now() };
 }
 
-async function createVideo(env: Env, prompt: string, ratio: string, duration: number, model?: string, imageUrls: string[] = []): Promise<BytePlusJob> {
+async function createVideo(
+  env: Env,
+  prompt: string,
+  ratio: string,
+  duration: number,
+  model?: string,
+  imageUrls: string[] = [],
+  generateAudio = false,
+): Promise<BytePlusJob> {
+  const selectedModel = technicalModelId(model || env.BYTEPLUS_VIDEO_MODEL, "seedance-1-5-pro-251215");
+  if (generateAudio && !BYTEPLUS_NATIVE_AUDIO_MODELS.has(selectedModel)) {
+    throw new Error("Este modelo Seedance 1.0 cria vídeo mudo. Para personagens falando, escolha Seedance 1.5, 2.0 ou 2.5.");
+  }
   const payload = await byteplus(env, "/contents/generations/tasks", {
     method: "POST",
     body: JSON.stringify({
-      model: technicalModelId(model || env.BYTEPLUS_VIDEO_MODEL, "seedance-1-5-pro-251215"),
+      model: selectedModel,
       content: [{ type: "text", text: prompt }, ...imageUrls.map((url) => ({ type: "image_url", image_url: { url }, role: "first_frame" }))],
       ratio,
       duration: Math.max(2, Math.min(12, duration)),
+      ...(BYTEPLUS_NATIVE_AUDIO_MODELS.has(selectedModel) ? { generate_audio: generateAudio } : {}),
     }),
   });
   const providerTaskId = taskId(payload);
@@ -335,12 +360,24 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   catch (error) { return json({ error: (error as Error).message }, 400); }
   const ratio = ["9:16", "16:9", "1:1", "4:5"].includes(String(body.ratio)) ? String(body.ratio) : "9:16";
   const requestedModel = String(body.model || "").trim();
-  const allowedModels = kind === "image" ? ["seedream-4-5-251128", "seedream-4-0-250828"] : ["seedance-1-5-pro-251215", "seedance-1-0-pro-250528", "seedance-1-0-pro-fast-251015"];
+  const allowedModels = kind === "image" ? ["seedream-4-5-251128", "seedream-4-0-250828"] : [
+    "dreamina-seedance-2-5-260628", "dreamina-seedance-2-0-260128",
+    "dreamina-seedance-2-0-fast-260128", "dreamina-seedance-2-0-mini-260615",
+    "seedance-1-5-pro-251215", "seedance-1-0-pro-250528", "seedance-1-0-pro-fast-251015",
+  ];
   if (requestedModel && !allowedModels.includes(requestedModel)) return json({ error: "Modelo BytePlus não permitido." }, 400);
   try {
     const job = kind === "image"
       ? await createImage(configuredEnv, prompt, ratio, requestedModel || undefined, imageUrls)
-      : await createVideo(configuredEnv, prompt, ratio, Number(body.duration) || 5, requestedModel || undefined, imageUrls);
+      : await createVideo(
+          configuredEnv,
+          prompt,
+          ratio,
+          Number(body.duration) || 5,
+          requestedModel || undefined,
+          imageUrls,
+          body.generateAudio === true,
+        );
     if (job.url) job.url = await downloadToR2(configuredEnv, job.url, kind, new URL(request.url).origin, job.id);
     job.updatedAt = Date.now();
     await save(configuredEnv, job);

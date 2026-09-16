@@ -266,7 +266,10 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
         aspectRatio: typeof b.aspectRatio === "string" ? (b.aspectRatio as KieVideoAspectRatio) : undefined,
         imageUrls: Array.isArray(b.imageUrls) ? b.imageUrls.map((u) => String(u)) : undefined,
         imageMode: b.imageMode === "first_last" ? "first_last" : "reference",
-        duration: Number(b.duration) === 10 ? 10 : 5,
+        duration: Number.isFinite(Number(b.duration)) ? Number(b.duration) : 5,
+        generateAudio: b.generateAudio === true,
+        characterIds: Array.isArray(b.characterIds) ? b.characterIds.map((value) => String(value)) : undefined,
+        audioIds: Array.isArray(b.audioIds) ? b.audioIds.map((value) => String(value)) : undefined,
       });
     } else if (kind === "talking") {
       const imageUrl = String(b.imageUrl ?? "").trim();

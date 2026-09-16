@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { executeVideoSeries, prepareSeriesScene, newEpisode, type VideoSeries, type SeriesDependencies } from "../../cf-shared/videoSeries";
+import { executeVideoSeries, prepareSeriesScene, newEpisode, SERIES_BYTEPLUS_VIDEO_MODELS, type VideoSeries, type SeriesDependencies } from "../../cf-shared/videoSeries";
 import { byteplusReferences } from "../../cf-shared/byteplusReferences";
 import { kvDaConta } from "../../cf-shared/kvDaConta";
 import { newProject } from "../../cf-shared/hyperframes";
@@ -10,7 +10,9 @@ function fixture(): VideoSeries {
     { id: "victor", tipo: "personagem" as const, nome: "Victor", descricao: "Man, age 40, dark hair", referenciaUrl: "https://media.example/victor.jpg" },
   ];
   return { id: "series", title: "PostMulti IA", revision: 0, note: "Warm cinematic lighting", language: "Português brasileiro",
-    aspectRatio: "9:16", generationProvider: "byteplus", kieImageModel: "gpt-image-2-text-to-image",
+    aspectRatio: "9:16", generationProvider: "byteplus", byteplusVideoModel: "seedance-1-5-pro-251215",
+    speechMode: "native", characterVoices: { sofia: "warm, calm female voice" }, omniCharacterIds: [], omniAudioIds: [],
+    kieImageModel: "gpt-image-2-text-to-image",
     kieVideoModel: "bytedance/seedance-2", elements, updatedAt: 0, episodes: [{ id: "ep1", title: "Apresentação", summary: "",
       secondsPerScene: 8, elements: structuredClone(elements), scenes: [{ id: "scene1", title: "Sofia",
         direction: "Sofia enters her kitchen. Medium shot.", dialogue: "Sofia: Olá!", elementIds: ["sofia"], wardrobe: "Sofia wears a blue dress", emotion: "Happy", props: "Coffee mug" }] }] };
@@ -23,6 +25,13 @@ function memoryKv() {
 const args = { series_id: "series", episode_id: "ep1", scene_id: "scene1" };
 
 describe("episodic continuity", () => {
+  it("offers every current BytePlus Seedance generation", () => {
+    expect(SERIES_BYTEPLUS_VIDEO_MODELS.map((model) => model.id)).toEqual(expect.arrayContaining([
+      "dreamina-seedance-2-5-260628", "dreamina-seedance-2-0-260128",
+      "dreamina-seedance-2-0-fast-260128", "dreamina-seedance-2-0-mini-260615",
+      "seedance-1-5-pro-251215", "seedance-1-0-pro-250528", "seedance-1-0-pro-fast-251015",
+    ]));
+  });
   it("uses only selected identity references and allows scene-specific wardrobe", () => {
     const plan = prepareSeriesScene(fixture(), "ep1", "scene1");
     expect(plan.imageUrls).toEqual(["https://media.example/sofia.jpg"]);
@@ -30,7 +39,9 @@ describe("episodic continuity", () => {
     expect(plan.imagePrompt).toContain("blue dress");
     expect(plan.imagePrompt).not.toContain("Victor");
     expect(plan.imagePrompt).not.toContain("Olá");
-    expect(plan.videoPrompt).toContain("Sofia: Olá!");
+    expect(plan.videoPrompt).toContain('Sofia (stable voice: warm, calm female voice): "Olá!"');
+    expect(plan.videoPrompt).toContain("only the named speaker moves their lips");
+    expect(plan.videoPrompt).toContain("No narrator");
   });
   it("copies identities without changing earlier episodes", () => {
     const series = fixture();
@@ -77,6 +88,7 @@ describe("episodic continuity", () => {
     expect(media).toHaveBeenCalledTimes(1);
     await executeVideoSeries(kv,"video",args,deps);
     expect(media.mock.calls[1][0].imageUrls).toEqual(["https://media.example/frame.jpg"]);
+    expect(media.mock.calls[1][0]).toMatchObject({ model: "seedance-1-5-pro-251215", generateAudio: true });
     await executeVideoSeries(kv,"video",args,deps);
     expect(media).toHaveBeenCalledTimes(2);
     await executeVideoSeries(kv,"status",args,deps);
@@ -106,6 +118,15 @@ describe("episodic continuity", () => {
     await executeVideoSeries(kv,"video",args,deps);
     expect(media.mock.calls[0][0]).toMatchObject({ provider:"kieai", model:"gpt-image-2-text-to-image" });
     expect(media.mock.calls[1][0]).toMatchObject({ provider:"kieai", model:"bytedance/seedance-2-fast",
-      imageMode:"first_last", imageUrls:["https://media.example/kie-frame.jpg"], duration:5 });
+      imageMode:"first_last", imageUrls:["https://media.example/kie-frame.jpg"], duration:5, generateAudio:true });
+  });
+  it("rejects ambiguous multi-character dialogue and silent models", () => {
+    const series = fixture();
+    series.episodes[0].scenes[0].elementIds = ["sofia", "victor"];
+    series.episodes[0].scenes[0].dialogue = "Olá sem identificar quem fala";
+    expect(() => prepareSeriesScene(series, "ep1", "scene1")).toThrow("Personagem: texto");
+    series.episodes[0].scenes[0].dialogue = "Sofia: Olá";
+    series.byteplusVideoModel = "seedance-1-0-pro-250528";
+    expect(() => prepareSeriesScene(series, "ep1", "scene1")).toThrow("vídeo mudo");
   });
 });

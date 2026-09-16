@@ -64,6 +64,12 @@ describe("model catalogs", () => {
     const videoIds = KIE_VIDEO_MODELS.map((m) => m.id);
     expect(videoIds).toContain("bytedance/seedance-2");
     expect(videoIds).toContain("bytedance/seedance-2-fast");
+    expect(videoIds).toEqual(expect.arrayContaining([
+      "bytedance/seedance-2-mini", "bytedance/seedance-2.5", "bytedance/seedance-1.5-pro",
+      "bytedance/v1-pro-fast-image-to-video", "bytedance/v1-pro-image-to-video",
+      "bytedance/v1-pro-text-to-video", "bytedance/v1-lite-image-to-video",
+      "bytedance/v1-lite-text-to-video", "google/gemini-omni-flash-1-1", "gemini-omni-video",
+    ]));
     const imageIds = KIE_IMAGE_MODELS.map((m) => m.id);
     expect(imageIds).toContain("gpt-image-2-text-to-image");
     expect(imageIds).toContain("nano-banana-pro");

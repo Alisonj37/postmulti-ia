@@ -25,6 +25,8 @@
 // id is by far the most likely failure here, and its error text names the
 // offending model, so swallowing it would make the problem invisible.
 
+import { SERIES_KIE_VIDEO_MODELS } from "./videoModelCatalog";
+
 const KIE_BASE = "https://api.kie.ai/api/v1";
 
 /** Which API family a model has to be sent to. */
@@ -36,6 +38,8 @@ export interface KieModelDef {
   family: KieFamily;
   /** Market id to use when an input image is supplied (image models with a separate edit endpoint). */
   editId?: string;
+  nativeAudio?: boolean;
+  multiSpeaker?: boolean;
 }
 
 // NOTE: these ids come from Kie.ai's published docs. If Kie.ai renames one,
@@ -48,12 +52,23 @@ export const KIE_IMAGE_MODELS: readonly KieModelDef[] = [
   { id: "nano-banana-2", label: "Nano Banana 2", family: "jobs" },
 ];
 
-export const KIE_VIDEO_MODELS: readonly KieModelDef[] = [
+const LEGACY_KIE_VIDEO_MODELS: readonly KieModelDef[] = [
   { id: "veo3", label: "Veo 3.1", family: "veo" },
   { id: "veo3_fast", label: "Veo 3.1 Fast", family: "veo" },
   { id: "veo3_lite", label: "Veo 3.1 Lite", family: "veo" },
-  { id: "bytedance/seedance-2", label: "Seedance 2.0", family: "jobs" },
-  { id: "bytedance/seedance-2-fast", label: "Seedance 2.0 Fast", family: "jobs" },
+];
+
+export const KIE_VIDEO_MODELS: readonly KieModelDef[] = [
+  ...LEGACY_KIE_VIDEO_MODELS,
+  ...SERIES_KIE_VIDEO_MODELS
+    .filter((model) => !LEGACY_KIE_VIDEO_MODELS.some((legacy) => legacy.id === model.id))
+    .map((model) => ({
+      id: model.id,
+      label: model.label,
+      family: model.family === "veo" ? "veo" as const : "jobs" as const,
+      nativeAudio: model.nativeAudio,
+      multiSpeaker: model.multiSpeaker,
+    })),
 ];
 
 /** InfiniteTalk (image + audio -> lip-synced video), behind the Talking Objects page. */
@@ -302,7 +317,13 @@ export interface GenerateKieVideoParams {
   imageUrls?: string[];
   /** O que fazer com as imagens. Padrão: referência de identidade. */
   imageMode?: KieVideoImageMode;
-  duration?: 5 | 10;
+  duration?: number;
+  /** Pede trilha, vozes e sincronia labial ao próprio modelo quando suportado. */
+  generateAudio?: boolean;
+  /** IDs persistentes criados no Gemini Omni Character (máximo 3). */
+  characterIds?: string[];
+  /** IDs criados no endpoint Gemini Omni Audio. */
+  audioIds?: string[];
 }
 
 export async function createKieVideoTask(apiKey: string, params: GenerateKieVideoParams): Promise<KieTaskRef> {
@@ -311,6 +332,10 @@ export async function createKieVideoTask(apiKey: string, params: GenerateKieVide
   if (imageUrls.some((value) => !/^https:\/\//i.test(value))) throw new Error("As referências de vídeo Kie.ai precisam usar URLs HTTPS.");
   const aspectRatio = params.aspectRatio || "16:9";
   const duration = params.duration || 5;
+  const generateAudio = params.generateAudio === true;
+  if (generateAudio && def.nativeAudio === false) {
+    throw new Error(`${def.label} não gera fala nativa. Escolha Seedance 1.5/2.x, Veo ou Gemini Omni, ou use o modo sem fala.`);
+  }
   if (def.family === "veo") {
     const plan = planVeoGeneration(imageUrls, params.imageMode);
     return {
@@ -334,6 +359,36 @@ export async function createKieVideoTask(apiKey: string, params: GenerateKieVide
       if (imageUrls.length > 3) throw new Error("Escolha no máximo 3 referências para o Seedance da Kie.ai.");
       if (imageUrls.length > 0) input.reference_image_urls = imageUrls;
     }
+    input.generate_audio = generateAudio;
+    input.resolution = "720p";
+  } else if (def.id === "bytedance/seedance-1.5-pro") {
+    if (imageUrls.length > 2) throw new Error("O Seedance 1.5 Pro aceita no máximo 2 imagens de entrada.");
+    if (imageUrls.length > 0) input.input_urls = imageUrls;
+    input.fixed_lens = false;
+    input.generate_audio = generateAudio;
+    input.resolution = "720p";
+    input.nsfw_checker = false;
+  } else if (def.id.startsWith("bytedance/v1-")) {
+    input.duration = String(duration);
+    input.resolution = "720p";
+    input.nsfw_checker = true;
+    if (def.id.includes("image-to-video")) {
+      if (imageUrls.length !== 1) throw new Error(`${def.label} exige exatamente uma imagem inicial.`);
+      input.image_url = imageUrls[0];
+      input.camera_fixed = false;
+      input.seed = -1;
+    }
+  } else if (def.id === "google/gemini-omni-flash-1-1" || def.id === "gemini-omni-video") {
+    const characterIds = [...new Set((params.characterIds ?? []).map((value) => value.trim()).filter(Boolean))];
+    const audioIds = [...new Set((params.audioIds ?? []).map((value) => value.trim()).filter(Boolean))];
+    if (characterIds.length > 3) throw new Error("O Gemini Omni aceita no máximo 3 IDs de personagem.");
+    const units = imageUrls.length + characterIds.length;
+    if (units > 7) throw new Error("Os materiais do Gemini Omni ultrapassam 7 unidades (imagens + personagens).");
+    delete input.aspect_ratio;
+    input.duration = String(duration);
+    if (imageUrls.length > 0) input.image_urls = imageUrls;
+    if (characterIds.length > 0) input.character_ids = characterIds;
+    if (audioIds.length > 0) input.audio_ids = audioIds;
   } else if (imageUrls.length > 0) {
     input.input_urls = imageUrls;
   }

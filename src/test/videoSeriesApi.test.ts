@@ -41,7 +41,7 @@ describe("series routes and provider references", () => {
   });
   it("uses the reviewed frame as first_frame in Seedance and rejects too many frames", async () => {
     const e=env(), token=await signSession(e.APP_PASSWORD,3600);
-    const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({id:"provider-task"})));
+    const fetcher=vi.fn().mockImplementation(async () => new Response(JSON.stringify({id:"provider-task"})));
     vi.stubGlobal("fetch",fetcher);
     const body={kind:"video",prompt:"Camera moves slowly",imageUrls:["https://media.example/frame.jpg"],duration:8};
     const response=await byteplusRoute({request:request("hyperframes-byteplus",body,token),env:e});
@@ -50,6 +50,30 @@ describe("series routes and provider references", () => {
     const bad=await byteplusRoute({request:request("hyperframes-byteplus",{...body,imageUrls:[...body.imageUrls,"https://media.example/extra.jpg"]},token),env:e});
     expect(bad.status).toBe(400);
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it("requests native audio only from Seedance 1.5 and rejects mute Seedance 1.0", async () => {
+    const e=env(), token=await signSession(e.APP_PASSWORD,3600);
+    const fetcher=vi.fn().mockImplementation(async () => new Response(JSON.stringify({id:"provider-task"})));
+    vi.stubGlobal("fetch",fetcher);
+    const speaking=await byteplusRoute({request:request("hyperframes-byteplus",{
+      kind:"video",prompt:"Sofia says exactly: Olá",imageUrls:["https://media.example/frame.jpg"],
+      duration:10,model:"seedance-1-5-pro-251215",generateAudio:true,
+    },token),env:e});
+    expect(speaking.status).toBe(202);
+    expect(JSON.parse(fetcher.mock.calls[0][1].body).generate_audio).toBe(true);
+    const latest=await byteplusRoute({request:request("hyperframes-byteplus",{
+      kind:"video",prompt:"Victor: Agora eu falo",imageUrls:["https://media.example/frame.jpg"],
+      duration:10,model:"dreamina-seedance-2-5-260628",generateAudio:true,
+    },token),env:e});
+    expect(latest.status).toBe(202);
+    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toMatchObject({model:"dreamina-seedance-2-5-260628",generate_audio:true});
+    const mute=await byteplusRoute({request:request("hyperframes-byteplus",{
+      kind:"video",prompt:"Sofia says exactly: Olá",imageUrls:["https://media.example/frame.jpg"],
+      duration:10,model:"seedance-1-0-pro-250528",generateAudio:true,
+    },token),env:e});
+    expect(mute.status).toBe(502);
+    expect((await mute.json()).error).toMatch(/vídeo mudo/);
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
   it("never falls back to the owner's provider key for an internal client scope", async () => {
     const e={...env(),PMIA_CONTAS:"true",MCP_ACCESS_TOKEN:"test-mcp-token",HYPERFRAMES_SECRET:"test-internal-secret"};
