@@ -1,17 +1,30 @@
-name: Scheduled tick (DM queue + Instagram watcher)
+name: Tick manual (DM queue + Instagram watcher)
 
 # Dispara duas funções que precisam de um relógio: a fila de DMs com atraso
-# (comentário vira DM) e a detecção de posts novos no Instagram. As Pages
-# Functions da Cloudflare não têm cron próprio, por isso o gatilho vem daqui.
+# (comentário vira DM) e a detecção de posts novos no Instagram.
 #
-# O job só faz alguma coisa quando a função está configurada. Antes disso ele
-# encerra em verde: um workflow agendado que falha em toda execução manda um
-# e-mail a cada rodada e, pior, treina quem recebe a ignorar o alerta — então
-# quando quebrar de verdade ninguém olha.
+# ─────────────────── O AGENDAMENTO SAIU DAQUI ───────────────────
+#
+# Este workflow rodava com `*/5 * * * *`. Duas razões para não rodar mais:
+#
+# CONTA. O repositório é privado, e minuto de Actions em repositório privado é
+# cobrado — com mínimo de UM MINUTO por execução, mesmo quando o trabalho leva
+# dois segundos. A cada cinco minutos dá 288 execuções por dia, cerca de 8.600
+# minutos por mês, contra os 2.000 da conta gratuita. Quando a cota acabava, o
+# GitHub recusava começar o job: falha em dois segundos, sem runner e sem passo
+# nenhum, mais um e-mail de "All jobs have failed" a cada rodada.
+#
+# RELÓGIO. Agendamento no GitHub é "melhor esforço". As execuções reais saíam
+# com HORAS de intervalo, não com cinco minutos — uma fila de DMs com atraso
+# governada por um relógio que atrasa horas não entrega o que promete.
+#
+# O relógio agora é o cron do Worker `postmulti-content-automation`, que já
+# roda de minuto em minuto, está incluído no plano e dispara de verdade. Ver
+# `cf-shared/tickAgendado.ts`.
+#
+# O disparo manual fica: serve para testar a configuração sem esperar o Worker.
 
 on:
-  schedule:
-    - cron: "*/5 * * * *"
   workflow_dispatch: {}
 
 jobs:
