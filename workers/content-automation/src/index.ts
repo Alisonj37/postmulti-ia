@@ -10,6 +10,7 @@ import {
 import { CONTENT_BATCHES_KEY, batchStatusFromItems, type ContentBatch } from "../../../cf-shared/contentBatch";
 import { readList, writeList, type KVNamespace } from "../../../cf-shared/kvStore";
 import { varrerEAvisar } from "../../../cf-shared/avisoDeVencimento";
+import { baterOTick } from "../../../cf-shared/tickAgendado";
 
 interface Env {
   PMIA_KV: KVNamespace;
@@ -22,6 +23,11 @@ interface Env {
   RESEND_API_KEY?: string;
   EMAIL_REMETENTE?: string;
   APP_URL?: string;
+  // A fila de DMs e o watcher do Instagram pegam a mesma carona. O relógio
+  // deles era um workflow agendado do GitHub, que em repositório privado é
+  // cobrado por minuto e, pior, disparava com horas de atraso em vez de cinco
+  // minutos — ver `cf-shared/tickAgendado.ts`.
+  CRON_SECRET?: string;
 }
 
 type McpResult = { content?: Array<{ type: string; text?: string }>; isError?: boolean };
@@ -321,6 +327,11 @@ export default {
     // lança: se ele quebrasse, as automações de conteúdo dos clientes parariam
     // junto — por causa de um e-mail.
     ctx.waitUntil(varrerEAvisar(env.PMIA_KV, env));
+
+    // Também por fora, e pela mesma razão: nenhuma das duas pode derrubar as
+    // automações de conteúdo dos clientes. `baterOTick` não lança, e ela mesma
+    // decide se é a hora — este gatilho é de minuto em minuto.
+    ctx.waitUntil(baterOTick(env));
 
     ctx.waitUntil((async () => {
       const now = new Date();
