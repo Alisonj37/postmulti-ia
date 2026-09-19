@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { Loader2, AlertTriangle, XCircle } from "lucide-react";
+import { Loader2, AlertTriangle, Clapperboard, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -23,8 +23,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import { PARAMETRO_DA_IMAGEM, imagemAceitavel } from "@/lib/estudioDeVideo";
 
 const ASPECT_RATIOS: { value: VideoAspectRatio; label: string }[] = [
-  { value: "16:9", label: "16:9 (Landscape)" },
-  { value: "9:16", label: "9:16 (Vertical)" },
+  { value: "16:9", label: "16:9 (horizontal)" },
+  { value: "9:16", label: "9:16 (vertical)" },
   { value: "auto", label: "Auto" },
 ];
 
@@ -136,7 +136,7 @@ export default function KieAiVideoSection() {
         <div className="flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>
-            ⚠️ Configure sua chave Kie.ai em{" "}
+            Configure sua chave Kie.ai em{" "}
             <Link to="/settings" className="underline text-primary">Configurações</Link>
             {" "}para gerar vídeos com IA.
           </span>
@@ -198,7 +198,7 @@ export default function KieAiVideoSection() {
       <div className="glass rounded-xl p-5 space-y-4">
         <div className="grid grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <Label className="text-foreground font-medium">Aspect Ratio</Label>
+            <Label className="text-foreground font-medium">Proporção</Label>
             <div className="flex flex-col gap-1.5">
               {ASPECT_RATIOS.map((ar) => (
                 <button
@@ -250,7 +250,8 @@ export default function KieAiVideoSection() {
           </span>
         ) : (
           <span className="flex items-center gap-2">
-            🎬 Gerar Vídeo com IA
+            <Clapperboard className="w-5 h-5" />
+            Gerar vídeo com IA
           </span>
         )}
       </Button>

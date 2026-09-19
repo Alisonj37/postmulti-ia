@@ -133,9 +133,9 @@ export default function SeriesStudio() {
     });
   }
 
+  // O título e a descrição desta tela vêm da aba que a abre (VideoStudio),
+  // para não haver duas versões do mesmo texto divergindo com o tempo.
   return <div className="space-y-5">
-    <div><h2 className="text-xl font-semibold">Séries e personagens</h2>
-      <p className="text-sm text-muted-foreground">Cadastre as referências, planeje cada episódio, revise as imagens e anime as cenas. Cada episódio guarda seu próprio elenco.</p></div>
     <div className="flex flex-wrap items-center gap-3">
       <select aria-label="Abrir série" className="rounded-md border bg-background p-2 max-w-full" value={series?.id || ""} disabled={busy || dirty}
         onChange={(e) => void run(async () => {
