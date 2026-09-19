@@ -52,9 +52,58 @@ export interface ContentAutomationRun {
   message?: string;
 }
 
+/**
+ * Manual on/off choices live under a key that the Cron Worker never writes.
+ * Runtime updates can therefore never resurrect a rule that the user paused.
+ */
+export interface ContentAutomationControl {
+  enabled: boolean;
+  updatedAt: string;
+}
+
+export type ContentAutomationControls = Record<string, ContentAutomationControl>;
+
 export const CONTENT_AUTOMATION_RULES_KEY = "content_studio:automation_rules:v1";
 export const CONTENT_AUTOMATION_RUNS_KEY = "content_studio:automation_runs:v1";
+export const CONTENT_AUTOMATION_CONTROLS_KEY = "content_studio:automation_controls:v1";
 const HOUR_MS = 60 * 60 * 1000;
+const FAILED_RETRY_MS = 5 * 60 * 1000;
+
+export function applyContentAutomationControl(
+  rule: ContentAutomationRule,
+  controls: ContentAutomationControls | null | undefined,
+): ContentAutomationRule {
+  const control = controls?.[rule.id];
+  if (!control) return rule;
+  if (control.enabled) return rule.enabled ? rule : { ...rule, enabled: true };
+  return {
+    ...rule,
+    enabled: false,
+    runRequestedAt: null,
+    nextRunAt: null,
+  };
+}
+
+/**
+ * A worker result may have started from an old snapshot. Only execution fields
+ * are allowed to come back from it; configuration and the manual pause state
+ * always come from the latest stored rule/control.
+ */
+export function mergeContentAutomationRuntime(
+  latest: ContentAutomationRule,
+  executed: ContentAutomationRule,
+  controls?: ContentAutomationControls | null,
+): ContentAutomationRule {
+  return applyContentAutomationControl({
+    ...latest,
+    lastRunAt: executed.lastRunAt,
+    lastSuccessAt: executed.lastSuccessAt,
+    nextRunAt: executed.nextRunAt,
+    lastError: executed.lastError,
+    runRequestedAt: executed.runRequestedAt,
+    updatedAt: executed.updatedAt,
+  }, controls);
+}
 
 export function validateContentAutomationRule(input: Partial<ContentAutomationRule>): string | null {
   if (!input.name?.trim()) return "Dê um nome para a automação.";
@@ -95,6 +144,28 @@ export function isDue(rule: ContentAutomationRule, now = new Date()): boolean {
   // intentionally tolerant of a delayed trigger but won't run the same slot twice.
   const elapsed = now.getTime() - new Date(rule.lastRunAt).getTime();
   return elapsed >= HOUR_MS;
+}
+
+function localTime(now: Date, zone: string): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: zone,
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(now);
+}
+
+/** Full Cron decision, including fixed slots and prompt retries after failures. */
+export function isContentAutomationDue(rule: ContentAutomationRule, now = new Date()): boolean {
+  // This guard must precede manual requests and failure retries. A paused rule
+  // is inert regardless of what stale runtime metadata says.
+  if (!rule.enabled) return false;
+  if (rule.runRequestedAt) return true;
+  if (rule.lastError && (!rule.lastRunAt || now.getTime() - new Date(rule.lastRunAt).getTime() >= FAILED_RETRY_MS)) return true;
+  if (rule.schedule.mode !== "fixed") return isDue(rule, now);
+  if (!rule.schedule.times?.includes(localTime(now, rule.schedule.timezone))) return false;
+  const last = rule.lastRunAt ? new Date(rule.lastRunAt) : null;
+  return !last || now.getTime() - last.getTime() >= 50 * 60_000;
 }
 
 export function nextIntervalRun(schedule: ContentAutomationSchedule, from = new Date()): string | null {

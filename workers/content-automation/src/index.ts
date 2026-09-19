@@ -1,14 +1,18 @@
 import {
+  CONTENT_AUTOMATION_CONTROLS_KEY,
   CONTENT_AUTOMATION_RULES_KEY,
   CONTENT_AUTOMATION_RUNS_KEY,
+  applyContentAutomationControl,
   contentFingerprint,
-  isDue,
+  isContentAutomationDue,
+  mergeContentAutomationRuntime,
   nextIntervalRun,
+  type ContentAutomationControls,
   type ContentAutomationRule,
   type ContentAutomationRun,
 } from "../../../cf-shared/contentAutomation";
 import { CONTENT_BATCHES_KEY, batchStatusFromItems, type ContentBatch } from "../../../cf-shared/contentBatch";
-import { readList, writeList, type KVNamespace } from "../../../cf-shared/kvStore";
+import { readList, readRecord, writeList, type KVNamespace } from "../../../cf-shared/kvStore";
 import { varrerEAvisar } from "../../../cf-shared/avisoDeVencimento";
 import { baterOTick } from "../../../cf-shared/tickAgendado";
 
@@ -73,20 +77,6 @@ type PublishResponse = { url?: string; post_url?: string; link?: string };
 type RuleResult = { rule: ContentAutomationRule; run?: ContentAutomationRun };
 
 const STALE_BATCH_ITEM_MS = 30 * 60_000;
-
-function localTime(now: Date, zone: string): string {
-  return new Intl.DateTimeFormat("en-GB", { timeZone: zone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
-}
-
-function fixedSlotDue(rule: ContentAutomationRule, now: Date): boolean {
-  if (rule.runRequestedAt) return true;
-  // Retry a recorded failure promptly instead of waiting for the full editorial interval.
-  if (rule.lastError && (!rule.lastRunAt || now.getTime() - new Date(rule.lastRunAt).getTime() >= 5 * 60_000)) return true;
-  if (rule.schedule.mode !== "fixed") return isDue(rule, now);
-  if (!rule.schedule.times?.includes(localTime(now, rule.schedule.timezone))) return false;
-  const last = rule.lastRunAt ? new Date(rule.lastRunAt) : null;
-  return !last || now.getTime() - last.getTime() >= 50 * 60_000;
-}
 
 function runRecord(rule: ContentAutomationRule, startedAt: string, trigger: "scheduled" | "manual"): ContentAutomationRun {
   return { id: crypto.randomUUID(), ruleId: rule.id, startedAt, finishedAt: null, status: "running", trigger };
@@ -335,9 +325,24 @@ export default {
 
     ctx.waitUntil((async () => {
       const now = new Date();
-      const rules = await readList<ContentAutomationRule>(env.PMIA_KV, CONTENT_AUTOMATION_RULES_KEY);
-      const results = await Promise.all(rules.map((rule) => fixedSlotDue(rule, now) ? runRule(env, rule, now) : Promise.resolve({ rule })));
-      await writeList(env.PMIA_KV, CONTENT_AUTOMATION_RULES_KEY, results.map((result) => result.rule));
+      const storedRules = await readList<ContentAutomationRule>(env.PMIA_KV, CONTENT_AUTOMATION_RULES_KEY);
+      const controls = (await readRecord<ContentAutomationControls>(env.PMIA_KV, CONTENT_AUTOMATION_CONTROLS_KEY)) || {};
+      const rules = storedRules.map((rule) => applyContentAutomationControl(rule, controls));
+      const results = await Promise.all(rules.map((rule) => isContentAutomationDue(rule, now) ? runRule(env, rule, now) : Promise.resolve({ rule })));
+
+      // A generation can take minutes. Re-read immediately before persisting so
+      // a pause/edit/delete made while it ran cannot be overwritten by the old
+      // snapshot that started the job. The separate controls key is the final
+      // authority even if a pause lands during this last merge window.
+      const latestRules = await readList<ContentAutomationRule>(env.PMIA_KV, CONTENT_AUTOMATION_RULES_KEY);
+      const latestControls = (await readRecord<ContentAutomationControls>(env.PMIA_KV, CONTENT_AUTOMATION_CONTROLS_KEY)) || {};
+      const resultsById = new Map(results.map((result) => [result.rule.id, result]));
+      const mergedRules = latestRules.map((latest) => {
+        const controlled = applyContentAutomationControl(latest, latestControls);
+        const result = resultsById.get(latest.id);
+        return result?.run ? mergeContentAutomationRuntime(controlled, result.rule, latestControls) : controlled;
+      });
+      await writeList(env.PMIA_KV, CONTENT_AUTOMATION_RULES_KEY, mergedRules);
       const newRuns = results.flatMap((result) => result.run ? [result.run] : []);
       if (newRuns.length) {
         const history = await readList<ContentAutomationRun>(env.PMIA_KV, CONTENT_AUTOMATION_RUNS_KEY);
