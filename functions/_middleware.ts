@@ -4607,6 +4607,12 @@ export const TOOLS = [
     inputSchema: { type: "object", properties: { job_id: { type: "string" } }, required: ["job_id"], additionalProperties: false },
   },
   {
+    name: "cancel_render",
+    description:
+      "Interrompe um render do HyperFrames e impede as retentativas automáticas dele. Sem isto, um render que morreu ainda tenta sozinho até três vezes, cada ciclo levando até vinte e cinco minutos e segurando uma das três instâncias de container. Não desfaz um render concluído.",
+    inputSchema: { type: "object", properties: { job_id: { type: "string" } }, required: ["job_id"], additionalProperties: false },
+  },
+  {
     name: "generate_hyperframes_image",
     description: "Gera uma imagem realista no Seedream e devolve sua URL segura no R2, pronta para usar numa cena do HyperFrames Studio.",
     inputSchema: {
@@ -5022,6 +5028,8 @@ async function executarFerramenta(env: Env, name: string, args: Record<string, u
       return toolHyperframes(env, origin, `projects/${String(args.project_id)}/render`, "POST", { quality: args.quality });
     case "get_render_status":
       return toolHyperframes(env, origin, `render/${String(args.job_id)}`);
+    case "cancel_render":
+      return toolHyperframes(env, origin, `render/${String(args.job_id)}/cancel`, "POST");
     case "generate_hyperframes_image":
       return toolHyperframesBytePlus(env, origin, { kind: "image", prompt: args.prompt, ratio: args.ratio, model: args.model, imageUrls: args.image_urls });
     case "generate_hyperframes_video":
