@@ -66,6 +66,26 @@ const CONTAINER_TIMEOUT_MS = 19 * 60 * 1000;
 const TTS_TIMEOUT_MS = 60_000;
 
 /**
+ * Prazo do BOOT do container, separado do prazo do render.
+ *
+ * `containerFetch` sobe o container sozinho quando ele não está de pé, mas com
+ * os padrões da biblioteca: oito segundos para conseguir a instância e VINTE
+ * para a porta 8080 responder. Vinte segundos é orçamento de imagem enxuta —
+ * esta carrega Chromium e FFmpeg, e a primeira partida numa instância fria
+ * inclui provisionar e subir o navegador.
+ *
+ * Estourado o prazo, a biblioteca devolve 500/503 e o render morre antes de
+ * começar, por partida lenta e não por defeito na composição.
+ *
+ * Subir o container ANTES de mandar o trabalho separa as duas coisas: uma
+ * partida lenta deixa de consumir o orçamento do render, e uma partida que
+ * falha de verdade vira erro explícito, no lugar de um 500 genérico no meio
+ * de um POST de vários megabytes de composição.
+ */
+const BOOT_INSTANCE_TIMEOUT_MS = 60_000;
+const BOOT_PORT_TIMEOUT_MS = 3 * 60 * 1000;
+
+/**
  * Teto do envio ao R2, depois que o container já respondeu.
  *
  * Daqui em diante é só rede interna da Cloudflare — sempre rápido. Sem este
@@ -246,6 +266,19 @@ export class RenderJob extends Container<Env> {
         width: payload.width,
         height: payload.height,
         fps: payload.fps,
+      });
+
+      // Ver BOOT_PORT_TIMEOUT_MS: o container sobe aqui, com prazo próprio,
+      // em vez de subir por acidente dentro do POST do render.
+      await setStatus(this.env, payload.tenantId, jobId, {
+        status: etapa,
+        progress: PROGRESS.preparing,
+        stage: "ligando o renderizador",
+      });
+      await this.startAndWaitForPorts(this.defaultPort, {
+        abort: controller.signal,
+        instanceGetTimeoutMS: BOOT_INSTANCE_TIMEOUT_MS,
+        portReadyTimeoutMS: BOOT_PORT_TIMEOUT_MS,
       });
 
       etapa = "rendering";
