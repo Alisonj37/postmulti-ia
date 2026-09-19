@@ -266,6 +266,7 @@ export const RECURSO_DA_FERRAMENTA: Record<string, RecursoDoPlano> = {
   content_operations: "contentStudio",
   audit_content_site: "contentStudio",
   manage_wordpress_llms_txt: "contentStudio",
+  scan_duplicate_content: "contentStudio",
 
   analyze_viral_opportunity: "inteligenciaViral",
   list_viral_opportunities: "inteligenciaViral",

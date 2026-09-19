@@ -135,3 +135,66 @@ export function letterOf(title: string): string | undefined {
   const first = normalized(title).charAt(0).toUpperCase();
   return /^[A-Z0-9]$/.test(first) ? first : undefined;
 }
+
+export interface DuplicateCandidate extends ExistingTitle {
+  date?: string;
+}
+
+export interface DuplicateGroup {
+  score: number;
+  severity: "warning" | "block";
+  keep: DuplicateCandidate;
+  duplicates: (DuplicateCandidate & { score: number })[];
+}
+
+/** O mais antigo costuma ter mais tempo de indexação, então é o candidato a canônico. */
+function oldestFirst(a: DuplicateCandidate, b: DuplicateCandidate): number {
+  const da = Date.parse(a.date || "");
+  const db = Date.parse(b.date || "");
+  if (Number.isFinite(da) && Number.isFinite(db) && da !== db) return da - db;
+  return a.id - b.id;
+}
+
+/**
+ * Agrupa conteúdos já publicados cujos títulos se repetem, para consolidar em um
+ * canônico. Diferente de assessCannibalization, que checa pautas novas antes de gerar.
+ */
+export function groupDuplicateTitles(posts: DuplicateCandidate[]): DuplicateGroup[] {
+  const pending = posts.filter((post) => post.title.trim().length >= 3);
+  const used = new Set<number>();
+  const groups: DuplicateGroup[] = [];
+
+  for (let i = 0; i < pending.length; i++) {
+    const anchor = pending[i];
+    if (used.has(anchor.id)) continue;
+    const matches: (DuplicateCandidate & { score: number })[] = [];
+
+    for (let j = i + 1; j < pending.length; j++) {
+      const candidate = pending[j];
+      if (used.has(candidate.id)) continue;
+      const score = titleSimilarity(anchor.title, candidate.title);
+      if (score >= 0.42) matches.push({ ...candidate, score });
+    }
+    if (!matches.length) continue;
+
+    used.add(anchor.id);
+    matches.forEach((match) => used.add(match.id));
+    const members = [anchor, ...matches].sort(oldestFirst);
+    const keep = members[0];
+    // Os scores são recalculados contra o canônico, não contra a âncora do laço,
+    // para o grupo não afirmar uma semelhança que as linhas exibidas não mostram.
+    const duplicates = members
+      .filter((member) => member.id !== keep.id)
+      .map((member) => ({ ...member, score: titleSimilarity(keep.title, member.title) }))
+      .sort((a, b) => b.score - a.score);
+    const score = Math.max(...duplicates.map((duplicate) => duplicate.score));
+    groups.push({
+      score,
+      severity: score >= 0.72 ? "block" : "warning",
+      keep,
+      duplicates,
+    });
+  }
+
+  return groups.sort((a, b) => b.score - a.score);
+}
