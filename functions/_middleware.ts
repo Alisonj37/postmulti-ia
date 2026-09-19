@@ -128,6 +128,7 @@ import { parseSearchResults, searchRequest } from "../cf-shared/productLookup";
 import { generateServerText } from "../cf-shared/serverAi";
 import { analyzeViralForMcp, generateViralBriefForMcp, listViralForMcp } from "../cf-shared/viralMcp";
 import { CONTENT_STUDIO_MCP_TOOLS, executeContentStudioMcpTool, isContentStudioMcpTool } from "../cf-shared/contentStudioMcp";
+import { SEARCH_CONSOLE_MCP_TOOLS, executeSearchConsoleMcpTool, isSearchConsoleMcpTool } from "../cf-shared/searchConsoleMcp";
 import { VIDEO_SERIES_MCP_TOOLS, SERIES_BYTEPLUS_VIDEO_MODELS, executeVideoSeries } from "../cf-shared/videoSeries";
 import { publishToLinkedIn } from "../cf-shared/linkedinApi";
 import { readList, writeList, type KVNamespace } from "../cf-shared/kvStore";
@@ -275,6 +276,20 @@ export interface Env extends AcessoEnv {
   /** Shared secret authenticating this project's calls to the video-editor Worker. */
   VIDEO_EDITOR_SECRET?: string;
   VIRAL_INTELLIGENCE_ENABLED?: string;
+  /**
+   * OAuth do Google Search Console, da plataforma e não de cada cliente.
+   *
+   * Fica no ambiente, nunca no blob "api_keys": aquele é por conta, e só o dono
+   * herda as chaves globais — guardá-lo lá o esconderia de todo cliente.
+   *
+   * E, diferente da ZERNIO_API_KEY logo abaixo, este par NÃO é trocado por
+   * conta no início da chamada MCP. A chave do Zernio é credencial de uma
+   * conta: usá-la publica como o dono. Este par é identidade do APLICATIVO —
+   * sozinho não lê dado nenhum. Quem dá acesso é o refresh token do cliente,
+   * que mora no KV escopado dele.
+   */
+  GOOGLE_OAUTH_CLIENT_ID?: string;
+  GOOGLE_OAUTH_CLIENT_SECRET?: string;
 }
 
 // Read a key the app saved in Settings (Cloudflare KV "api_keys" blob).
@@ -4732,6 +4747,7 @@ export const TOOLS = [
     },
   },
   ...CONTENT_STUDIO_MCP_TOOLS,
+  ...SEARCH_CONSOLE_MCP_TOOLS,
 ];
 
 async function toolHyperframes(env: Env, origin: string, path: string, method = "GET", body?: Record<string, unknown>) {
@@ -5200,6 +5216,7 @@ async function executarFerramenta(env: Env, name: string, args: Record<string, u
       return toolDeleteAutomation(env, args);
     default:
       if (isContentStudioMcpTool(name)) return executeContentStudioMcpTool(env, name, args);
+      if (isSearchConsoleMcpTool(name)) return executeSearchConsoleMcpTool(env, name, args);
       throw new Error(`Ferramenta desconhecida: ${name}`);
   }
 }
