@@ -645,7 +645,22 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
   // a tag antes de o Container ler o manifesto.
   const audioManifest = JSON.stringify(audioTracks).replace(/</g, "\\u003c");
 
-  const tamanhoLegenda = Math.round(36 * (width / 1080));
+  /**
+   * A legenda é o texto que MAIS importa no feed: o vídeo toca sem som, e é
+   * por ela que a pessoa acompanha a fala. Ainda assim ela era a menor coisa
+   * na tela — 36px contra 96px do título, ou seja 3,3% da largura.
+   *
+   * Num 1080 de largura exibido num celular de ~390px, 3,3% viram cerca de
+   * treze pixels: legível parado, cansativo em movimento. Cinco por cento é o
+   * piso usual de legenda gravada em vídeo vertical, e mantém duas linhas
+   * dentro da caixa (que já tem 8% de margem de cada lado) para as frases
+   * curtas que a narração gera.
+   *
+   * Escala pela largura, como o resto do texto: 9:16, 4:5 e 1:1 têm todos 1080
+   * de largura, então o valor não muda entre formatos — o que muda é quanto da
+   * tela do celular o vídeo ocupa, e isso é escolha de proporção, não daqui.
+   */
+  const tamanhoLegenda = Math.round(54 * (width / 1080));
   const cronometradas = (entrada.timedCaptions || []).filter((c) => c && c.texto && c.fim > c.inicio).slice(0, 200);
 
   if (cronometradas.length > 0) {
