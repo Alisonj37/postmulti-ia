@@ -12,6 +12,7 @@ import {
   CONTENT_STRATEGY_KEY,
   MAX_STRATEGY_ITEMS,
   assessCannibalization,
+  groupDuplicateTitles,
   letterOf,
   uniqueTitles,
   type ContentStrategyItem,
@@ -85,6 +86,7 @@ const TOOL_NAMES = new Set([
   "content_operations",
   "audit_content_site",
   "manage_wordpress_llms_txt",
+  "scan_duplicate_content",
 ]);
 
 export const CONTENT_STUDIO_MCP_TOOLS = [
@@ -238,6 +240,20 @@ export const CONTENT_STUDIO_MCP_TOOLS = [
         description: { type: "string" },
       },
       required: ["action", "site_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "scan_duplicate_content",
+    description:
+      "Varre os artigos publicados de um site e agrupa os que tratam do mesmo assunto com títulos quase idênticos — o padrão de conteúdo duplicado que derruba o ranking no Google. Só lê: devolve o canônico sugerido (o mais antigo) e os duplicados de cada grupo, para você consolidar ou redirecionar.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        site_id: { type: "string", description: "Site via list_sites." },
+        limit: { type: "number", description: "Quantos artigos publicados varrer (20 a 300, padrão 200)." },
+      },
+      required: ["site_id"],
       additionalProperties: false,
     },
   },
@@ -752,6 +768,32 @@ async function manageLlms(env: ContentStudioMcpEnv, args: Record<string, unknown
   return { site: site.label, generated: true, ...(await updateLlmsTxt(site, content)), content };
 }
 
+async function scanDuplicates(env: ContentStudioMcpEnv, args: Record<string, unknown>): Promise<unknown> {
+  const site = await siteOf(env, args.site_id);
+  const requested = Number(args.limit);
+  const limit = Math.min(Math.max(Number.isFinite(requested) ? Math.trunc(requested) : 200, 20), 300);
+
+  const posts: WpPostSummary[] = [];
+  for (let page = 1; page <= 3 && posts.length < limit; page++) {
+    const batch = await listPosts(site, { status: "publish", perPage: 100, page });
+    posts.push(...batch);
+    if (batch.length < 100) break;
+  }
+
+  const scanned = posts.slice(0, limit);
+  const groups = groupDuplicateTitles(
+    scanned.map((post) => ({ id: post.id, title: post.title, url: post.url, date: post.date })),
+  );
+
+  return {
+    site: site.label,
+    checkedPosts: scanned.length,
+    duplicateGroups: groups.length,
+    duplicatePosts: groups.reduce((total, group) => total + group.duplicates.length, 0),
+    groups,
+  };
+}
+
 export async function executeContentStudioMcpTool(
   env: ContentStudioMcpEnv,
   name: string,
@@ -767,6 +809,7 @@ export async function executeContentStudioMcpTool(
     case "content_operations": return contentOperations(env, args);
     case "audit_content_site": return auditSite(env, args);
     case "manage_wordpress_llms_txt": return manageLlms(env, args);
+    case "scan_duplicate_content": return scanDuplicates(env, args);
     default: throw new Error("Ferramenta do Content Studio desconhecida: " + name);
   }
 }

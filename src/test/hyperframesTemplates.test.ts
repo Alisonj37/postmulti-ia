@@ -327,6 +327,26 @@ describe("legendas que acompanham a fala", () => {
     { texto: "inteiro.", inicio: 3.1, fim: 3.8 },
   ];
 
+  it("legenda grande o bastante para um celular, e proporcional à largura", () => {
+    // O vídeo toca sem som no feed: a legenda é como a pessoa acompanha a
+    // fala. Ela já foi 36px — 3,3% da largura, contra 8,9% do título —, o que
+    // num celular de ~390px vira cerca de treze pixels.
+    const tamanho = (largura: number) => {
+      const html = buildComposition("news-vertical-v1", {
+        title: "T",
+        width: largura,
+        height: Math.round((largura * 16) / 9),
+        durationSeconds: 10,
+        timedCaptions: TRES,
+      });
+      return Number(html.match(/id="hf-legenda-1"[^>]*font-size:(\d+)px/)![1]);
+    };
+
+    expect(tamanho(1080) / 1080).toBeGreaterThanOrEqual(0.045);
+    // Escala junto com a tela, em vez de ficar preso ao 1080.
+    expect(tamanho(2160)).toBe(tamanho(1080) * 2);
+  });
+
   it("UM ELEMENTO POR BLOCO, cada um com o seu tween", () => {
     // Um único elemento trocando de texto não funcionaria: o renderizador
     // percorre o vídeo saltando no tempo, não executando a página do começo ao

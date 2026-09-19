@@ -128,6 +128,7 @@ import { parseSearchResults, searchRequest } from "../cf-shared/productLookup";
 import { generateServerText } from "../cf-shared/serverAi";
 import { analyzeViralForMcp, generateViralBriefForMcp, listViralForMcp } from "../cf-shared/viralMcp";
 import { CONTENT_STUDIO_MCP_TOOLS, executeContentStudioMcpTool, isContentStudioMcpTool } from "../cf-shared/contentStudioMcp";
+import { SEARCH_CONSOLE_MCP_TOOLS, executeSearchConsoleMcpTool, isSearchConsoleMcpTool } from "../cf-shared/searchConsoleMcp";
 import { VIDEO_SERIES_MCP_TOOLS, SERIES_BYTEPLUS_VIDEO_MODELS, executeVideoSeries } from "../cf-shared/videoSeries";
 import { publishToLinkedIn } from "../cf-shared/linkedinApi";
 import { readList, writeList, type KVNamespace } from "../cf-shared/kvStore";
@@ -275,6 +276,20 @@ export interface Env extends AcessoEnv {
   /** Shared secret authenticating this project's calls to the video-editor Worker. */
   VIDEO_EDITOR_SECRET?: string;
   VIRAL_INTELLIGENCE_ENABLED?: string;
+  /**
+   * OAuth do Google Search Console, da plataforma e não de cada cliente.
+   *
+   * Fica no ambiente, nunca no blob "api_keys": aquele é por conta, e só o dono
+   * herda as chaves globais — guardá-lo lá o esconderia de todo cliente.
+   *
+   * E, diferente da ZERNIO_API_KEY logo abaixo, este par NÃO é trocado por
+   * conta no início da chamada MCP. A chave do Zernio é credencial de uma
+   * conta: usá-la publica como o dono. Este par é identidade do APLICATIVO —
+   * sozinho não lê dado nenhum. Quem dá acesso é o refresh token do cliente,
+   * que mora no KV escopado dele.
+   */
+  GOOGLE_OAUTH_CLIENT_ID?: string;
+  GOOGLE_OAUTH_CLIENT_SECRET?: string;
 }
 
 // Read a key the app saved in Settings (Cloudflare KV "api_keys" blob).
@@ -4592,6 +4607,12 @@ export const TOOLS = [
     inputSchema: { type: "object", properties: { job_id: { type: "string" } }, required: ["job_id"], additionalProperties: false },
   },
   {
+    name: "cancel_render",
+    description:
+      "Interrompe um render do HyperFrames e impede as retentativas automáticas dele. Sem isto, um render que morreu ainda tenta sozinho até três vezes, cada ciclo levando até vinte e cinco minutos e segurando uma das três instâncias de container. Não desfaz um render concluído.",
+    inputSchema: { type: "object", properties: { job_id: { type: "string" } }, required: ["job_id"], additionalProperties: false },
+  },
+  {
     name: "generate_hyperframes_image",
     description: "Gera uma imagem realista no Seedream e devolve sua URL segura no R2, pronta para usar numa cena do HyperFrames Studio.",
     inputSchema: {
@@ -4732,6 +4753,7 @@ export const TOOLS = [
     },
   },
   ...CONTENT_STUDIO_MCP_TOOLS,
+  ...SEARCH_CONSOLE_MCP_TOOLS,
 ];
 
 async function toolHyperframes(env: Env, origin: string, path: string, method = "GET", body?: Record<string, unknown>) {
@@ -5006,6 +5028,8 @@ async function executarFerramenta(env: Env, name: string, args: Record<string, u
       return toolHyperframes(env, origin, `projects/${String(args.project_id)}/render`, "POST", { quality: args.quality });
     case "get_render_status":
       return toolHyperframes(env, origin, `render/${String(args.job_id)}`);
+    case "cancel_render":
+      return toolHyperframes(env, origin, `render/${String(args.job_id)}/cancel`, "POST");
     case "generate_hyperframes_image":
       return toolHyperframesBytePlus(env, origin, { kind: "image", prompt: args.prompt, ratio: args.ratio, model: args.model, imageUrls: args.image_urls });
     case "generate_hyperframes_video":
@@ -5200,6 +5224,7 @@ async function executarFerramenta(env: Env, name: string, args: Record<string, u
       return toolDeleteAutomation(env, args);
     default:
       if (isContentStudioMcpTool(name)) return executeContentStudioMcpTool(env, name, args);
+      if (isSearchConsoleMcpTool(name)) return executeSearchConsoleMcpTool(env, name, args);
       throw new Error(`Ferramenta desconhecida: ${name}`);
   }
 }

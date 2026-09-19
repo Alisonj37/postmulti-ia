@@ -17,6 +17,7 @@ const EXPECTED = [
   "content_operations",
   "audit_content_site",
   "manage_wordpress_llms_txt",
+  "scan_duplicate_content",
 ];
 
 describe("Content Studio no MCP", () => {

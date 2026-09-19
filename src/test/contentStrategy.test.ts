@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   assessCannibalization,
+  groupDuplicateTitles,
   letterOf,
   parseStrategyTitles,
   titleSimilarity,
@@ -46,6 +47,33 @@ describe("canibalização editorial", () => {
 
   it("similaridade é independente de acentos e caixa", () => {
     expect(titleSimilarity("Automação de Marketing", "automacao marketing")).toBe(1);
+  });
+});
+
+describe("duplicados já publicados", () => {
+  const posts = [
+    { id: 30, title: "CES 2026: IA, robôs e gadgets em Las Vegas", url: "/a", date: "2026-03-10T10:00:00" },
+    { id: 12, title: "CES 2026: tecnologia, IA, robôs e gadgets", url: "/b", date: "2026-01-05T10:00:00" },
+    { id: 44, title: "Como plantar tomates orgânicos", url: "/c", date: "2026-04-01T10:00:00" },
+  ];
+
+  it("agrupa os títulos repetidos e mantém o mais antigo como canônico", () => {
+    const groups = groupDuplicateTitles(posts);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].keep.id).toBe(12);
+    expect(groups[0].duplicates.map((item) => item.id)).toEqual([30]);
+  });
+
+  it("não inventa grupo quando os assuntos são distintos", () => {
+    expect(groupDuplicateTitles([posts[2]])).toEqual([]);
+  });
+
+  it("marca como block quando os títulos são praticamente iguais", () => {
+    const groups = groupDuplicateTitles([
+      { id: 1, title: "Brasil triplica startups de inteligência artificial", url: "/x", date: "2026-02-01T10:00:00" },
+      { id: 2, title: "Brasil triplica startups inteligência artificial", url: "/y", date: "2026-02-08T10:00:00" },
+    ]);
+    expect(groups[0].severity).toBe("block");
   });
 });
 

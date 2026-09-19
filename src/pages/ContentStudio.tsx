@@ -14,8 +14,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Store, Loader2, Sparkles, Send, Globe, Link2, AlertTriangle, Check, Plus, Trash2, Info, ChevronDown, ScanSearch,
-  Search, ShieldAlert, Share2, Video, BarChart3, Image as ImageIcon,
+  Search, ShieldAlert, Share2, Video, BarChart3, Image as ImageIcon, PenLine, Layers, Settings2,
 } from "lucide-react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -74,6 +75,7 @@ import { ContentAdvancedAuthoringPanel } from "@/components/content-studio/Conte
 import { ContentMediaCenterPanel } from "@/components/content-studio/ContentMediaCenterPanel";
 import { ContentOperationsPanel } from "@/components/content-studio/ContentOperationsPanel";
 import { ContentTechnicalSeoPanel } from "@/components/content-studio/ContentTechnicalSeoPanel";
+import { SearchConsolePanel } from "@/components/content-studio/SearchConsolePanel";
 import { ContentEditorialAssetsPanel } from "@/components/content-studio/ContentEditorialAssetsPanel";
 import { ContentArticleMediaPanel } from "@/components/content-studio/ContentArticleMediaPanel";
 import { useIdioma } from "@/contexts/IdiomaContext";
@@ -85,6 +87,21 @@ const AMAZON_TAG_KEY = "amazon_associate_tag";
 const DISCLOSURE_KEY = "affiliate_disclosure";
 
 const emptySite = { id: "", label: "", baseUrl: "", username: "", appPassword: "" };
+
+/**
+ * As abas do Content Studio, na ordem em que aparecem.
+ *
+ * "Criar artigo" vem primeiro e é a aba inicial porque é o que a tela existe
+ * para fazer — antes disto ela abria com o controle de automações, e o botão
+ * de gerar artigo ficava no fim de onze painéis empilhados.
+ */
+const ABAS = [
+  { id: "criar", titulo: "Criar artigo", resumo: "Briefing e publicação", Icone: PenLine },
+  { id: "massa", titulo: "Produção em massa", resumo: "Automações e lotes", Icone: Layers },
+  { id: "seo", titulo: "SEO e desempenho", resumo: "Estratégia e indexação", Icone: BarChart3 },
+  { id: "midia", titulo: "Mídia", resumo: "Stories e imagens", Icone: ImageIcon },
+  { id: "operacoes", titulo: "Operações", resumo: "Sites e backups", Icone: Settings2 },
+] as const;
 
 /**
  * O rótulo de cada tamanho de artigo, por CHAVE de tradução.
@@ -138,6 +155,7 @@ export default function ContentStudio() {
   const [disclosure, setDisclosure] = useState("");
   const [savingConfig, setSavingConfig] = useState(false);
   const [configOpen, setConfigOpen] = useState(false);
+  const [aba, setAba] = useState<string>(ABAS[0].id);
 
   // Sites
   const [featuredImageUrl, setFeaturedImageUrl] = useState("");
@@ -775,38 +793,41 @@ export default function ContentStudio() {
         Icone={Store}
       />
 
-      <ContentAutomationPanel sites={sites} />
-      <ContentBatchPanel sites={sites} />
-      <ContentImageRecoveryPanel sites={sites} />
-      <ContentEditorialAssetsPanel
-        sites={sites}
-        onUseTitle={(item) => {
-          setMode("article");
-          setTopic(item.title);
-          setKeyword(item.keyword || item.title);
-          setContent(null);
-        }}
-        onUseTemplate={setEditorialTemplate}
-        onAuthorChange={setEditorialAuthor}
-      />
-      <ContentStrategyPanel sites={sites} modelId={modelId} />
-      <ContentAdvancedAuthoringPanel
-        sites={sites}
-        modelId={modelId}
-        onUseYouTubeSource={({ title, sourceMaterial: importedSource, videoUrl: importedVideo }) => {
-          setMode("article");
-          setTopic(title);
-          setSourceMaterial(importedSource);
-          setVideoMode("link");
-          setVideoUrl(importedVideo);
-          setContent(null);
-          window.scrollTo({ top: 0, behavior: "smooth" });
-        }}
-      />
-      <ContentMediaCenterPanel sites={sites} modelId={modelId} />
-      <ContentOperationsPanel sites={sites} />
-      <ContentTechnicalSeoPanel sites={sites} />
-      <ContentArticleMediaPanel content={content} onBodyHtmlChange={(bodyHtml) => setContent((current) => current ? { ...current, bodyHtml } : current)} />
+      <Tabs value={aba} onValueChange={setAba} className="space-y-5">
+        <TabsList className="grid h-auto w-full grid-cols-2 gap-2 bg-transparent p-0 lg:grid-cols-5">
+          {ABAS.map(({ id, titulo, resumo, Icone }) => (
+            <TabsTrigger
+              key={id}
+              value={id}
+              className="h-auto justify-start gap-2.5 rounded-xl border border-border bg-card px-3 py-2.5 text-left data-[state=active]:border-primary data-[state=active]:bg-primary/10"
+            >
+              <Icone className="h-4 w-4 shrink-0" />
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold leading-tight">{titulo}</span>
+                <span className="block truncate text-[11px] font-normal text-muted-foreground">{resumo}</span>
+              </span>
+            </TabsTrigger>
+          ))}
+        </TabsList>
+
+        <TabsContent value="massa" className="mt-0 space-y-5">
+          <ContentAutomationPanel sites={sites} />
+          <ContentBatchPanel sites={sites} />
+        </TabsContent>
+
+        <TabsContent value="seo" className="mt-0 space-y-5">
+          <ContentStrategyPanel sites={sites} modelId={modelId} />
+          <ContentTechnicalSeoPanel sites={sites} />
+          <SearchConsolePanel />
+        </TabsContent>
+
+        <TabsContent value="midia" className="mt-0 space-y-5">
+          <ContentMediaCenterPanel sites={sites} modelId={modelId} />
+          <ContentImageRecoveryPanel sites={sites} />
+        </TabsContent>
+
+        <TabsContent value="operacoes" className="mt-0 space-y-5">
+          <ContentOperationsPanel sites={sites} />
 
       {/* ── Sites WordPress */}
       <Collapsible open={sitesOpen} onOpenChange={setSitesOpen}>
@@ -1006,6 +1027,9 @@ export default function ContentStudio() {
           </div>
         </CollapsibleContent>
       </Collapsible>
+        </TabsContent>
+
+        <TabsContent value="criar" className="mt-0 space-y-5">
 
       {/* ── Briefing */}
       <div className="glass rounded-xl p-5 space-y-4">
@@ -1521,6 +1545,41 @@ export default function ContentStudio() {
           )}
         </div>
       )}
+
+          <ContentArticleMediaPanel
+            content={content}
+            onBodyHtmlChange={(bodyHtml) => setContent((current) => current ? { ...current, bodyHtml } : current)}
+          />
+
+          {/* Auxiliares do briefing: alimentam o formulário acima, então vêm
+              depois dele — quem chega quer o campo de gerar, não o banco de pautas. */}
+          <ContentEditorialAssetsPanel
+            sites={sites}
+            onUseTitle={(item) => {
+              setMode("article");
+              setTopic(item.title);
+              setKeyword(item.keyword || item.title);
+              setContent(null);
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+            onUseTemplate={setEditorialTemplate}
+            onAuthorChange={setEditorialAuthor}
+          />
+          <ContentAdvancedAuthoringPanel
+            sites={sites}
+            modelId={modelId}
+            onUseYouTubeSource={({ title, sourceMaterial: importedSource, videoUrl: importedVideo }) => {
+              setMode("article");
+              setTopic(title);
+              setSourceMaterial(importedSource);
+              setVideoMode("link");
+              setVideoUrl(importedVideo);
+              setContent(null);
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+          />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
