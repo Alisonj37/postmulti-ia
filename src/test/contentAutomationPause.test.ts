@@ -3,6 +3,7 @@ import {
   applyContentAutomationControl,
   isContentAutomationDue,
   mergeContentAutomationRuntime,
+  prepareContentAutomationRuleForStorage,
   type ContentAutomationControls,
   type ContentAutomationRule,
 } from "../../cf-shared/contentAutomation";
@@ -33,7 +34,12 @@ function rule(overrides: Partial<ContentAutomationRule> = {}): ContentAutomation
 }
 
 const paused: ContentAutomationControls = {
-  "rule-1": { enabled: false, updatedAt: "2026-09-19T11:30:00.000Z" },
+  "rule-1": {
+    enabled: false,
+    updatedAt: "2026-09-19T11:30:00.000Z",
+    schedule: { mode: "fixed", times: ["12:00"], timezone: "UTC" },
+    lastError: "Falha anterior",
+  },
 };
 
 describe("pausa persistente das automações de conteúdo", () => {
@@ -49,6 +55,19 @@ describe("pausa persistente das automações de conteúdo", () => {
     const controlled = applyContentAutomationControl(rule(), paused);
 
     expect(isContentAutomationDue(controlled, new Date(NOW))).toBe(false);
+  });
+
+  it("também neutraliza o snapshot para um Worker antigo e restaura os dados na leitura", () => {
+    const stored = prepareContentAutomationRuleForStorage(rule(), paused);
+
+    expect(stored.enabled).toBe(false);
+    expect(stored.schedule.mode).toBe("interval");
+    expect(stored.lastError).toBeNull();
+    expect(isContentAutomationDue(stored, new Date(NOW))).toBe(false);
+
+    const visible = applyContentAutomationControl(stored, paused);
+    expect(visible.schedule).toEqual({ mode: "fixed", times: ["12:00"], timezone: "UTC" });
+    expect(visible.lastError).toBe("Falha anterior");
   });
 
   it("mescla o resultado do worker sem desfazer pausa nem edição feita durante a execução", () => {
@@ -76,6 +95,6 @@ describe("pausa persistente das automações de conteúdo", () => {
     expect(merged.nextRunAt).toBeNull();
     expect(merged.runRequestedAt).toBeNull();
     expect(merged.lastRunAt).toBe(NOW);
-    expect(merged.lastError).toBe("Créditos insuficientes");
+    expect(merged.lastError).toBe("Falha anterior");
   });
 });

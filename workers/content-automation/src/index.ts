@@ -7,6 +7,7 @@ import {
   isContentAutomationDue,
   mergeContentAutomationRuntime,
   nextIntervalRun,
+  prepareContentAutomationRuleForStorage,
   type ContentAutomationControls,
   type ContentAutomationRule,
   type ContentAutomationRun,
@@ -340,7 +341,8 @@ export default {
       const mergedRules = latestRules.map((latest) => {
         const controlled = applyContentAutomationControl(latest, latestControls);
         const result = resultsById.get(latest.id);
-        return result?.run ? mergeContentAutomationRuntime(controlled, result.rule, latestControls) : controlled;
+        const merged = result?.run ? mergeContentAutomationRuntime(controlled, result.rule, latestControls) : controlled;
+        return prepareContentAutomationRuleForStorage(merged, latestControls);
       });
       await writeList(env.PMIA_KV, CONTENT_AUTOMATION_RULES_KEY, mergedRules);
       const newRuns = results.flatMap((result) => result.run ? [result.run] : []);
