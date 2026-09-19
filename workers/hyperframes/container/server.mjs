@@ -27,6 +27,7 @@ import {
   resolveRenderProfile,
 } from "./renderProfile.mjs";
 import { audioMixStage, fetchPublicAudio, finiteAudioInputArgs } from "./audioMix.mjs";
+import { criarBatimento } from "./heartbeat.mjs";
 
 const PORT = Number(process.env.PORT || 8080);
 
@@ -310,6 +311,8 @@ async function renderJob(body, aoProgredir) {
   const rawPath = path.join(workDir, "hyperframes.mp4");
   const outPath = path.join(workDir, "output.mp4");
 
+  const batimento = criarBatimento(aoProgredir);
+
   try {
     await mkdir(projectDir, { recursive: true });
 
@@ -359,13 +362,13 @@ async function renderJob(body, aoProgredir) {
       await writeFile(destino, conteudo);
     }
 
-    aoProgredir?.("preparando", "preparing");
+    batimento.avisar("preparando", "preparing");
 
     const shell = await shellPathFromImage();
     const profile = resolveRenderProfile(body.quality, body.width, body.height, body.fps);
     const args = hyperframesArgs(profile, rawPath);
 
-    aoProgredir?.("renderizando", "rendering");
+    batimento.avisar("renderizando", "rendering");
     let ultimoProgresso = 20;
     const r = await run("hyperframes", args, {
       cwd: projectDir,
@@ -375,7 +378,7 @@ async function renderJob(body, aoProgredir) {
         const progress = progressFromOutput(text);
         if (progress !== null && progress >= ultimoProgresso + 2) {
           ultimoProgresso = progress;
-          aoProgredir?.(`renderizando quadros (${progress}%)`, "rendering", progress);
+          batimento.avisar(`renderizando quadros (${progress}%)`, "rendering", progress);
         }
       },
     });
@@ -394,7 +397,7 @@ async function renderJob(body, aoProgredir) {
     const totalSeconds = rawProbe.duration && rawProbe.duration > 0 ? rawProbe.duration : Number(body.durationSeconds) || 10;
     const tracks = audioManifest(body.html, totalSeconds);
 
-    aoProgredir?.(tracks.length ? audioMixStage(tracks) : "finalizando codec", "rendering", 92);
+    batimento.avisar(tracks.length ? audioMixStage(tracks) : "finalizando codec", "rendering", 92);
     if (tracks.length) {
       await muxAudio(rawPath, tracks, totalSeconds, profile, workDir, outPath);
     } else {
@@ -418,6 +421,10 @@ async function renderJob(body, aoProgredir) {
   } catch (e) {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
     throw e;
+  } finally {
+    // No finally, e não no fim do try: um render que falha também precisa
+    // parar de dar sinal de vida, senão o job morto continua "respirando".
+    batimento.parar();
   }
 }
 
