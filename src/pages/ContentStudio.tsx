@@ -74,6 +74,7 @@ import { ContentAdvancedAuthoringPanel } from "@/components/content-studio/Conte
 import { ContentMediaCenterPanel } from "@/components/content-studio/ContentMediaCenterPanel";
 import { ContentOperationsPanel } from "@/components/content-studio/ContentOperationsPanel";
 import { ContentTechnicalSeoPanel } from "@/components/content-studio/ContentTechnicalSeoPanel";
+import { SearchConsolePanel } from "@/components/content-studio/SearchConsolePanel";
 import { ContentEditorialAssetsPanel } from "@/components/content-studio/ContentEditorialAssetsPanel";
 import { ContentArticleMediaPanel } from "@/components/content-studio/ContentArticleMediaPanel";
 import { useIdioma } from "@/contexts/IdiomaContext";
@@ -806,6 +807,7 @@ export default function ContentStudio() {
       <ContentMediaCenterPanel sites={sites} modelId={modelId} />
       <ContentOperationsPanel sites={sites} />
       <ContentTechnicalSeoPanel sites={sites} />
+      <SearchConsolePanel />
       <ContentArticleMediaPanel content={content} onBodyHtmlChange={(bodyHtml) => setContent((current) => current ? { ...current, bodyHtml } : current)} />
 
       {/* ── Sites WordPress */}
