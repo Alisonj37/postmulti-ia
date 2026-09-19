@@ -1,10 +1,13 @@
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
-import { readList, writeList, type KVNamespace } from "../../cf-shared/kvStore";
+import { readList, readRecord, writeList, type KVNamespace } from "../../cf-shared/kvStore";
 import {
+  CONTENT_AUTOMATION_CONTROLS_KEY,
   CONTENT_AUTOMATION_RULES_KEY,
   CONTENT_AUTOMATION_RUNS_KEY,
+  applyContentAutomationControl,
   nextIntervalRun,
   validateContentAutomationRule,
+  type ContentAutomationControls,
   type ContentAutomationRule,
   type ContentAutomationRun,
 } from "../../cf-shared/contentAutomation";
@@ -46,9 +49,10 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   if (!kv) return json({ error: "Armazenamento (KV) não configurado no Cloudflare" }, 503);
 
   const rules = await readList<ContentAutomationRule>(kv, CONTENT_AUTOMATION_RULES_KEY);
+  const controls = (await readRecord<ContentAutomationControls>(kv, CONTENT_AUTOMATION_CONTROLS_KEY)) || {};
   if (request.method === "GET") {
     const runs = await readList<ContentAutomationRun>(kv, CONTENT_AUTOMATION_RUNS_KEY);
-    return json({ rules, runs: runs.slice(-100).reverse() });
+    return json({ rules: rules.map((rule) => applyContentAutomationControl(rule, controls)), runs: runs.slice(-100).reverse() });
   }
 
   try {
@@ -63,12 +67,12 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
     if (request.method === "PATCH") {
       const index = rules.findIndex((rule) => rule.id === body.id);
       if (index < 0) return json({ error: "Automação não encontrada" }, 404);
-      const current = rules[index];
+      const current = applyContentAutomationControl(rules[index], controls);
       const now = new Date().toISOString();
       if (body.action === "run_now") {
+        if (!current.enabled) return json({ error: "Ative a automação antes de executar agora." }, 409);
         const queued: ContentAutomationRule = {
           ...current,
-          enabled: true,
           runRequestedAt: now,
           nextRunAt: now,
           lastError: null,
@@ -96,6 +100,10 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
       } as ContentAutomationRule;
       const issue = validateContentAutomationRule(next);
       if (issue) return json({ error: issue }, 400);
+      if (typeof body.enabled === "boolean") {
+        controls[current.id] = { enabled: body.enabled, updatedAt: now };
+        await kv.put(CONTENT_AUTOMATION_CONTROLS_KEY, JSON.stringify(controls));
+      }
       rules[index] = next;
       await writeList(kv, CONTENT_AUTOMATION_RULES_KEY, rules);
       return json({ rule: next });
@@ -103,6 +111,10 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
     if (request.method === "DELETE") {
       if (!body.id) return json({ error: "id é obrigatório" }, 400);
       await writeList(kv, CONTENT_AUTOMATION_RULES_KEY, rules.filter((rule) => rule.id !== body.id));
+      if (controls[body.id]) {
+        delete controls[body.id];
+        await kv.put(CONTENT_AUTOMATION_CONTROLS_KEY, JSON.stringify(controls));
+      }
       return json({ ok: true });
     }
   } catch (error) {

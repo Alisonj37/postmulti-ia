@@ -63,6 +63,7 @@ export function ContentAutomationPanel({ sites }: { sites: WordPressSite[] }) {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [togglingRuleId, setTogglingRuleId] = useState<string | null>(null);
   const [runningRuleId, setRunningRuleId] = useState<string | null>(null);
   const [form, setForm] = useState({ ...DEFAULTS });
 
@@ -124,15 +125,23 @@ export function ContentAutomationPanel({ sites }: { sites: WordPressSite[] }) {
     } finally { setSaving(false); }
   };
 
-  const toggle = async (rule: ContentAutomationRule) => {
-    const response = await apiFetch("/api/content-automations", {
-      method: "PATCH", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: rule.id, enabled: !rule.enabled }),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) return toast.error(data.error || t("auto.erroAtualizar"));
-    setRules((items) => items.map((item) => item.id === rule.id ? data.rule : item));
-    toast.success(data.rule.enabled ? t("auto.ativada") : t("auto.pausadaAviso"));
+  const toggle = async (rule: ContentAutomationRule, enabled: boolean) => {
+    if (togglingRuleId === rule.id) return;
+    setTogglingRuleId(rule.id);
+    try {
+      const response = await apiFetch("/api/content-automations", {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: rule.id, enabled }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || t("auto.erroAtualizar"));
+      setRules((items) => items.map((item) => item.id === rule.id ? data.rule : item));
+      toast.success(data.rule.enabled ? t("auto.ativada") : t("auto.pausadaAviso"));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("auto.erroAtualizar"));
+    } finally {
+      setTogglingRuleId(null);
+    }
   };
 
   const runNow = async (rule: ContentAutomationRule) => {
@@ -193,13 +202,13 @@ export function ContentAutomationPanel({ sites }: { sites: WordPressSite[] }) {
         const StateIcon = state.icon;
         return <div key={rule.id} className="rounded-lg border border-border p-3 text-xs space-y-2">
           <div className="flex items-start gap-3">
-            <Switch checked={rule.enabled} onCheckedChange={() => void toggle(rule)} aria-label={rule.enabled ? t("auto.pausarRegra") : t("auto.ativarRegra")} />
+            <Switch checked={rule.enabled} disabled={togglingRuleId === rule.id} onCheckedChange={(enabled) => void toggle(rule, enabled)} aria-label={rule.enabled ? t("auto.pausarRegra") : t("auto.ativarRegra")} />
             <div className="flex-1 min-w-0">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><p className="font-medium">{rule.name}</p><span className={`inline-flex items-center gap-1 font-medium ${state.tone}`}><StateIcon className={`w-3.5 h-3.5 ${rule.runRequestedAt ? "animate-spin" : ""}`} />{state.label}</span></div>
               <p className="text-muted-foreground mt-1">{rule.siteLabel || rule.siteId} · {rule.categories.join(", ")} · {scheduleLabel(t, rule)} · {rule.publishMode === "publish" ? t("auto.publicacaoAutomatica") : t("auto.rascunho")}</p>
             </div>
             <div className="flex items-center gap-1">
-              <Button variant="outline" size="sm" className="h-8 gap-1" disabled={runningRuleId === rule.id || Boolean(rule.runRequestedAt)} onClick={() => void runNow(rule)}><Play className="w-3.5 h-3.5" /><span className="hidden sm:inline">{t("auto.executarAgora")}</span></Button>
+              <Button variant="outline" size="sm" className="h-8 gap-1" disabled={!rule.enabled || runningRuleId === rule.id || Boolean(rule.runRequestedAt)} onClick={() => void runNow(rule)}><Play className="w-3.5 h-3.5" /><span className="hidden sm:inline">{t("auto.executarAgora")}</span></Button>
               <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => void remove(rule.id)} aria-label={t("auto.excluirRegra")}><Trash2 className="w-4 h-4 text-destructive" /></Button>
             </div>
           </div>
