@@ -6,6 +6,7 @@ import {
   CONTENT_AUTOMATION_RUNS_KEY,
   applyContentAutomationControl,
   nextIntervalRun,
+  prepareContentAutomationRuleForStorage,
   validateContentAutomationRule,
   type ContentAutomationControls,
   type ContentAutomationRule,
@@ -52,7 +53,14 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   const controls = (await readRecord<ContentAutomationControls>(kv, CONTENT_AUTOMATION_CONTROLS_KEY)) || {};
   if (request.method === "GET") {
     const runs = await readList<ContentAutomationRun>(kv, CONTENT_AUTOMATION_RUNS_KEY);
-    return json({ rules: rules.map((rule) => applyContentAutomationControl(rule, controls)), runs: runs.slice(-100).reverse() });
+    const publicRules = rules.map((rule) => applyContentAutomationControl(rule, controls));
+    const storageRules = publicRules.map((rule) => prepareContentAutomationRuleForStorage(rule, controls));
+    if (storageRules.some((rule, index) => JSON.stringify(rule) !== JSON.stringify(rules[index]))) {
+      // Self-heal a stale runtime write from a Worker version that predates the
+      // separate manual controls. The panel polls this route every 30 seconds.
+      await writeList(kv, CONTENT_AUTOMATION_RULES_KEY, storageRules);
+    }
+    return json({ rules: publicRules, runs: runs.slice(-100).reverse() });
   }
 
   try {
@@ -101,12 +109,17 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
       const issue = validateContentAutomationRule(next);
       if (issue) return json({ error: issue }, 400);
       if (typeof body.enabled === "boolean") {
-        controls[current.id] = { enabled: body.enabled, updatedAt: now };
+        controls[current.id] = body.enabled
+          ? { enabled: true, updatedAt: now }
+          : { enabled: false, updatedAt: now, schedule: current.schedule, lastError: current.lastError };
+        await kv.put(CONTENT_AUTOMATION_CONTROLS_KEY, JSON.stringify(controls));
+      } else if (!current.enabled && body.schedule) {
+        controls[current.id] = { ...controls[current.id], enabled: false, updatedAt: now, schedule: body.schedule };
         await kv.put(CONTENT_AUTOMATION_CONTROLS_KEY, JSON.stringify(controls));
       }
-      rules[index] = next;
+      rules[index] = prepareContentAutomationRuleForStorage(next, controls);
       await writeList(kv, CONTENT_AUTOMATION_RULES_KEY, rules);
-      return json({ rule: next });
+      return json({ rule: applyContentAutomationControl(rules[index], controls) });
     }
     if (request.method === "DELETE") {
       if (!body.id) return json({ error: "id é obrigatório" }, 400);

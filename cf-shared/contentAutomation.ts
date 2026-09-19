@@ -59,6 +59,9 @@ export interface ContentAutomationRun {
 export interface ContentAutomationControl {
   enabled: boolean;
   updatedAt: string;
+  /** Original values kept outside the runtime snapshot while a rule is paused. */
+  schedule?: ContentAutomationSchedule;
+  lastError?: string | null;
 }
 
 export type ContentAutomationControls = Record<string, ContentAutomationControl>;
@@ -79,6 +82,35 @@ export function applyContentAutomationControl(
   return {
     ...rule,
     enabled: false,
+    schedule: control.schedule || rule.schedule,
+    lastError: control.lastError !== undefined ? control.lastError : rule.lastError,
+    runRequestedAt: null,
+    nextRunAt: null,
+  };
+}
+
+/**
+ * Backward-compatible paused snapshot for an older Worker that does not yet
+ * read the controls key. Clearing the retry error and storing an interval rule
+ * makes its legacy due-check stop as well; the original values remain in the
+ * control record and are restored by the API when the rule is shown/resumed.
+ */
+export function prepareContentAutomationRuleForStorage(
+  rule: ContentAutomationRule,
+  controls: ContentAutomationControls | null | undefined,
+): ContentAutomationRule {
+  const control = controls?.[rule.id];
+  if (!control || control.enabled) return rule;
+  const originalSchedule = control.schedule || rule.schedule;
+  return {
+    ...rule,
+    enabled: false,
+    schedule: {
+      mode: "interval",
+      intervalMinutes: 60,
+      timezone: originalSchedule.timezone,
+    },
+    lastError: null,
     runRequestedAt: null,
     nextRunAt: null,
   };
