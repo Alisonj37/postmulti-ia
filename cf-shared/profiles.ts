@@ -142,6 +142,20 @@ export const NOME_DO_PERFIL_DOS_SITES = "Sites do WordPress";
 /** A chave onde os sites moram — a mesma que `functions/api/wp-sites.ts` lê. */
 export const SITES_KEY = "wordpress_sites";
 
+/**
+ * A marca de que a mudança de uma vez já aconteceu.
+ *
+ * Ela existe para que a arrumação possa ser DUAS COISAS DIFERENTES: uma
+ * faxina inicial, que recolhe os sites espalhados pelos perfis de clientes, e
+ * depois uma regra de boas-vindas, que só adota site novo.
+ *
+ * Sem essa marca só haveria duas opções, ambas ruins. Recolher sempre tornaria
+ * impossível pôr um site no perfil de um cliente — o próximo F5 o traria de
+ * volta, e a tela estaria oferecendo uma ação que se desfaz sozinha. Nunca
+ * recolher deixaria os sites de hoje espalhados para sempre.
+ */
+export const MIGRACAO_DOS_SITES_KEY = "wordpress_profile_migracao:v1";
+
 export interface PerfilDosSites {
   profiles: Profile[];
   assignments: Assignments;
@@ -173,19 +187,46 @@ export async function garantirPerfilDosSites(
 ): Promise<PerfilDosSites> {
   const profiles = await loadProfiles(kv);
   const assignments = await loadAssignments(kv);
-  if (!kv || siteIds.length === 0) return { profiles, assignments, adotados: 0 };
+  if (!kv) return { profiles, assignments, adotados: 0 };
+  // ZERO SITE TAMBÉM ENCERRA A FAXINA. A saída antecipada daqui deixava a
+  // marca por gravar, e aí a instalação sem site nenhum guardava uma faxina
+  // "pendente": o primeiro site que o dono conectasse e pusesse no perfil de um
+  // cliente seria recolhido na leitura seguinte. Não havia o que recolher — e
+  // é justamente por isso que a faxina está encerrada.
+  if (siteIds.length === 0) {
+    if (!(await kv.get(MIGRACAO_DOS_SITES_KEY))) {
+      await kv.put(MIGRACAO_DOS_SITES_KEY, new Date().toISOString());
+    }
+    return { profiles, assignments, adotados: 0 };
+  }
 
-  const soltos = siteIds.filter((id) => id && !assignments[accountRef("wordpress", id)]);
+  // A PRIMEIRA PASSADA RECOLHE TUDO; AS SEGUINTES, SÓ O QUE ESTÁ SOLTO.
+  //
+  // Na estreia os sites estavam espalhados pelos perfis de clientes, e juntá-los
+  // é justamente o que se pediu. Depois disso, mover um site para o perfil de um
+  // cliente volta a ser uma decisão que se respeita — senão a tela ofereceria
+  // uma ação que se desfaz sozinha no próximo F5.
+  const jaMigrou = !!(await kv.get(MIGRACAO_DOS_SITES_KEY));
+  const candidatos = jaMigrou
+    ? siteIds.filter((id) => id && !assignments[accountRef("wordpress", id)])
+    : siteIds.filter((id) => !!id);
+  const soltos = candidatos;
   const existente = profiles.find(
     (p) => p.name.trim().toLowerCase() === NOME_DO_PERFIL_DOS_SITES.toLowerCase(),
   );
-  // Sem site solto não há nada a fazer — nem criar o perfil, nem tocar no que
-  // já existe.
-  if (soltos.length === 0) return { profiles, assignments, adotados: 0 };
+  // Sem site a recolher não há nada a fazer — nem criar o perfil, nem tocar no
+  // que já existe. A marca é gravada mesmo assim: a faxina ACONTECEU, e o fato
+  // de não ter encontrado nada não é motivo para ela rodar de novo amanhã e
+  // recolher o que o dono tiver organizado nesse meio-tempo.
+  if (soltos.length === 0) {
+    if (!jaMigrou) await kv.put(MIGRACAO_DOS_SITES_KEY, new Date().toISOString());
+    return { profiles, assignments, adotados: 0 };
+  }
 
   const perfil = existente ?? (await createProfile(kv, NOME_DO_PERFIL_DOS_SITES));
   for (const id of soltos) assignments[accountRef("wordpress", id)] = perfil.id;
   await saveAssignments(kv, assignments);
+  if (!jaMigrou) await kv.put(MIGRACAO_DOS_SITES_KEY, new Date().toISOString());
 
   return {
     profiles: existente ? profiles : [...profiles, perfil],
