@@ -31,7 +31,11 @@ const VIDEO_EXTENSIONS = /\.(mp4|mov|webm|m4v|avi|mkv)(\?|#|$)/i;
 
 /** Uma URL de vídeo vinda da IA não vem com MIME type — sobra a extensão. */
 export function looksLikeVideoUrl(url: string | undefined): boolean {
-  return !!url && VIDEO_EXTENSIONS.test(url);
+  if (!url) return false;
+  // `data:video/...` não tem extensão nenhuma. Sem esta linha, o vídeo lido do
+  // aparelho era desenhado dentro de um <img> — que não toca vídeo e fica preto.
+  if (/^data:video\//i.test(url)) return true;
+  return VIDEO_EXTENSIONS.test(url);
 }
 
 export interface MediaState {

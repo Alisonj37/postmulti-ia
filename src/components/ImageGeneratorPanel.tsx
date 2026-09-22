@@ -1,5 +1,5 @@
 import MediaLibraryPicker from "@/components/MediaLibraryPicker";
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { ImagePlus, Loader2, ChevronLeft, ChevronRight, RefreshCw, X, Upload, Images } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -186,6 +186,16 @@ export default function ImageGeneratorPanel({
   /** Rótulo do item no acervo: a primeira linha do post, que é o que o usuário reconhece depois. */
   const mediaTitle = () => content.trim().split("\n")[0]?.slice(0, 80) || "Sem título";
 
+  /** O `blob:` do vídeo escolhido no aparelho. Não tem extensão, então só dá para reconhecê-lo guardando-o. */
+  const localVideoUrl = useRef<string | null>(null);
+  const [previewFalhou, setPreviewFalhou] = useState(false);
+  const ehVideo = (url: string | undefined) => !!url && (url === localVideoUrl.current || looksLikeVideoUrl(url));
+  useEffect(() => () => {
+    if (localVideoUrl.current) URL.revokeObjectURL(localVideoUrl.current);
+  }, []);
+  // A falha de UMA prévia não pode apagar a próxima.
+  useEffect(() => setPreviewFalhou(false), [carouselIdx, images]);
+
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
@@ -198,12 +208,17 @@ export default function ImageGeneratorPanel({
       // time) and preview it locally — a post has only one video.
       const file = fileArray[0];
       onImageFileChange(file);
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        onImagesChange([reader.result as string]);
-        setCarouselIdx(0);
-      };
-      reader.readAsDataURL(file);
+      // ENDEREÇO LOCAL, NÃO BASE64. Ler o vídeo inteiro com readAsDataURL
+      // transformava 50 MB de vídeo em ~67 MB de texto na memória do celular,
+      // e o navegador desistia de desenhar — a prévia ficava preta. O
+      // `blob:` aponta para o arquivo sem copiá-lo.
+      if (localVideoUrl.current) URL.revokeObjectURL(localVideoUrl.current);
+      const url = URL.createObjectURL(file);
+      localVideoUrl.current = url;
+      setPreviewFalhou(false);
+      onImagesChange([url]);
+      setCarouselIdx(0);
+      if (fileRef.current) fileRef.current.value = "";
       return;
     }
 
@@ -218,8 +233,16 @@ export default function ImageGeneratorPanel({
         const url = await uploadMedia(file);
         uploaded.push(url);
       }
-      const startIdx = images.length;
-      onImagesChange([...images, ...uploaded]);
+      // O vídeo local sai quando entram imagens: o `blob:` só existe neste
+      // navegador, e mandá-lo junto como se fosse endereço público quebraria a
+      // publicação.
+      const base = images.filter((u) => u !== localVideoUrl.current);
+      if (localVideoUrl.current) {
+        URL.revokeObjectURL(localVideoUrl.current);
+        localVideoUrl.current = null;
+      }
+      const startIdx = base.length;
+      onImagesChange([...base, ...uploaded]);
       setCarouselIdx(startIdx);
       rememberMedia(uploaded.map((url) => ({ url, title: mediaTitle(), source: "upload" })));
       toast.success(uploaded.length > 1 ? `${uploaded.length} imagens enviadas!` : "Imagem enviada!");
@@ -232,17 +255,15 @@ export default function ImageGeneratorPanel({
   };
 
   const clearAll = () => {
+    if (localVideoUrl.current) {
+      URL.revokeObjectURL(localVideoUrl.current);
+      localVideoUrl.current = null;
+    }
+    setPreviewFalhou(false);
     onImagesChange([]);
     onImageFileChange(null);
     if (fileRef.current) fileRef.current.value = "";
     setCarouselIdx(0);
-  };
-
-  const aspectClass: Record<string, string> = {
-    "1:1": "aspect-square",
-    "9:16": "aspect-[9/16]",
-    "16:9": "aspect-video",
-    "1.91:1": "aspect-[1.91/1]",
   };
 
   return (
@@ -350,29 +371,32 @@ export default function ImageGeneratorPanel({
         <div className="space-y-3">
           {/* Main preview */}
           <div className="relative">
-            <div className={cn(
-              "w-full overflow-hidden rounded-lg border border-border bg-background flex items-center justify-center",
-              images.length === 1 ? "max-h-80" : ""
-            )}>
-              {/* Vídeo precisa de <video>: o painel aceita vídeo desde sempre
-                  ("enviar imagens/vídeo"), mas a prévia só sabia desenhar
-                  imagem — quem anexava um vídeo via um quadrado quebrado e
-                  achava que o envio tinha falhado. */}
-              {looksLikeVideoUrl(images[carouselIdx] || images[0]) ? (
+            {/* A MÍDIA INTEIRA À VISTA. Antes a caixa tinha teto de altura e a
+                mídia dentro dela ocupava a largura toda na proporção 9:16 — ficava
+                mais alta que a caixa, e o que aparecia era uma fatia do meio.
+                Agora a altura manda e a largura se ajusta. */}
+            <div className="w-full overflow-hidden rounded-lg border border-border bg-black flex items-center justify-center">
+              {previewFalhou ? (
+                <p className="p-6 text-center text-xs text-muted-foreground">
+                  O navegador não conseguiu mostrar esta prévia. O arquivo continua anexado e vai ser publicado normalmente.
+                </p>
+              ) : ehVideo(images[carouselIdx] || images[0]) ? (
                 <video
+                  key={images[carouselIdx] || images[0]}
                   src={images[carouselIdx] || images[0]}
                   controls
+                  playsInline
                   preload="metadata"
-                  className={cn("w-full object-contain rounded-lg", aspectClass[effectiveRatio] || "max-h-80")}
+                  onError={() => setPreviewFalhou(true)}
+                  className="block max-h-[60vh] max-w-full w-auto object-contain"
                 />
               ) : (
                 <img
+                  key={images[carouselIdx] || images[0]}
                   src={images[carouselIdx] || images[0]}
                   alt={`Preview ${carouselIdx + 1}`}
-                  className={cn(
-                    "w-full object-contain rounded-lg",
-                    aspectClass[effectiveRatio] || "max-h-80"
-                  )}
+                  onError={() => setPreviewFalhou(true)}
+                  className="block max-h-[60vh] max-w-full w-auto object-contain"
                 />
               )}
             </div>
@@ -432,8 +456,8 @@ export default function ImageGeneratorPanel({
                     carouselIdx === i ? "border-primary" : "border-border opacity-60 hover:opacity-100"
                   )}
                 >
-                  {looksLikeVideoUrl(img) ? (
-                    <video src={img} preload="metadata" muted className="w-full h-full object-cover" />
+                  {ehVideo(img) ? (
+                    <video src={img} preload="metadata" muted playsInline className="w-full h-full object-cover" />
                   ) : (
                     <img src={img} alt={`Thumb ${i + 1}`} className="w-full h-full object-cover" />
                   )}
