@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  MIGRACAO_DOS_SITES_KEY,
   NOME_DO_PERFIL_DOS_SITES,
   accountRef,
   createProfile,
@@ -32,6 +33,16 @@ type KV = ReturnType<typeof kvFalso>;
 const perfilDosSites = async (kv: KV) =>
   (await loadProfiles(kv)).find((p) => p.name === NOME_DO_PERFIL_DOS_SITES);
 
+/** Põe o site dentro de um perfil, como o dono faria pela tela. */
+async function porNoPerfil(kv: KV, siteId: string, profileId: string) {
+  const atribuicoes = await loadAssignments(kv);
+  atribuicoes[accountRef("wordpress", siteId)] = profileId;
+  await kv.put("profile_assignments", JSON.stringify(atribuicoes));
+}
+
+/** Marca que a faxina inicial já passou — o estado de toda instalação depois da estreia. */
+const jaPassouAFaxina = (kv: KV) => kv.put(MIGRACAO_DOS_SITES_KEY, "2026-01-01T00:00:00.000Z");
+
 describe("o perfil automático dos sites", () => {
   it("nasce com os sites dentro", async () => {
     const kv = kvFalso();
@@ -61,15 +72,15 @@ describe("o perfil automático dos sites", () => {
     expect(JSON.stringify(await loadAssignments(kv))).toBe(antes);
   });
 
-  it("NÃO tira o site que já está no perfil de um cliente", async () => {
-    // O site de conteúdo pertence ao nicho tanto quanto as contas sociais
-    // dele. Quem o pôs no perfil do cliente decidiu isso — arrastá-lo para cá
-    // desfaria a organização em nome de "organizar".
+  it("DEPOIS da faxina, não tira o site que está no perfil de um cliente", async () => {
+    // "Se um site é de um cliente eu posso criar um perfil específico para
+    // esse cliente" — o dono. Uma arrumação que recolhesse sempre tornaria
+    // isso impossível: o próximo F5 traria o site de volta, e a tela estaria
+    // oferecendo uma ação que se desfaz sozinha.
     const kv = kvFalso();
+    await jaPassouAFaxina(kv);
     const cliente = await createProfile(kv, "Digital Tec");
-    const atribuicoes = await loadAssignments(kv);
-    atribuicoes[accountRef("wordpress", "site-do-cliente")] = cliente.id;
-    await kv.put("profile_assignments", JSON.stringify(atribuicoes));
+    await porNoPerfil(kv, "site-do-cliente", cliente.id);
 
     const r = await garantirPerfilDosSites(kv, ["site-do-cliente"]);
 
@@ -77,12 +88,11 @@ describe("o perfil automático dos sites", () => {
     expect((await loadAssignments(kv))[accountRef("wordpress", "site-do-cliente")]).toBe(cliente.id);
   });
 
-  it("adota só o site solto quando há um de cada", async () => {
+  it("DEPOIS da faxina, adota só o site solto quando há um de cada", async () => {
     const kv = kvFalso();
+    await jaPassouAFaxina(kv);
     const cliente = await createProfile(kv, "Digital Tec");
-    const atribuicoes = await loadAssignments(kv);
-    atribuicoes[accountRef("wordpress", "do-cliente")] = cliente.id;
-    await kv.put("profile_assignments", JSON.stringify(atribuicoes));
+    await porNoPerfil(kv, "do-cliente", cliente.id);
 
     const r = await garantirPerfilDosSites(kv, ["do-cliente", "solto"]);
 
@@ -102,12 +112,11 @@ describe("o perfil automático dos sites", () => {
     expect(await loadProfiles(kv)).toHaveLength(0);
   });
 
-  it("todos os sites já organizados: não cria o perfil só para ficar vazio", async () => {
+  it("DEPOIS da faxina, com tudo já organizado, não cria o perfil só para ficar vazio", async () => {
     const kv = kvFalso();
+    await jaPassouAFaxina(kv);
     const cliente = await createProfile(kv, "Digital Tec");
-    const atribuicoes = await loadAssignments(kv);
-    atribuicoes[accountRef("wordpress", "unico")] = cliente.id;
-    await kv.put("profile_assignments", JSON.stringify(atribuicoes));
+    await porNoPerfil(kv, "unico", cliente.id);
 
     await garantirPerfilDosSites(kv, ["unico"]);
 
@@ -140,5 +149,71 @@ describe("o perfil automático dos sites", () => {
     const r = await garantirPerfilDosSites(undefined, ["site-a"]);
     expect(r.adotados).toBe(0);
     expect(r.criado).toBeUndefined();
+  });
+});
+
+// A FAXINA DE UMA VEZ.
+//
+// Os sites de hoje estavam espalhados pelos perfis de clientes, e juntá-los é
+// o que se pediu. Ela roda uma vez e deixa uma marca; sem essa marca só
+// haveria duas opções, ambas ruins — recolher sempre (e aí site nunca poderia
+// morar no perfil de um cliente) ou nunca recolher (e aí os sites de hoje
+// ficariam espalhados para sempre).
+
+describe("a faxina de uma vez", () => {
+  it("recolhe até o site que já estava no perfil de um cliente", async () => {
+    const kv = kvFalso();
+    const cliente = await createProfile(kv, "Digital Tec");
+    await porNoPerfil(kv, "do-cliente", cliente.id);
+
+    const r = await garantirPerfilDosSites(kv, ["do-cliente", "solto"]);
+
+    expect(r.adotados).toBe(2);
+    const perfil = await perfilDosSites(kv);
+    const depois = await loadAssignments(kv);
+    expect(depois[accountRef("wordpress", "do-cliente")]).toBe(perfil!.id);
+    expect(depois[accountRef("wordpress", "solto")]).toBe(perfil!.id);
+  });
+
+  it("não mexe nas contas que não são sites", async () => {
+    // Ela recolhe SITE. Uma conta do Instagram no perfil do cliente não tem
+    // nada com isso.
+    const kv = kvFalso();
+    const cliente = await createProfile(kv, "Digital Tec");
+    const atribuicoes = await loadAssignments(kv);
+    atribuicoes[accountRef("meta", "m1")] = cliente.id;
+    await kv.put("profile_assignments", JSON.stringify(atribuicoes));
+
+    await garantirPerfilDosSites(kv, ["site-a"]);
+
+    expect((await loadAssignments(kv))[accountRef("meta", "m1")]).toBe(cliente.id);
+  });
+
+  it("acontece UMA vez: o site movido à mão depois dela fica onde foi posto", async () => {
+    // É o caso que o dono descreveu. Sem a marca, este teste seria impossível
+    // de passar.
+    const kv = kvFalso();
+    await garantirPerfilDosSites(kv, ["site-a"]);
+
+    const cliente = await createProfile(kv, "Digital Tec");
+    await porNoPerfil(kv, "site-a", cliente.id);
+    await garantirPerfilDosSites(kv, ["site-a"]);
+
+    expect((await loadAssignments(kv))[accountRef("wordpress", "site-a")]).toBe(cliente.id);
+  });
+
+  it("marca-se como feita mesmo sem ter encontrado site para recolher", async () => {
+    // Senão ela ficaria "pendente" e recolheria amanhã o que o dono tiver
+    // organizado hoje.
+    const kv = kvFalso();
+    await garantirPerfilDosSites(kv, []);
+    // Nada a recolher porque não havia site. A instalação ganha o primeiro
+    // site depois, e o dono o põe no perfil do cliente na mesma hora.
+    const cliente = await createProfile(kv, "Digital Tec");
+    await porNoPerfil(kv, "site-novo", cliente.id);
+
+    await garantirPerfilDosSites(kv, ["site-novo"]);
+
+    expect((await loadAssignments(kv))[accountRef("wordpress", "site-novo")]).toBe(cliente.id);
   });
 });
