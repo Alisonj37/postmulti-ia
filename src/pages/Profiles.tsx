@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { Users2, Plus, Trash2, Loader2, Info, Check, Pencil } from "lucide-react";
+import { Users2, Plus, Trash2, Loader2, Info, Check, Pencil, X, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -106,6 +106,9 @@ export default function Profiles() {
   const [newName, setNewName] = useState("");
   const [renaming, setRenaming] = useState<Profile | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  // O perfil que está recebendo contas. Atribuir virou uma ação explícita em
+  // vez de estar espalhada pelo cartão.
+  const [adicionandoEm, setAdicionandoEm] = useState<Profile | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -247,6 +250,14 @@ export default function Profiles() {
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
                     <button
+                      onClick={() => setAdicionandoEm(profile)}
+                      className="flex items-center gap-1.5 rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground hover:border-primary/50 hover:text-foreground transition"
+                      title="Escolher contas para este perfil"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Adicionar contas</span>
+                    </button>
+                    <button
                       onClick={() => {
                         setRenaming(profile);
                         setRenameValue(profile.name);
@@ -266,49 +277,45 @@ export default function Profiles() {
                   </div>
                 </div>
 
-                {accounts.length === 0 ? (
+                {/* SÓ AS CONTAS DESTE PERFIL.
+                    Antes o cartão listava TODAS as contas da instalação, com
+                    as do perfil marcadas e o resto apagado — era um editor de
+                    atribuição disfarçado de perfil. Quem abria "Digital Tec"
+                    com quatro contas via as trinta, e o perfil deixava de
+                    parecer um espaço separado. Atribuir agora tem porta
+                    própria: o botão "Adicionar contas". */}
+                {mine.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    Nenhuma conta conectada ainda. Conecte suas redes em "Canais".
+                    {accounts.length === 0
+                      ? 'Nenhuma conta conectada ainda. Conecte suas redes em "Canais".'
+                      : 'Nenhuma conta neste perfil ainda — use "Adicionar contas".'}
                   </p>
                 ) : (
-                  groupBySource(accounts).map(([source, items]) => (
-                  <div key={source} className="space-y-1.5">
-                    <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
-                      {SOURCE_LABEL[source]}
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                    {items.map((account) => {
-                      const owner = assignments[account.ref];
-                      const isMine = owner === profile.id;
-                      const takenByOther = !!owner && !isMine;
-                      return (
-                        <button
-                          key={account.ref}
-                          onClick={() => toggleAccount(account, profile.id)}
-                          disabled={takenByOther}
-                          title={
-                            takenByOther
-                              ? `Já está em ${profiles.find((p) => p.id === owner)?.name ?? "outro perfil"}`
-                              : `${account.sourceLabel} — ${
-                                  isMine ? "clique para tirar deste perfil" : "clique para adicionar a este perfil"
-                                }`
-                          }
-                          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs transition ${
-                            isMine
-                              ? "border-primary bg-primary/10 text-foreground"
-                              : takenByOther
-                                ? "border-border text-muted-foreground/40 cursor-not-allowed"
-                                : "border-border text-muted-foreground hover:border-primary/50"
-                          }`}
-                        >
-                          <PlatformIcon platform={account.platform} size={14} />
-                          <span className="max-w-[140px] truncate">{account.name}</span>
-                          {isMine && <Check className="w-3 h-3 text-primary" />}
-                        </button>
-                      );
-                    })}
+                  groupBySource(mine).map(([source, items]) => (
+                    <div key={source} className="space-y-1.5">
+                      <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                        {SOURCE_LABEL[source]}
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {items.map((account) => (
+                          <span
+                            key={account.ref}
+                            className="group flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-primary bg-primary/10 text-xs text-foreground"
+                          >
+                            <PlatformIcon platform={account.platform} size={14} />
+                            <span className="max-w-[140px] truncate">{account.name}</span>
+                            <button
+                              onClick={() => toggleAccount(account, profile.id)}
+                              title={`Tirar de ${profile.name}`}
+                              aria-label={`Tirar ${account.name} de ${profile.name}`}
+                              className="text-muted-foreground hover:text-destructive transition"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
                     </div>
-                  </div>
                   ))
                 )}
               </div>
@@ -347,6 +354,78 @@ export default function Profiles() {
           </div>
         </div>
       )}
+
+      {/* A PORTA DE ATRIBUIR.
+          Ela existe porque o cartão deixou de mostrar as contas dos outros
+          perfis: sem um lugar próprio, não haveria como pôr conta nenhuma
+          para dentro. Aqui a lista completa faz sentido — é o que a tela está
+          pedindo neste momento. */}
+      <Dialog open={!!adicionandoEm} onOpenChange={(o) => !o && setAdicionandoEm(null)}>
+        <DialogContent className="sm:max-w-lg max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Adicionar contas a {adicionandoEm?.name}</DialogTitle>
+            <DialogDescription>
+              Uma conta pertence a um perfil de cada vez. As que já estão em outro aparecem com o nome dele.
+            </DialogDescription>
+          </DialogHeader>
+
+          {adicionandoEm && (
+            accounts.length === 0 ? (
+              <p className="py-2 text-xs text-muted-foreground">
+                Nenhuma conta conectada ainda. Conecte suas redes em "Canais".
+              </p>
+            ) : (
+              <div className="space-y-3 py-1">
+                {groupBySource(accounts).map(([source, items]) => (
+                  <div key={source} className="space-y-1.5">
+                    <p className="text-[11px] uppercase tracking-wide text-muted-foreground">
+                      {SOURCE_LABEL[source]}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {items.map((account) => {
+                        const dono = assignments[account.ref];
+                        const jaEMinha = dono === adicionandoEm.id;
+                        const deOutro = !!dono && !jaEMinha;
+                        return (
+                          <button
+                            key={account.ref}
+                            onClick={() => toggleAccount(account, adicionandoEm.id)}
+                            disabled={deOutro}
+                            title={
+                              deOutro
+                                ? `Já está em ${profiles.find((p) => p.id === dono)?.name ?? "outro perfil"}`
+                                : jaEMinha
+                                  ? "Clique para tirar deste perfil"
+                                  : "Clique para adicionar a este perfil"
+                            }
+                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs transition ${
+                              jaEMinha
+                                ? "border-primary bg-primary/10 text-foreground"
+                                : deOutro
+                                  ? "border-border text-muted-foreground/40 cursor-not-allowed"
+                                  : "border-border text-muted-foreground hover:border-primary/50"
+                            }`}
+                          >
+                            <PlatformIcon platform={account.platform} size={14} />
+                            <span className="max-w-[140px] truncate">{account.name}</span>
+                            {jaEMinha && <Check className="w-3 h-3 text-primary" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )
+          )}
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setAdicionandoEm(null)}>
+              Pronto
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
         <DialogContent className="sm:max-w-md">

@@ -127,6 +127,74 @@ export async function assignAccounts(
   return assignments;
 }
 
+// ---- O perfil automático dos sites WordPress ----
+
+/**
+ * O nome do perfil que os sites WordPress ganham sozinhos.
+ *
+ * Site de conteúdo é trabalho de outra natureza: não se publica nele o mesmo
+ * que numa rede social, e quem gerencia vários sites quer alternar entre eles
+ * sem esbarrar nas redes. Deixá-los soltos, como estavam, obrigava a criar o
+ * perfil à mão toda vez que um site novo entrava.
+ */
+export const NOME_DO_PERFIL_DOS_SITES = "Sites do WordPress";
+
+/** A chave onde os sites moram — a mesma que `functions/api/wp-sites.ts` lê. */
+export const SITES_KEY = "wordpress_sites";
+
+export interface PerfilDosSites {
+  profiles: Profile[];
+  assignments: Assignments;
+  /** O perfil, quando esta chamada o criou. Ausente quando já existia. */
+  criado?: Profile;
+  /** Quantos sites entraram agora. Zero quando não havia o que organizar. */
+  adotados: number;
+}
+
+/**
+ * Garante que existe o perfil dos sites, com os sites soltos dentro dele.
+ *
+ * ─────────────── O QUE ELA NÃO FAZ, DE PROPÓSITO ───────────────
+ *
+ * NÃO MOVE SITE QUE JÁ TEM DONO. Um site posto à mão no perfil de um cliente
+ * está ali porque alguém decidiu isso — e o comentário no topo deste arquivo
+ * diz por quê: o site de conteúdo pertence ao nicho tanto quanto as contas
+ * sociais dele. Arrastá-lo para cá desfaria a organização do cliente em nome
+ * de "organizar".
+ *
+ * NÃO CRIA O PERFIL QUANDO NÃO HÁ SITE SOLTO. Um perfil vazio aparecendo na
+ * tela de quem nunca usou WordPress é sujeira, não arrumação.
+ *
+ * É idempotente: a segunda chamada não muda nada.
+ */
+export async function garantirPerfilDosSites(
+  kv: KVNamespace | undefined,
+  siteIds: string[],
+): Promise<PerfilDosSites> {
+  const profiles = await loadProfiles(kv);
+  const assignments = await loadAssignments(kv);
+  if (!kv || siteIds.length === 0) return { profiles, assignments, adotados: 0 };
+
+  const soltos = siteIds.filter((id) => id && !assignments[accountRef("wordpress", id)]);
+  const existente = profiles.find(
+    (p) => p.name.trim().toLowerCase() === NOME_DO_PERFIL_DOS_SITES.toLowerCase(),
+  );
+  // Sem site solto não há nada a fazer — nem criar o perfil, nem tocar no que
+  // já existe.
+  if (soltos.length === 0) return { profiles, assignments, adotados: 0 };
+
+  const perfil = existente ?? (await createProfile(kv, NOME_DO_PERFIL_DOS_SITES));
+  for (const id of soltos) assignments[accountRef("wordpress", id)] = perfil.id;
+  await saveAssignments(kv, assignments);
+
+  return {
+    profiles: existente ? profiles : [...profiles, perfil],
+    assignments,
+    criado: existente ? undefined : perfil,
+    adotados: soltos.length,
+  };
+}
+
 // ---- Active profile ----
 
 export async function getActiveProfile(kv: KVNamespace | undefined): Promise<string> {

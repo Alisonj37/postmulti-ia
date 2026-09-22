@@ -14,7 +14,7 @@
 //   DELETE { id }                          → exclui (contas ficam sem perfil)
 
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
-import { type KVNamespace } from "../../cf-shared/kvStore";
+import { readList, type KVNamespace } from "../../cf-shared/kvStore";
 import {
   loadProfiles,
   createProfile,
@@ -25,6 +25,8 @@ import {
   getActiveProfile,
   setActiveProfile,
   ALL_PROFILES,
+  garantirPerfilDosSites,
+  SITES_KEY,
 } from "../../cf-shared/profiles";
 
 type Env = AcessoEnv;
@@ -50,12 +52,25 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const kvConfigured = !!kvDaVez;
 
   if (request.method === "GET") {
-    const [profiles, activeProfileId, assignments] = await Promise.all([
-      loadProfiles(kvDaVez),
+    // OS SITES SE ORGANIZAM SOZINHOS, AQUI.
+    //
+    // É neste GET e não num botão porque site novo entra pela tela do Content
+    // Studio, e quem acabou de conectar um site não passa na tela de Perfis
+    // para arrumá-lo. Pendurado na leitura, o site já chega no lugar certo.
+    //
+    // `garantirPerfilDosSites` devolve os perfis e as atribuições JÁ com o que
+    // ela mudou, então a resposta sai coerente sem uma segunda leitura.
+    const sites = await readList<{ id?: string }>(kvDaVez, SITES_KEY);
+    const [dosSites, activeProfileId] = await Promise.all([
+      garantirPerfilDosSites(kvDaVez, sites.map((s) => String(s?.id || "")).filter(Boolean)),
       getActiveProfile(kvDaVez),
-      loadAssignments(kvDaVez),
     ]);
-    return json({ kvConfigured, profiles, activeProfileId, assignments });
+    return json({
+      kvConfigured,
+      profiles: dosSites.profiles,
+      activeProfileId,
+      assignments: dosSites.assignments,
+    });
   }
 
   if (!kvConfigured) return json({ error: "Armazenamento (KV) não configurado no Cloudflare", kvConfigured: false }, 503);
