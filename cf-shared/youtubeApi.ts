@@ -25,6 +25,98 @@ export interface YouTubePublishParams {
 // Keep in line with fetch-video.ts's cap — we pull the whole file into memory once.
 const MAX_BYTES = 95 * 1024 * 1024;
 
+type MetadadosDoVideo = Omit<YouTubePublishParams, "videoUrl">;
+
+/** Título, descrição, privacidade e agendamento — iguais nos dois caminhos de envio. */
+function montarMetadados(params: MetadadosDoVideo) {
+  const status: Record<string, unknown> = {
+    privacyStatus: params.scheduledAt ? "private" : params.privacyStatus || "public",
+    selfDeclaredMadeForKids: false,
+  };
+  if (params.scheduledAt) {
+    const ts = new Date(params.scheduledAt);
+    if (Number.isNaN(ts.getTime())) throw new Error("Data de agendamento inválida");
+    if (ts.getTime() < Date.now() + 5 * 60 * 1000) {
+      throw new Error("Agende o vídeo do YouTube com pelo menos alguns minutos de antecedência.");
+    }
+    status.publishAt = ts.toISOString();
+  }
+  return {
+    snippet: {
+      title: params.title,
+      description: params.description || "",
+      tags: params.tags && params.tags.length > 0 ? params.tags : undefined,
+      categoryId: params.categoryId || "22",
+    },
+    status,
+  };
+}
+
+/**
+ * O maior vídeo aceito no envio direto: o limite do próprio YouTube, 256 GB.
+ * Não há teto nosso porque os bytes não passam por aqui.
+ */
+export const MAX_BYTES_ENVIO_DIRETO = 256 * 1024 ** 3;
+
+export interface EnvioDiretoParams extends MetadadosDoVideo {
+  /** MIME do arquivo, ex. "video/mp4". */
+  contentType: string;
+  /** Tamanho exato em bytes. */
+  tamanho: number;
+}
+
+/**
+ * Abre uma sessão de envio no YouTube para o NAVEGADOR mandar o vídeo.
+ *
+ * ─────────────── POR QUE O VÍDEO NÃO PASSA POR AQUI ───────────────
+ *
+ * `publishToYouTube` baixa o vídeo inteiro para a memória do Worker antes de
+ * enviar, e por isso tem teto de ~95 MB — a memória do Worker é 128 MB. Um
+ * vídeo de 10 minutos gravado no celular passa fácil de 200 MB. E, para ter o
+ * link que ela baixa, o arquivo do aparelho precisava antes subir para o
+ * armazenamento do Zernio — a publicação "sem Zernio" dependia do Zernio, e
+ * era ali que o envio grande morria com "Failed to fetch".
+ *
+ * Aqui o servidor só faz o que exige segredo: renova o token e abre a sessão.
+ * O endereço devolvido já carrega a autorização, e os bytes vão do aparelho
+ * direto para o Google.
+ *
+ * `origem` é o domínio do aplicativo. O Google só aceita envio do navegador
+ * (CORS) no endereço da sessão quando o pedido que a abriu declarou a origem.
+ */
+export async function iniciarEnvioDireto(
+  account: YouTubeAccount,
+  params: EnvioDiretoParams,
+  origem: string,
+): Promise<{ uploadUrl: string }> {
+  if (!params.title?.trim()) throw new Error("Título do vídeo é obrigatório");
+  if (!params.contentType?.startsWith("video/")) throw new Error("O arquivo precisa ser um vídeo.");
+  if (!Number.isFinite(params.tamanho) || params.tamanho <= 0) throw new Error("Tamanho do vídeo inválido.");
+  if (params.tamanho > MAX_BYTES_ENVIO_DIRETO) throw new Error("Vídeo maior que o limite do YouTube (256 GB).");
+
+  const metadata = montarMetadados(params);
+  const { accessToken } = await refreshGoogleAccessToken(account.clientId, account.clientSecret, account.refreshToken);
+
+  const initRes = await fetchWithTimeout("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json; charset=UTF-8",
+      "X-Upload-Content-Type": params.contentType,
+      "X-Upload-Content-Length": String(params.tamanho),
+      Origin: origem,
+    },
+    body: JSON.stringify(metadata),
+  });
+  if (!initRes.ok) {
+    const errData = (await initRes.json().catch(() => ({}))) as { error?: { message?: string } };
+    throw new Error(errData.error?.message || `Erro ao iniciar upload no YouTube: ${initRes.status}`);
+  }
+  const uploadUrl = initRes.headers.get("location");
+  if (!uploadUrl) throw new Error("O YouTube não retornou uma URL de upload.");
+  return { uploadUrl };
+}
+
 export async function publishToYouTube(account: YouTubeAccount, params: YouTubePublishParams): Promise<{ videoId: string; url: string }> {
   if (!params.title?.trim()) throw new Error("Título do vídeo é obrigatório");
 
@@ -48,28 +140,7 @@ export async function publishToYouTube(account: YouTubeAccount, params: YouTubeP
     throw new Error("Vídeo muito grande para publicar no YouTube por aqui (máx ~95 MB).");
   }
 
-  const status: Record<string, unknown> = {
-    privacyStatus: params.scheduledAt ? "private" : params.privacyStatus || "public",
-    selfDeclaredMadeForKids: false,
-  };
-  if (params.scheduledAt) {
-    const ts = new Date(params.scheduledAt);
-    if (Number.isNaN(ts.getTime())) throw new Error("Data de agendamento inválida");
-    if (ts.getTime() < Date.now() + 5 * 60 * 1000) {
-      throw new Error("Agende o vídeo do YouTube com pelo menos alguns minutos de antecedência.");
-    }
-    status.publishAt = ts.toISOString();
-  }
-
-  const metadata = {
-    snippet: {
-      title: params.title,
-      description: params.description || "",
-      tags: params.tags && params.tags.length > 0 ? params.tags : undefined,
-      categoryId: params.categoryId || "22",
-    },
-    status,
-  };
+  const metadata = montarMetadados(params);
 
   // Step 1: initiate the resumable upload session.
   const initRes = await fetchWithTimeout("https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&part=snippet,status", {
