@@ -186,6 +186,20 @@ const worker = {
             }),
             { expirationTtl: 60 * 60 * 24 * 7 },
           );
+          // MANTÉM O DURABLE OBJECT VIVO. Ele responde ao /start na hora e daí
+          // em diante só FAZ chamadas (ao container); não recebe nenhuma. A
+          // Cloudflare despeja um Durable Object após 70–140 s sem pedido de
+          // entrada — e fetch() de saída não conta, nem com a resposta ainda
+          // em streaming (docs: durable-object-lifecycle). Resultado: todo
+          // render morria perto dos 100 s, sem erro e sem nova tentativa, e o
+          // container ia junto. Cada aviso do container (quadro a quadro, e o
+          // batimento a cada 15 s) passa a ser também um pedido de entrada.
+          try {
+            const stub = env.RENDER_JOB.get(env.RENDER_JOB.idFromName(`${tenantId || "owner"}:${jobId}`));
+            await stub.fetch("https://render-job/keepalive", { method: "POST" });
+          } catch {
+            // Melhor-esforço: o progresso já foi gravado.
+          }
         }
       }
       return new Response(null, { status: 204 });
