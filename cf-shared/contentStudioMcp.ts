@@ -27,6 +27,16 @@ import {
   summarizeOperations,
   type ContentBackup,
 } from "./contentOperations";
+import {
+  CONTENT_AUTOMATION_CONTROLS_KEY,
+  CONTENT_AUTOMATION_RULES_KEY,
+  CONTENT_AUTOMATION_RUNS_KEY,
+  applyContentAutomationControl,
+  prepareContentAutomationRuleForStorage,
+  type ContentAutomationControls,
+  type ContentAutomationRule,
+  type ContentAutomationRun,
+} from "./contentAutomation";
 import { ARTICLE_REVISIONS_KEY, type ArticleRevisionRecord } from "./articleRevision";
 import { EDITORIAL_AUTHOR_KEY, EDITORIAL_TEMPLATES_KEY, EDITORIAL_TITLES_KEY } from "./editorialAssets";
 import { MEDIA_KITS_KEY, WEB_STORY_RECORDS_KEY, type WebStoryRecord } from "./webStory";
@@ -87,6 +97,7 @@ const TOOL_NAMES = new Set([
   "audit_content_site",
   "manage_wordpress_llms_txt",
   "scan_duplicate_content",
+  "manage_content_automations",
 ]);
 
 export const CONTENT_STUDIO_MCP_TOOLS = [
@@ -254,6 +265,22 @@ export const CONTENT_STUDIO_MCP_TOOLS = [
         limit: { type: "number", description: "Quantos artigos publicados varrer (20 a 300, padrão 200)." },
       },
       required: ["site_id"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "manage_content_automations",
+    description:
+      "Piloto automático do Content Studio (Produção em massa → Controle das automações; o equivalente à SARA Autopilot do plugin GEO Método SEO). 'list' mostra cada regra — site, tipo, horário, se está ativa, última tentativa, último sucesso, próximo disparo, último erro, contas em que divulga — e as últimas execuções com o resultado. 'run_now' põe uma regra ativa para rodar no próximo minuto. 'set_enabled' liga ou pausa uma regra.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["list", "run_now", "set_enabled"] },
+        rule_id: { type: "string", description: "Id da regra (via action 'list'). Obrigatório em run_now e set_enabled." },
+        enabled: { type: "boolean", description: "Em set_enabled: true liga, false pausa." },
+        runs_limit: { type: "number", description: "Quantas execuções recentes devolver em 'list' (padrão 20, máx. 100)." },
+      },
+      required: ["action"],
       additionalProperties: false,
     },
   },
@@ -794,6 +821,85 @@ async function scanDuplicates(env: ContentStudioMcpEnv, args: Record<string, unk
   };
 }
 
+/**
+ * O mesmo que a tela faz em /api/content-automations: a regra guardada passa
+ * pelos controles manuais (liga/pausa), que o Cron Worker nunca escreve.
+ */
+async function manageAutomations(env: ContentStudioMcpEnv, args: Record<string, unknown>): Promise<unknown> {
+  const kv = kvOf(env);
+  const rules = await readList<ContentAutomationRule>(kv, CONTENT_AUTOMATION_RULES_KEY);
+  const controlsRaw = await kv.get(CONTENT_AUTOMATION_CONTROLS_KEY);
+  const controls = (controlsRaw ? JSON.parse(controlsRaw) : {}) as ContentAutomationControls;
+  const action = String(args.action || "");
+
+  if (action === "list") {
+    const limite = Math.min(100, Math.max(1, Number(args.runs_limit) || 20));
+    const runs = await readList<ContentAutomationRun>(kv, CONTENT_AUTOMATION_RUNS_KEY);
+    const publicas = rules.map((rule) => applyContentAutomationControl(rule, controls));
+    return {
+      summary: {
+        rules: publicas.length,
+        active: publicas.filter((r) => r.enabled).length,
+        failing: publicas.filter((r) => r.enabled && r.lastError).length,
+        queued: publicas.filter((r) => r.runRequestedAt).length,
+      },
+      rules: publicas.map((r) => ({
+        id: r.id,
+        name: r.name,
+        enabled: r.enabled,
+        site: r.siteLabel || r.siteId,
+        site_id: r.siteId,
+        kind: r.kind,
+        niche: r.niche,
+        publish_mode: r.publishMode,
+        schedule: r.schedule,
+        last_run_at: r.lastRunAt,
+        last_success_at: r.lastSuccessAt,
+        next_run_at: r.nextRunAt,
+        last_error: r.lastError,
+        run_requested_at: r.runRequestedAt || null,
+        share_account_ids: r.shareAccountIds || [],
+      })),
+      runs: runs.slice(-limite).reverse(),
+    };
+  }
+
+  const id = String(args.rule_id || "");
+  const index = rules.findIndex((rule) => rule.id === id);
+  if (index < 0) throw new Error("Regra de automação não encontrada nesta conta. Use action 'list' para ver os ids.");
+  const current = applyContentAutomationControl(rules[index], controls);
+  const now = new Date().toISOString();
+
+  if (action === "run_now") {
+    if (!current.enabled) throw new Error("Ative a automação antes de executar agora (action 'set_enabled').");
+    rules[index] = { ...current, runRequestedAt: now, nextRunAt: now, lastError: null, updatedAt: now };
+    await writeList(kv, CONTENT_AUTOMATION_RULES_KEY, rules);
+    return { rule_id: id, queued: true, message: "Regra na fila: o agendador roda no próximo minuto." };
+  }
+
+  if (action === "set_enabled") {
+    if (typeof args.enabled !== "boolean") throw new Error("Informe enabled: true ou false.");
+    const ligar = args.enabled;
+    const ligando = ligar && !current.enabled;
+    controls[id] = ligar
+      ? { enabled: true, updatedAt: now }
+      : { enabled: false, updatedAt: now, schedule: current.schedule, lastError: current.lastError };
+    await kv.put(CONTENT_AUTOMATION_CONTROLS_KEY, JSON.stringify(controls));
+    const next: ContentAutomationRule = {
+      ...current,
+      enabled: ligar,
+      updatedAt: now,
+      runRequestedAt: ligar ? (ligando ? now : current.runRequestedAt) : null,
+      nextRunAt: ligar ? (ligando ? now : current.nextRunAt) : null,
+    };
+    rules[index] = prepareContentAutomationRuleForStorage(next, controls);
+    await writeList(kv, CONTENT_AUTOMATION_RULES_KEY, rules);
+    return { rule_id: id, enabled: ligar };
+  }
+
+  throw new Error("Ação inválida em manage_content_automations.");
+}
+
 export async function executeContentStudioMcpTool(
   env: ContentStudioMcpEnv,
   name: string,
@@ -810,6 +916,7 @@ export async function executeContentStudioMcpTool(
     case "audit_content_site": return auditSite(env, args);
     case "manage_wordpress_llms_txt": return manageLlms(env, args);
     case "scan_duplicate_content": return scanDuplicates(env, args);
+    case "manage_content_automations": return manageAutomations(env, args);
     default: throw new Error("Ferramenta do Content Studio desconhecida: " + name);
   }
 }
