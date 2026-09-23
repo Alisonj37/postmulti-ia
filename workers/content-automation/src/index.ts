@@ -11,6 +11,7 @@ import {
   type ContentAutomationControls,
   type ContentAutomationRule,
   type ContentAutomationRun,
+  textoDeDivulgacao,
 } from "../../../cf-shared/contentAutomation";
 import { CONTENT_BATCHES_KEY, batchStatusFromItems, type ContentBatch } from "../../../cf-shared/contentBatch";
 import { readList, readRecord, writeList, type KVNamespace } from "../../../cf-shared/kvStore";
@@ -87,6 +88,32 @@ function retryAt(now: Date): string {
   return new Date(now.getTime() + 5 * 60_000).toISOString();
 }
 
+/**
+ * Divulga o artigo publicado nas contas escolhidas: resumo + imagem destacada
+ * + link. Só quando o artigo foi PUBLICADO (rascunho não tem link público) e
+ * há contas marcadas. Falhar aqui não desfaz o artigo: vira aviso no histórico.
+ */
+export async function divulgarNasRedes(
+  env: Env,
+  rule: ContentAutomationRule,
+  artigo: ArticleResponse,
+  url: string | undefined,
+): Promise<string> {
+  const contas = (rule.shareAccountIds || []).filter(Boolean);
+  if (contas.length === 0) return "";
+  if (rule.publishMode !== "publish" || !url) return "Divulgação nas redes pulada: o artigo ficou como rascunho.";
+  try {
+    await callMcp(env, "create_post", {
+      content: textoDeDivulgacao(artigo, url),
+      account_ids: contas,
+      ...(artigo.featured_image_url ? { media_urls: [artigo.featured_image_url] } : {}),
+    });
+    return `Divulgado em ${contas.length} conta${contas.length > 1 ? "s" : ""}.`;
+  } catch (error) {
+    return `A divulgação nas redes falhou: ${error instanceof Error ? error.message : "erro"}.`;
+  }
+}
+
 async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promise<RuleResult> {
   const started = now.toISOString();
   const trigger = rule.runRequestedAt ? "manual" : "scheduled";
@@ -154,6 +181,8 @@ async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promis
     });
     const published = optionalJsonOf<PublishResponse>(publishResult);
     await env.PMIA_KV.put(duplicateKey, started, { expirationTtl: 60 * 60 * 24 * 90 });
+    const postUrl = published?.post_url || published?.url || published?.link;
+    const divulgacao = await divulgarNasRedes(env, rule, generated, postUrl);
     const finished = new Date().toISOString();
     return {
       rule: {
@@ -172,8 +201,11 @@ async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promis
         candidateTitle: candidate.title,
         candidateUrl: candidate.url,
         fingerprint,
-        postUrl: published?.post_url || published?.url || published?.link,
-        message: rule.publishMode === "publish" ? "Artigo publicado automaticamente." : "Rascunho criado automaticamente.",
+        postUrl,
+        message: [
+          rule.publishMode === "publish" ? "Artigo publicado automaticamente." : "Rascunho criado automaticamente.",
+          divulgacao,
+        ].filter(Boolean).join(" "),
       },
     };
   } catch (error) {

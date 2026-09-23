@@ -101,6 +101,8 @@ export interface PlanItem {
   text: string;
   /** Rótulo de origem, para a pessoa reconhecer o post na grade. */
   label?: string;
+  /** Imagem do post. Instagram e TikTok recusam post sem mídia. */
+  imageUrl?: string;
 }
 
 export interface PlannedPost extends PlanItem {
@@ -200,4 +202,65 @@ export function groupByDay(planned: PlannedPost[], weekStart: Date, days = 7): P
       );
     }),
   );
+}
+
+// ─────────────── FREQUÊNCIA, SEMANA CHEIA E IMAGEM ───────────────
+
+export type Frequencia = "1" | "2";
+
+/**
+ * A grade com UM horário por dia em cada canal.
+ *
+ * O padrão tem dois horários por dia, e sete cliques em "Distribuir" enchiam
+ * segunda a quinta em vez de segunda a domingo. Com um horário e intervalo de
+ * 20 h, cada post cai num dia diferente. Fica o horário da noite (o último da
+ * lista), quando há mais gente no celular — e ele continua editável na grade.
+ */
+export function gradePorFrequencia(freq: Frequencia): Record<SocialChannel, ChannelSchedule> {
+  if (freq === "2") return DEFAULT_SCHEDULE;
+  const saida = {} as Record<SocialChannel, ChannelSchedule>;
+  for (const [canal, conf] of Object.entries(DEFAULT_SCHEDULE) as [SocialChannel, ChannelSchedule][]) {
+    saida[canal] = { ...conf, times: [conf.times[conf.times.length - 1]], minGapHours: Math.max(conf.minGapHours, 20) };
+  }
+  return saida;
+}
+
+/**
+ * Um ângulo diferente para cada dia. Sete posts iguais sobre o mesmo assunto
+ * seriam repetição; o mesmo assunto por sete portas é uma semana de conteúdo.
+ */
+export const ANGULOS_DA_SEMANA = [
+  "Apresente o assunto com um gancho de curiosidade.",
+  "Dê uma dica prática que a pessoa possa usar hoje.",
+  "Mostre um erro comum sobre o assunto e como evitar.",
+  "Faça uma pergunta ao público e convide a responder nos comentários.",
+  "Explique o porquê: o motivo por trás do assunto, em linguagem simples.",
+  "Resuma o assunto em três pontos curtos.",
+  "Feche a semana com uma chamada direta para saber mais.",
+];
+
+/** Quantos dias da semana ainda podem receber post (a semana atual perde os que já passaram). */
+export function diasRestantes(weekStart: Date, now: Date): number {
+  const fim = new Date(weekStart);
+  fim.setDate(fim.getDate() + 7);
+  if (now.getTime() >= fim.getTime()) return 0;
+  if (now.getTime() < weekStart.getTime()) return 7;
+  return daysLeftInWeek(now);
+}
+
+/** Redes que recusam post só com texto. */
+export const CANAIS_QUE_EXIGEM_MIDIA: SocialChannel[] = ["instagram", "tiktok", "youtube", "pinterest"];
+
+export function exigeMidia(channel: SocialChannel): boolean {
+  return CANAIS_QUE_EXIGEM_MIDIA.includes(channel);
+}
+
+/** O pedido de imagem de um dia: o assunto pelo ângulo do dia, sem texto na arte. */
+export function promptDeImagem(tema: string, angulo: string): string {
+  return [
+    `Imagem para post de rede social sobre: ${tema}.`,
+    `Ideia do post: ${angulo}`,
+    "Fotografia ou ilustração editorial, vibrante, composição limpa, que represente o assunto de forma concreta.",
+    "Não escreva nenhum texto, letra ou logotipo na imagem.",
+  ].join(" ");
 }

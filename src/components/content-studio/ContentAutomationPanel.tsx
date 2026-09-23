@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { apiFetch } from "@/lib/apiClient";
+import AccountSelector from "@/components/AccountSelector";
 import type { WordPressSite } from "@/services/wordpressService";
 import type {
   ContentAutomationRule,
@@ -66,6 +67,8 @@ export function ContentAutomationPanel({ sites }: { sites: WordPressSite[] }) {
   const [togglingRuleId, setTogglingRuleId] = useState<string | null>(null);
   const [runningRuleId, setRunningRuleId] = useState<string | null>(null);
   const [form, setForm] = useState({ ...DEFAULTS });
+  // Contas que recebem o resumo + imagem de cada artigo publicado.
+  const [shareAccountIds, setShareAccountIds] = useState<string[]>([]);
 
   // `useCallback` por causa do `t`: com a mensagem de erro traduzida, `load`
   // passou a mudar a cada render, e a lista de dependências do efeito abaixo
@@ -109,6 +112,7 @@ export function ContentAutomationPanel({ sites }: { sites: WordPressSite[] }) {
           kind: form.kind, niche: form.niche,
           categories: form.categories.split(",").map((item) => item.trim()).filter(Boolean),
           keywords: [], audience: "", publishMode: form.publishMode,
+          shareAccountIds: form.publishMode === "publish" ? shareAccountIds : [],
           schedule: form.mode === "interval"
             ? { mode: "interval", intervalMinutes: Number(form.intervalMinutes), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }
             : { mode: "fixed", times: form.times.split(",").map((item) => item.trim()), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone },
@@ -118,6 +122,7 @@ export function ContentAutomationPanel({ sites }: { sites: WordPressSite[] }) {
       if (!response.ok) throw new Error(data.error || t("auto.erroCriar"));
       setRules((current) => [...current, data.rule]);
       setForm({ ...DEFAULTS });
+      setShareAccountIds([]);
       setOpen(false);
       toast.success(t("auto.criada"));
     } catch (error) {
@@ -191,6 +196,11 @@ export function ContentAutomationPanel({ sites }: { sites: WordPressSite[] }) {
       <div><Label className="text-xs">{t("auto.destino")}</Label><Select value={form.publishMode} onValueChange={(publishMode) => setForm({ ...form, publishMode: publishMode as ContentAutomationPublishMode })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="draft">{t("auto.salvarRascunho")}</SelectItem><SelectItem value="publish">{t("auto.publicarAutomatico")}</SelectItem></SelectContent></Select></div>
       <div><Label className="text-xs">{t("auto.nicho")}</Label><Input value={form.niche} onChange={(e) => setForm({ ...form, niche: e.target.value })} placeholder={t("auto.exemploNicho")} /></div>
       <div><Label className="text-xs">{t("auto.categorias")}</Label><Input value={form.categories} onChange={(e) => setForm({ ...form, categories: e.target.value })} placeholder={t("auto.exemploCategorias")} /></div>
+      {form.publishMode === "publish" && <div className="md:col-span-2 space-y-1.5">
+        <Label className="text-xs">{t("auto.divulgarNasRedes")}</Label>
+        <p className="text-[11px] text-muted-foreground">{t("auto.divulgarExplica")}</p>
+        <AccountSelector selectedIds={shareAccountIds} onChange={setShareAccountIds} />
+      </div>}
       <div className="md:col-span-2 flex flex-wrap gap-2 items-end"><div className="flex gap-2"><Button type="button" size="sm" variant={form.mode === "interval" ? "default" : "outline"} onClick={() => setForm({ ...form, mode: "interval" })}>{t("auto.intervalo")}</Button><Button type="button" size="sm" variant={form.mode === "fixed" ? "default" : "outline"} onClick={() => setForm({ ...form, mode: "fixed" })}>{t("auto.horariosFixos")}</Button></div>
       {form.mode === "interval" ? <Input className="max-w-48" value={form.intervalMinutes} onChange={(e) => setForm({ ...form, intervalMinutes: e.target.value })} placeholder={t("auto.exemploIntervalo")} /> : <Input className="max-w-64" value={form.times} onChange={(e) => setForm({ ...form, times: e.target.value })} placeholder="08:00,12:00,18:00" />}
       <Button size="sm" disabled={saving} onClick={create}>{saving ? t("comum.salvando") : t("auto.ativarRegra")}</Button></div>
@@ -205,7 +215,7 @@ export function ContentAutomationPanel({ sites }: { sites: WordPressSite[] }) {
             <Switch checked={rule.enabled} disabled={togglingRuleId === rule.id} onCheckedChange={(enabled) => void toggle(rule, enabled)} aria-label={rule.enabled ? t("auto.pausarRegra") : t("auto.ativarRegra")} />
             <div className="flex-1 min-w-0">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><p className="font-medium">{rule.name}</p><span className={`inline-flex items-center gap-1 font-medium ${state.tone}`}><StateIcon className={`w-3.5 h-3.5 ${rule.runRequestedAt ? "animate-spin" : ""}`} />{state.label}</span></div>
-              <p className="text-muted-foreground mt-1">{rule.siteLabel || rule.siteId} · {rule.categories.join(", ")} · {scheduleLabel(t, rule)} · {rule.publishMode === "publish" ? t("auto.publicacaoAutomatica") : t("auto.rascunho")}</p>
+              <p className="text-muted-foreground mt-1">{rule.siteLabel || rule.siteId} · {rule.categories.join(", ")} · {scheduleLabel(t, rule)} · {rule.publishMode === "publish" ? t("auto.publicacaoAutomatica") : t("auto.rascunho")}{rule.shareAccountIds?.length ? ` · ${t("auto.divulgaEm", { n: rule.shareAccountIds.length })}` : ""}</p>
             </div>
             <div className="flex items-center gap-1">
               <Button variant="outline" size="sm" className="h-8 gap-1" disabled={!rule.enabled || runningRuleId === rule.id || Boolean(rule.runRequestedAt)} onClick={() => void runNow(rule)}><Play className="w-3.5 h-3.5" /><span className="hidden sm:inline">{t("auto.executarAgora")}</span></Button>
