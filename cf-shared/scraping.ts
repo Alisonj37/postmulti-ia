@@ -105,7 +105,9 @@ async function searchFirecrawl(query: string, key: string, topic: SearchTopic): 
   const res = await fetchWithTimeout("https://api.firecrawl.dev/v1/search", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ query, scrapeOptions: { formats: ["markdown"] } }),
+    // limit 5: a busca do Firecrawl cobra por página baixada; 5 fontes bastam
+    // para embasar um artigo e custam metade do padrão.
+    body: JSON.stringify({ query, limit: 5, scrapeOptions: { formats: ["markdown"] } }),
   });
   const data = (await res.json()) as { success?: boolean; error?: string; data?: { title?: string; url: string; markdown?: string; description?: string }[] };
   if (!res.ok || !data.success) throw new Error(data.error || `Firecrawl erro ${res.status}`);
@@ -166,7 +168,7 @@ async function searchExa(query: string, key: string, topic: SearchTopic): Promis
   const res = await fetchWithTimeout("https://api.exa.ai/search", {
     method: "POST",
     headers: { "x-api-key": key, "Content-Type": "application/json" },
-    body: JSON.stringify({ query, contents: { text: true }, ...(category ? { category } : {}) }),
+    body: JSON.stringify({ query, numResults: 5, contents: { text: true }, ...(category ? { category } : {}) }),
   });
   const data = (await res.json()) as { error?: string; results?: { title?: string; url: string; text?: string }[] };
   if (!res.ok) throw new Error(data.error || `Exa erro ${res.status}`);
@@ -208,7 +210,11 @@ export async function searchQuery(
 }
 
 /** Try providers in order (skipping ones without a configured key) until one succeeds. Jina always has a turn since it works keyless. */
-export async function extractAuto(url: string, keys: ScrapeKeys): Promise<ScrapeResult> {
+export async function extractAuto(
+  url: string,
+  keys: ScrapeKeys,
+  aoFalhar?: (provider: Provider, erro: unknown) => void,
+): Promise<ScrapeResult> {
   let lastErr: unknown;
   for (const p of PROVIDERS) {
     if (p !== "jina" && !keys[p]) continue;
@@ -216,12 +222,18 @@ export async function extractAuto(url: string, keys: ScrapeKeys): Promise<Scrape
       return await extractUrl(p, url, keys);
     } catch (e) {
       lastErr = e;
+      aoFalhar?.(p, e);
     }
   }
   throw lastErr instanceof Error ? lastErr : new Error("Nenhum provedor de scraping disponível");
 }
 
-export async function searchAuto(query: string, keys: ScrapeKeys, topic: SearchTopic = "web"): Promise<SearchResultItem[]> {
+export async function searchAuto(
+  query: string,
+  keys: ScrapeKeys,
+  topic: SearchTopic = "web",
+  aoFalhar?: (provider: Provider, erro: unknown) => void,
+): Promise<SearchResultItem[]> {
   let lastErr: unknown;
   for (const p of PROVIDERS) {
     // Unlike extract, Jina's Search endpoint always requires a key too — skip it here instead of a doomed request.
@@ -230,6 +242,7 @@ export async function searchAuto(query: string, keys: ScrapeKeys, topic: SearchT
       return await searchQuery(p, query, keys, topic);
     } catch (e) {
       lastErr = e;
+      aoFalhar?.(p, e);
     }
   }
   throw lastErr instanceof Error

@@ -3,7 +3,8 @@
 // (managed in Settings), same pattern as generate-image.ts. Route: /api/scrape
 
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
-import { extractUrl, searchQuery, extractAuto, searchAuto, PROVIDERS, type ScrapeKeys, type Provider, type SearchTopic } from "../../cf-shared/scraping";
+import { extrairEconomizando, pesquisarEconomizando } from "../../cf-shared/economiaDeScraping";
+import { extractUrl, searchQuery, PROVIDERS, type ScrapeKeys, type Provider, type SearchTopic } from "../../cf-shared/scraping";
 
 type Env = AcessoEnv;
 
@@ -51,7 +52,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     }
 
     if (mode === "extract") {
-      const result = isProvider(body.provider) ? await extractUrl(body.provider, target, keys) : await extractAuto(target, keys);
+      const result = isProvider(body.provider) ? await extractUrl(body.provider, target, keys) : await extrairEconomizando(kv ?? undefined, target, keys);
       return json({ ok: true, result });
     }
 
@@ -59,7 +60,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       body.topic === "news" || body.topic === "finance" ? body.topic : "web";
     const results = isProvider(body.provider)
       ? await searchQuery(body.provider, target, keys, topic)
-      : await searchAuto(target, keys, topic);
+      : (await pesquisarEconomizando(kv ?? undefined, target, keys, topic)).results;
     return json({ ok: true, results });
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : "Erro desconhecido" }, 500);
