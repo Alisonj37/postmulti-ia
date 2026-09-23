@@ -264,3 +264,38 @@ export function promptDeImagem(tema: string, angulo: string): string {
     "Não escreva nenhum texto, letra ou logotipo na imagem.",
   ].join(" ");
 }
+
+// ─────────────── FORMATO DA IMAGEM POR REDE ───────────────
+
+export type FormatoImagem = "1:1" | "4:5" | "9:16" | "16:9" | "2:3";
+
+/**
+ * O formato em que cada rede mostra a imagem do post sem cortar:
+ * Instagram e Facebook no retrato 4:5 (ocupa mais tela no feed), LinkedIn no
+ * quadrado, TikTok e Pinterest em pé, X e YouTube deitados.
+ */
+export const FORMATO_DA_REDE: Record<SocialChannel, FormatoImagem> = {
+  instagram: "4:5",
+  facebook: "4:5",
+  linkedin: "1:1",
+  tiktok: "9:16",
+  youtube: "16:9",
+  x: "16:9",
+  pinterest: "2:3",
+};
+
+export type GeradorDeImagem = "cloudflare" | "seedream" | "kie";
+
+/**
+ * O Seedream só gera 1:1, 4:5, 9:16 e 16:9. O 2:3 do Pinterest cai no 9:16,
+ * o mais próximo em pé.
+ */
+export function formatoParaGerador(formato: FormatoImagem, gerador: GeradorDeImagem): FormatoImagem {
+  if (gerador === "seedream" && formato === "2:3") return "9:16";
+  return formato;
+}
+
+/** Posts sem imagem: nenhum post é agendado só com texto. */
+export function postsSemImagem<T extends { imageUrl?: string }>(posts: T[]): T[] {
+  return posts.filter((p) => !p.imageUrl);
+}

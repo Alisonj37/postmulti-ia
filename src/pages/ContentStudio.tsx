@@ -14,7 +14,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   Store, Loader2, Sparkles, Send, Globe, Link2, AlertTriangle, Check, Plus, Trash2, Info, ChevronDown, ScanSearch,
-  Search, ShieldAlert, Share2, Video, BarChart3, Image as ImageIcon, PenLine, Layers, Settings2,
+  Search, ShieldAlert, Share2, Video, BarChart3, Image as ImageIcon, PenLine, Layers, Settings2, FileText,
 } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
@@ -71,6 +71,7 @@ import { ContentAutomationPanel } from "@/components/content-studio/ContentAutom
 import { ContentBatchPanel } from "@/components/content-studio/ContentBatchPanel";
 import { ContentImageRecoveryPanel } from "@/components/content-studio/ContentImageRecoveryPanel";
 import { ContentStrategyPanel } from "@/components/content-studio/ContentStrategyPanel";
+import { ArtigosPublicadosPanel } from "@/components/content-studio/ArtigosPublicadosPanel";
 import { ContentAdvancedAuthoringPanel } from "@/components/content-studio/ContentAdvancedAuthoringPanel";
 import { ContentMediaCenterPanel } from "@/components/content-studio/ContentMediaCenterPanel";
 import { ContentOperationsPanel } from "@/components/content-studio/ContentOperationsPanel";
@@ -100,6 +101,7 @@ const ABAS = [
   { id: "massa", titulo: "Produção em massa", resumo: "Automações e lotes", Icone: Layers },
   { id: "seo", titulo: "SEO e desempenho", resumo: "Estratégia e indexação", Icone: BarChart3 },
   { id: "midia", titulo: "Mídia", resumo: "Stories e imagens", Icone: ImageIcon },
+  { id: "artigos", titulo: "Artigos publicados", resumo: "Links para divulgar", Icone: FileText },
   { id: "operacoes", titulo: "Operações", resumo: "Sites e backups", Icone: Settings2 },
 ] as const;
 
@@ -794,7 +796,7 @@ export default function ContentStudio() {
       />
 
       <Tabs value={aba} onValueChange={setAba} className="space-y-5">
-        <TabsList className="grid h-auto w-full grid-cols-2 gap-2 bg-transparent p-0 lg:grid-cols-5">
+        <TabsList className="grid h-auto w-full grid-cols-2 gap-2 bg-transparent p-0 lg:grid-cols-6">
           {ABAS.map(({ id, titulo, resumo, Icone }) => (
             <TabsTrigger
               key={id}
@@ -824,6 +826,10 @@ export default function ContentStudio() {
         <TabsContent value="midia" className="mt-0 space-y-5">
           <ContentMediaCenterPanel sites={sites} modelId={modelId} />
           <ContentImageRecoveryPanel sites={sites} />
+        </TabsContent>
+
+        <TabsContent value="artigos" className="mt-0 space-y-5">
+          <ArtigosPublicadosPanel />
         </TabsContent>
 
         <TabsContent value="operacoes" className="mt-0 space-y-5">
