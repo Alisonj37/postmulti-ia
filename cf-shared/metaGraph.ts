@@ -375,6 +375,69 @@ export async function sendInstagramDirectMessage(
   });
 }
 
+/**
+ * Responde em privado a quem comentou — o jeito que a Meta permite para o
+ * "comentário vira DM".
+ *
+ * `sendInstagramDirectMessage` endereça a DM pelo id da PESSOA, e isso só é
+ * aceito dentro das 24 horas depois de a própria pessoa ter mandado mensagem
+ * para a conta. Quem acabou de comentar num post quase nunca mandou — então a
+ * Meta recusava e a automação não entregava nada. A Resposta Privada endereça
+ * pelo id do COMENTÁRIO: é aceita até 7 dias depois dele, uma vez por
+ * comentário, sem a pessoa ter escrito antes.
+ */
+export async function sendInstagramPrivateReply(
+  igUserId: string,
+  commentId: string,
+  message: string,
+  pageAccessToken: string,
+): Promise<Record<string, unknown>> {
+  return graphPost(`${igUserId}/messages`, {
+    recipient: JSON.stringify({ comment_id: commentId }),
+    message: JSON.stringify({ text: message }),
+    access_token: pageAccessToken,
+  });
+}
+
+/**
+ * Inscreve a Página no webhook do aplicativo.
+ *
+ * Configurar o webhook no painel da Meta NÃO basta: sem esta inscrição por
+ * Página, nenhum evento de comentário daquela conta chega ao PostMulti IA, e a
+ * automação fica esperando para sempre sem erro nenhum. Exige a permissão
+ * `pages_manage_metadata`.
+ */
+export async function subscribePageToWebhooks(pageId: string, pageAccessToken: string): Promise<Record<string, unknown>> {
+  return graphPost(`${pageId}/subscribed_apps`, {
+    subscribed_fields: "feed",
+    access_token: pageAccessToken,
+  });
+}
+
+export interface InscricaoNoWebhook {
+  ok: boolean;
+  /** O motivo da Meta, em texto, quando não deu certo. */
+  erro?: string;
+}
+
+/**
+ * `subscribePageToWebhooks`, mas SEM LANÇAR.
+ *
+ * Quem chama é a hora de conectar a conta. Se a inscrição falhar — token sem
+ * `pages_manage_metadata`, por exemplo —, a conta tem que ser salva mesmo
+ * assim: publicar não depende de webhook. O erro volta para a tela dizer ao
+ * dono por que o "comentário vira DM" não vai disparar.
+ */
+export async function inscreverNoWebhook(pageId: string | undefined, pageAccessToken: string | undefined): Promise<InscricaoNoWebhook> {
+  if (!pageId || !pageAccessToken) return { ok: false, erro: "Conta sem Página ou sem token." };
+  try {
+    await subscribePageToWebhooks(pageId, pageAccessToken);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, erro: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 /** Publish to one or more Meta targets, isolating errors per-target. */
 export async function publishToMetaTargets(
   body: MetaPublishBody,

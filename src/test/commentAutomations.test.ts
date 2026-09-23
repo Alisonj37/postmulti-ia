@@ -2,9 +2,11 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { KVNamespace } from "../../cf-shared/kvStore";
 
 const sendInstagramDirectMessageMock = vi.fn();
+const sendInstagramPrivateReplyMock = vi.fn();
 
 vi.mock("../../cf-shared/metaGraph", () => ({
   sendInstagramDirectMessage: (...args: unknown[]) => sendInstagramDirectMessageMock(...args),
+  sendInstagramPrivateReply: (...args: unknown[]) => sendInstagramPrivateReplyMock(...args),
 }));
 
 const {
@@ -15,6 +17,7 @@ const {
   deleteCommentRule,
   handleIncomingComment,
   processDueDms,
+  ATRASO_MAXIMO_MIN,
 } = await import("../../cf-shared/commentAutomations");
 type CommentRule = Awaited<ReturnType<typeof loadCommentRules>>[number];
 
@@ -56,6 +59,7 @@ async function seedMetaAccount(kv: KVNamespace, overrides: Record<string, unknow
 
 beforeEach(() => {
   sendInstagramDirectMessageMock.mockReset();
+  sendInstagramPrivateReplyMock.mockReset();
   vi.useRealTimers();
 });
 
@@ -126,15 +130,20 @@ describe("createCommentRule / setCommentRuleActive / deleteCommentRule", () => {
 });
 
 describe("handleIncomingComment", () => {
-  it("sends the DM immediately when delayMinutes is 0 and the keyword matches (contains)", async () => {
+  it("responde em privado AO COMENTÁRIO quando o atraso é 0 e a palavra casa", async () => {
+    // Este teste já exigiu a DM endereçada à PESSOA ("user-9"). Era o
+    // defeito: a Meta só aceita isso dentro de 24h depois de a pessoa ter
+    // escrito para a conta, e quem só comentou quase nunca escreveu. A
+    // Resposta Privada vai pelo id do comentário.
     const kv = fakeKV();
     await saveCommentRules(kv, [rule()]);
     await seedMetaAccount(kv);
-    sendInstagramDirectMessageMock.mockResolvedValue({});
+    sendInstagramPrivateReplyMock.mockResolvedValue({});
 
     await handleIncomingComment(kv, { igUserId: "ig-123", commentId: "c1", commentText: "eu quero saber mais", commenterId: "user-9" });
 
-    expect(sendInstagramDirectMessageMock).toHaveBeenCalledWith("ig-123", "user-9", "Aqui está o link!", "token-abc");
+    expect(sendInstagramPrivateReplyMock).toHaveBeenCalledWith("ig-123", "c1", "Aqui está o link!", "token-abc");
+    expect(sendInstagramDirectMessageMock).not.toHaveBeenCalled();
     const rules = await loadCommentRules(kv);
     expect(rules[0].runs).toBe(1);
     expect(rules[0].last_run).not.toBeNull();
@@ -175,13 +184,13 @@ describe("handleIncomingComment", () => {
     const kv = fakeKV();
     await saveCommentRules(kv, [rule({ matchType: "exact", keywords: ["quero"] })]);
     await seedMetaAccount(kv);
-    sendInstagramDirectMessageMock.mockResolvedValue({});
+    sendInstagramPrivateReplyMock.mockResolvedValue({});
 
     await handleIncomingComment(kv, { igUserId: "ig-123", commentId: "c1", commentText: "eu quero saber mais", commenterId: "user-9" });
-    expect(sendInstagramDirectMessageMock).not.toHaveBeenCalled();
+    expect(sendInstagramPrivateReplyMock).not.toHaveBeenCalled();
 
     await handleIncomingComment(kv, { igUserId: "ig-123", commentId: "c2", commentText: "Quero", commenterId: "user-9" });
-    expect(sendInstagramDirectMessageMock).toHaveBeenCalledTimes(1);
+    expect(sendInstagramPrivateReplyMock).toHaveBeenCalledTimes(1);
   });
 
   it("queues a delayed DM instead of sending it right away", async () => {
@@ -262,5 +271,94 @@ describe("processDueDms", () => {
 
   it("returns zero when kv is undefined", async () => {
     await expect(processDueDms(undefined)).resolves.toEqual({ processed: 0, remaining: 0 });
+  });
+});
+
+describe("o que a Resposta Privada exige", () => {
+  it("a DM com atraso guarda o comentário e sai como Resposta Privada", async () => {
+    const kv = fakeKV();
+    await saveCommentRules(kv, [rule({ delayMinutes: 30 })]);
+    await seedMetaAccount(kv);
+    sendInstagramPrivateReplyMock.mockResolvedValue({});
+
+    await handleIncomingComment(kv, { igUserId: "ig-123", commentId: "c7", commentText: "quero", commenterId: "user-9" });
+    const fila = JSON.parse((await kv.get("pending_dms"))!);
+    expect(fila[0].commentId).toBe("c7");
+
+    fila[0].runAt = new Date(Date.now() - 1000).toISOString();
+    await kv.put("pending_dms", JSON.stringify(fila));
+    await processDueDms(kv);
+
+    expect(sendInstagramPrivateReplyMock).toHaveBeenCalledWith("ig-123", "c7", "Aqui está o link!", "token-abc");
+    expect(sendInstagramDirectMessageMock).not.toHaveBeenCalled();
+  });
+
+  it("o mesmo comentário reentregue pela Meta não gera segunda DM", async () => {
+    // A Meta reentrega o evento quando não recebe o "ok" a tempo, e só aceita
+    // UMA Resposta Privada por comentário.
+    const kv = fakeKV();
+    await saveCommentRules(kv, [rule()]);
+    await seedMetaAccount(kv);
+    sendInstagramPrivateReplyMock.mockResolvedValue({});
+
+    const evento = { igUserId: "ig-123", commentId: "c1", commentText: "quero", commenterId: "user-9" };
+    await handleIncomingComment(kv, evento);
+    await handleIncomingComment(kv, evento);
+
+    expect(sendInstagramPrivateReplyMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("comentários diferentes da mesma pessoa recebem cada um a sua", async () => {
+    const kv = fakeKV();
+    await saveCommentRules(kv, [rule()]);
+    await seedMetaAccount(kv);
+    sendInstagramPrivateReplyMock.mockResolvedValue({});
+
+    await handleIncomingComment(kv, { igUserId: "ig-123", commentId: "c1", commentText: "quero", commenterId: "user-9" });
+    await handleIncomingComment(kv, { igUserId: "ig-123", commentId: "c2", commentText: "quero", commenterId: "user-9" });
+
+    expect(sendInstagramPrivateReplyMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("a própria conta comentando não dispara DM contra ela mesma", async () => {
+    // O dono responde "o link está na DM" embaixo do post: a palavra casa.
+    const kv = fakeKV();
+    await saveCommentRules(kv, [rule({ keywords: ["link"] })]);
+    await seedMetaAccount(kv);
+
+    await handleIncomingComment(kv, { igUserId: "ig-123", commentId: "c1", commentText: "o link está na DM", commenterId: "ig-123" });
+
+    expect(sendInstagramPrivateReplyMock).not.toHaveBeenCalled();
+    expect(sendInstagramDirectMessageMock).not.toHaveBeenCalled();
+  });
+
+  it("o atraso não passa de 6 dias — a Meta recusa Resposta Privada depois de 7", async () => {
+    const kv = fakeKV();
+    const criada = await createCommentRule(kv, {
+      name: "longa",
+      metaAccountId: "meta-1",
+      igUserId: "ig-123",
+      keywords: ["quero"],
+      dmMessage: "oi",
+      delayMinutes: 30 * 24 * 60,
+    });
+    expect(criada.delayMinutes).toBe(ATRASO_MAXIMO_MIN);
+    expect(ATRASO_MAXIMO_MIN).toBeLessThan(7 * 24 * 60);
+  });
+
+  it("item antigo da fila, sem comentário, ainda sai pelo caminho de antes", async () => {
+    // Enfileirado antes desta versão: não há comment_id para usar.
+    const kv = fakeKV();
+    await saveCommentRules(kv, [rule()]);
+    await seedMetaAccount(kv);
+    await kv.put("pending_dms", JSON.stringify([
+      { id: "dm-1", ruleId: "r1", igUserId: "ig-123", recipientId: "user-1", message: "m", runAt: new Date(Date.now() - 1000).toISOString(), createdAt: new Date().toISOString() },
+    ]));
+    sendInstagramDirectMessageMock.mockResolvedValue({});
+
+    await processDueDms(kv);
+
+    expect(sendInstagramDirectMessageMock).toHaveBeenCalledWith("ig-123", "user-1", "m", "token-abc");
+    expect(sendInstagramPrivateReplyMock).not.toHaveBeenCalled();
   });
 });
