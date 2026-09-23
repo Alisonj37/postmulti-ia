@@ -4,7 +4,7 @@
 
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { contarPublicacao, recusaDePublicacao } from "../../cf-shared/travaDeLimite";
-import { publishToYouTube, setYouTubeThumbnail, type YouTubeAccount as YouTubeApiAccount } from "../../cf-shared/youtubeApi";
+import { iniciarEnvioDireto, publishToYouTube, setYouTubeThumbnail, type YouTubeAccount as YouTubeApiAccount } from "../../cf-shared/youtubeApi";
 import { readList, type KVNamespace } from "../../cf-shared/kvStore";
 import { recordHistory as appendHistory } from "../../cf-shared/historyStore";
 
@@ -40,6 +40,17 @@ function json(payload: unknown, status = 200): Response {
 }
 
 interface PublishBody {
+  /**
+   * Sem ação: o caminho antigo, em que o servidor baixa `videoUrl`.
+   * "iniciar": abre a sessão para o navegador mandar o arquivo direto ao YouTube.
+   * "concluir": o navegador terminou o envio — registra e conta a publicação.
+   */
+  action?: "iniciar" | "concluir";
+  contentType?: string;
+  tamanho?: number;
+  videoId?: string;
+  /** Em "concluir", o motivo quando o envio do navegador falhou. */
+  error?: string;
   accountId?: string;
   videoUrl?: string;
   title?: string;
@@ -81,8 +92,8 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   const body = (await request.json().catch(() => ({}))) as PublishBody;
   if (!body.accountId) return json({ error: "accountId é obrigatório" }, 400);
-  if (!body.videoUrl) return json({ error: "videoUrl é obrigatório" }, 400);
   if (!body.title) return json({ error: "title é obrigatório" }, 400);
+  if (!body.action && !body.videoUrl) return json({ error: "videoUrl é obrigatório" }, 400);
 
   let account: StoredYouTubeAccount;
   try {
@@ -93,12 +104,78 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   const apiAccount: YouTubeApiAccount = { clientId: account.clientId, clientSecret: account.clientSecret, refreshToken: account.refreshToken };
 
+  // ── ENVIO DIRETO DO NAVEGADOR ─────────────────────────────────────────
+  //
+  // O arquivo do aparelho vai do navegador direto ao Google. Aqui só passa o
+  // que exige segredo (abrir a sessão) e o que exige registro (histórico e
+  // teto do plano). Ver `iniciarEnvioDireto`.
+  if (body.action === "iniciar") {
+    // O teto do plano é conferido ANTES de o cliente gastar minutos enviando
+    // um vídeo que seria recusado no fim.
+    const recusa = await recusaDePublicacao(kv, identidade, ["youtube"]);
+    if (recusa) return recusa;
+    try {
+      const { uploadUrl } = await iniciarEnvioDireto(
+        apiAccount,
+        {
+          title: body.title,
+          description: body.description,
+          tags: body.tags,
+          privacyStatus: body.privacyStatus,
+          scheduledAt: body.scheduledAt,
+          contentType: String(body.contentType || ""),
+          tamanho: Number(body.tamanho),
+        },
+        new URL(request.url).origin,
+      );
+      return json({ ok: true, uploadUrl });
+    } catch (e) {
+      return json({ error: e instanceof Error ? e.message : "Erro ao iniciar o envio" }, 502);
+    }
+  }
+
+  if (body.action === "concluir") {
+    if (body.error || !body.videoId) {
+      await appendHistory(kv, HISTORY_KEY, {
+        id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        accountId: body.accountId,
+        accountLabel: account.label,
+        title: body.title,
+        scheduledAt: body.scheduledAt,
+        error: body.error || "O envio terminou sem o id do vídeo.",
+        createdAt: new Date().toISOString(),
+      });
+      return json({ ok: true });
+    }
+    let thumbnailError: string | undefined;
+    if (body.thumbnailUrl) {
+      try {
+        await setYouTubeThumbnail(apiAccount, body.videoId, body.thumbnailUrl);
+      } catch (e) {
+        thumbnailError = e instanceof Error ? e.message : "Erro ao enviar a capa";
+      }
+    }
+    const url = `https://www.youtube.com/watch?v=${body.videoId}`;
+    await appendHistory(kv, HISTORY_KEY, {
+      id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      accountId: body.accountId,
+      accountLabel: account.label,
+      title: body.title,
+      scheduledAt: body.scheduledAt,
+      videoId: body.videoId,
+      url,
+      createdAt: new Date().toISOString(),
+    });
+    await contarPublicacao(kv, identidade, ["youtube"]);
+    return json({ ok: true, videoId: body.videoId, url, thumbnailError });
+  }
+
   try {
     const recusa = await recusaDePublicacao(kv, identidade, ["youtube"]);
     if (recusa) return recusa;
 
     const result = await publishToYouTube(apiAccount, {
-      videoUrl: body.videoUrl,
+      videoUrl: body.videoUrl as string,
       title: body.title,
       description: body.description,
       tags: body.tags,

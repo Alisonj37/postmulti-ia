@@ -25,6 +25,7 @@ import { invokeEdgeFunction, type GenerateHashtagsResponse } from "@/services/ed
 import AccountSelector from "@/components/AccountSelector";
 import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit, postTypeLabel, platformLabel, hasPostTypes } from "@/components/PostTypeSelector";
 import { applyInference, detectMediaKind, inferPostTypes, looksLikeVideoUrl } from "../../cf-shared/postTypeInference";
+import { precisaHospedar } from "@/lib/hospedagemDaMidia";
 import { firstBlocker, hasBlockers, runComposePreflight } from "../../cf-shared/composePreflight";
 import ImageGeneratorPanel from "@/components/ImageGeneratorPanel";
 import CarouselBuilder, { type CarouselSlide } from "@/components/CarouselBuilder";
@@ -464,11 +465,33 @@ export default function Compose() {
       // O arquivo local vira URL quando há mais de um lote — e também quando
       // há destino direto: a API oficial da Meta e do YouTube busca a mídia por
       // link, não recebe o arquivo daqui.
-      if (sharedFile && (batches.length > 1 || directSelected.length > 0)) {
+      //
+      // A EXCEÇÃO É O YOUTUBE COM VÍDEO DO APARELHO: ele recebe o arquivo
+      // direto do navegador. Hospedar o vídeo antes só para ter um link fazia a
+      // publicação "sem Zernio" passar pelo armazenamento do Zernio — e um
+      // vídeo grande morria ali com "Failed to fetch", antes de chegar ao YouTube.
+      const videoLocal = sharedFile && sharedFile.type.startsWith("video/") ? sharedFile : null;
+      const temYouTubeDireto = directSelected.some((k) => k.startsWith("youtube:"));
+      const precisaDeLink = precisaHospedar({
+        temArquivo: !!sharedFile,
+        arquivoEhVideo: !!videoLocal,
+        lotesZernio: batches.length,
+        diretos: directSelected,
+      });
+      let falhaAoHospedar: string | null = null;
+      if (sharedFile && precisaDeLink) {
         setPublishStatus("Enviando mídia...");
-        sharedUrl = await uploadMedia(sharedFile);
-        sharedType = sharedFile.type.startsWith("video/") ? "video" : "image";
-        sharedFile = null;
+        try {
+          sharedUrl = await uploadMedia(sharedFile);
+          sharedType = sharedFile.type.startsWith("video/") ? "video" : "image";
+          sharedFile = null;
+        } catch (e) {
+          // Sem link, as outras redes não recebem o vídeo — mas o YouTube, que
+          // leva o arquivo direto, ainda pode. Parar tudo por causa delas
+          // jogaria fora o único destino que funcionaria.
+          if (!(videoLocal && temYouTubeDireto)) throw e;
+          falhaAoHospedar = e instanceof Error ? e.message : "falhou";
+        }
       }
 
       const publishBatch = (batch: (typeof batches)[number]) =>
@@ -498,19 +521,38 @@ export default function Compose() {
           ? [{ url: sharedUrl, type: (sharedType || (looksLikeVideoUrl(sharedUrl) ? "video" : "image")) as "image" | "video" }]
           : images.map((u) => ({ url: u, type: (looksLikeVideoUrl(u) ? "video" : "image") as "image" | "video" }));
 
+        // Com a hospedagem falha, só o YouTube segue: as outras redes diretas
+        // publicariam o texto SEM o vídeo, o que é pior que uma linha de erro.
+        const alvosDiretos = falhaAoHospedar ? directSelected.filter((k) => k.startsWith("youtube:")) : directSelected;
         const linhas = await publishToDirectTargets({
-          selected: directSelected,
+          selected: alvosDiretos,
           accounts: directAccounts,
           metaTargets: directMetaTargets,
           message: finalContent,
           media: midiaDireta,
+          videoFile: videoLocal,
           tags: hashtags.map((h) => h.replace(/^#/, "")),
           postFormat: isStory ? "story" : "feed",
           scheduledAt,
           onProgress: setPublishStatus,
         });
-        setDirectResults(linhas);
-        falhouDireto = linhas.filter((l) => !l.ok).length;
+        const puladas = directSelected
+          .filter((k) => !alvosDiretos.includes(k))
+          .map((k) => {
+            const [rede, id] = k.split(":");
+            const lista: { id: string; label: string }[] = rede === "meta" ? directAccounts.meta : directAccounts.linkedin;
+            const label = lista.find((a) => a.id === id)?.label || rede;
+            return { label, ok: false, detail: `Não consegui hospedar o vídeo para esta rede: ${falhaAoHospedar}` };
+          });
+        setDirectResults([...linhas, ...puladas]);
+        falhouDireto = linhas.filter((l) => !l.ok).length + puladas.length;
+      }
+
+      // Os perfis do Zernio também precisavam do link. Tentar de novo com o
+      // arquivo repetiria o mesmo envio que acabou de falhar.
+      if (falhaAoHospedar && batches.length > 0) {
+        toast.error(`Os perfis do Zernio não receberam o vídeo: ${falhaAoHospedar}`, { duration: 12000 });
+        return;
       }
 
       let partial = false;

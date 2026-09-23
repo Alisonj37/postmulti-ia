@@ -16,7 +16,7 @@
 // Um "publicado com sucesso" genérico escondendo uma falha é pior que o erro.
 
 import { publishToMeta, type MetaAccount } from "@/services/metaService";
-import { publishToYouTube, type YouTubeAccount } from "@/services/youtubeService";
+import { enviarVideoAoYouTube, publishToYouTube, type YouTubeAccount } from "@/services/youtubeService";
 import { publishToLinkedIn, type LinkedInAccount } from "@/services/linkedinService";
 
 export type DirectPlatform = "meta" | "youtube" | "linkedin";
@@ -46,6 +46,12 @@ export interface DirectPublishInput {
   /** Legenda / corpo do post. No YouTube vira a descrição. */
   message: string;
   media: { url: string; type: "image" | "video" }[];
+  /**
+   * O vídeo escolhido no aparelho, quando houver. O YouTube o recebe direto do
+   * navegador, em pedaços — sem precisar de link hospedado e sem o teto de
+   * ~95 MB do caminho por URL.
+   */
+  videoFile?: File | null;
   /** Só YouTube. */
   title?: string;
   tags?: string[];
@@ -118,21 +124,28 @@ export async function publishToDirectTargets(input: DirectPublishInput): Promise
       // O YouTube é o único que não aceita post sem vídeo. Recusar aqui, com a
       // linha dizendo o porquê, é melhor que deixar a API devolver um erro
       // técnico depois de o usuário ter esperado o upload.
-      if (!video) {
+      const arquivo = input.videoFile && input.videoFile.type.startsWith("video/") ? input.videoFile : null;
+      if (!video && !arquivo) {
         rows.push({ label: conta.label, ok: false, detail: "O YouTube precisa de um vídeo — este post não tem." });
         continue;
       }
 
       onProgress?.(`Enviando ao YouTube: ${conta.label} ${passo}...`);
+      const dados = {
+        accountId: id,
+        title: (input.title || message.split("\n")[0] || "").trim().slice(0, 100),
+        description: message,
+        tags: input.tags,
+        scheduledAt: input.scheduledAt,
+      };
       try {
-        const r = await publishToYouTube({
-          accountId: id,
-          videoUrl: video.url,
-          title: (input.title || message.split("\n")[0] || "").trim().slice(0, 100),
-          description: message,
-          tags: input.tags,
-          scheduledAt: input.scheduledAt,
-        });
+        // O arquivo do aparelho vai direto ao Google; o link só é usado quando
+        // não há arquivo (vídeo gerado por IA, vindo da biblioteca).
+        const r = arquivo
+          ? await enviarVideoAoYouTube(arquivo, dados, (f) =>
+              onProgress?.(`Enviando ao YouTube: ${conta.label} ${passo} — ${Math.round(f * 100)}%`),
+            )
+          : await publishToYouTube({ ...dados, videoUrl: video!.url });
         rows.push({ label: conta.label, ok: r.ok, detail: r.ok ? "Publicado" : r.error || "Erro desconhecido" });
       } catch (e) {
         rows.push({ label: conta.label, ok: false, detail: erro(e) });
