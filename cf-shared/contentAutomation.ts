@@ -36,6 +36,11 @@ export interface ContentAutomationRule {
   lastError: string | null;
   /** Set by the dashboard to make the Cron Worker run this rule on its next tick. */
   runRequestedAt?: string | null;
+  /**
+   * Contas das redes (ids do list_accounts) que recebem um post com o resumo e
+   * a imagem de cada artigo publicado. Vazio = só o site.
+   */
+  shareAccountIds?: string[];
 }
 
 export interface ContentAutomationRun {
@@ -203,4 +208,20 @@ export function isContentAutomationDue(rule: ContentAutomationRule, now = new Da
 export function nextIntervalRun(schedule: ContentAutomationSchedule, from = new Date()): string | null {
   if (schedule.mode !== "interval" || !schedule.intervalMinutes) return null;
   return new Date(from.getTime() + schedule.intervalMinutes * 60_000).toISOString();
+}
+
+
+/**
+ * O post que divulga um artigo recém-publicado: título, o resumo que a IA já
+ * escreveu para o artigo (a meta description) e o link.
+ *
+ * O resumo vem pronto do próprio artigo — pedir outro à IA só somaria custo e
+ * mais um ponto de falha para dizer a mesma coisa. Limite de 2.000 caracteres
+ * para caber em todas as redes que aceitam link no texto.
+ */
+export function textoDeDivulgacao(artigo: { title?: string; meta_description?: string }, url: string): string {
+  const titulo = String(artigo.title || "").trim();
+  const resumo = String(artigo.meta_description || "").trim();
+  const partes = [titulo, resumo && resumo !== titulo ? resumo : "", url ? `Leia completo: ${url}` : ""].filter(Boolean);
+  return partes.join("\n\n").slice(0, 2000);
 }

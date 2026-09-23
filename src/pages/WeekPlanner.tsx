@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
-import { CalendarRange, Loader2, Send, Sparkles, Trash2, ExternalLink, AlertTriangle, ChevronLeft, ChevronRight } from "lucide-react";
+import { CalendarRange, Loader2, Send, Sparkles, Trash2, ExternalLink, AlertTriangle, ChevronLeft, ChevronRight, CalendarCheck, ImageIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,12 +8,18 @@ import { cn } from "@/lib/utils";
 import ModelSelector, { getStoredModel } from "@/components/ModelSelector";
 import AccountSelector from "@/components/AccountSelector";
 import { generateRaw } from "@/services/aiService";
+import { generateAIImage } from "@/services/kieai";
 import { apiFetch } from "@/lib/apiClient";
 import { fetchAccounts, createPost, type ZernioAccount } from "@/services/lateService";
 import { groupAccountsByChannel } from "../../cf-shared/postVariants";
 import { buildSocialPostPrompt, CHANNEL_LABEL, checkChannelRules, trimToChannel, type SocialChannel } from "../../cf-shared/socialPost";
 import {
-  DEFAULT_SCHEDULE,
+  ANGULOS_DA_SEMANA,
+  diasRestantes,
+  exigeMidia,
+  gradePorFrequencia,
+  promptDeImagem,
+  type Frequencia,
   daysLeftInWeek,
   groupByDay,
   planWeek,
@@ -60,6 +66,12 @@ export default function WeekPlanner() {
   const [generating, setGenerating] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [publishStatus, setPublishStatus] = useState("");
+  // "1" = um post por dia em cada rede, de segunda a domingo; "2" = os dois
+  // horários do dia. O padrão é um por dia: é o que "publicar todo dia" quer dizer.
+  const [frequencia, setFrequencia] = useState<Frequencia>("1");
+  const [gerarImagem, setGerarImagem] = useState(true);
+  const [imagemFixa, setImagemFixa] = useState("");
+  const [progresso, setProgresso] = useState("");
 
   const weekStart = useMemo(() => {
     const d = startOfWeek(new Date());
@@ -85,12 +97,17 @@ export default function WeekPlanner() {
   const artigo = articles.find((a) => a.id === articleId);
   const channelGroups = groupAccountsByChannel(accounts, selectedAccountIds);
 
+  const grade = useMemo(() => gradePorFrequencia(frequencia), [frequencia]);
+  const restantes = diasRestantes(weekStart, new Date());
+  const postsParaEncher = Math.max(0, restantes * Number(frequencia));
+
   /**
-   * Um post por rede a partir do artigo (ou do assunto escrito à mão), cada um
-   * com a chamada que aquele canal aceita, distribuídos pelos horários livres
-   * da semana.
+   * Gera um post por rede para cada ângulo pedido e distribui pelos horários
+   * livres da semana. "Distribuir" pede um ângulo só; "Encher a semana" pede
+   * um por horário que resta — cada dia com uma abordagem diferente do mesmo
+   * assunto, e com imagem própria quando a rede exige.
    */
-  const handlePlan = async () => {
+  const gerar = async (angulos: (string | undefined)[]) => {
     if (channelGroups.length === 0) {
       toast.error("Escolha os perfis que vão receber os posts");
       return;
@@ -100,30 +117,52 @@ export default function WeekPlanner() {
       toast.error("Escolha um artigo publicado ou escreva o assunto");
       return;
     }
+    if (angulos.length === 0) {
+      toast.error("Não sobrou dia livre nesta semana. Vá para a próxima.");
+      return;
+    }
 
     setGenerating(true);
-    const itens: { id: string; channel: SocialChannel; text: string; label?: string }[] = [];
+    const itens: { id: string; channel: SocialChannel; text: string; label?: string; imageUrl?: string }[] = [];
     const falhas: string[] = [];
+    const fixa = imagemFixa.trim();
 
-    for (const group of channelGroups) {
-      try {
-        const { content } = await generateRaw(
-          buildSocialPostPrompt({
+    for (const [k, angulo] of angulos.entries()) {
+      const rotulo = angulos.length > 1 ? `Post ${k + 1} de ${angulos.length}` : "Post";
+      // Uma imagem por dia, compartilhada pelas redes daquele dia.
+      let imagem: string | undefined = fixa || undefined;
+      if (!imagem && gerarImagem) {
+        setProgresso(`${rotulo}: gerando a imagem...`);
+        try {
+          imagem = await generateAIImage({ prompt: promptDeImagem(tema, angulo || ANGULOS_DA_SEMANA[0]), aspectRatio: "1:1" });
+        } catch (err) {
+          falhas.push(`Imagem do ${rotulo.toLowerCase()}: ${err instanceof Error ? err.message : "falhou"}`);
+        }
+      }
+
+      for (const group of channelGroups) {
+        setProgresso(`${rotulo}: escrevendo para ${CHANNEL_LABEL[group.channel]}...`);
+        try {
+          const resumo = assunto.trim() || tema;
+          const { content } = await generateRaw(
+            buildSocialPostPrompt({
+              channel: group.channel,
+              articleTitle: tema,
+              summary: angulo ? `${resumo}\n\nAbordagem deste post: ${angulo}` : resumo,
+              ctaUrl: artigo?.url,
+            }),
+            modelId,
+          );
+          itens.push({
+            id: `${group.channel}-${k}-${Date.now()}`,
             channel: group.channel,
-            articleTitle: tema,
-            summary: assunto.trim() || tema,
-            ctaUrl: artigo?.url,
-          }),
-          modelId,
-        );
-        itens.push({
-          id: `${group.channel}-${Date.now()}`,
-          channel: group.channel,
-          text: trimToChannel(content.trim(), group.channel),
-          label: artigo?.title || tema,
-        });
-      } catch (err) {
-        falhas.push(`${CHANNEL_LABEL[group.channel]}: ${err instanceof Error ? err.message : "falhou"}`);
+            text: trimToChannel(content.trim(), group.channel),
+            label: artigo?.title || tema,
+            imageUrl: imagem,
+          });
+        } catch (err) {
+          falhas.push(`${CHANNEL_LABEL[group.channel]}: ${err instanceof Error ? err.message : "falhou"}`);
+        }
       }
     }
 
@@ -132,18 +171,24 @@ export default function WeekPlanner() {
     const resultado = planWeek(itens, {
       weekStart,
       now: new Date(),
+      schedule: grade,
       taken: planned.map((p) => ({ channel: p.channel, at: p.at })),
     });
 
     setPlanned((prev) => [...prev, ...resultado.planned].sort((a, b) => a.at.localeCompare(b.at)));
-    setUnplaced(resultado.unplaced.map((i) => CHANNEL_LABEL[i.channel]));
+    setUnplaced([...new Set(resultado.unplaced.map((i) => CHANNEL_LABEL[i.channel]))]);
     setGenerating(false);
+    setProgresso("");
 
     if (resultado.planned.length > 0) {
       toast.success(`${resultado.planned.length} post(s) distribuído(s) na semana. Revise antes de agendar.`);
     }
     if (falhas.length > 0) toast.error(falhas.join(" · "), { duration: 12000 });
   };
+
+  const handlePlan = () => gerar([undefined]);
+  const encherSemana = () =>
+    gerar(Array.from({ length: postsParaEncher }, (_, i) => ANGULOS_DA_SEMANA[i % ANGULOS_DA_SEMANA.length]));
 
   const updatePost = (id: string, patch: Partial<PlannedPost>) => {
     setPlanned((prev) =>
@@ -163,11 +208,16 @@ export default function WeekPlanner() {
   };
 
   const noPassado = planned.filter((p) => new Date(p.at).getTime() <= Date.now());
+  const semMidia = planned.filter((p) => exigeMidia(p.channel) && !p.imageUrl);
 
   const handleSchedule = async () => {
     if (planned.length === 0) return;
     if (noPassado.length > 0) {
       toast.error(`${noPassado.length} post(s) estão com horário que já passou. Ajuste antes de agendar.`);
+      return;
+    }
+    if (semMidia.length > 0) {
+      toast.error(`${semMidia.length} post(s) de Instagram/TikTok estão sem imagem — essas redes recusam post só com texto.`);
       return;
     }
 
@@ -193,6 +243,7 @@ export default function WeekPlanner() {
           accounts: freshAccounts,
           selectedAccountIds: grupo.accountIds,
           scheduledAt: post.at,
+          ...(post.imageUrl ? { mediaUrl: post.imageUrl, mediaType: "image" } : {}),
         });
         ok++;
       } catch (err) {
@@ -288,14 +339,70 @@ export default function WeekPlanner() {
 
             <ModelSelector value={modelId} onChange={setModelId} />
 
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-foreground">Quantos posts por dia em cada rede</p>
+              <div className="grid grid-cols-2 gap-2">
+                {(["1", "2"] as Frequencia[]).map((f) => (
+                  <button
+                    key={f}
+                    type="button"
+                    onClick={() => setFrequencia(f)}
+                    className={cn(
+                      "rounded-md border px-2 py-1.5 text-xs transition-colors",
+                      frequencia === f
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "bg-accent/30 text-muted-foreground border-border hover:bg-accent/50",
+                    )}
+                  >
+                    {f === "1" ? "1 por dia" : "2 por dia"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="flex items-center gap-2 text-xs text-foreground cursor-pointer">
+                <input type="checkbox" checked={gerarImagem} onChange={(e) => setGerarImagem(e.target.checked)} />
+                <ImageIcon className="w-3.5 h-3.5" /> Gerar uma imagem com IA para cada post
+              </label>
+              <Input
+                value={imagemFixa}
+                onChange={(e) => setImagemFixa(e.target.value)}
+                placeholder="Ou cole o link de uma imagem da Biblioteca (usa a mesma em todos)"
+                className="h-8 text-xs bg-accent/30 border-border"
+              />
+              {channelGroups.some((g) => exigeMidia(g.channel)) && !gerarImagem && !imagemFixa.trim() && (
+                <p className="text-[11px] text-amber-300">
+                  Instagram e TikTok recusam post só com texto: ligue a imagem ou cole um link.
+                </p>
+              )}
+            </div>
+
+            <Button
+              onClick={encherSemana}
+              disabled={generating || channelGroups.length === 0 || postsParaEncher === 0}
+              className="w-full gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
+            >
+              {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <CalendarCheck className="w-4 h-4" />}
+              {generating
+                ? progresso || "Gerando..."
+                : postsParaEncher === 0
+                  ? "Semana sem dias livres"
+                  : `Encher a semana (${postsParaEncher} post${postsParaEncher > 1 ? "s" : ""} por rede)`}
+            </Button>
             <Button
               onClick={handlePlan}
               disabled={generating || channelGroups.length === 0}
-              className="w-full gap-2 bg-primary text-primary-foreground hover:bg-primary/90"
+              variant="outline"
+              className="w-full gap-2"
             >
-              {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-              {generating ? "Gerando e distribuindo..." : "Distribuir na semana"}
+              <Sparkles className="w-4 h-4" />
+              Distribuir só 1 post por rede
             </Button>
+            <p className="text-[11px] text-muted-foreground">
+              "Encher a semana" cria um post por dia livre, cada um com uma abordagem diferente do assunto. Nada é
+              publicado antes de você tocar em "Agendar a semana".
+            </p>
 
             {unplaced.length > 0 && (
               <div className="flex gap-2 text-xs text-amber-300 bg-amber-500/5 border border-amber-500/30 rounded-lg p-2.5">
@@ -314,8 +421,8 @@ export default function WeekPlanner() {
               {channelGroups.map((g) => (
                 <p key={g.channel} className="text-xs text-muted-foreground">
                   <span className="text-foreground">{CHANNEL_LABEL[g.channel]}</span>:{" "}
-                  {DEFAULT_SCHEDULE[g.channel].times.join(", ")}
-                  {DEFAULT_SCHEDULE[g.channel].weekdays.length === 5 ? " (dias úteis)" : ""}
+                  {grade[g.channel].times.join(", ")}
+                  {grade[g.channel].weekdays.length === 5 ? " (dias úteis)" : ""}
                 </p>
               ))}
               {channelGroups.length === 0 && (
@@ -403,6 +510,22 @@ export default function WeekPlanner() {
                           className="h-7 w-full px-2 text-xs bg-transparent border-border"
                         />
 
+                        {post.imageUrl ? (
+                          <div className="relative">
+                            <img src={post.imageUrl} alt="" className="w-full aspect-square object-cover rounded-md" />
+                            <button
+                              type="button"
+                              onClick={() => updatePost(post.id, { imageUrl: undefined })}
+                              className="absolute top-1 right-1 rounded bg-black/60 p-1 text-white"
+                              title="Tirar a imagem"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        ) : exigeMidia(post.channel) ? (
+                          <p className="text-[11px] text-red-300">{CHANNEL_LABEL[post.channel]} precisa de imagem.</p>
+                        ) : null}
+
                         <Textarea
                           value={post.text}
                           onChange={(e) => updatePost(post.id, { text: e.target.value })}
@@ -426,9 +549,15 @@ export default function WeekPlanner() {
           {planned.length > 0 && (
             <Button
               onClick={handleSchedule}
-              disabled={publishing || noPassado.length > 0}
+              disabled={publishing || noPassado.length > 0 || semMidia.length > 0}
               className="w-full gap-2 bg-secondary text-secondary-foreground hover:bg-secondary/90"
-              title={noPassado.length > 0 ? "Há posts com horário que já passou" : undefined}
+              title={
+                noPassado.length > 0
+                  ? "Há posts com horário que já passou"
+                  : semMidia.length > 0
+                    ? "Há posts de Instagram/TikTok sem imagem"
+                    : undefined
+              }
             >
               {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
               {publishing ? publishStatus || "Agendando..." : `Agendar a semana (${planned.length} posts)`}
