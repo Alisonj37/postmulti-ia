@@ -60,6 +60,40 @@ export interface DirectPublishInput {
   onProgress?: (texto: string) => void;
 }
 
+/**
+ * Até onde um vídeo JÁ HOSPEDADO vai pelo caminho do servidor.
+ *
+ * O servidor baixa o vídeo inteiro para a memória, com teto de ~95 MB. Abaixo
+ * disso é o caminho mais leve para o celular: nada passa por ele. Acima, o
+ * celular busca o vídeo e o manda direto ao YouTube — o mesmo envio em pedaços
+ * do arquivo escolhido no aparelho. A margem até os 95 MB cobre a diferença
+ * entre o tamanho informado e o que o servidor conta.
+ */
+export const LIMITE_PELO_SERVIDOR = 90 * 1024 * 1024;
+
+async function tamanhoDoLink(url: string): Promise<number | null> {
+  try {
+    const r = await fetch(url, { method: "HEAD" });
+    const n = Number(r.headers.get("content-length"));
+    return r.ok && Number.isFinite(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Traz o vídeo hospedado para o navegador. `null` quando a origem não deixa (CORS) ou a rede cai. */
+async function baixarComoArquivo(url: string): Promise<File | null> {
+  try {
+    const r = await fetch(url);
+    if (!r.ok) return null;
+    const blob = await r.blob();
+    const tipo = blob.type.startsWith("video/") ? blob.type : "video/mp4";
+    return new File([blob], url.split("/").pop()?.split("?")[0] || "video.mp4", { type: tipo });
+  } catch {
+    return null;
+  }
+}
+
 const FORMAT_LABEL: Record<string, string> = { story: "Story", reel: "Reel", feed: "Feed" };
 
 const erro = (e: unknown): string => (e instanceof Error ? e.message : "Erro desconhecido");
@@ -124,10 +158,22 @@ export async function publishToDirectTargets(input: DirectPublishInput): Promise
       // O YouTube é o único que não aceita post sem vídeo. Recusar aqui, com a
       // linha dizendo o porquê, é melhor que deixar a API devolver um erro
       // técnico depois de o usuário ter esperado o upload.
-      const arquivo = input.videoFile && input.videoFile.type.startsWith("video/") ? input.videoFile : null;
+      let arquivo = input.videoFile && input.videoFile.type.startsWith("video/") ? input.videoFile : null;
       if (!video && !arquivo) {
         rows.push({ label: conta.label, ok: false, detail: "O YouTube precisa de um vídeo — este post não tem." });
         continue;
+      }
+
+      // VÍDEO JÁ HOSPEDADO (Biblioteca, gerado por IA) E GRANDE. Sem arquivo
+      // em mãos, o caminho era sempre o do servidor, que recusa acima de
+      // ~95 MB. Tamanho desconhecido também vai pelo navegador: é o lado
+      // seguro, e se a origem não deixar baixar, cai no servidor como antes.
+      if (!arquivo && video) {
+        const tamanho = await tamanhoDoLink(video.url);
+        if (tamanho === null || tamanho > LIMITE_PELO_SERVIDOR) {
+          onProgress?.(`Preparando o vídeo para o YouTube: ${conta.label} ${passo}...`);
+          arquivo = await baixarComoArquivo(video.url);
+        }
       }
 
       onProgress?.(`Enviando ao YouTube: ${conta.label} ${passo}...`);

@@ -50,6 +50,10 @@ export const onRequest = async (context: {
   headers.set("Cache-Control", "public, max-age=31536000, immutable");
   headers.set("Access-Control-Allow-Origin", "*");
   if (!headers.has("Content-Type")) headers.set("Content-Type", "application/octet-stream");
+  // O tamanho vai sempre, inclusive no HEAD. É por ele que a publicação no
+  // YouTube decide se o vídeo cabe no caminho pelo servidor (até ~95 MB) ou
+  // se precisa ir direto do navegador.
+  headers.set("Content-Length", String(object.size));
 
   return new Response(request.method === "HEAD" ? null : object.body, { headers });
 };
