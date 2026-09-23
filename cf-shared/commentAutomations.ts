@@ -12,7 +12,7 @@
 // .github/workflows/process-comment-queue.yml.
 
 import { readList, writeList, type KVNamespace } from "./kvStore";
-import { sendInstagramDirectMessage } from "./metaGraph";
+import { sendInstagramDirectMessage, sendInstagramPrivateReply } from "./metaGraph";
 import { logStatusEvent } from "./statusStore";
 
 export type CommentMatchType = "contains" | "exact";
@@ -39,6 +39,8 @@ export interface PendingDm {
   ruleId: string;
   igUserId: string;
   recipientId: string;
+  /** O comentário que originou a DM. Ausente nos itens enfileirados antes da Resposta Privada. */
+  commentId?: string;
   message: string;
   runAt: string;
   createdAt: string;
@@ -75,6 +77,15 @@ export interface NewCommentRuleInput {
 }
 
 /** Shared create logic — used by both /api/comment-rules and (optionally) future MCP tools. */
+/**
+ * O maior atraso aceito: seis dias.
+ *
+ * A Resposta Privada da Meta só vale até 7 dias depois do comentário. Uma
+ * regra com atraso maior enfileiraria DMs que a Meta recusaria na hora de
+ * sair — com um dia de folga para o relógio do agendador.
+ */
+export const ATRASO_MAXIMO_MIN = 6 * 24 * 60;
+
 export async function createCommentRule(kv: KVNamespace, input: NewCommentRuleInput): Promise<CommentRule> {
   if (!input.name?.trim()) throw new Error("name é obrigatório");
   if (!input.igUserId) throw new Error("igUserId é obrigatório — selecione uma conta Instagram conectada em Meta Business Direto");
@@ -90,7 +101,7 @@ export async function createCommentRule(kv: KVNamespace, input: NewCommentRuleIn
     igUserId: input.igUserId,
     keywords,
     matchType: input.matchType || "contains",
-    delayMinutes: Math.max(0, input.delayMinutes ?? 0),
+    delayMinutes: Math.min(ATRASO_MAXIMO_MIN, Math.max(0, input.delayMinutes ?? 0)),
     dmMessage: input.dmMessage.trim(),
     is_active: input.is_active ?? true,
     runs: 0,
@@ -131,14 +142,27 @@ async function findMetaAccount(kv: KVNamespace, igUserId: string): Promise<MetaA
   return accounts.find((a) => a.igUserId === igUserId);
 }
 
-async function sendDmForRule(kv: KVNamespace, rule: CommentRule, recipientId: string): Promise<void> {
+/**
+ * Manda a DM de uma regra.
+ *
+ * Com o id do comentário, vai como Resposta Privada — o único jeito que a Meta
+ * aceita de escrever para quem só comentou. Sem ele (itens enfileirados antes
+ * desta versão), cai no envio antigo pelo id da pessoa, que só funciona se ela
+ * tiver mandado mensagem nas últimas 24 horas.
+ */
+async function enviar(igUserId: string, commentId: string | undefined, recipientId: string, message: string, token: string) {
+  if (commentId) return sendInstagramPrivateReply(igUserId, commentId, message, token);
+  return sendInstagramDirectMessage(igUserId, recipientId, message, token);
+}
+
+async function sendDmForRule(kv: KVNamespace, rule: CommentRule, comment: IncomingComment): Promise<void> {
   const account = await findMetaAccount(kv, rule.igUserId);
   if (!account) {
     await logStatusEvent(kv, "warning", "Comentário vira DM", `Nenhuma conta Meta com igUserId=${rule.igUserId} para a regra "${rule.name}"`);
     return;
   }
   try {
-    await sendInstagramDirectMessage(rule.igUserId, recipientId, rule.dmMessage, account.pageAccessToken);
+    await enviar(rule.igUserId, comment.commentId || undefined, comment.commenterId, rule.dmMessage, account.pageAccessToken);
     await recordRuleRun(kv, rule.id);
   } catch (err) {
     await logStatusEvent(
@@ -149,6 +173,10 @@ async function sendDmForRule(kv: KVNamespace, rule: CommentRule, recipientId: st
     );
   }
 }
+
+/** Marca de "este comentário já foi atendido". Oito dias: cobre a janela de 7 da Meta. */
+const CHAVE_ATENDIDO = (commentId: string) => `dm_comentario:${commentId}`;
+const TTL_ATENDIDO = 8 * 24 * 60 * 60;
 
 export interface IncomingComment {
   igUserId: string;
@@ -164,22 +192,37 @@ export interface IncomingComment {
  */
 export async function handleIncomingComment(kv: KVNamespace | undefined, comment: IncomingComment): Promise<void> {
   if (!kv) return;
+  // A PRÓPRIA CONTA NÃO RECEBE DM DELA MESMA. Quando o dono responde "o link
+  // está na DM" embaixo do post, a palavra-chave casa e a regra dispararia
+  // contra a própria conta.
+  if (comment.commenterId && comment.commenterId === comment.igUserId) return;
+
   const rules = (await loadCommentRules(kv)).filter((r) => r.is_active && r.igUserId === comment.igUserId);
   const matched = rules.filter((r) => matchesRule(r, comment.commentText));
   if (matched.length === 0) return;
+
+  // UM COMENTÁRIO, UMA RESPOSTA. A Meta reentrega o mesmo evento quando não
+  // recebe o "ok" a tempo, e só aceita uma Resposta Privada por comentário:
+  // sem esta marca, a segunda entrega viraria uma falha registrada no painel
+  // de status — ou, nas regras com atraso, um segundo item na fila.
+  if (comment.commentId) {
+    if (await kv.get(CHAVE_ATENDIDO(comment.commentId))) return;
+    await kv.put(CHAVE_ATENDIDO(comment.commentId), "1", { expirationTtl: TTL_ATENDIDO });
+  }
 
   const now = Date.now();
   const toQueue: PendingDm[] = [];
 
   for (const rule of matched) {
     if (rule.delayMinutes <= 0) {
-      await sendDmForRule(kv, rule, comment.commenterId);
+      await sendDmForRule(kv, rule, comment);
     } else {
       toQueue.push({
         id: `dm-${now}-${Math.random().toString(36).slice(2, 8)}`,
         ruleId: rule.id,
         igUserId: rule.igUserId,
         recipientId: comment.commenterId,
+        commentId: comment.commentId || undefined,
         message: rule.dmMessage,
         runAt: new Date(now + rule.delayMinutes * 60_000).toISOString(),
         createdAt: new Date(now).toISOString(),
@@ -215,7 +258,7 @@ export async function processDueDms(kv: KVNamespace | undefined): Promise<{ proc
     try {
       const account = await findMetaAccount(kv, item.igUserId);
       if (!account) throw new Error(`Nenhuma conta Meta com igUserId=${item.igUserId}`);
-      await sendInstagramDirectMessage(item.igUserId, item.recipientId, item.message, account.pageAccessToken);
+      await enviar(item.igUserId, item.commentId, item.recipientId, item.message, account.pageAccessToken);
       await recordRuleRun(kv, item.ruleId);
     } catch (err) {
       await logStatusEvent(

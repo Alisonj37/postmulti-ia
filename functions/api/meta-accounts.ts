@@ -9,6 +9,7 @@ import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso"
 import { recusaDeConexao } from "../../cf-shared/contasConectadas";
 import { filterAccountsByProfile, loadAssignments, resolveProfileId } from "../../cf-shared/profiles";
 import { readList, writeList, removeById, maskSecret, resolveSecret, type KVNamespace } from "../../cf-shared/kvStore";
+import { inscreverNoWebhook } from "../../cf-shared/metaGraph";
 
 type Env = AcessoEnv;
 
@@ -90,8 +91,12 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
         appId: body.appId || undefined,
       };
       await writeList(kv!, KV_KEY, [...accounts.filter((a) => a.id !== id), account]);
+      // Sem esta inscrição nenhum comentário da conta chega ao "comentário
+      // vira DM". Só faz sentido com Instagram ligado à Página.
+      const webhook = account.igUserId ? await inscreverNoWebhook(account.pageId, account.pageAccessToken) : undefined;
       return json({
         ok: true,
+        webhook,
         account: {
           ...account,
           pageAccessToken: maskSecret(account.pageAccessToken),

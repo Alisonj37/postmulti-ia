@@ -28,6 +28,7 @@ import {
   type ManagedPage,
 } from "../../cf-shared/metaOAuth";
 import { KV_KEY as META_ACCOUNTS_KEY, type MetaAccount } from "./meta-accounts";
+import { inscreverNoWebhook, type InscricaoNoWebhook } from "../../cf-shared/metaGraph";
 
 interface KVNamespaceWithTtl extends KVNamespace {
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
@@ -152,8 +153,17 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       await writeList(env.PMIA_KV, META_ACCOUNTS_KEY, next);
       await env.PMIA_KV.delete(sessionKeyFor(body.sessionKey));
 
+      // Cada Página com Instagram é inscrita no webhook. Sem isso, configurar o
+      // webhook no painel da Meta não basta: os comentários daquela conta
+      // simplesmente não chegam, e o "comentário vira DM" fica mudo sem erro.
+      const webhook: Record<string, InscricaoNoWebhook> = {};
+      for (const a of saved) {
+        if (a.igUserId) webhook[a.pageId] = await inscreverNoWebhook(a.pageId, a.pageAccessToken);
+      }
+
       return json({
         ok: true,
+        webhook,
         saved: saved.length,
         accounts: saved.map((a) => ({ ...a, pageAccessToken: maskSecret(a.pageAccessToken) })),
         missing,
