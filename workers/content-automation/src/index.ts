@@ -11,7 +11,10 @@ import {
   type ContentAutomationControls,
   type ContentAutomationRule,
   type ContentAutomationRun,
+  TRAVA_EXECUCAO_SEGUNDOS,
+  depoisDaFalha,
   textoDeDivulgacao,
+  travaDaRegra,
 } from "../../../cf-shared/contentAutomation";
 import { CONTENT_BATCHES_KEY, batchStatusFromItems, type ContentBatch } from "../../../cf-shared/contentBatch";
 import { readList, readRecord, writeList, type KVNamespace } from "../../../cf-shared/kvStore";
@@ -84,9 +87,8 @@ function runRecord(rule: ContentAutomationRule, startedAt: string, trigger: "sch
   return { id: crypto.randomUUID(), ruleId: rule.id, startedAt, finishedAt: null, status: "running", trigger };
 }
 
-function retryAt(now: Date): string {
-  return new Date(now.getTime() + 5 * 60_000).toISOString();
-}
+/** Sem pauta nova não é falha: é "não há o que escrever agora". */
+class SemPautaNova extends Error {}
 
 /**
  * Divulga o artigo publicado nas contas escolhidas: resumo + imagem destacada
@@ -139,7 +141,7 @@ async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promis
         break;
       }
     }
-    if (!candidate?.title) throw new Error("Nenhuma pauta nova encontrada: resultados recentes já foram usados.");
+    if (!candidate?.title) throw new SemPautaNova("Nenhuma pauta nova encontrada: resultados recentes já foram usados. Tenta de novo no próximo horário.");
 
     let product: { title?: string; url?: string; asin?: string } | undefined;
     if (rule.kind === "review") {
@@ -192,6 +194,8 @@ async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promis
         lastError: null,
         nextRunAt: nextIntervalRun(rule.schedule, now),
         runRequestedAt: null,
+        failedAttempts: 0,
+        retryAt: null,
         updatedAt: finished,
       },
       run: {
@@ -211,19 +215,22 @@ async function runRule(env: Env, rule: ContentAutomationRule, now: Date): Promis
   } catch (error) {
     const finished = new Date().toISOString();
     const message = error instanceof Error ? error.message : "Erro desconhecido";
+    const semPauta = error instanceof SemPautaNova;
+    const proximo = depoisDaFalha(rule, now, { semPauta });
     return {
       rule: {
         ...rule,
         lastRunAt: started,
-        lastError: message,
-        nextRunAt: retryAt(now),
+        // Sem pauta não deixa a regra "com falha" na tela: ela só esperou.
+        lastError: semPauta ? null : message,
+        ...proximo,
         runRequestedAt: null,
         updatedAt: finished,
       },
       run: {
         ...run,
         finishedAt: finished,
-        status: "failed",
+        status: semPauta ? "skipped_duplicate" : "failed",
         candidateTitle: candidate?.title,
         candidateUrl: candidate?.url,
         fingerprint: fingerprint || undefined,
@@ -344,6 +351,22 @@ async function processContentBatches(env: Env, now: Date): Promise<void> {
   }
 }
 
+/**
+ * Uma execução leva minutos e o Cron bate a cada minuto: sem trava, a mesma
+ * regra começava de novo enquanto a anterior ainda rodava — e cada começo é
+ * mais uma pesquisa paga. A trava expira sozinha se a execução morrer.
+ */
+export async function rodarComTrava(env: Env, rule: ContentAutomationRule, now: Date): Promise<RuleResult> {
+  const chave = travaDaRegra(rule.id);
+  if (await env.PMIA_KV.get(chave)) return { rule };
+  await env.PMIA_KV.put(chave, now.toISOString(), { expirationTtl: TRAVA_EXECUCAO_SEGUNDOS });
+  try {
+    return await runRule(env, rule, now);
+  } finally {
+    await env.PMIA_KV.delete?.(chave);
+  }
+}
+
 export default {
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
     // O aviso de vencimento vai por fora do bloco das automações, e nunca
@@ -361,7 +384,7 @@ export default {
       const storedRules = await readList<ContentAutomationRule>(env.PMIA_KV, CONTENT_AUTOMATION_RULES_KEY);
       const controls = (await readRecord<ContentAutomationControls>(env.PMIA_KV, CONTENT_AUTOMATION_CONTROLS_KEY)) || {};
       const rules = storedRules.map((rule) => applyContentAutomationControl(rule, controls));
-      const results = await Promise.all(rules.map((rule) => isContentAutomationDue(rule, now) ? runRule(env, rule, now) : Promise.resolve({ rule })));
+      const results = await Promise.all(rules.map((rule) => isContentAutomationDue(rule, now) ? rodarComTrava(env, rule, now) : Promise.resolve({ rule })));
 
       // A generation can take minutes. Re-read immediately before persisting so
       // a pause/edit/delete made while it ran cannot be overwritten by the old

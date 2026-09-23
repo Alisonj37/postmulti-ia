@@ -14,6 +14,8 @@ export interface KVNamespace {
    * Opcional para não quebrar nenhum chamador nem dublê de teste existente.
    */
   put(key: string, value: string, options?: { expirationTtl?: number }): Promise<void>;
+  /** Opcional pelo mesmo motivo: nem todo dublê de teste implementa. */
+  delete?(key: string): Promise<void>;
 }
 
 export async function readList<T>(kv: KVNamespace | undefined, key: string): Promise<T[]> {

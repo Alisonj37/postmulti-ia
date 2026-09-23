@@ -41,6 +41,10 @@ export interface ContentAutomationRule {
    * a imagem de cada artigo publicado. Vazio = só o site.
    */
   shareAccountIds?: string[];
+  /** Tentativas que falharam no horário atual (zera no sucesso e no próximo horário). */
+  failedAttempts?: number;
+  /** Quando a única nova tentativa do horário deve rodar; null = esperar o próximo horário. */
+  retryAt?: string | null;
 }
 
 export interface ContentAutomationRun {
@@ -75,7 +79,17 @@ export const CONTENT_AUTOMATION_RULES_KEY = "content_studio:automation_rules:v1"
 export const CONTENT_AUTOMATION_RUNS_KEY = "content_studio:automation_runs:v1";
 export const CONTENT_AUTOMATION_CONTROLS_KEY = "content_studio:automation_controls:v1";
 const HOUR_MS = 60 * 60 * 1000;
-const FAILED_RETRY_MS = 5 * 60 * 1000;
+/**
+ * No máximo DUAS execuções por horário marcado: a normal e, só se ela falhar,
+ * uma nova tentativa 10 minutos depois. Antes, uma regra com erro tentava de
+ * novo a cada 5 minutos para sempre — 288 pesquisas por dia, passando por
+ * até 4 APIs de busca cada uma — e era isso que zerava os créditos.
+ */
+export const MAX_EXECUCOES_POR_HORARIO = 2;
+export const ESPERA_NOVA_TENTATIVA_MS = 10 * 60 * 1000;
+/** Uma execução não dura mais que isto; a trava evita duas da mesma regra ao mesmo tempo. */
+export const TRAVA_EXECUCAO_SEGUNDOS = 30 * 60;
+export const travaDaRegra = (id: string) => `content_studio:automation_lock:v1:${id}`;
 
 export function applyContentAutomationControl(
   rule: ContentAutomationRule,
@@ -91,6 +105,8 @@ export function applyContentAutomationControl(
     lastError: control.lastError !== undefined ? control.lastError : rule.lastError,
     runRequestedAt: null,
     nextRunAt: null,
+    retryAt: null,
+    failedAttempts: 0,
   };
 }
 
@@ -139,6 +155,8 @@ export function mergeContentAutomationRuntime(
     lastError: executed.lastError,
     runRequestedAt: executed.runRequestedAt,
     updatedAt: executed.updatedAt,
+    failedAttempts: executed.failedAttempts,
+    retryAt: executed.retryAt,
   }, controls);
 }
 
@@ -192,17 +210,43 @@ function localTime(now: Date, zone: string): string {
   }).format(now);
 }
 
-/** Full Cron decision, including fixed slots and prompt retries after failures. */
+/**
+ * A decisão do Cron: roda no horário marcado (ou no intervalo), e a única
+ * nova tentativa do horário só quando `retryAt` chegou. Erro NÃO gera mais
+ * tentativa sozinho — quem decide se há nova tentativa é `depoisDaFalha`.
+ */
 export function isContentAutomationDue(rule: ContentAutomationRule, now = new Date()): boolean {
   // This guard must precede manual requests and failure retries. A paused rule
   // is inert regardless of what stale runtime metadata says.
   if (!rule.enabled) return false;
   if (rule.runRequestedAt) return true;
-  if (rule.lastError && (!rule.lastRunAt || now.getTime() - new Date(rule.lastRunAt).getTime() >= FAILED_RETRY_MS)) return true;
+  if (rule.retryAt) return now.getTime() >= new Date(rule.retryAt).getTime();
   if (rule.schedule.mode !== "fixed") return isDue(rule, now);
   if (!rule.schedule.times?.includes(localTime(now, rule.schedule.timezone))) return false;
   const last = rule.lastRunAt ? new Date(rule.lastRunAt) : null;
   return !last || now.getTime() - last.getTime() >= 50 * 60_000;
+}
+
+/**
+ * O que acontece depois de uma execução que não publicou.
+ *
+ * - Sem pauta nova: não é erro e não tenta de novo — pesquisar outra vez em
+ *   minutos traria as mesmas notícias. Espera o próximo horário.
+ * - Falha de verdade: uma única nova tentativa em 10 minutos. Se ela também
+ *   falhar, espera o próximo horário.
+ */
+export function depoisDaFalha(
+  rule: ContentAutomationRule,
+  now: Date,
+  motivo: { semPauta?: boolean } = {},
+): { failedAttempts: number; retryAt: string | null; nextRunAt: string | null } {
+  const tentativas = (rule.failedAttempts || 0) + 1;
+  const proximoHorario = nextIntervalRun(rule.schedule, now);
+  if (motivo.semPauta || tentativas >= MAX_EXECUCOES_POR_HORARIO) {
+    return { failedAttempts: 0, retryAt: null, nextRunAt: proximoHorario };
+  }
+  const retryAt = new Date(now.getTime() + ESPERA_NOVA_TENTATIVA_MS).toISOString();
+  return { failedAttempts: tentativas, retryAt, nextRunAt: retryAt };
 }
 
 export function nextIntervalRun(schedule: ContentAutomationSchedule, from = new Date()): string | null {

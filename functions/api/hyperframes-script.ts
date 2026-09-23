@@ -1,6 +1,7 @@
 import { DEFAULT_SERVER_MODEL } from "../../cf-shared/aiModels";
 import { generateServerText, type ServerAiVendor } from "../../cf-shared/serverAi";
-import { searchAuto, type ScrapeKeys, type SearchResultItem } from "../../cf-shared/scraping";
+import { pesquisarEconomizando } from "../../cf-shared/economiaDeScraping";
+import { type ScrapeKeys, type SearchResultItem } from "../../cf-shared/scraping";
 import { hyperframesEnabled } from "../../cf-shared/hyperframes";
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { cortarTexto, orcamentoDePalavras } from "../../cf-shared/encaixeDaNarracao";
@@ -130,7 +131,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   let researchWarning: string | undefined;
   if (research) {
     try {
-      results = (await searchAuto(topic, keys, "news")).slice(0, 6);
+      results = (await pesquisarEconomizando(kv ?? undefined, topic, keys, "news")).results.slice(0, 6);
     } catch (error) {
       researchWarning = error instanceof Error ? error.message : "Não foi possível pesquisar o tema.";
     }

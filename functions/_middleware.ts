@@ -29,7 +29,8 @@ import { chaveGuardada } from "../cf-shared/chavesDaConta";
 import { zernioProxy, unpublishPostRaw, deletePostRaw } from "../cf-shared/zernio";
 import { fetchAnalytics } from "../cf-shared/analytics";
 import { publishToMetaTargets, type MetaPostType } from "../cf-shared/metaGraph";
-import { extractAuto, searchAuto, extractUrl, searchQuery, PROVIDERS, type Provider, type ScrapeKeys, type SearchTopic } from "../cf-shared/scraping";
+import { extrairEconomizando, pesquisarEconomizando } from "../cf-shared/economiaDeScraping";
+import { extractUrl, searchQuery, PROVIDERS, type Provider, type ScrapeKeys, type SearchTopic } from "../cf-shared/scraping";
 import {
   publishToYouTube,
   deleteYouTubeVideo,
@@ -3105,7 +3106,8 @@ async function toolScrapeUrl(env: Env, args: Record<string, unknown>): Promise<u
   if (!url) throw new Error("O campo 'url' é obrigatório.");
   const keys = await getScrapeKeys(env);
   const provider = asProvider(args.provider);
-  const result = provider ? await extractUrl(provider, url, keys) : await extractAuto(url, keys);
+  // Escolha explícita chama aquela API; o modo automático pula as sem crédito.
+  const result = provider ? await extractUrl(provider, url, keys) : await extrairEconomizando(env.PMIA_KV, url, keys);
   return result;
 }
 
@@ -3115,8 +3117,15 @@ async function toolSearchWeb(env: Env, args: Record<string, unknown>): Promise<u
   const keys = await getScrapeKeys(env);
   const provider = asProvider(args.provider);
   const topic: SearchTopic = args.topic === "news" || args.topic === "finance" ? args.topic : "web";
-  const results = provider ? await searchQuery(provider, query, keys, topic) : await searchAuto(query, keys, topic);
-  return { total: results.length, results };
+  if (provider) {
+    const results = await searchQuery(provider, query, keys, topic);
+    return { total: results.length, results };
+  }
+  // Modo automático — o da automação do Content Studio: a mesma pesquisa
+  // dentro de 1 h volta do cache, sem gastar crédito, e API sem crédito sai
+  // do rodízio. Ver cf-shared/economiaDeScraping.ts.
+  const { results, fromCache } = await pesquisarEconomizando(env.PMIA_KV, query, keys, topic);
+  return { total: results.length, results, from_cache: fromCache };
 }
 
 /**
