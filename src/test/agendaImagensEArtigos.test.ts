@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FORMATO_DA_REDE, formatoParaGerador, postsSemImagem } from "../../cf-shared/weekPlan";
-import { postsAgendadosDaZernio } from "../../cf-shared/agendadosDaZernio";
+import { aindaAgendado, postsAgendadosDaZernio } from "../../cf-shared/agendadosDaZernio";
 import { juntarArtigos } from "../../cf-shared/artigosPublicados";
 
 describe("formato da imagem por rede", () => {
@@ -53,6 +53,37 @@ describe("posts já agendados na Zernio aparecem na grade", () => {
     );
     expect(r.map((x) => x.channel)).toEqual(["instagram", "x"]);
     expect(r[0].at).toBe("2026-09-24T14:00:00.000Z");
+  });
+
+  it("post já publicado não aparece como agendado — nem o que saiu numa rede e segue na fila de outra", () => {
+    const r = postsAgendadosDaZernio(
+      [
+        { _id: "pub", content: "Julien", status: "published", scheduledFor: "2026-09-22T23:13:00Z", platform: "instagram" },
+        {
+          _id: "parcial",
+          content: "Episódio 16",
+          status: "scheduled",
+          scheduledFor: "2026-09-24T12:01:00Z",
+          platforms: [
+            { platform: "instagram", status: "published" },
+            { platform: "facebook", status: "scheduled" },
+          ],
+        },
+        { _id: "rasc", content: "rascunho", status: "draft", scheduledFor: "2026-09-24T12:00:00Z", platform: "linkedin" },
+        { _id: "semdata", content: "publicado sem agendamento", status: "published", publishedAt: "2026-09-23T10:00:00Z", platform: "tiktok" },
+      ],
+      inicio,
+      fim,
+    );
+    expect(r.map((x) => `${x.channel}`)).toEqual(["facebook"]);
+  });
+
+  it("classifica os status", () => {
+    expect(aindaAgendado("scheduled")).toBe(true);
+    expect(aindaAgendado("pending")).toBe(true);
+    expect(aindaAgendado("published")).toBe(false);
+    expect(aindaAgendado("failed")).toBe(false);
+    expect(aindaAgendado("")).toBe(false);
   });
 
   it("aceita a resposta como lista pura ou vazia", () => {
