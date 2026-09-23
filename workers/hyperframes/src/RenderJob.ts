@@ -193,6 +193,12 @@ export class RenderJob extends Container<Env> {
       return new Response(null, { status: 202 });
     }
 
+    // Só existir já basta: um pedido de entrada zera o relógio de despejo do
+    // Durable Object. Ver o comentário no tratador de progresso (index.ts).
+    if (url.pathname === "/keepalive" && request.method === "POST") {
+      return new Response(null, { status: 204 });
+    }
+
     if (url.pathname === "/cancel" && request.method === "POST") {
       this.activeRender?.cancel();
       return new Response(null, { status: 204 });
