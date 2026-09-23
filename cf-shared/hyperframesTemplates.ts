@@ -425,6 +425,17 @@ export function fitNarrationDuration(
 }
 
 /**
+ * A duração que uma composição declara no elemento raiz (id="root"), ou 0.
+ * O Studio usa para abrir projetos criados fora dele (MCP) com o tempo certo.
+ */
+export function duracaoDoHtml(html: string | undefined): number {
+  const raiz = String(html || "").match(/<[^>]*\bid="root"[^>]*>/);
+  const m = (raiz ? raiz[0] : "").match(/\bdata-duration="([\d.]+)"/);
+  const n = m ? Number(m[1]) : 0;
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/**
  * Legendas que cabem no vídeo: blocos que começam depois do fim somem, e o
  * último que atravessa o fim é aparado para o fade de saída terminar dentro.
  */

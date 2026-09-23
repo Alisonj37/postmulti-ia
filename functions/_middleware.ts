@@ -4831,6 +4831,42 @@ function mcpScene(raw: unknown): TemplateSceneInput {
   };
 }
 
+/** O mesmo formato que o Studio salva (studioSnapshot), para o projeto abrir como foi criado. */
+function estadoDoStudioDoMcp(
+  templateId: string,
+  aspectRatio: string,
+  entrada: {
+    title: string;
+    subtitle?: string;
+    brand?: string;
+    cta?: string;
+    narrationUrl?: string;
+    narrationSeconds?: number;
+    musicUrl?: string;
+    timedCaptions: Array<{ texto: string; inicio: number; fim: number }>;
+    scenes: TemplateSceneInput[];
+    durationSeconds: number;
+  },
+): Record<string, unknown> {
+  return {
+    version: 1,
+    templateId,
+    aspectRatio,
+    duracao: entrada.durationSeconds,
+    title: entrada.title,
+    subtitle: entrada.subtitle || "",
+    brand: entrada.brand || "",
+    cta: entrada.cta || "",
+    narrationUrl: entrada.narrationUrl || "",
+    narrationSeconds: entrada.narrationSeconds || 0,
+    musicUrl: entrada.musicUrl || "",
+    legendasCronometradas: entrada.timedCaptions,
+    script: entrada.timedCaptions.map((c) => c.texto).join(" "),
+    scenes: entrada.scenes.map((cena) => ({ ...cena, query: cena.headline || "" })),
+    duracaoPorCena: Math.max(1, Math.round((entrada.durationSeconds / Math.max(1, entrada.scenes.length)) * 10) / 10),
+  };
+}
+
 function mcpTimedCaptions(value: unknown): Array<{ texto: string; inicio: number; fim: number }> {
   if (!Array.isArray(value)) return [];
   return value.flatMap((raw) => {
@@ -4868,7 +4904,7 @@ async function toolCreateHyperframesComposition(env: Env, origin: string, args: 
   }
 
   const narrationSeconds = Number(args.narration_seconds);
-  const html = buildComposition(templateId, {
+  const entrada = {
     title,
     subtitle: mcpText(args.subtitle),
     brand: mcpText(args.brand),
@@ -4881,7 +4917,8 @@ async function toolCreateHyperframesComposition(env: Env, origin: string, args: 
     width: dimensions.width,
     height: dimensions.height,
     durationSeconds: Math.round(durationSeconds * 10) / 10,
-  });
+  };
+  const html = buildComposition(templateId, entrada);
 
   return toolHyperframes(env, origin, "projects", "POST", {
     title,
@@ -4889,6 +4926,10 @@ async function toolCreateHyperframesComposition(env: Env, origin: string, args: 
     aspectRatio,
     fps: Number(args.fps) === 24 ? 24 : 30,
     html,
+    // O Studio remonta a tela a partir deste arquivo. Sem ele, abrir o projeto
+    // deixava a duração, as cenas e a narração que já estavam na tela — um
+    // vídeo de 30 s aparecia como 60 s, e salvar dali sobrescrevia o vídeo.
+    files: { "studio-state.json": JSON.stringify(estadoDoStudioDoMcp(templateId, aspectRatio, entrada)) },
   });
 }
 

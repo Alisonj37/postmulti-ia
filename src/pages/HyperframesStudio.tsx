@@ -47,6 +47,7 @@ import {
   assetResolutionWarning,
   buildComposition,
   fitNarrationDuration,
+  duracaoDoHtml,
   type MediaFit,
   type MediaType,
   type MotionEffect,
@@ -444,6 +445,13 @@ export default function HyperframesStudio() {
       setAspectRatio(project.aspectRatio);
       const raw = project.files?.["studio-state.json"];
       if (raw) aplicarSnapshot(JSON.parse(raw) as Record<string, unknown>);
+      else {
+        // Projeto criado fora do Studio (pelo MCP, antes de ele salvar o
+        // estado): sem isto a tela mantinha a duração do projeto anterior e
+        // mostrava 60 s para um vídeo de 30 s.
+        const segundos = duracaoDoHtml(project.html);
+        if (segundos > 0) setDuracao(Math.min(60, Math.max(2, Math.round(segundos))));
+      }
       localStorage.setItem(RECOVERY_KEY, JSON.stringify({ projectId: project.id }));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Não foi possível abrir o projeto.");
