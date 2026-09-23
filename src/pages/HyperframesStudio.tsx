@@ -204,9 +204,8 @@ export default function HyperframesStudio() {
   const quantidadeCenasProprias = Math.min(10, Math.max(1, Math.ceil(duracao / duracaoPorCena)));
   const segundosPorCenaPropria = Math.round((duracao / quantidadeCenasProprias) * 10) / 10;
 
-  // A DURAÇÃO QUE VAI SER RENDERIZADA, e não a do seletor: o template cresce o
-  // vídeo para caber a fala inteira. Usar o número do seletor no aviso seria
-  // avisar sobre um vídeo que não é o que sai.
+  // A DURAÇÃO QUE VAI SER RENDERIZADA. Hoje é a do seletor: a fala se encaixa
+  // no tempo escolhido (e não o contrário), então o vídeo nunca cresce sozinho.
   const duracaoFinal = useMemo(
     () => fitNarrationDuration(duracao, narrationSeconds, legendasCronometradas),
     [duracao, narrationSeconds, legendasCronometradas],
@@ -533,18 +532,22 @@ export default function HyperframesStudio() {
     }
     setNarrando(true);
     try {
-      const r = await generateNarration(texto, voz);
+      // O TEMPO ESCOLHIDO É A LEI: a narração é encaixada em `duracao`. Se o
+      // roteiro não couber, o servidor corta e devolve o texto que foi falado,
+      // e é ele que vira o roteiro — assim legenda, voz e texto batem.
+      const r = await generateNarration(texto, voz, duracao);
       setNarrationUrl(r.url);
       setNarrationSeconds(r.seconds);
       setLegendasCronometradas(r.captions || []);
-      // A duração final nasce da mesma medição que gerou as legendas. O pequeno
-      // respiro inclui o fade da última legenda e evita cortar a última sílaba.
-      const precisa = fitNarrationDuration(duracao, r.seconds, r.captions || []);
-      if (precisa > duracao) {
-        setDuracao(precisa);
-        toast.success(`Narração pronta (${r.seconds.toFixed(1)}s). Ajustei o vídeo para ${precisa}s e mantive todas as legendas sincronizadas.`);
+      if (r.trimmed && r.textUsed) {
+        setScript(r.textUsed);
+        toast.success(
+          `Narração pronta em ${r.seconds.toFixed(1)}s para um vídeo de ${duracao}s. O roteiro foi encurtado de ${r.wordsOriginal} para ${r.wordsUsed} palavras para caber no tempo escolhido.`,
+        );
       } else {
-        toast.success(`Narração pronta: ${r.seconds.toFixed(1)}s e ${r.captions?.length || 0} legendas sincronizadas.`);
+        toast.success(
+          `Narração pronta: ${r.seconds.toFixed(1)}s para um vídeo de ${duracao}s, com ${r.captions?.length || 0} legendas sincronizadas.`,
+        );
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Não foi possível gerar a narração.");
@@ -1820,6 +1823,14 @@ export default function HyperframesStudio() {
               {legendasCronometradas.length > 0 && (
                 <p className="text-xs text-green-500">
                   {legendasCronometradas.length} legendas sincronizadas com a fala.
+                </p>
+              )}
+              {/* A fala foi encaixada na duração da época; se a pessoa trocou o
+                  tempo depois, a sobra seria cortada ou ficaria muda. */}
+              {narrationSeconds > 0 && (narrationSeconds > duracao + 0.05 || narrationSeconds < duracao * 0.6) && (
+                <p className="text-xs text-amber-500">
+                  A narração tem {narrationSeconds.toFixed(1)}s e o vídeo {duracao}s. Gere a narração de novo para ela
+                  caber exatamente no tempo escolhido.
                 </p>
               )}
             </div>

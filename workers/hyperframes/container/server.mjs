@@ -13,7 +13,7 @@
 
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { mkdir, rm, writeFile, readFile, stat, copyFile } from "node:fs/promises";
+import { mkdir, rm, writeFile, readFile, stat, copyFile, readdir } from "node:fs/promises";
 import { createReadStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { randomUUID } from "node:crypto";
@@ -22,6 +22,9 @@ import { narrar, VOZES, VOZ_PADRAO, MAX_CARACTERES } from "./edgeTts.mjs";
 import {
   finalizeArgs,
   hyperframesArgs,
+  workersParaRender,
+  instanteDaCapa,
+  duracaoDaComposicao,
   parseFfprobe,
   probeWarnings,
   resolveRenderProfile,
@@ -304,6 +307,55 @@ async function checa(cmd, args) {
 /** Onde o Dockerfile deixa o GSAP, pronto para acompanhar cada composição. */
 const GSAP_PATH = "/app-gsap.min.js";
 
+// ── CAPA DO VÍDEO ─────────────────────────────────────────────────────
+//
+// Cada vídeo precisa de uma capa própria, com a cara do assunto. Antes o
+// RenderJob desenhava sempre o mesmo SVG azul com o título — todas as capas da
+// biblioteca iguais. Agora a capa é um QUADRO DO PRÓPRIO VÍDEO: a imagem, o
+// título e as cores que a pessoa escolheu para aquele tema.
+//
+// Ela fica FORA do diretório do job (que é apagado assim que o MP4 termina de
+// ser enviado) e o RenderJob busca em seguida por GET /cover/<jobId>. Capas
+// esquecidas somem sozinhas depois de uma hora.
+const CAPAS_DIR = path.join(TMP_ROOT, "_capas");
+const CAPA_VALIDADE_MS = 60 * 60 * 1000;
+
+function caminhoDaCapa(jobId) {
+  const seguro = String(jobId || "").replace(/[^a-zA-Z0-9_-]/g, "");
+  return seguro ? path.join(CAPAS_DIR, `${seguro}.jpg`) : null;
+}
+
+async function limparCapasAntigas() {
+  try {
+    const agora = Date.now();
+    for (const nome of await readdir(CAPAS_DIR)) {
+      const arquivo = path.join(CAPAS_DIR, nome);
+      const info = await stat(arquivo).catch(() => null);
+      if (info && agora - info.mtimeMs > CAPA_VALIDADE_MS) await rm(arquivo, { force: true }).catch(() => {});
+    }
+  } catch {
+    // Pasta ainda não existe: nada a limpar.
+  }
+}
+
+/** Melhor-esforço: sem capa, o RenderJob cai no SVG de reserva e o vídeo sai igual. */
+async function extrairCapa(videoPath, jobId, duracao) {
+  const destino = caminhoDaCapa(jobId);
+  if (!destino) return;
+  try {
+    await mkdir(CAPAS_DIR, { recursive: true });
+    await limparCapasAntigas();
+    const r = await run(
+      "ffmpeg",
+      ["-nostdin", "-hide_banner", "-loglevel", "error", "-ss", String(instanteDaCapa(duracao)), "-i", videoPath, "-frames:v", "1", "-q:v", "3", "-y", destino],
+      { timeoutMs: 30_000 },
+    );
+    if (r.code !== 0) console.warn(JSON.stringify({ event: "cover_failed", jobId, stderr: String(r.stderr || "").slice(-300) }));
+  } catch (e) {
+    console.warn(JSON.stringify({ event: "cover_failed", jobId, message: e instanceof Error ? e.message : String(e) }));
+  }
+}
+
 async function renderJob(body, aoProgredir) {
   const jobId = body.jobId || randomUUID();
   const workDir = path.join(TMP_ROOT, jobId);
@@ -366,7 +418,9 @@ async function renderJob(body, aoProgredir) {
 
     const shell = await shellPathFromImage();
     const profile = resolveRenderProfile(body.quality, body.width, body.height, body.fps);
-    const args = hyperframesArgs(profile, rawPath);
+    const workers = workersParaRender(body.attempt, Number(body.durationSeconds) || duracaoDaComposicao(body.html));
+    const args = hyperframesArgs(profile, rawPath, workers);
+    console.log(JSON.stringify({ event: "render_start", jobId, attempt: Number(body.attempt) || 0, workers: workers || "auto" }));
 
     batimento.avisar("renderizando", "rendering");
     let ultimoProgresso = 20;
@@ -414,6 +468,7 @@ async function renderJob(body, aoProgredir) {
 
     const probe = await probeOutput(outPath);
     const warnings = probeWarnings(profile, probe);
+    await extrairCapa(outPath, jobId, probe.duration);
     console.log(JSON.stringify({ event: "render_probe", jobId, profile, probe, warnings }));
 
     await stat(outPath); // confirma que o arquivo existe antes de prometer
@@ -500,7 +555,9 @@ const server = createServer(async (req, res) => {
     }
 
     try {
-      const r = await narrar(texto, String(body.voice || VOZ_PADRAO));
+      // `rate` desacelera uma fala curta demais para o tempo escolhido — ver
+      // cf-shared/encaixeDaNarracao.ts no aplicativo.
+      const r = await narrar(texto, String(body.voice || VOZ_PADRAO), undefined, body.rate);
       const measuredSeconds = await measuredAudioDuration(r.mp3);
       json(200, {
         audioBase64: r.mp3.toString("base64"),
@@ -523,6 +580,23 @@ const server = createServer(async (req, res) => {
 
   if (req.method === "GET" && req.url === "/voices") {
     json(200, { voices: Object.entries(VOZES).map(([id, nome]) => ({ id, nome })) });
+    return;
+  }
+
+  if (req.method === "GET" && req.url?.startsWith("/cover/")) {
+    const arquivo = caminhoDaCapa(decodeURIComponent(req.url.slice("/cover/".length)));
+    const info = arquivo ? await stat(arquivo).catch(() => null) : null;
+    if (!arquivo || !info) {
+      json(404, { error: "capa não encontrada" });
+      return;
+    }
+    res.writeHead(200, { "content-type": "image/jpeg", "content-length": String(info.size) });
+    try {
+      await pipeline(createReadStream(arquivo), res);
+    } finally {
+      // Entregue uma vez, não serve mais: o RenderJob já guardou no R2.
+      await rm(arquivo, { force: true }).catch(() => {});
+    }
     return;
   }
 

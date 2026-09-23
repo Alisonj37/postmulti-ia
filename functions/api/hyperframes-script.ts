@@ -3,6 +3,7 @@ import { generateServerText, type ServerAiVendor } from "../../cf-shared/serverA
 import { searchAuto, type ScrapeKeys, type SearchResultItem } from "../../cf-shared/scraping";
 import { hyperframesEnabled } from "../../cf-shared/hyperframes";
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { cortarTexto, orcamentoDePalavras } from "../../cf-shared/encaixeDaNarracao";
 
 /** O KV já no escopo da conta — é o que estas funções auxiliares recebem. */
 type KVDoPedido =
@@ -83,7 +84,7 @@ PESQUISA:
 ${sources}
 
 REGRAS:
-- Escreva entre ${Math.max(12, targetWords - 5)} e ${targetWords + 5} palavras para caber naturalmente em ${seconds} segundos.
+- Escreva NO MÁXIMO ${targetWords} palavras (ideal entre ${Math.max(1, Math.round(targetWords * 0.8))} e ${targetWords}) para a fala caber inteira em ${seconds} segundos. Passar disso corta a narração.
 - Comece com um gancho forte nos primeiros 2 segundos.
 - Explique somente fatos sustentados pela pesquisa; não invente datas, números, versões ou recursos.
 - O texto deve ser fluido, direto, claro e pronto para narração.
@@ -113,7 +114,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const topic = String(body.topic || "").replace(/\s+/g, " ").trim().slice(0, 700);
   if (!topic) return json({ error: "Informe o tema do vídeo." }, 400);
 
-  const seconds = Math.min(120, Math.max(5, Number(body.durationSeconds) || 30));
+  const seconds = Math.min(120, Math.max(3, Number(body.durationSeconds) || 30));
   const provider: ServerAiVendor = body.provider === "openrouter" ? "openrouter" : "openai";
   const research = body.research !== false;
   const keys = await storedKeys(kv);
@@ -135,7 +136,9 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     }
   }
 
-  const targetWords = Math.round(seconds * 2.25);
+  // Mesmo orçamento que a rota de narração usa para encaixar a fala: pedir e
+  // cortar pela mesma régua evita um roteiro que depois perde o final.
+  const targetWords = orcamentoDePalavras(seconds);
   try {
     const generated = await generateServerText(
       {
@@ -149,8 +152,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       provider,
     );
     const parsed = cleanJson(generated);
-    const script = String(parsed.script || "").replace(/\s+/g, " ").trim();
-    if (!script) throw new Error("O modelo respondeu sem roteiro.");
+    const bruto = String(parsed.script || "").replace(/\s+/g, " ").trim();
+    if (!bruto) throw new Error("O modelo respondeu sem roteiro.");
+    // O modelo nem sempre respeita o limite; o corte garante que o roteiro
+    // caiba no tempo escolhido antes de chegar à narração.
+    const script = cortarTexto(bruto, targetWords);
 
     return json({
       title: String(parsed.title || topic).replace(/\s+/g, " ").trim().slice(0, 120),

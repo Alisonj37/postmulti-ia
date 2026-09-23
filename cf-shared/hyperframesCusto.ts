@@ -2,11 +2,9 @@
 //
 // POR QUE ISTO EXISTE:
 //
-// A duração do vídeo cresce sozinha para caber a fala (fitNarrationDuration), e
-// isso é a decisão certa: cortar a voz no meio de uma frase é pior que um vídeo
-// mais longo. Mas a conta não some por ser certa — um roteiro comprido vira um
-// vídeo comprido, e um vídeo comprido são milhares de capturas de tela do
-// Chrome.
+// A duração do vídeo é a que a pessoa escolheu — a fala é que se encaixa nela
+// (cf-shared/encaixeDaNarracao.ts). Mas escolher 60 s ainda custa caro: um
+// vídeo comprido são milhares de capturas de tela do Chrome.
 //
 // O container derruba o render aos quatorze minutos. Antes disto, um vídeo grande
 // demais simplesmente morria lá: sem erro que explicasse, perto do fim

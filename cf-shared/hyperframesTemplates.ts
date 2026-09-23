@@ -406,24 +406,40 @@ function defaultScenes(templateId: string, input: TemplateInput): TemplateSceneI
 const num = (valor: number): string => (Number.isFinite(valor) ? valor.toFixed(3) : "0");
 
 /**
- * Uma única fonte decide quando a composição acaba: a maior entre a duração
- * pedida, a fala e o último bloco de legenda (incluindo o fade de saída).
- * Assim áudio, visual e legenda nunca recebem relógios independentes.
+ * Uma única fonte decide quando a composição acaba: a duração que a pessoa
+ * ESCOLHEU. Antes a maior entre pedido, fala e última legenda vencia — pedir
+ * 5 s com um roteiro de 20 s de fala virava um vídeo de 20 s. Agora quem se
+ * adapta é a fala (a rota de TTS corta o texto para caber, ver
+ * cf-shared/encaixeDaNarracao.ts) e o que passar do fim é descartado aqui.
+ *
+ * Os parâmetros de fala e legenda ficam na assinatura para quem já chama;
+ * eles não alongam mais o vídeo.
  */
 export function fitNarrationDuration(
   requestedSeconds: number,
-  narrationSeconds = 0,
-  timedCaptions: Array<{ inicio: number; fim: number }> = [],
+  _narrationSeconds = 0,
+  _timedCaptions: Array<{ inicio: number; fim: number }> = [],
 ): number {
   const requested = Math.max(2, Number(requestedSeconds) || 10);
-  const narration = Number.isFinite(narrationSeconds) && narrationSeconds > 0 ? narrationSeconds : 0;
-  const captionEnd = timedCaptions.reduce(
-    (latest, caption) => (Number.isFinite(caption?.fim) ? Math.max(latest, caption.fim) : latest),
-    0,
-  );
-  // O fade de saída da legenda dura 0,12 s. Arredondar para décimos preserva
-  // um final limpo e mostra uma duração estável na interface.
-  return Math.ceil(Math.max(requested, narration, captionEnd + 0.12) * 10) / 10;
+  return Math.round(requested * 10) / 10;
+}
+
+/**
+ * Legendas que cabem no vídeo: blocos que começam depois do fim somem, e o
+ * último que atravessa o fim é aparado para o fade de saída terminar dentro.
+ */
+export function legendasDentroDoTempo<T extends { texto: string; inicio: number; fim: number }>(
+  legendas: T[],
+  totalSegundos: number,
+): T[] {
+  const limite = Math.max(0, totalSegundos - 0.12);
+  const saida: T[] = [];
+  for (const c of legendas || []) {
+    if (!c || !c.texto || !(c.fim > c.inicio)) continue;
+    if (!Number.isFinite(c.inicio) || c.inicio >= limite - 0.2) continue;
+    saida.push(c.fim > limite ? { ...c, fim: limite } : c);
+  }
+  return saida.slice(0, 200);
 }
 
 function sceneTweens(scene: TemplateSceneInput, timing: SceneTiming, width: number, ultima: boolean): string[] {
@@ -661,7 +677,7 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
    * tela do celular o vídeo ocupa, e isso é escolha de proporção, não daqui.
    */
   const tamanhoLegenda = Math.round(54 * (width / 1080));
-  const cronometradas = (entrada.timedCaptions || []).filter((c) => c && c.texto && c.fim > c.inicio).slice(0, 200);
+  const cronometradas = legendasDentroDoTempo(entrada.timedCaptions || [], total);
 
   if (cronometradas.length > 0) {
     // UM ELEMENTO POR BLOCO, cada um revelado pela timeline no segundo em que
