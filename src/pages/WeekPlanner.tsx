@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { useSearchParams } from "react-router-dom";
 import { CalendarRange, Loader2, Send, Sparkles, Trash2, ExternalLink, AlertTriangle, ChevronLeft, ChevronRight, CalendarCheck, ImageIcon } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -8,7 +9,9 @@ import { cn } from "@/lib/utils";
 import ModelSelector, { getStoredModel } from "@/components/ModelSelector";
 import AccountSelector from "@/components/AccountSelector";
 import { generateRaw } from "@/services/aiService";
-import { generateAIImage } from "@/services/kieai";
+import { generateAIImage, FREE_IMAGE_MODEL, IMAGE_MODELS } from "@/services/kieai";
+import { generateBytePlusMedia } from "@/services/hyperframesService";
+import { postsAgendadosDaZernio, type JaAgendado } from "../../cf-shared/agendadosDaZernio";
 import { apiFetch } from "@/lib/apiClient";
 import { fetchAccounts, createPost, type ZernioAccount } from "@/services/lateService";
 import { groupAccountsByChannel } from "../../cf-shared/postVariants";
@@ -16,7 +19,11 @@ import { buildSocialPostPrompt, CHANNEL_LABEL, checkChannelRules, trimToChannel,
 import {
   ANGULOS_DA_SEMANA,
   diasRestantes,
-  exigeMidia,
+  FORMATO_DA_REDE,
+  formatoParaGerador,
+  postsSemImagem,
+  type FormatoImagem,
+  type GeradorDeImagem,
   gradePorFrequencia,
   promptDeImagem,
   type Frequencia,
@@ -35,6 +42,31 @@ interface PublishedArticle {
   title: string;
   url: string;
   createdAt?: string;
+  excerpt?: string;
+  imageUrl?: string;
+  origem?: string;
+}
+
+const MODELOS_KIE = IMAGE_MODELS.filter((m) => !m.free);
+
+async function gerarImagem(
+  gerador: GeradorDeImagem,
+  modeloKie: string,
+  prompt: string,
+  formato: FormatoImagem,
+): Promise<string> {
+  if (gerador === "seedream") {
+    const { job } = await generateBytePlusMedia("image", prompt, {
+      ratio: formatoParaGerador(formato, "seedream") as "1:1" | "4:5" | "9:16" | "16:9",
+    });
+    if (!job.url) throw new Error(job.error || "O Seedream não devolveu a imagem.");
+    return job.url;
+  }
+  return generateAIImage({
+    prompt,
+    model: gerador === "cloudflare" ? FREE_IMAGE_MODEL : modeloKie,
+    aspectRatio: formato,
+  });
 }
 
 const DIA_CURTO = ["seg", "ter", "qua", "qui", "sex", "sáb", "dom"];
@@ -57,6 +89,8 @@ export default function WeekPlanner() {
   const [articles, setArticles] = useState<PublishedArticle[]>([]);
   const [loadingArticles, setLoadingArticles] = useState(true);
   const [articleId, setArticleId] = useState<string>("");
+  const [params] = useSearchParams();
+  const artigoPedido = params.get("artigo");
   const [assunto, setAssunto] = useState("");
   // Abrir numa semana que já acabou não ajuda ninguém: na sexta à noite sobra
   // pouco espaço, e num domingo sobra um dia — em que o LinkedIn nem publica.
@@ -69,8 +103,13 @@ export default function WeekPlanner() {
   // "1" = um post por dia em cada rede, de segunda a domingo; "2" = os dois
   // horários do dia. O padrão é um por dia: é o que "publicar todo dia" quer dizer.
   const [frequencia, setFrequencia] = useState<Frequencia>("1");
-  const [gerarImagem, setGerarImagem] = useState(true);
+  // Todo post agendado sai com imagem. O gerador é escolha da pessoa: o da
+  // Cloudflare é grátis; Seedream e Kie.ai gastam crédito dela.
+  const [gerador, setGerador] = useState<GeradorDeImagem>("cloudflare");
+  const [modeloKie, setModeloKie] = useState(MODELOS_KIE[0]?.value || "");
   const [imagemFixa, setImagemFixa] = useState("");
+  const [jaAgendados, setJaAgendados] = useState<JaAgendado[]>([]);
+  const [agendadosVersao, setAgendadosVersao] = useState(0);
   const [progresso, setProgresso] = useState("");
 
   const weekStart = useMemo(() => {
@@ -80,6 +119,8 @@ export default function WeekPlanner() {
   }, [weekOffset]);
 
   const dias = useMemo(() => weekDays(weekStart), [weekStart]);
+  const agendadosDoDia = (i: number) =>
+    jaAgendados.filter((j) => new Date(j.at).toDateString() === dias[i].toDateString());
   const colunas = useMemo(() => groupByDay(planned, weekStart), [planned, weekStart]);
 
   useEffect(() => {
@@ -89,10 +130,37 @@ export default function WeekPlanner() {
 
     apiFetch("/api/wp-history?limit=50")
       .then((r) => (r.ok ? r.json() : { articles: [] }))
-      .then((d: { articles?: PublishedArticle[] }) => setArticles(d.articles || []))
+      .then((d: { articles?: PublishedArticle[] }) => {
+        const lista = d.articles || [];
+        setArticles(lista);
+        // Vindo de "Divulgar na Agenda" no Content Studio: o artigo já chega escolhido.
+        const achado = artigoPedido ? lista.find((a) => a.url === artigoPedido) : undefined;
+        if (achado) setArticleId(achado.id);
+      })
       .catch(() => setArticles([]))
       .finally(() => setLoadingArticles(false));
-  }, []);
+  }, [artigoPedido]);
+
+  // OS QUE JÁ ESTÃO AGENDADOS: a grade só mostrava o que ainda não tinha sido
+  // agendado — depois de tocar em "Agendar a semana" ela esvaziava e parecia
+  // que nada tinha sido marcado. Agora mostra também o que está na fila da
+  // Zernio para a semana, e esses horários contam como ocupados.
+  useEffect(() => {
+    let ativo = true;
+    const fim = new Date(weekStart);
+    fim.setDate(fim.getDate() + 7);
+    const caminho = `posts?limit=100&sortBy=date&order=asc&fromDate=${encodeURIComponent(weekStart.toISOString())}&toDate=${encodeURIComponent(fim.toISOString())}`;
+    apiFetch(`/api/late-proxy?path=${encodeURIComponent(caminho)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((dados) => {
+        if (!ativo) return;
+        setJaAgendados(postsAgendadosDaZernio(dados, weekStart, fim));
+      })
+      .catch(() => ativo && setJaAgendados([]));
+    return () => {
+      ativo = false;
+    };
+  }, [weekStart, agendadosVersao]);
 
   const artigo = articles.find((a) => a.id === articleId);
   const channelGroups = groupAccountsByChannel(accounts, selectedAccountIds);
@@ -129,21 +197,29 @@ export default function WeekPlanner() {
 
     for (const [k, angulo] of angulos.entries()) {
       const rotulo = angulos.length > 1 ? `Post ${k + 1} de ${angulos.length}` : "Post";
-      // Uma imagem por dia, compartilhada pelas redes daquele dia.
-      let imagem: string | undefined = fixa || undefined;
-      if (!imagem && gerarImagem) {
-        setProgresso(`${rotulo}: gerando a imagem...`);
+      // Uma imagem por FORMATO no dia: Instagram e Facebook dividem o 4:5, o
+      // TikTok recebe a sua em pé, o LinkedIn a quadrada. Uma imagem fixa da
+      // Biblioteca vale para todas as redes.
+      const imagensDoDia = new Map<FormatoImagem, string | undefined>();
+      const imagemPara = async (channel: SocialChannel): Promise<string | undefined> => {
+        if (fixa) return fixa;
+        const formato = FORMATO_DA_REDE[channel];
+        if (imagensDoDia.has(formato)) return imagensDoDia.get(formato);
+        setProgresso(`${rotulo}: gerando a imagem ${formato}...`);
+        let url: string | undefined;
         try {
-          imagem = await generateAIImage({ prompt: promptDeImagem(tema, angulo || ANGULOS_DA_SEMANA[0]), aspectRatio: "1:1" });
+          url = await gerarImagem(gerador, modeloKie, promptDeImagem(tema, angulo || ANGULOS_DA_SEMANA[0]), formato);
         } catch (err) {
-          falhas.push(`Imagem do ${rotulo.toLowerCase()}: ${err instanceof Error ? err.message : "falhou"}`);
+          falhas.push(`Imagem ${formato} do ${rotulo.toLowerCase()}: ${err instanceof Error ? err.message : "falhou"}`);
         }
-      }
+        imagensDoDia.set(formato, url);
+        return url;
+      };
 
       for (const group of channelGroups) {
         setProgresso(`${rotulo}: escrevendo para ${CHANNEL_LABEL[group.channel]}...`);
         try {
-          const resumo = assunto.trim() || tema;
+          const resumo = assunto.trim() || artigo?.excerpt || tema;
           const { content } = await generateRaw(
             buildSocialPostPrompt({
               channel: group.channel,
@@ -158,7 +234,7 @@ export default function WeekPlanner() {
             channel: group.channel,
             text: trimToChannel(content.trim(), group.channel),
             label: artigo?.title || tema,
-            imageUrl: imagem,
+            imageUrl: await imagemPara(group.channel),
           });
         } catch (err) {
           falhas.push(`${CHANNEL_LABEL[group.channel]}: ${err instanceof Error ? err.message : "falhou"}`);
@@ -172,7 +248,14 @@ export default function WeekPlanner() {
       weekStart,
       now: new Date(),
       schedule: grade,
-      taken: planned.map((p) => ({ channel: p.channel, at: p.at })),
+      taken: [
+        ...planned.map((p) => ({ channel: p.channel, at: p.at })),
+        ...jaAgendados.flatMap((j) =>
+          (Object.keys(CHANNEL_LABEL) as SocialChannel[]).includes(j.channel as SocialChannel)
+            ? [{ channel: j.channel as SocialChannel, at: j.at }]
+            : [],
+        ),
+      ],
     });
 
     setPlanned((prev) => [...prev, ...resultado.planned].sort((a, b) => a.at.localeCompare(b.at)));
@@ -208,7 +291,7 @@ export default function WeekPlanner() {
   };
 
   const noPassado = planned.filter((p) => new Date(p.at).getTime() <= Date.now());
-  const semMidia = planned.filter((p) => exigeMidia(p.channel) && !p.imageUrl);
+  const semMidia = postsSemImagem(planned);
 
   const handleSchedule = async () => {
     if (planned.length === 0) return;
@@ -217,7 +300,7 @@ export default function WeekPlanner() {
       return;
     }
     if (semMidia.length > 0) {
-      toast.error(`${semMidia.length} post(s) de Instagram/TikTok estão sem imagem — essas redes recusam post só com texto.`);
+      toast.error(`${semMidia.length} post(s) estão sem imagem. Todo post agendado precisa de imagem: gere de novo ou cole um link da Biblioteca.`);
       return;
     }
 
@@ -258,9 +341,11 @@ export default function WeekPlanner() {
       // Agendamento parcial não pode virar "semana pronta" na tela.
       toast.error(falhas.join(" · "), { duration: 12000 });
       if (ok > 0) toast.warning(`${ok} de ${planned.length} agendados. Os que falharam continuam na grade.`);
+      if (ok > 0) setAgendadosVersao((v) => v + 1);
       return;
     }
     toast.success(`Semana agendada: ${ok} post(s). 🗓️`);
+    setAgendadosVersao((v) => v + 1);
     setPlanned([]);
     setUnplaced([]);
   };
@@ -306,12 +391,13 @@ export default function WeekPlanner() {
                   <option key={a.id} value={a.id}>
                     {a.title}
                     {a.siteLabel ? ` · ${a.siteLabel}` : ""}
+                    {a.createdAt ? ` · ${new Date(a.createdAt).toLocaleDateString("pt-BR")}` : ""}
                   </option>
                 ))}
               </select>
             ) : (
               <p className="text-xs text-muted-foreground">
-                Nenhum artigo publicado ainda pelo Content Studio. Você pode escrever o assunto abaixo.
+                Nenhum artigo encontrado nos sites deste perfil. Você pode escrever o assunto abaixo.
               </p>
             )}
 
@@ -324,6 +410,20 @@ export default function WeekPlanner() {
               >
                 <ExternalLink className="w-3 h-3" /> abrir o artigo
               </a>
+            )}
+            {artigo && (
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(artigo.url).then(
+                    () => toast.success("Link copiado."),
+                    () => toast.error("Não consegui copiar o link."),
+                  );
+                }}
+                className="text-xs text-primary hover:underline ml-3"
+              >
+                copiar link
+              </button>
             )}
 
             <Textarea
@@ -361,21 +461,53 @@ export default function WeekPlanner() {
             </div>
 
             <div className="space-y-1.5">
-              <label className="flex items-center gap-2 text-xs text-foreground cursor-pointer">
-                <input type="checkbox" checked={gerarImagem} onChange={(e) => setGerarImagem(e.target.checked)} />
-                <ImageIcon className="w-3.5 h-3.5" /> Gerar uma imagem com IA para cada post
-              </label>
+              <p className="text-xs font-medium text-foreground flex items-center gap-1.5">
+                <ImageIcon className="w-3.5 h-3.5" /> Imagem de cada post (no formato de cada rede)
+              </p>
+              <div className="grid grid-cols-3 gap-2">
+                {([
+                  ["cloudflare", "Cloudflare (grátis)"],
+                  ["seedream", "Seedream"],
+                  ["kie", "Kie.ai"],
+                ] as [GeradorDeImagem, string][]).map(([id, nome]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setGerador(id)}
+                    className={cn(
+                      "rounded-md border px-2 py-1.5 text-xs transition-colors",
+                      gerador === id
+                        ? "bg-primary text-primary-foreground border-primary"
+                        : "bg-accent/30 text-muted-foreground border-border hover:bg-accent/50",
+                    )}
+                  >
+                    {nome}
+                  </button>
+                ))}
+              </div>
+              {gerador === "kie" && (
+                <select
+                  value={modeloKie}
+                  onChange={(e) => setModeloKie(e.target.value)}
+                  className="w-full text-xs rounded-md px-2 py-1.5 bg-accent/30 border border-border text-foreground"
+                >
+                  {MODELOS_KIE.map((m) => (
+                    <option key={m.value} value={m.value}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <p className="text-[11px] text-muted-foreground">
+                Formatos: Instagram e Facebook 4:5 · LinkedIn 1:1 · TikTok 9:16 · X 16:9 · Pinterest 2:3.
+                {gerador !== "cloudflare" && " Seedream e Kie.ai gastam o seu crédito."}
+              </p>
               <Input
                 value={imagemFixa}
                 onChange={(e) => setImagemFixa(e.target.value)}
-                placeholder="Ou cole o link de uma imagem da Biblioteca (usa a mesma em todos)"
+                placeholder="Ou cole o link de uma imagem da Biblioteca (usa a mesma em todas as redes)"
                 className="h-8 text-xs bg-accent/30 border-border"
               />
-              {channelGroups.some((g) => exigeMidia(g.channel)) && !gerarImagem && !imagemFixa.trim() && (
-                <p className="text-[11px] text-amber-300">
-                  Instagram e TikTok recusam post só com texto: ligue a imagem ou cole um link.
-                </p>
-              )}
             </div>
 
             <Button
@@ -475,7 +607,21 @@ export default function WeekPlanner() {
                     <span className="text-xs text-muted-foreground">{dia.getDate()}</span>
                   </div>
 
-                  {doDia.length === 0 && <p className="text-xs text-muted-foreground/60">vazio</p>}
+                  {doDia.length === 0 && agendadosDoDia(i).length === 0 && (
+                    <p className="text-xs text-muted-foreground/60">vazio</p>
+                  )}
+
+                  {agendadosDoDia(i).map((j) => (
+                    <div key={j.id} className="rounded-lg border border-emerald-500/40 bg-emerald-500/5 p-2 space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-medium text-foreground">
+                          {CHANNEL_LABEL[j.channel as SocialChannel] || j.channel}
+                        </span>
+                        <span className="text-[11px] text-emerald-300">agendado · {hhmm(j.at)}</span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground line-clamp-3">{j.text}</p>
+                    </div>
+                  ))}
 
                   {doDia.map((post) => {
                     const problemas = checkChannelRules(post.text, post.channel);
@@ -512,7 +658,15 @@ export default function WeekPlanner() {
 
                         {post.imageUrl ? (
                           <div className="relative">
-                            <img src={post.imageUrl} alt="" className="w-full aspect-square object-cover rounded-md" />
+                            <img
+                              src={post.imageUrl}
+                              alt=""
+                              className="w-full object-cover rounded-md"
+                              style={{ aspectRatio: FORMATO_DA_REDE[post.channel].replace(":", " / ") }}
+                            />
+                            <span className="absolute bottom-1 left-1 rounded bg-black/60 px-1 text-[10px] text-white">
+                              {FORMATO_DA_REDE[post.channel]}
+                            </span>
                             <button
                               type="button"
                               onClick={() => updatePost(post.id, { imageUrl: undefined })}
@@ -522,9 +676,9 @@ export default function WeekPlanner() {
                               <Trash2 className="w-3 h-3" />
                             </button>
                           </div>
-                        ) : exigeMidia(post.channel) ? (
-                          <p className="text-[11px] text-red-300">{CHANNEL_LABEL[post.channel]} precisa de imagem.</p>
-                        ) : null}
+                        ) : (
+                          <p className="text-[11px] text-red-300">Sem imagem — todo post agendado precisa de uma.</p>
+                        )}
 
                         <Textarea
                           value={post.text}
@@ -555,7 +709,7 @@ export default function WeekPlanner() {
                 noPassado.length > 0
                   ? "Há posts com horário que já passou"
                   : semMidia.length > 0
-                    ? "Há posts de Instagram/TikTok sem imagem"
+                    ? "Há posts sem imagem"
                     : undefined
               }
             >

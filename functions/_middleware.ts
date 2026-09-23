@@ -17,6 +17,7 @@
 // The MCP tools call the Zernio API directly (shared with the /api functions),
 // reading ZERNIO_API_KEY from a Cloudflare environment variable.
 
+import { recordHistory } from "../cf-shared/historyStore";
 import { bloquearSeNaoLiberado } from "../cf-shared/bloqueio";
 import { comLimiteDoPlano } from "../cf-shared/travaDeLimite";
 import { avaliarLimiteDeIa, avaliarLimiteDePosts, consumoDaFerramenta, lerUso, redesDaFerramenta, somarIa, somarPost } from "../cf-shared/limitesDoPlano";
@@ -1823,6 +1824,23 @@ async function toolPublishArticle(env: Env, args: Record<string, unknown>): Prom
       warnings.push(`IndexNow não enviado: ${e instanceof Error ? e.message : "erro"}`);
     }
   }
+
+  // Vai para o mesmo histórico da tela do Content Studio: sem isto, o artigo
+  // publicado pelo MCP (as rotinas diárias) não aparecia em lugar nenhum do
+  // app para ser divulgado depois.
+  await recordHistory(env.PMIA_KV, "wordpress_post_history", {
+    id: `wp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    siteId: site.id,
+    siteLabel: site.label,
+    title,
+    postId: post.id,
+    url: post.link,
+    status: post.status,
+    excerpt: args.excerpt ? String(args.excerpt).slice(0, 400) : undefined,
+    imageUrl: featuredImageUrl || undefined,
+    origem: "mcp",
+    createdAt: new Date().toISOString(),
+  });
 
   return {
     site: site.label,

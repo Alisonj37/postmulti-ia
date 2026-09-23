@@ -13,7 +13,8 @@
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { filterAccountsByProfile, loadAssignments, resolveProfileId } from "../../cf-shared/profiles";
 import { readList, type KVNamespace } from "../../cf-shared/kvStore";
-import type { WordPressSite } from "../../cf-shared/wordpress";
+import { listPosts, type WordPressSite } from "../../cf-shared/wordpress";
+import { juntarArtigos, type ArtigoDaLista } from "../../cf-shared/artigosPublicados";
 
 type Env = AcessoEnv;
 
@@ -28,6 +29,9 @@ interface WpHistoryEntry {
   scheduledAt?: string;
   createdAt?: string;
   error?: string;
+  excerpt?: string;
+  imageUrl?: string;
+  origem?: string;
 }
 
 const HISTORY_KEY = "wordpress_post_history";
@@ -64,7 +68,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   );
 
   const history = await readList<WpHistoryEntry>(kv, HISTORY_KEY);
-  const articles = history
+  const doHistorico: ArtigoDaLista[] = history
     // Tentativa que falhou não é artigo publicado, e sem URL não há o que
     // divulgar.
     .filter((h) => !h.error && h.url && h.siteId && visiveis.has(h.siteId))
@@ -76,9 +80,40 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       url: h.url as string,
       status: h.status,
       createdAt: h.createdAt,
-    }))
-    .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))
-    .slice(0, limit);
+      excerpt: h.excerpt,
+      imageUrl: h.imageUrl,
+      origem: h.origem || "content-studio",
+    }));
+
+  // DIRETO DOS SITES: artigo publicado por fora do histórico (rotinas antigas
+  // pelo MCP, plugin, painel do WordPress) também tem de aparecer para ser
+  // divulgado. Um site fora do ar não derruba a lista.
+  let doSite: ArtigoDaLista[] = [];
+  if (url.searchParams.get("sites") !== "0") {
+    const alvos = sites.filter((s) => visiveis.has(s.id)).slice(0, 20);
+    const porSite = await Promise.all(
+      alvos.map(async (site) => {
+        try {
+          const posts = await listPosts(site, { status: "publish", perPage: 10 });
+          return posts.map((p) => ({
+            id: `${site.id}-${p.id}`,
+            siteId: site.id,
+            siteLabel: site.label,
+            title: p.title || "(sem título)",
+            url: p.url,
+            status: p.status,
+            createdAt: p.date,
+            origem: "site",
+          }));
+        } catch {
+          return [];
+        }
+      }),
+    );
+    doSite = porSite.flat();
+  }
+
+  const articles = juntarArtigos(doHistorico, doSite).slice(0, limit);
 
   return json({ kvConfigured: !!kv, profileId, articles });
 };
