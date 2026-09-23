@@ -42,7 +42,20 @@ export const MAX_CARACTERES = 4000;
  * ESPERA OS DOIS FLUXOS. A metadata chega por um canal separado do áudio;
  * encerrar quando o áudio acaba corta a marcação pela metade — ou zera.
  */
-export async function narrar(texto, vozPedida = VOZ_PADRAO, timeoutMs = 60_000) {
+/**
+ * A velocidade aceita: "+15%" ou "-20%", até 50% para qualquer lado.
+ *
+ * Validada aqui porque vai direto para dentro do SSML. Qualquer coisa fora do
+ * formato vira `null` e a voz sai na velocidade normal — melhor que um pedido
+ * recusado pelo serviço.
+ */
+export function velocidadeValida(rate) {
+  const m = /^([+-])(\d{1,2})%$/.exec(String(rate || "").trim());
+  if (!m || Number(m[2]) > 50) return null;
+  return `${m[1]}${Number(m[2])}%`;
+}
+
+export async function narrar(texto, vozPedida = VOZ_PADRAO, timeoutMs = 60_000, rate = null) {
   const limpo = String(texto || "").replace(/\s+/g, " ").trim().slice(0, MAX_CARACTERES);
   if (!limpo) throw new Error("Não há texto para narrar.");
 
@@ -54,7 +67,10 @@ export async function narrar(texto, vozPedida = VOZ_PADRAO, timeoutMs = 60_000) 
       sentenceBoundaryEnabled: false,
     });
 
-    const { audioStream, metadataStream } = tts.toStream(limpo);
+    // Só passa opções quando há velocidade: a biblioteca mescla com os padrões,
+    // e um `rate: undefined` sobrescreveria o padrão e viraria "undefined" no SSML.
+    const velocidade = velocidadeValida(rate);
+    const { audioStream, metadataStream } = velocidade ? tts.toStream(limpo, { rate: velocidade }) : tts.toStream(limpo);
     const pedacos = [];
     const marcacao = [];
     audioStream.on("data", (c) => pedacos.push(c));

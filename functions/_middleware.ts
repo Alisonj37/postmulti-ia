@@ -4664,6 +4664,10 @@ export const TOOLS = [
       properties: {
         text: { type: "string", description: "Texto exato que será falado (até 4.000 caracteres)." },
         voice: { type: "string", enum: ["francisca", "antonio", "thalita"], description: "Voz pt-BR; padrão francisca." },
+        duration_seconds: {
+          type: "number",
+          description: "Duração do vídeo. Quando informada, a fala é encaixada nela: o texto que não couber é cortado (text_used devolve o que foi falado) e use a MESMA duração em create_hyperframes_composition.",
+        },
       },
       required: ["text"],
       additionalProperties: false,
@@ -5037,7 +5041,7 @@ async function executarFerramenta(env: Env, name: string, args: Record<string, u
     case "get_hyperframes_media_status":
       return toolHyperframesBytePlus(env, origin, { action: "status", jobId: args.job_id });
     case "generate_hyperframes_narration":
-      return toolHyperframesNarration(env, origin, { text: args.text, voice: args.voice });
+      return toolHyperframesNarration(env, origin, { text: args.text, voice: args.voice, ...(args.duration_seconds ? { targetSeconds: args.duration_seconds } : {}) });
     case "create_hyperframes_composition":
       return toolCreateHyperframesComposition(env, origin, args);
     case "list_accounts":

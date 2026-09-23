@@ -227,6 +227,13 @@ export interface Narration {
   voice?: string;
   captions: TimedCaption[];
   bytes: number;
+  /** O texto que foi realmente narrado (pode ter sido cortado para caber). */
+  textUsed?: string;
+  /** true quando o roteiro foi encurtado para caber na duração escolhida. */
+  trimmed?: boolean;
+  wordsOriginal?: number;
+  wordsUsed?: number;
+  targetSeconds?: number | null;
 }
 
 /** As vozes de pt-BR do Edge, confirmadas contra o serviço. */
@@ -243,11 +250,17 @@ export const VOZES_NARRACAO = [
  * falada — e é isso que permite a legenda acompanhar a voz em vez de ficar
  * parada na tela.
  */
-export async function generateNarration(text: string, voice: string): Promise<Narration> {
+export async function generateNarration(
+  text: string,
+  voice: string,
+  targetSeconds?: number,
+): Promise<Narration> {
+  // Com targetSeconds, o servidor encaixa a fala na duração escolhida: corta o
+  // que não cabe e, se sobrar tempo demais, fala um pouco mais devagar.
   const response = await apiFetch("/api/hyperframes-tts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, voice }),
+    body: JSON.stringify({ text, voice, ...(targetSeconds ? { targetSeconds } : {}) }),
   });
   const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok) throw new Error((data.error as string) || `Erro ${response.status}`);

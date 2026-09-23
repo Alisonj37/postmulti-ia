@@ -8,6 +8,7 @@ import {
   buildAdaptiveTimeline,
   buildComposition,
   fitNarrationDuration,
+  legendasDentroDoTempo,
   escapeHtml,
   imagemSegura,
 } from "../../cf-shared/hyperframesTemplates";
@@ -140,18 +141,40 @@ describe("buildComposition", () => {
     expect(html).toContain('data-duration="8"');
   });
 
-  it("nunca corta a última fala ou a última legenda", () => {
-    const captions = [{ texto: "última frase", inicio: 31.9, fim: 32.856 }];
-    const total = fitNarrationDuration(30, 32.856, captions);
-    expect(total).toBe(33);
+  it("a duração escolhida é a lei: fala e legenda longas não esticam o vídeo", () => {
+    const captions = [
+      { texto: "primeira frase", inicio: 0.2, fim: 3 },
+      { texto: "atravessa o fim", inicio: 4, fim: 6.5 },
+      { texto: "depois do fim", inicio: 7, fim: 9 },
+    ];
+    expect(fitNarrationDuration(5, 9, captions)).toBe(5);
+    expect(fitNarrationDuration(20, 9, captions)).toBe(20);
     const html = buildComposition("news-vertical-v1", {
       ...base,
-      durationSeconds: 30,
-      narrationSeconds: 32.856,
+      durationSeconds: 5,
+      narrationSeconds: 9,
       timedCaptions: captions,
     });
-    expect(html).toContain('data-duration="33"');
-    expect(html).toContain('},32.856);');
+    expect(html).toContain('data-duration="5"');
+    expect(html).not.toContain('data-duration="9"');
+    expect(html).toContain("primeira frase");
+    expect(html).toContain("atravessa o fim");
+    // O bloco que atravessa o fim é aparado para o fade terminar dentro dos 5 s.
+    expect(html).toContain('},4.880);');
+    expect(html).not.toContain("depois do fim");
+  });
+
+  it("legendasDentroDoTempo descarta o que começa no fim e apara o que atravessa", () => {
+    const r = legendasDentroDoTempo(
+      [
+        { texto: "a", inicio: 0, fim: 1 },
+        { texto: "b", inicio: 3.5, fim: 4.5 },
+        { texto: "c", inicio: 3.8, fim: 4 },
+      ],
+      4,
+    );
+    expect(r.map((c) => c.texto)).toEqual(["a", "b"]);
+    expect(r[1].fim).toBeCloseTo(3.88, 3);
   });
 
   it("gera três cenas reais para 10 segundos", () => {

@@ -17,6 +17,15 @@ import { hyperframesEnabled } from "../../cf-shared/hyperframes";
 import { contaDaIdentidade, identificar, type AcessoEnv } from "../../cf-shared/acesso";
 import { fetchWithTimeout } from "../../cf-shared/timeout";
 import { timingSafeEqual } from "../../cf-shared/session";
+import {
+  contarPalavras,
+  cortarTexto,
+  orcamentoDePalavras,
+  palavrasQueCabem,
+  passouDoTempo,
+  velocidadeParaPreencher,
+  type PalavraCronometrada,
+} from "../../cf-shared/encaixeDaNarracao";
 
 interface R2Bucket {
   put(
@@ -106,41 +115,87 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     );
   }
 
-  const corpo = (await request.json().catch(() => ({}))) as { text?: unknown; voice?: unknown };
-  const texto = String(corpo.text || "").replace(/\s+/g, " ").trim();
-  if (!texto) return json({ error: "Escreva o texto da narração." }, 400);
-  if (texto.length > MAX_CARACTERES) {
-    return json({ error: `O texto tem ${texto.length} caracteres; o limite é ${MAX_CARACTERES}.` }, 400);
+  const corpo = (await request.json().catch(() => ({}))) as { text?: unknown; voice?: unknown; targetSeconds?: unknown };
+  const textoOriginal = String(corpo.text || "").replace(/\s+/g, " ").trim();
+  if (!textoOriginal) return json({ error: "Escreva o texto da narração." }, 400);
+  if (textoOriginal.length > MAX_CARACTERES) {
+    return json({ error: `O texto tem ${textoOriginal.length} caracteres; o limite é ${MAX_CARACTERES}.` }, 400);
   }
+  const voz = String(corpo.voice || "francisca");
+  const alvo = Number(corpo.targetSeconds);
+  const temAlvo = Number.isFinite(alvo) && alvo >= 1;
 
-  let resposta: Response;
-  try {
-    resposta = await fetchWithTimeout(
-      `${env.HYPERFRAMES_WORKER_URL.replace(/\/$/, "")}/tts`,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${env.HYPERFRAMES_SECRET}` },
-        body: JSON.stringify({ text: texto, voice: String(corpo.voice || "francisca") }),
-      },
-      TTS_TIMEOUT_MS,
-    );
-  } catch (e) {
-    return json({ error: `O renderer não respondeu: ${e instanceof Error ? e.message : "erro"}` }, 504);
-  }
+  type Resultado = { audioBase64?: string; seconds?: number; voice?: string; captions?: Caption[]; words?: PalavraCronometrada[] };
 
-  if (!resposta.ok) {
-    const detalhe = await resposta.text().catch(() => "");
-    return json({ error: `A narração falhou (${resposta.status}): ${detalhe.slice(0, 300)}` }, 502);
-  }
-
-  const dados = (await resposta.json()) as {
-    audioBase64?: string;
-    seconds?: number;
-    voice?: string;
-    captions?: Caption[];
+  /** Uma ida ao container. Devolve a resposta de erro pronta quando falha. */
+  const narrar = async (texto: string, rate?: string): Promise<Resultado | Response> => {
+    let resposta: Response;
+    try {
+      resposta = await fetchWithTimeout(
+        `${env.HYPERFRAMES_WORKER_URL!.replace(/\/$/, "")}/tts`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${env.HYPERFRAMES_SECRET}` },
+          body: JSON.stringify({ text: texto, voice: voz, ...(rate ? { rate } : {}) }),
+        },
+        TTS_TIMEOUT_MS,
+      );
+    } catch (e) {
+      return json({ error: `O renderer não respondeu: ${e instanceof Error ? e.message : "erro"}` }, 504);
+    }
+    if (!resposta.ok) {
+      const detalhe = await resposta.text().catch(() => "");
+      return json({ error: `A narração falhou (${resposta.status}): ${detalhe.slice(0, 300)}` }, 502);
+    }
+    return (await resposta.json()) as Resultado;
   };
-  if (!dados.audioBase64) return json({ error: "O renderer devolveu narração sem áudio." }, 502);
 
+  // ── O TEMPO ESCOLHIDO É A LEI ─────────────────────────────────────────
+  //
+  // Sem `targetSeconds` (chamadas antigas), a fala sai do tamanho do texto,
+  // como sempre. Com ele, quem se ajusta é o TEXTO — ver
+  // cf-shared/encaixeDaNarracao.ts.
+  //
+  // 1. Corte grosso pela média de palavras por segundo, com folga: evita
+  //    mandar um roteiro de dois minutos para caber em quatro segundos.
+  // 2. Narra e MEDE. Se passou do tempo, corta exatamente na palavra em que o
+  //    tempo acabou — pelo relógio da própria voz — e narra de novo.
+  // 3. Se ficou curta demais, tenta desacelerar a voz um pouco.
+  let texto = temAlvo ? cortarTexto(textoOriginal, Math.ceil(orcamentoDePalavras(alvo) * 1.15)) : textoOriginal;
+  let dados = await narrar(texto);
+  if (dados instanceof Response) return dados;
+
+  if (temAlvo) {
+    for (let passo = 0; passo < 3 && passouDoTempo(Number(dados.seconds) || 0, alvo); passo++) {
+      const cabem = palavrasQueCabem(dados.words || [], alvo);
+      // Sem a marcação de palavras, cai para a média; e cada volta tira ao
+      // menos uma palavra, para o laço nunca repetir o mesmo texto.
+      const atual = contarPalavras(texto);
+      const limite = Math.max(1, Math.min(atual - 1, cabem > 0 ? cabem : orcamentoDePalavras(alvo)));
+      const menor = cortarTexto(texto, limite);
+      if (menor === texto) break;
+      const nova = await narrar(menor);
+      if (nova instanceof Response) return nova;
+      texto = menor;
+      dados = nova;
+    }
+
+    const devagar = velocidadeParaPreencher(Number(dados.seconds) || 0, alvo);
+    if (devagar) {
+      const lenta = await narrar(texto, devagar);
+      // Só fica com a versão lenta se ela de fato encheu mais E coube.
+      if (
+        !(lenta instanceof Response) &&
+        lenta.audioBase64 &&
+        (Number(lenta.seconds) || 0) > (Number(dados.seconds) || 0) &&
+        !passouDoTempo(Number(lenta.seconds) || 0, alvo)
+      ) {
+        dados = lenta;
+      }
+    }
+  }
+
+  if (!dados.audioBase64) return json({ error: "O renderer devolveu narração sem áudio." }, 502);
   if (!env.PMIA_MEDIA) {
     return json({ error: "O bucket de mídia não está ligado; não tenho onde guardar a narração." }, 503);
   }
@@ -161,5 +216,12 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     captions: dados.captions || [],
     bytes: bytes.byteLength,
     paidCreditsRequired: false,
+    // O texto que de fato foi falado. Quando o encaixe cortou, a tela mostra
+    // isto no lugar do roteiro — a legenda e o campo não podem discordar.
+    textUsed: texto,
+    trimmed: texto !== textoOriginal,
+    wordsOriginal: contarPalavras(textoOriginal),
+    wordsUsed: contarPalavras(texto),
+    ...(temAlvo ? { targetSeconds: alvo } : {}),
   });
 };

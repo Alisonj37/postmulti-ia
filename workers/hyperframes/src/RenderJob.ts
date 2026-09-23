@@ -48,6 +48,9 @@ interface StartPayload {
 
 const JOB_TTL_SECONDS = 60 * 60 * 24 * 7;
 
+/** Buscar a capa é um arquivo pequeno já pronto no container. */
+const COVER_TIMEOUT_MS = 20_000;
+
 /**
  * Teto do render visto pelo Worker.
  *
@@ -271,6 +274,10 @@ export class RenderJob extends Container<Env> {
             width: payload.width,
             height: payload.height,
             quality: payload.quality,
+            // A tentativa decide quantos navegadores capturam: a primeira de um
+            // vídeo longo usa dois; uma nova tentativa volta a um só (mais
+            // lento, mas não estoura a memória). Ver workersParaRender.
+            attempt,
             progressCallbackUrl: payload.selfOrigin ? `${payload.selfOrigin}/jobs/${jobId}/progress${payload.tenantId ? `?tenantId=${encodeURIComponent(payload.tenantId)}` : ""}` : undefined,
             progressCallbackSecret: this.env.HYPERFRAMES_SECRET,
           }),
@@ -296,7 +303,6 @@ export class RenderJob extends Container<Env> {
       const downloadName = downloadNameFor(title);
       const baseKey = `hyperframes/tenants/${payload.tenantId || "owner"}/projects/${payload.projectId || "avulso"}/renders/${jobId}`;
       const chave = `${baseKey}/output.mp4`;
-      const coverKey = `${baseKey}/cover.svg`;
 
       if (!resposta.body) throw new Error("O renderer respondeu sem corpo — o vídeo não chegou.");
 
@@ -320,9 +326,7 @@ export class RenderJob extends Container<Env> {
         controller.signal,
         () => controleDoEnvio.abort(),
       );
-      await this.env.PMIA_MEDIA.put(coverKey, coverSvg(title, payload.width, payload.height), {
-        httpMetadata: { contentType: "image/svg+xml; charset=utf-8" },
-      });
+      const coverKey = await this.salvarCapa(jobId, baseKey, title, payload);
 
       const publicOrigin = (payload.publicOrigin || "").replace(/\/$/, "");
       if (publicOrigin) {
@@ -460,6 +464,43 @@ export class RenderJob extends Container<Env> {
    * ignorar o sinal e deixar a Promise pendurada. A corrida garante que timeout
    * e cancelamento sempre encerram o job, inclusive em “finalizando codec”.
    */
+  /**
+   * A capa do vídeo: um quadro do próprio vídeo, tirado pelo container logo
+   * depois do render (GET /cover/<jobId>). Cada vídeo sai com a cara do seu
+   * assunto — a imagem e o título daquela composição — em vez do mesmo SVG
+   * azul para todos.
+   *
+   * Melhor-esforço: se o quadro não vier (container antigo, falha do FFmpeg),
+   * o SVG com o título continua como reserva, e o vídeo não falha por causa
+   * da capa.
+   */
+  private async salvarCapa(jobId: string, baseKey: string, title: string, payload: StartPayload): Promise<string> {
+    try {
+      const resposta = await this.fetchComPrazo(
+        new Request(`http://container/cover/${encodeURIComponent(jobId)}`, { method: "GET" }),
+        COVER_TIMEOUT_MS,
+      );
+      const tipo = resposta.headers.get("content-type") || "";
+      if (resposta.ok && tipo.startsWith("image/jpeg")) {
+        const bytes = await resposta.arrayBuffer();
+        if (bytes.byteLength > 0) {
+          const chave = `${baseKey}/cover.jpg`;
+          await this.env.PMIA_MEDIA.put(chave, bytes, { httpMetadata: { contentType: "image/jpeg" } });
+          return chave;
+        }
+      } else {
+        await resposta.body?.cancel().catch(() => {});
+      }
+    } catch (e) {
+      console.warn(JSON.stringify({ event: "cover_fallback", jobId, message: e instanceof Error ? e.message : String(e) }));
+    }
+    const chave = `${baseKey}/cover.svg`;
+    await this.env.PMIA_MEDIA.put(chave, coverSvg(title, payload.width, payload.height), {
+      httpMetadata: { contentType: "image/svg+xml; charset=utf-8" },
+    });
+    return chave;
+  }
+
   private async fetchComPrazo(
     request: Request,
     prazoMs = CONTAINER_TIMEOUT_MS,

@@ -47,8 +47,53 @@ export function resolveRenderProfile(quality, width, height, fps) {
   };
 }
 
-export function hyperframesArgs(profile, outputPath) {
-  return [
+/**
+ * Quantos navegadores capturam quadros ao mesmo tempo, ou `null` para deixar
+ * o HyperFrames decidir (que, no modo de pouca memória, fixa em 1).
+ *
+ * POR QUE 2 E SÓ PARA VÍDEO ACIMA DE 15 s: o modo de pouca memória foi ligado
+ * depois de um estouro de memória, e ele prende a captura num navegador só —
+ * seguro, mas um vídeo de 30 s leva o dobro de um de 15 s, quadro a quadro.
+ * `--workers 2` divide os quadros entre dois navegadores e mantém o resto do
+ * perfil econômico (captura por screenshot). Vídeos curtos já são rápidos e
+ * não precisam do risco.
+ *
+ * A REDE DE SEGURANÇA é a nova tentativa: se a primeira morrer (o sintoma de
+ * memória é "container disconnected", que o RenderJob já trata como
+ * transitório), a tentativa seguinte volta a 1 navegador.
+ */
+export const SEGUNDOS_PARA_PARALELO = 15;
+
+/** A duração que a composição declara no elemento raiz (id="root"), ou 0. */
+export function duracaoDaComposicao(html) {
+  const texto = String(html || "");
+  const raiz = texto.match(/<[^>]*\bid="root"[^>]*>/);
+  const m = (raiz ? raiz[0] : "").match(/\bdata-duration="([\d.]+)"/);
+  const n = m ? Number(m[1]) : 0;
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+export function workersParaRender(attempt, durationSeconds) {
+  const tentativa = Number(attempt) || 0;
+  const duracao = Number(durationSeconds) || 0;
+  if (tentativa > 0) return null;
+  if (duracao <= SEGUNDOS_PARA_PARALELO) return null;
+  return 2;
+}
+
+/**
+ * O instante do quadro que vira a capa: dentro da primeira cena (a do gancho,
+ * com título e imagem do assunto), depois das animações de entrada — no
+ * segundo zero tudo ainda está invisível e a capa sairia vazia.
+ */
+export function instanteDaCapa(duracao) {
+  const d = Number(duracao);
+  if (!Number.isFinite(d) || d <= 0) return 1;
+  return Math.round(Math.min(2, d * 0.3) * 100) / 100;
+}
+
+export function hyperframesArgs(profile, outputPath, workers = null) {
+  const args = [
     "render",
     ".",
     "-o",
@@ -60,6 +105,8 @@ export function hyperframesArgs(profile, outputPath) {
     "--crf",
     String(profile.crf),
   ];
+  if (Number.isInteger(workers) && workers >= 1 && workers <= 4) args.push("--workers", String(workers));
+  return args;
 }
 
 /**
