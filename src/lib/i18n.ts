@@ -24,7 +24,6 @@
 // direto — a decisão de qual idioma mostrar é lógica, não é tela.
 
 import { pt, type ChaveDeTexto, type Dicionario } from "@/locales/pt-BR";
-import { en } from "@/locales/en";
 
 export type { ChaveDeTexto };
 
@@ -47,7 +46,37 @@ export const IDIOMA_PADRAO: Idioma = "pt-BR";
 /** Onde a escolha fica guardada no navegador de quem usa. */
 export const CHAVE_DO_IDIOMA = "pmia_idioma";
 
-const DICIONARIOS: Record<Idioma, Dicionario> = { "pt-BR": pt, en };
+/**
+ * Os dicionários JÁ CARREGADOS.
+ *
+ * O português vem junto com o aplicativo (é o padrão e o de reserva de toda
+ * chave). Os outros são baixados só por quem usa aquele idioma: cada um tem
+ * mais de 100 kB, e ninguém lê dois idiomas ao mesmo tempo. Enquanto um
+ * idioma não chega, `traduzir` cai no português — mas o main.tsx espera o
+ * idioma de quem chega antes da primeira tela, e o seletor espera antes de
+ * trocar, então isso não aparece na tela.
+ */
+const DICIONARIOS: Partial<Record<Idioma, Dicionario>> = { "pt-BR": pt };
+
+const CARREGADORES: Record<Exclude<Idioma, "pt-BR">, () => Promise<Dicionario>> = {
+  en: () => import("@/locales/en").then((m) => m.en),
+};
+
+export function idiomaCarregado(idioma: Idioma): boolean {
+  return Boolean(DICIONARIOS[idioma]);
+}
+
+/** Baixa o dicionário do idioma (uma vez só). Falhou, segue no português. */
+export async function carregarIdioma(idioma: Idioma): Promise<void> {
+  if (DICIONARIOS[idioma]) return;
+  const carregar = CARREGADORES[idioma as Exclude<Idioma, "pt-BR">];
+  if (!carregar) return;
+  try {
+    DICIONARIOS[idioma] = await carregar();
+  } catch {
+    /* sem rede no meio da troca: o português de reserva continua valendo */
+  }
+}
 
 const ehIdioma = (valor: unknown): valor is Idioma =>
   typeof valor === "string" && IDIOMAS.some((i) => i.id === valor);
