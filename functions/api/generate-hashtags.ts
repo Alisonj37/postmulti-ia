@@ -1,11 +1,13 @@
 // Cloudflare replacement for the Supabase "generate-hashtags" edge function.
-// Generates 5 hashtags for a post via OpenAI, using the key sent in the body
+// Generates 5 hashtags for a post via OpenAI, using the key saved in Settings (or sent in the body)
 // (managed in Settings). Route: /api/generate-hashtags
 
+import { chaveOpenaiDoPedido } from "../../cf-shared/chavesDaConta";
+import { type AcessoEnv } from "../../cf-shared/acesso";
 import { requireSession } from "../../cf-shared/session";
 import { chatCompletionBody } from "../../cf-shared/openaiChat";
 
-interface Env {
+interface Env extends AcessoEnv {
   APP_PASSWORD?: string;
 }
 
@@ -30,7 +32,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     if (!content || typeof content !== "string" || content.trim().length < 10) {
       return json({ hashtags: [] });
     }
-    const openaiKey = (b.openaiApiKey || "").trim();
+    const openaiKey = await chaveOpenaiDoPedido(request, env, b.openaiApiKey);
     if (!openaiKey) return json({ error: "Chave OpenAI não configurada. Adicione em Configurações.", hashtags: [] }, 400);
 
     const response = await fetch("https://api.openai.com/v1/chat/completions", {

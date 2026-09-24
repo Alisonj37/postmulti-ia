@@ -4,12 +4,14 @@
 // cloud/preset come from the same server-side "api_keys" KV blob Settings
 // writes to (functions/api/keys.ts) — not the request body — so a key saved
 // once in Settings just works here too, same as it already does for the MCP
-// tool. OpenAI's key still comes from the body: invokeEdgeFunction's
-// keysForBody() on the frontend auto-injects it into every call already.
+// tool. The OpenAI key too: the frontend no longer sends keys in the body, so
+// reading it only from there made every caption job fail with "OpenAI não
+// configurado" even with the key saved (chaveOpenaiDoPedido).
 // Route: /api/video-edit-run   Body: { videoUrl, operations, openaiApiKey }
 
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { startVideoEditJob } from "../../cf-shared/videoEditor";
+import { chaveOpenaiDoPedido } from "../../cf-shared/chavesDaConta";
 
 /** O KV já no escopo da conta — é o que estas funções auxiliares recebem. */
 type KVDoPedido =
@@ -62,7 +64,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const body = await request.json();
     const videoUrl: string = typeof body.videoUrl === "string" ? body.videoUrl : "";
     const operations: unknown[] = Array.isArray(body.operations) ? body.operations : [];
-    const openaiKey = typeof body.openaiApiKey === "string" ? body.openaiApiKey : null;
+    const openaiKey = (await chaveOpenaiDoPedido(request, env, body.openaiApiKey)) || null;
 
     const [cloudinaryCloud, cloudinaryPreset] = await Promise.all([
       getStoredKey(kv, "cloudinary_cloud"),

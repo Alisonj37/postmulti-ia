@@ -11,9 +11,11 @@
 //
 // Note: OpenAI Whisper accepts files up to ~25 MB.
 
+import { chaveOpenaiDoPedido } from "../../cf-shared/chavesDaConta";
+import { type AcessoEnv } from "../../cf-shared/acesso";
 import { requireSession } from "../../cf-shared/session";
 
-interface Env {
+interface Env extends AcessoEnv {
   APP_PASSWORD?: string;
 }
 
@@ -49,7 +51,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   try {
     const { audioUrl, audioBase64, fileName, openaiApiKey } = await request.json();
-    const key = (openaiApiKey || "").trim();
+    const key = await chaveOpenaiDoPedido(request, env, openaiApiKey);
     if (!key) return json({ error: "Chave OpenAI não configurada. Adicione em Configurações." }, 400);
     if (!audioUrl && !audioBase64) return json({ error: "Arquivo ou URL de áudio/vídeo é obrigatório" }, 400);
 
