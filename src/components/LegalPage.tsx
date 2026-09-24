@@ -4,6 +4,7 @@ import { LEGAL } from "@/config/legal";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import SeletorDeIdioma from "@/components/SeletorDeIdioma";
 import type { ChaveDeTexto } from "@/lib/i18n";
+import { useTituloDaPagina } from "@/hooks/useTituloDaPagina";
 
 /**
  * Casca compartilhada das páginas institucionais e legais.
@@ -23,6 +24,7 @@ export default function LegalPage({
   children: React.ReactNode;
 }) {
   const { t } = useIdioma();
+  useTituloDaPagina(title, subtitle);
   return (
     <div className="min-h-screen" style={{ background: "var(--bg-base)" }}>
       <header
