@@ -52,6 +52,9 @@ export const en: Dicionario = {
 
   "auth.campo.nome": "Your name",
   "auth.campo.nomePlaceholder": "What should we call you",
+  "auth.campo.whatsapp": "WhatsApp (optional)",
+  "auth.campo.whatsappPlaceholder": "+1 555 123 4567",
+  "auth.campo.whatsappAceite": "I agree to receive account notices on WhatsApp (welcome, payment and renewal). I can opt out anytime by replying STOP.",
   "auth.campo.email": "Email",
   "auth.campo.emailPlaceholder": "you@yourdomain.com",
   "auth.campo.senha": "Password",

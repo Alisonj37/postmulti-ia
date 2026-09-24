@@ -56,6 +56,8 @@ export const ROTAS_SEMPRE_ABERTAS = [
   // escrita, e não depender de um detalhe de outra função continuar como está.
   "/api/pagamento/mercadopago",
   "/api/pagamento/stripe",
+  // O webhook do WhatsApp também chega sem sessão (quem chama é a Meta).
+  "/api/whatsapp-webhook",
 ];
 
 /** O painel do dono: o dono nunca é bloqueado, mas a rota também não pode ser. */

@@ -69,6 +69,16 @@ export interface Conta {
   expiraEm?: number;
   /** Nota do dono sobre este cliente. Nunca vai para a tela do cliente. */
   observacao?: string;
+  /** WhatsApp do cliente, só dígitos com DDI. Opcional. */
+  whatsapp?: string;
+  /**
+   * O cliente ACEITOU receber mensagens automáticas no WhatsApp. Sem isto
+   * nenhuma mensagem sai para ele, mesmo com número cadastrado — a Meta exige
+   * o consentimento, e a LGPD também.
+   */
+  whatsappOptIn?: boolean;
+  /** Quando o aceite foi dado (segundos). Prova do consentimento. */
+  whatsappOptInEm?: number;
 }
 
 /** O que pode sair para a tela: tudo menos o que serve para entrar na conta. */
@@ -209,6 +219,9 @@ export interface DadosDeCadastro {
   email: string;
   senha: string;
   nome?: string;
+  /** Já normalizado (só dígitos com DDI) por quem chamou. */
+  whatsapp?: string;
+  whatsappOptIn?: boolean;
 }
 
 /**
@@ -250,6 +263,11 @@ export async function criarConta(kv: KVComLista | undefined, dados: DadosDeCadas
     senhaSal: sal,
     criadaEm: Math.floor(Date.now() / 1000),
     estado: "aguardando",
+    ...(dados.whatsapp ? {
+      whatsapp: dados.whatsapp,
+      whatsappOptIn: dados.whatsappOptIn === true,
+      ...(dados.whatsappOptIn === true ? { whatsappOptInEm: Math.floor(Date.now() / 1000) } : {}),
+    } : {}),
   };
 
   // A conta primeiro, o apontador de e-mail depois: se a segunda escrita

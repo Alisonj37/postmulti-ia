@@ -18,6 +18,8 @@
 import { lerConta, liberarConta, type Conta } from "./contas";
 import { enviarEmail, type EmailEnv, type ResultadoDoEnvio } from "./email";
 import { emailDeCompraConfirmada } from "./emailsDoCliente";
+import { aoConfirmarPagamento } from "./whatsappAutomacao";
+import { type WhatsappApiEnv } from "./whatsappApi";
 import {
   CAMINHO_DOS_PLANOS,
   diasDoCiclo,
@@ -295,7 +297,7 @@ export async function creditarPagamento(
   pagamentoId: string,
   pedido: PedidoDeCompra,
   /** Opcional: sem ele o crédito acontece igual, só não sai o recibo. */
-  env?: EmailEnv,
+  env?: EmailEnv & WhatsappApiEnv,
 ): Promise<ResultadoDoCredito> {
   if (!kv) return { creditado: false, motivo: "sem-kv" };
   if (await pagamentoJaCreditado(kv, provedor, pagamentoId)) return { creditado: false, motivo: "repetido" };
@@ -329,6 +331,8 @@ export async function creditarPagamento(
     appUrl: (env?.APP_URL || "").trim() || "",
   });
   const envio = env ? await enviarEmail(env, { ...recibo, para: atualizada.email }) : null;
+  // O WhatsApp também vem por último e também não derruba nada (nunca lança).
+  if (env) await aoConfirmarPagamento(kv, env, atualizada, planoPago(pedido.plano)?.nome || pedido.plano, dias);
 
   return { creditado: true, conta: atualizada, dias, email: envio ?? undefined };
 }

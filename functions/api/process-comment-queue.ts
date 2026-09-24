@@ -11,8 +11,10 @@ import { timingSafeEqual } from "../../cf-shared/session";
 import { recordUptimeSample } from "../../cf-shared/statusStore";
 import { type AcessoEnv } from "../../cf-shared/acesso";
 import { emCadaConta } from "../../cf-shared/varredura";
+import { varrerVencimentosWhatsapp } from "../../cf-shared/whatsappAutomacao";
+import { type WhatsappApiEnv } from "../../cf-shared/whatsappApi";
 
-interface Env extends AcessoEnv {
+interface Env extends AcessoEnv, WhatsappApiEnv {
   CRON_SECRET?: string;
 }
 
@@ -48,7 +50,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     // A amostra de disponibilidade é da INSTALAÇÃO, não de um cliente: vai no
     // KV global de propósito.
     await recordUptimeSample(env.PMIA_KV, true);
-    return new Response(JSON.stringify({ ok: true, ...result, contas: resultados.length, erros }), {
+    // O aviso de vencimento pelo WhatsApp pega carona neste relógio (Pages),
+    // e não no Worker: assim não depende de publicar o Worker pelo GitHub
+    // Actions. Ele mesmo limita a uma passada por hora e nunca lança.
+    const whatsapp = await varrerVencimentosWhatsapp(env.PMIA_KV, env);
+    return new Response(JSON.stringify({ ok: true, ...result, contas: resultados.length, erros, whatsapp }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
     });

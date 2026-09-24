@@ -21,6 +21,8 @@ export interface Veredicto {
 }
 
 export interface ContaPublica {
+  whatsapp?: string;
+  whatsappOptIn?: boolean;
   id: string;
   email: string;
   nome: string;
@@ -72,7 +74,7 @@ export interface RespostaDeEntrada {
   veredito: Veredicto;
 }
 
-export async function criarConta(dados: { email: string; senha: string; nome?: string }): Promise<RespostaDeEntrada> {
+export async function criarConta(dados: { email: string; senha: string; nome?: string; whatsapp?: string; aceitaWhatsapp?: boolean }): Promise<RespostaDeEntrada> {
   const res = await apiFetch("/api/cadastrar", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -88,6 +90,16 @@ export async function entrarNaConta(email: string, senha: string): Promise<Respo
     body: JSON.stringify({ email, senha }),
   });
   return corpo<RespostaDeEntrada>(res);
+}
+
+/** WhatsApp e aceite de mensagens automáticas. Número vazio remove os dois. */
+export async function salvarMeuWhatsapp(whatsapp: string, aceitaWhatsapp: boolean): Promise<ContaPublica> {
+  const res = await apiFetch("/api/minha-conta", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ acao: "whatsapp", whatsapp, aceitaWhatsapp }),
+  });
+  return (await corpo<{ conta: ContaPublica }>(res)).conta;
 }
 
 export async function trocarMinhaSenha(senhaAtual: string, senhaNova: string): Promise<void> {

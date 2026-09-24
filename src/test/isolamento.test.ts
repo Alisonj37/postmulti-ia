@@ -178,6 +178,10 @@ const GLOBAIS_DE_PROPOSITO = [
   "status.ts", // saúde da instalação, não de um cliente
   "process-comment-queue.ts", // a amostra de disponibilidade é da instalação; a fila em si já é por conta
   "whatsapp-contato.ts", // o número do botão "Falar no WhatsApp" é do dono/instalação; só o dono grava
+  "whatsapp-automacao.ts", // configuração da API oficial do WhatsApp: da instalação, só o dono lê e grava
+  // O webhook chega da Meta, sem sessão, para o número da EMPRESA (do dono):
+  // opt-out, histórico da conversa e uso do dia moram no KV global com prefixo wa_.
+  "whatsapp-webhook.ts",
 
   // Os dois avisos de pagamento. Aqui NÃO existe sessão — quem chama é o
   // Stripe ou o Mercado Pago —, então não há `kvDoPedido` para usar: o dono do
