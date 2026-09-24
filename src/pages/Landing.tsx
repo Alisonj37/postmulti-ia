@@ -15,6 +15,7 @@ import AppDemo from "@/components/landing/AppDemo";
 import ScreensCarousel from "@/components/landing/ScreensCarousel";
 import PlatformMarquee from "@/components/landing/PlatformMarquee";
 import { BRANDS, brandTextStyle } from "@/components/landing/brands";
+import BotaoWhatsapp from "@/components/BotaoWhatsapp";
 import "@/styles/landing.css";
 
 /**
@@ -620,6 +621,7 @@ export default function Landing() {
       </section>
 
       <Footer />
+      <BotaoWhatsapp origem="página inicial" />
     </div>
   );
 }
