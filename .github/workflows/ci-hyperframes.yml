@@ -1,0 +1,49 @@
+name: CI — Worker HyperFrames
+
+# Só roda quando o Worker muda: ele não importa nada de fora de workers/hyperframes/,
+# então os outros PRs não têm como quebrá-lo. Ver o cabeçalho de ci.yml.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "workers/hyperframes/**"
+      - ".github/workflows/ci-hyperframes.yml"
+  push:
+    branches: [main]
+    paths:
+      - "workers/hyperframes/**"
+      - ".github/workflows/ci-hyperframes.yml"
+  workflow_dispatch: {}
+
+concurrency:
+  group: ci-hyperframes-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hyperframes-worker-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: workers/hyperframes
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Este Worker ainda não tem package-lock; npm ci e o cache do
+      # setup-node falham antes da validação. A instalação é só de CI.
+      - name: Install dependencies
+        run: npm install --ignore-scripts
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Smoke real — vídeo vertical, narração e AAC
+        timeout-minutes: 20
+        run: bash smoke/run.sh
