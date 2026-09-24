@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { Loader2, MessageCircle } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/apiClient";
-import { WHATSAPP_CONTATO_PADRAO, linkDoWhatsapp, type WhatsappContato } from "../../cf-shared/whatsappContato";
+import { EVENTO_WHATSAPP_ATUALIZADO, WHATSAPP_CONTATO_PADRAO, linkDoWhatsapp, type WhatsappContato } from "../../cf-shared/whatsappContato";
 
 export default function ConfigWhatsappContato() {
   const [contato, setContato] = useState<WhatsappContato>(WHATSAPP_CONTATO_PADRAO);
@@ -31,6 +31,7 @@ export default function ConfigWhatsappContato() {
       const dados = await resposta.json();
       if (!resposta.ok) throw new Error(dados.error || "Não foi possível salvar");
       setContato(dados.contato);
+      window.dispatchEvent(new Event(EVENTO_WHATSAPP_ATUALIZADO));
       toast.success(dados.contato.ativo ? "Botão do WhatsApp ligado" : "Botão do WhatsApp desligado");
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Não foi possível salvar");
@@ -48,8 +49,13 @@ export default function ConfigWhatsappContato() {
         {carregando && <Loader2 className="w-4 h-4 animate-spin" />}
       </div>
       <p className="text-xs" style={{ color: "var(--text-muted)" }}>
-        Mostra o botão "Falar no WhatsApp" na página inicial e na página de planos. Abre uma conversa com o seu número, sem custo e sem API.
+        Mostra o botão verde "Falar no WhatsApp" na página inicial e em todas as telas do aplicativo (inclusive planos e checkout). Abre uma conversa com o seu número, sem custo e sem API.
       </p>
+      {!carregando && !contato.ativo && (
+        <p className="text-xs rounded-[var(--radius-md)] px-3 py-2" style={{ background: "rgba(245, 158, 11, 0.12)", color: "#b45309" }}>
+          O botão está <strong>desligado</strong>: marque "Mostrar o botão" e clique em Salvar para ele aparecer no site.
+        </p>
+      )}
       <label className="flex items-center gap-2 text-sm" style={{ color: "var(--text-secondary)" }}>
         <input type="checkbox" checked={contato.ativo} onChange={(e) => setContato({ ...contato, ativo: e.target.checked })} />
         Mostrar o botão
