@@ -9,6 +9,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import {
   CHAVE_DO_IDIOMA,
   IDIOMA_PADRAO,
+  carregarIdioma,
+  idiomaCarregado,
   codigoDoDocumento,
   formatarData,
   formatarDataHora,
@@ -89,6 +91,16 @@ export function IdiomaProvider({ children }: { children: ReactNode }) {
     resolverIdioma(idiomaGuardado(), typeof navigator === "undefined" ? [] : navigator.languages ?? [navigator.language]),
   );
 
+  // Idioma ainda não baixado (o main.tsx já espera o de quem chega; isto cobre
+  // quem monta o provider sem passar por lá): baixa e redesenha.
+  const [, setVersao] = useState(0);
+  useEffect(() => {
+    if (idiomaCarregado(idioma)) return;
+    let vivo = true;
+    void carregarIdioma(idioma).then(() => { if (vivo) setVersao((v) => v + 1); });
+    return () => { vivo = false; };
+  }, [idioma]);
+
   // O `lang` do documento acompanha a escolha — é o que o leitor de tela usa
   // para pronunciar, e o navegador para oferecer tradução da página.
   useEffect(() => {
@@ -96,8 +108,12 @@ export function IdiomaProvider({ children }: { children: ReactNode }) {
   }, [idioma]);
 
   const definirIdioma = useCallback((novo: Idioma) => {
-    setIdioma(novo);
     guardarIdioma(novo);
+    // Já baixado: troca na hora, no mesmo clique. Ainda não: troca só depois
+    // do dicionário chegar — sem isto a tela piscaria em português por um
+    // instante antes de virar inglês.
+    if (idiomaCarregado(novo)) setIdioma(novo);
+    else void carregarIdioma(novo).then(() => setIdioma(novo));
   }, []);
 
   const valor = useMemo<EstadoDoIdioma>(

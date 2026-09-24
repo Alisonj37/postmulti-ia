@@ -3,7 +3,7 @@ import { Bot, Send, Sparkles, Minimize2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/hooks/use-toast";
-import ReactMarkdown from "react-markdown";
+import MarkdownSobDemanda from "@/components/MarkdownSobDemanda";
 import { useLocation } from "react-router-dom";
 
 interface Message {
@@ -157,7 +157,7 @@ export default function MaxFloatingChat() {
                 >
                   {msg.role === "assistant" ? (
                     <div className="prose prose-xs dark:prose-invert max-w-none [&_p]:my-0.5 [&_ul]:my-0.5">
-                      <ReactMarkdown>{msg.content}</ReactMarkdown>
+                      <MarkdownSobDemanda>{msg.content}</MarkdownSobDemanda>
                     </div>
                   ) : (
                     <p className="whitespace-pre-wrap">{msg.content}</p>
