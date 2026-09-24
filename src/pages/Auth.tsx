@@ -5,6 +5,7 @@ import { useAuthContext } from "@/contexts/AuthContext";
 import { useContaContext } from "@/contexts/ContaContext";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import SeletorDeIdioma from "@/components/SeletorDeIdioma";
+import { useTituloDaPagina } from "@/hooks/useTituloDaPagina";
 import { precisaCriarConta } from "@/hooks/useConta";
 import { criarConta, entrarNaConta, pedirLinkDeSenha } from "@/lib/contasClient";
 import { setSessionToken } from "@/lib/apiClient";
@@ -14,6 +15,7 @@ export default function Auth() {
   const { loading, required, authed, login, contas, refresh } = useAuthContext();
   const estadoDaConta = useContaContext();
   const { t } = useIdioma();
+  useTituloDaPagina(t("auth.aba.entrar"));
   const { recarregar } = estadoDaConta;
   const semConta = precisaCriarConta(estadoDaConta);
   const navigate = useNavigate();

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Só as páginas públicas: o resto exige login e o Google não teria o que ler.
+     O endereço acompanha LEGAL.siteUrl (src/config/legal.ts) — o teste
+     src/test/seo.test.ts falha se os dois se desencontrarem. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://multipost-ai-suite.pages.dev/</loc></url>
+  <url><loc>https://multipost-ai-suite.pages.dev/sobre</loc></url>
+  <url><loc>https://multipost-ai-suite.pages.dev/faq</loc></url>
+  <url><loc>https://multipost-ai-suite.pages.dev/contato</loc></url>
+  <url><loc>https://multipost-ai-suite.pages.dev/privacidade</loc></url>
+  <url><loc>https://multipost-ai-suite.pages.dev/termos</loc></url>
+  <url><loc>https://multipost-ai-suite.pages.dev/cookies</loc></url>
+  <url><loc>https://multipost-ai-suite.pages.dev/exclusao-de-dados</loc></url>
+</urlset>

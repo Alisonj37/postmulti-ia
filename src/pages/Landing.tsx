@@ -8,6 +8,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { LEGAL } from "@/config/legal";
 import { useIdioma } from "@/contexts/IdiomaContext";
+import { useTituloDaPagina } from "@/hooks/useTituloDaPagina";
 import SeletorDeIdioma from "@/components/SeletorDeIdioma";
 import { Destacado } from "@/components/Destacado";
 import type { ChaveDeTexto } from "@/lib/i18n";
@@ -286,6 +287,7 @@ function Footer() {
 
 export default function Landing() {
   const { t } = useIdioma();
+  useTituloDaPagina(t("lp.selo"), t("lp.hero.texto"));
   return (
     <div className="min-h-screen" style={{ background: "var(--bg-base)" }}>
       <Header />

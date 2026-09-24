@@ -4,6 +4,7 @@ import { CheckCircle2, Eye, EyeOff, Loader2, Lock, Zap } from "lucide-react";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import SeletorDeIdioma from "@/components/SeletorDeIdioma";
 import { redefinirSenha } from "@/lib/contasClient";
+import { useTituloDaPagina } from "@/hooks/useTituloDaPagina";
 
 // A página do link de "esqueci minha senha". Pública: quem chega aqui não tem
 // sessão. Confere tamanho e repetição ANTES de mandar, porque o link vale uma
@@ -13,6 +14,7 @@ const MINIMO = 8;
 
 export default function RedefinirSenha() {
   const { t } = useIdioma();
+  useTituloDaPagina(t("redefinir.titulo"));
   const [params] = useSearchParams();
   const token = params.get("token") || "";
   const [senha, setSenha] = useState("");
