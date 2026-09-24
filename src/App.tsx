@@ -16,6 +16,7 @@ import AppLayout from "@/components/AppLayout";
 // needs.
 import Auth from "@/pages/Auth";
 import Landing from "@/pages/Landing";
+const RedefinirSenha = lazy(() => import("@/pages/RedefinirSenha"));
 const DashboardHub = lazy(() => import("@/pages/DashboardHub"));
 const Compose = lazy(() => import("@/pages/Compose"));
 const WeekPlanner = lazy(() => import("@/pages/WeekPlanner"));
@@ -94,6 +95,7 @@ export default function App() {
                 {/* Entrada pública: é o que um visitante vê antes de qualquer login. */}
                 <Route path="/" element={<Landing />} />
                 <Route path="/login" element={<Auth />} />
+                <Route path="/redefinir-senha" element={<RedefinirSenha />} />
                 <Route path="/sobre" element={<About />} />
                 <Route path="/privacidade" element={<Privacy />} />
                 <Route path="/termos" element={<Terms />} />

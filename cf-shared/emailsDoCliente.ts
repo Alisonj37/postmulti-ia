@@ -139,3 +139,46 @@ export function emailDeVencimentoProximo(dados: DadosDoVencimento): Mensagem {
 
   return { para: "", assunto: `Seu acesso ao PostMulti IA vence ${prazo}`, html, texto };
 }
+
+export interface DadosDaRedefinicao {
+  nome: string;
+  /** O link com o token. Vale uma vez. */
+  link: string;
+  minutos: number;
+}
+
+function escaparHtml(texto: string): string {
+  return String(texto || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+}
+
+/**
+ * O link de "esqueci minha senha".
+ *
+ * É o terceiro e-mail, e o único que o próprio cliente pede — não conta para o
+ * limite de mensagens que o cabeçalho defende. Diz o prazo e diz o que fazer se
+ * não foi ele quem pediu: nada. A senha só muda se alguém abrir o link.
+ */
+export function emailDeRedefinicaoDeSenha(dados: DadosDaRedefinicao): Mensagem {
+  const nome = escaparHtml(dados.nome);
+  const html = moldura(
+    `<h1 style="margin:0 0 16px;font-size:20px;line-height:1.3;color:${ESCURO};">Redefinir a senha</h1>
+     <p style="margin:0 0 14px;font-size:15px;line-height:1.6;color:${CINZA};">Olá, ${nome}. Recebemos um pedido para redefinir a senha da sua conta no PostMulti IA.</p>
+     <p style="margin:0 0 22px;font-size:15px;line-height:1.6;color:${CINZA};">O link vale por <strong style="color:${ESCURO};">${dados.minutos} minutos</strong> e funciona uma vez só.</p>
+     <p style="margin:0 0 20px;">${botao(escaparHtml(dados.link), "Criar nova senha")}</p>
+     <p style="margin:0;font-size:14px;line-height:1.6;color:${CINZA};">Não foi você? Ignore este e-mail — a senha atual continua valendo.</p>`,
+    "PostMulti IA — você recebeu este e-mail porque alguém pediu para redefinir a senha desta conta.",
+  );
+
+  const texto = [
+    `Olá, ${dados.nome}.`,
+    ``,
+    `Recebemos um pedido para redefinir a senha da sua conta no PostMulti IA.`,
+    `O link vale por ${dados.minutos} minutos e funciona uma vez só:`,
+    ``,
+    dados.link,
+    ``,
+    `Não foi você? Ignore este e-mail — a senha atual continua valendo.`,
+  ].join("\n");
+
+  return { para: "", assunto: "Redefinir a senha — PostMulti IA", html, texto };
+}

@@ -76,6 +76,9 @@ export async function identificar(request: Request, env: AcessoEnv): Promise<Ide
 
   const conta = await lerConta(env.PMIA_KV, sessao.uid);
   if (!conta) return null;
+  // Senha redefinida depois que esta sessão nasceu: a sessão caiu. Só vale
+  // para contas que usaram o "esqueci minha senha" — as outras não têm a marca.
+  if (conta.senhaTrocadaEm && (!sessao.iat || sessao.iat < conta.senhaTrocadaEm)) return null;
 
   const dono = ehDono(conta, env);
   return {

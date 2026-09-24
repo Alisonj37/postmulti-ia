@@ -6,7 +6,7 @@ import { useContaContext } from "@/contexts/ContaContext";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import SeletorDeIdioma from "@/components/SeletorDeIdioma";
 import { precisaCriarConta } from "@/hooks/useConta";
-import { criarConta, entrarNaConta } from "@/lib/contasClient";
+import { criarConta, entrarNaConta, pedirLinkDeSenha } from "@/lib/contasClient";
 import { setSessionToken } from "@/lib/apiClient";
 import { toast } from "sonner";
 
@@ -33,6 +33,7 @@ export default function Auth() {
   const [nome, setNome] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
   const [aceitaWhatsapp, setAceitaWhatsapp] = useState(false);
+  const [pedindoLink, setPedindoLink] = useState(false);
 
   // Quem chegou aqui já autenticado e sem conta veio para CRIAR uma.
   useEffect(() => {
@@ -68,6 +69,23 @@ export default function Auth() {
       toast.error(err instanceof Error ? err.message : t("auth.erro.naoEntrou"));
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  // "Esqueci minha senha" usa o e-mail já digitado: um campo a menos, e a
+  // resposta do servidor é a mesma exista a conta ou não.
+  const pedirLink = async () => {
+    if (!email.trim()) {
+      toast.error(t("auth.esqueci.digiteEmail"));
+      return;
+    }
+    setPedindoLink(true);
+    try {
+      toast.success(await pedirLinkDeSenha(email.trim()), { duration: 8000 });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t("auth.esqueci.falhou"), { duration: 8000 });
+    } finally {
+      setPedindoLink(false);
     }
   };
 
@@ -263,7 +281,20 @@ export default function Auth() {
               ? t("auth.rodape.criar")
               : modo === "dono"
                 ? t("auth.rodape.dono")
-                : t("auth.rodape.esqueceu")
+                : (
+                    <>
+                      {t("auth.rodape.esqueceu")}{" "}
+                      <button
+                        type="button"
+                        onClick={pedirLink}
+                        disabled={pedindoLink}
+                        className="underline underline-offset-2 transition hover:text-[var(--accent-primary)] disabled:opacity-60"
+                        style={{ color: "var(--text-secondary)" }}
+                      >
+                        {pedindoLink ? <Loader2 className="inline w-3 h-3 animate-spin" /> : t("auth.esqueci.botao")}
+                      </button>
+                    </>
+                  )
             : t("auth.rodape.senhaCloudflare")}
         </p>
 
