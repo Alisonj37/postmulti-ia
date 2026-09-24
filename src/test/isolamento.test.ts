@@ -177,6 +177,7 @@ const GLOBAIS_DE_PROPOSITO = [
   "minha-conta.ts", // a própria conta
   "status.ts", // saúde da instalação, não de um cliente
   "process-comment-queue.ts", // a amostra de disponibilidade é da instalação; a fila em si já é por conta
+  "whatsapp-contato.ts", // o número do botão "Falar no WhatsApp" é do dono/instalação; só o dono grava
 
   // Os dois avisos de pagamento. Aqui NÃO existe sessão — quem chama é o
   // Stripe ou o Mercado Pago —, então não há `kvDoPedido` para usar: o dono do

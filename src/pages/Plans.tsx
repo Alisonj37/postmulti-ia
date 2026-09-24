@@ -3,6 +3,7 @@ import { ArrowLeft, Check, CreditCard, Loader2, QrCode, Zap } from "lucide-react
 import { toast } from "sonner";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import { apiFetch } from "@/lib/apiClient";
+import BotaoWhatsapp from "@/components/BotaoWhatsapp";
 import type { ChaveDeTexto } from "@/lib/i18n";
 import { LIMITES, type Faixa } from "../../cf-shared/limitesDoPlano";
 import { CONEXOES_POR_FAIXA } from "../../cf-shared/contasConectadas";
@@ -427,6 +428,7 @@ export default function Plans() {
       <p className="text-center text-xs text-[var(--text-muted)] mt-8">
         {t("planos.garantia")}
       </p>
+      <BotaoWhatsapp origem="página de planos" />
     </div>
   );
 }

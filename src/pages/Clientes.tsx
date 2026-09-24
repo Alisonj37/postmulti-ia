@@ -12,6 +12,7 @@ import { Navigate } from "react-router-dom";
 import { Loader2, RefreshCw, Users, CheckCircle2, Clock, CalendarX, Ban, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { useContaContext } from "@/contexts/ContaContext";
+import ConfigWhatsappContato from "@/components/ConfigWhatsappContato";
 import { agirNaConta, emData, listarClientes, zerarUsoDoMes, type ContaNoPainel, type MotivoDaConta } from "@/lib/contasClient";
 
 const SELO: Record<MotivoDaConta, { texto: string; cor: string; Icone: typeof Clock }> = {
@@ -105,6 +106,8 @@ export default function Clientes() {
           Atualizar
         </button>
       </div>
+
+      <ConfigWhatsappContato />
 
       <div
         className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] px-4 py-3"

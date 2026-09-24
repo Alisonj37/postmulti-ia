@@ -41,6 +41,7 @@ export const ROTAS_SEMPRE_ABERTAS = [
   "/api/minha-conta", // ler o motivo do bloqueio, trocar a senha
   "/api/health", // saúde da instalação
   "/api/status", // idem
+  "/api/whatsapp-contato", // o botão de falar com o dono — inclusive quem está bloqueado
 
   // Pagar é COMO SE SAI do bloqueio. Quem chega nestas rotas é, quase sempre,
   // exatamente quem está bloqueado: a conta venceu ou nunca foi liberada. Se a
