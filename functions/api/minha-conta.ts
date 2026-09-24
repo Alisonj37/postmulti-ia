@@ -7,7 +7,8 @@
 
 import { contasHabilitadas, identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { lerUso, limitesDaConta, mesDe } from "../../cf-shared/limitesDoPlano";
-import { autenticar, lerConta, semSegredos, trocarSenha } from "../../cf-shared/contas";
+import { autenticar, lerConta, salvarConta, semSegredos, trocarSenha } from "../../cf-shared/contas";
+import { normalizarNumero } from "../../cf-shared/whatsappContato";
 
 type Env = AcessoEnv;
 
@@ -46,11 +47,35 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       // a dele é a variável de ambiente.
       return json({ error: "Esta sessão não tem senha de conta para trocar." }, 400);
     }
-    let corpo: { senhaAtual?: string; senhaNova?: string };
+    let corpo: { senhaAtual?: string; senhaNova?: string; acao?: string; whatsapp?: string; aceitaWhatsapp?: boolean };
     try {
       corpo = await request.json();
     } catch {
       return json({ error: "JSON inválido" }, 400);
+    }
+
+    // O WhatsApp e o aceite de mensagens: só a sessão basta (não é credencial).
+    if (corpo.acao === "whatsapp") {
+      const atual = await lerConta(env.PMIA_KV, identidade.conta.id);
+      if (!atual) return json({ error: "Conta não encontrada." }, 404);
+      let whatsapp = "";
+      if (String(corpo.whatsapp || "").trim()) {
+        try {
+          whatsapp = normalizarNumero(String(corpo.whatsapp));
+        } catch (erro) {
+          return json({ error: erro instanceof Error ? erro.message : "WhatsApp inválido." }, 400);
+        }
+      }
+      const aceita = Boolean(whatsapp) && corpo.aceitaWhatsapp === true;
+      const atualizada = {
+        ...atual,
+        whatsapp: whatsapp || undefined,
+        whatsappOptIn: aceita,
+        // A data do aceite só muda quando o aceite NASCE: prova de quando foi dado.
+        whatsappOptInEm: aceita ? (atual.whatsappOptIn && atual.whatsappOptInEm) || Math.floor(Date.now() / 1000) : undefined,
+      };
+      await salvarConta(env.PMIA_KV, atualizada);
+      return json({ ok: true, conta: semSegredos(atualizada) });
     }
 
     // A senha atual é exigida mesmo já havendo sessão: um token roubado não

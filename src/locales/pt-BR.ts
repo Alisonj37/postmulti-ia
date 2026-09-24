@@ -55,6 +55,9 @@ export const pt = {
 
   "auth.campo.nome": "Seu nome",
   "auth.campo.nomePlaceholder": "Como quer ser chamado",
+  "auth.campo.whatsapp": "WhatsApp (opcional)",
+  "auth.campo.whatsappPlaceholder": "55 11 99999-8888",
+  "auth.campo.whatsappAceite": "Aceito receber no WhatsApp avisos da minha conta (boas-vindas, pagamento e vencimento). Posso sair a qualquer momento respondendo SAIR.",
   "auth.campo.email": "E-mail",
   "auth.campo.emailPlaceholder": "voce@seudominio.com",
   "auth.campo.senha": "Senha",

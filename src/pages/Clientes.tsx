@@ -13,6 +13,7 @@ import { Loader2, RefreshCw, Users, CheckCircle2, Clock, CalendarX, Ban, RotateC
 import { toast } from "sonner";
 import { useContaContext } from "@/contexts/ContaContext";
 import ConfigWhatsappContato from "@/components/ConfigWhatsappContato";
+import ConfigWhatsappAutomacao from "@/components/ConfigWhatsappAutomacao";
 import { agirNaConta, emData, listarClientes, zerarUsoDoMes, type ContaNoPainel, type MotivoDaConta } from "@/lib/contasClient";
 
 const SELO: Record<MotivoDaConta, { texto: string; cor: string; Icone: typeof Clock }> = {
@@ -108,6 +109,7 @@ export default function Clientes() {
       </div>
 
       <ConfigWhatsappContato />
+      <ConfigWhatsappAutomacao />
 
       <div
         className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] px-4 py-3"

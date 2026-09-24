@@ -17,6 +17,7 @@ import {
 import { useIdioma } from "@/contexts/IdiomaContext";
 import type { ChaveDeTexto } from "@/lib/i18n";
 import { apiFetch } from "@/lib/apiClient";
+import MeuWhatsapp from "@/components/MeuWhatsapp";
 import { podeTestar } from "../../cf-shared/testarChave";
 
 // Rótulo e descrição são CHAVES de tradução. O `label` cru continua existindo
@@ -491,6 +492,8 @@ export default function Settings() {
           {t("apis.subtitulo")}
         </p>
       </div>
+
+      <MeuWhatsapp />
 
       <div className="space-y-4">
         {API_KEYS_CONFIG.map((cfg) => {

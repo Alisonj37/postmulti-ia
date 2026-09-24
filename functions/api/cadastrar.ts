@@ -10,7 +10,11 @@ import { avaliarConta, criarConta, semSegredos } from "../../cf-shared/contas";
 import { clientIp, isRateLimited, recordFailedAttempt, MAX_ATTEMPTS } from "../../cf-shared/rateLimit";
 import { signSession, SEM_SENHA_CONFIGURADA } from "../../cf-shared/session";
 
-type Env = AcessoEnv;
+import { normalizarNumero } from "../../cf-shared/whatsappContato";
+import { aoCadastrar } from "../../cf-shared/whatsappAutomacao";
+import { type WhatsappApiEnv } from "../../cf-shared/whatsappApi";
+
+type Env = AcessoEnv & WhatsappApiEnv;
 
 const cors: Record<string, string> = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
@@ -26,7 +30,7 @@ function json(payload: unknown, status = 200): Response {
   });
 }
 
-export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
+export const onRequest = async (context: { request: Request; env: Env; waitUntil?: (p: Promise<unknown>) => void }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
   if (request.method !== "POST") return json({ error: "Use POST" }, 405);
@@ -40,11 +44,22 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     return json({ error: `Muitas contas criadas deste endereço (limite: ${MAX_ATTEMPTS}). Tente mais tarde.` }, 429);
   }
 
-  let corpo: { email?: string; senha?: string; nome?: string };
+  let corpo: { email?: string; senha?: string; nome?: string; whatsapp?: string; aceitaWhatsapp?: boolean };
   try {
     corpo = await request.json();
   } catch {
     return json({ error: "JSON inválido" }, 400);
+  }
+
+  // WhatsApp é opcional; digitado errado é erro — calado, o cliente acharia
+  // que vai receber os avisos e nunca receberia.
+  let whatsapp = "";
+  if (String(corpo.whatsapp || "").trim()) {
+    try {
+      whatsapp = normalizarNumero(String(corpo.whatsapp));
+    } catch (erro) {
+      return json({ error: erro instanceof Error ? erro.message : "WhatsApp inválido." }, 400);
+    }
   }
 
   await recordFailedAttempt(env.PMIA_KV, trava);
@@ -53,8 +68,14 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     email: String(corpo.email || ""),
     senha: String(corpo.senha || ""),
     nome: String(corpo.nome || ""),
+    whatsapp: whatsapp || undefined,
+    whatsappOptIn: Boolean(whatsapp) && corpo.aceitaWhatsapp === true,
   });
   if (!resultado.ok) return json({ error: resultado.erro }, 400);
+
+  // Aviso ao dono e boas-vindas: depois da resposta, e sem poder derrubá-la.
+  const avisos = aoCadastrar(env.PMIA_KV, env, resultado.conta);
+  if (context.waitUntil) context.waitUntil(avisos); else await avisos;
 
   const token = await signSession(env.APP_PASSWORD, SESSAO_S, resultado.conta.id);
   return json({

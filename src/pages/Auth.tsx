@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, Navigate, useNavigate } from "react-router-dom";
-import { Loader2, Zap, Eye, EyeOff, Lock, Mail, User } from "lucide-react";
+import { Loader2, Zap, Eye, EyeOff, Lock, Mail, User, Phone } from "lucide-react";
 import { useAuthContext } from "@/contexts/AuthContext";
 import { useContaContext } from "@/contexts/ContaContext";
 import { useIdioma } from "@/contexts/IdiomaContext";
@@ -31,6 +31,8 @@ export default function Auth() {
   const [modo, setModo] = useState<"entrar" | "criar" | "dono">("entrar");
   const [email, setEmail] = useState("");
   const [nome, setNome] = useState("");
+  const [whatsapp, setWhatsapp] = useState("");
+  const [aceitaWhatsapp, setAceitaWhatsapp] = useState(false);
 
   // Quem chegou aqui já autenticado e sem conta veio para CRIAR uma.
   useEffect(() => {
@@ -53,7 +55,7 @@ export default function Auth() {
     }
     setSubmitting(true);
     try {
-      const r = modo === "criar" ? await criarConta({ email, senha: password, nome }) : await entrarNaConta(email, password);
+      const r = modo === "criar" ? await criarConta({ email, senha: password, nome, whatsapp, aceitaWhatsapp }) : await entrarNaConta(email, password);
       setSessionToken(r.token);
       await refresh();
       await recarregar();
@@ -190,6 +192,32 @@ export default function Auth() {
                   />
                 </div>
               </div>
+
+              {modo === "criar" && (
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
+                    {t("auth.campo.whatsapp")}
+                  </label>
+                  <div className="relative">
+                    <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4" style={{ color: "var(--text-muted)" }} />
+                    <input
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      placeholder={t("auth.campo.whatsappPlaceholder")}
+                      value={whatsapp}
+                      onChange={(e) => setWhatsapp(e.target.value)}
+                      style={inputStyle}
+                    />
+                  </div>
+                  {whatsapp.trim() && (
+                    <label className="flex items-start gap-2 text-xs pt-1" style={{ color: "var(--text-secondary)" }}>
+                      <input type="checkbox" className="mt-0.5" checked={aceitaWhatsapp} onChange={(e) => setAceitaWhatsapp(e.target.checked)} />
+                      <span>{t("auth.campo.whatsappAceite")}</span>
+                    </label>
+                  )}
+                </div>
+              )}
             </>
           )}
 
