@@ -10,6 +10,7 @@
 // abre os dois botões — dá para mandar só para um, ou para os dois.
 
 import { Facebook, Instagram, Youtube, Linkedin, Loader2 } from "lucide-react";
+import { useIdioma } from "@/contexts/IdiomaContext";
 import type { DirectAccounts, DirectKey, MetaTarget } from "@/services/directPublish";
 
 interface Props {
@@ -36,6 +37,7 @@ export default function DirectAccountSelector({
   metaTargets,
   onMetaTargetsChange,
 }: Props) {
+  const { t } = useIdioma();
   const marcado = (k: DirectKey) => selected.includes(k);
 
   const alternar = (k: DirectKey) =>
@@ -57,7 +59,7 @@ export default function DirectAccountSelector({
     return (
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
         <Loader2 className="w-4 h-4 animate-spin" />
-        Carregando contas conectadas…
+        {t("seletorDireto.carregando")}
       </div>
     );
   }
@@ -66,8 +68,7 @@ export default function DirectAccountSelector({
   if (vazio) {
     return (
       <p className="text-sm text-muted-foreground">
-        Nenhuma conta conectada direto ainda. Conecte em <strong>Meta Business</strong>, <strong>YouTube Direto</strong>{" "}
-        ou <strong>LinkedIn Direto</strong> para publicar sem passar pelo Zernio.
+        {t("seletorDireto.vazio")}
       </p>
     );
   }

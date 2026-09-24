@@ -9,14 +9,16 @@ import PlatformIcon from "@/components/PlatformIcon";
 import EmptyState from "@/components/EmptyState";
 import { apiFetch } from "@/lib/apiClient";
 import { CabecalhoDaPagina } from "@/components/CascaDaPagina";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import type { ChaveDeTexto } from "@/lib/i18n";
 
 /** As páginas de publicação direta, agrupadas onde essas contas são configuradas. */
-const DIRECT_PAGES = [
-  { to: "/publicar-direto", icon: "🗂️", label: "Publicar Direto", hint: "Várias contas de uma vez" },
-  { to: "/meta-business", icon: "📘", label: "Meta Business", hint: "Instagram e Facebook" },
-  { to: "/youtube-direto", icon: "🎬", label: "YouTube", hint: "Vídeo, capa e agendamento" },
-  { to: "/linkedin-direto", icon: "💼", label: "LinkedIn", hint: "Perfil e páginas" },
-  { to: "/tiktok-direto", icon: "🎵", label: "TikTok", hint: "Sem passar pela Zernio" },
+const DIRECT_PAGES: { to: string; icon: string; label: ChaveDeTexto; hint: ChaveDeTexto }[] = [
+  { to: "/publicar-direto", icon: "🗂️", label: "contas.direto.publicar", hint: "contas.direto.publicarDica" },
+  { to: "/meta-business", icon: "📘", label: "contas.direto.meta", hint: "contas.direto.metaDica" },
+  { to: "/youtube-direto", icon: "🎬", label: "contas.direto.youtube", hint: "contas.direto.youtubeDica" },
+  { to: "/linkedin-direto", icon: "💼", label: "contas.direto.linkedin", hint: "contas.direto.linkedinDica" },
+  { to: "/tiktok-direto", icon: "🎵", label: "contas.direto.tiktok", hint: "contas.direto.tiktokDica" },
 ];
 
 const PLATFORM_META: Record<string, { icon: string; color: string }> = {
@@ -54,6 +56,7 @@ function platformLabel(platform: string): string {
 }
 
 export default function Accounts() {
+  const { t } = useIdioma();
   const [accounts, setAccounts] = useState<ZernioAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -67,11 +70,11 @@ export default function Accounts() {
       const data = await fetchAccounts();
       setAccounts(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao carregar contas");
+      setError(err instanceof Error ? err.message : t("contas.erro.carregar"));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -97,14 +100,14 @@ export default function Accounts() {
       const authUrl = data.url || data.authUrl || data.authorization_url;
 
       if (!authUrl) {
-        throw new Error("URL de autorização não retornada pela API");
+        throw new Error(t("contas.erro.semUrl"));
       }
 
       window.open(authUrl, "_blank");
       setShowConnectModal(false);
-      toast.success(`Abrindo autorização para ${platform}. Conclua na nova aba.`);
+      toast.success(t("contas.toast.abrindo", { rede: platform }));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao conectar");
+      toast.error(err instanceof Error ? err.message : t("contas.erro.conectar"));
     } finally {
       setConnecting(null);
     }
@@ -113,19 +116,19 @@ export default function Accounts() {
   return (
     <div className="p-6 space-y-6">
       <CabecalhoDaPagina
-        titulo="Contas Conectadas"
-        subtitulo="Gerencie suas redes sociais via Zernio API"
+        titulo={t("contas.titulo")}
+        subtitulo={t("contas.subtitulo")}
         Icone={Users}
         acoes={
           <>
             <Button variant="outline" onClick={load} disabled={loading}>
-              <RefreshCw className={`w-4 h-4 mr-2 ${loading ? "animate-spin" : ""}`} /> Atualizar
+              <RefreshCw className={`w-4 h-4 mr-2 ${loading ? "animate-spin" : ""}`} /> {t("contas.atualizar")}
             </Button>
             <Button
               className="bg-primary text-primary-foreground hover:bg-primary/90"
               onClick={() => setShowConnectModal(true)}
             >
-              <Plus className="w-4 h-4 mr-2" /> Conectar Conta
+              <Plus className="w-4 h-4 mr-2" /> {t("contas.conectar")}
             </Button>
           </>
         }
@@ -135,7 +138,7 @@ export default function Accounts() {
       <Dialog open={showConnectModal} onOpenChange={setShowConnectModal}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle>Conectar Rede Social</DialogTitle>
+            <DialogTitle>{t("contas.modal.titulo")}</DialogTitle>
           </DialogHeader>
           <div className="grid grid-cols-2 gap-3 pt-2">
             {CONNECT_PLATFORMS.map((p) => (
@@ -167,15 +170,15 @@ export default function Accounts() {
         <div className="glass rounded-xl p-8 text-center space-y-3">
           <AlertCircle className="w-10 h-10 text-destructive mx-auto" />
           <p className="text-muted-foreground">{error}</p>
-          <Button variant="outline" onClick={load}>Tentar novamente</Button>
+          <Button variant="outline" onClick={load}>{t("contas.tentarDeNovo")}</Button>
         </div>
       )}
 
       {!loading && !error && accounts.length === 0 && (
         <EmptyState
-          title="Nenhuma rede conectada"
-          description="Conecte sua primeira rede social para começar a agendar e publicar posts."
-          ctaLabel="Conectar primeira rede"
+          title={t("contas.vazio.titulo")}
+          description={t("contas.vazio.texto")}
+          ctaLabel={t("contas.vazio.cta")}
           onCta={() => setShowConnectModal(true)}
         />
       )}
@@ -207,7 +210,7 @@ export default function Accounts() {
                       </p>
                     </div>
                     <span className="flex items-center gap-1 text-xs font-medium text-green-400 bg-green-500/10 px-2 py-1 rounded-full">
-                      <Check className="w-3 h-3" /> Conectado
+                      <Check className="w-3 h-3" /> {t("contas.conectado")}
                     </span>
                   </div>
 
@@ -231,9 +234,9 @@ export default function Accounts() {
           cada rede: o lugar delas é aqui, ao lado das contas, e não como mais
           quatro portas competindo com "Criar Post". */}
       <div className="glass rounded-xl p-5">
-        <h2 className="font-semibold text-foreground">Publicação direta (API própria de cada rede)</h2>
+        <h2 className="font-semibold text-foreground">{t("contas.direto.titulo")}</h2>
         <p className="text-sm text-muted-foreground mt-0.5">
-          Para quando você conecta a conta diretamente na plataforma, sem passar pelo Zernio.
+          {t("contas.direto.texto")}
         </p>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">
           {DIRECT_PAGES.map((p) => (
@@ -244,8 +247,8 @@ export default function Accounts() {
             >
               <span className="text-lg leading-none">{p.icon}</span>
               <div className="min-w-0">
-                <p className="text-sm font-medium text-foreground">{p.label}</p>
-                <p className="text-xs text-muted-foreground truncate">{p.hint}</p>
+                <p className="text-sm font-medium text-foreground">{t(p.label)}</p>
+                <p className="text-xs text-muted-foreground truncate">{t(p.hint)}</p>
               </div>
             </NavLink>
           ))}
