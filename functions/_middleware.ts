@@ -5574,13 +5574,54 @@ async function oauthRegister(request: Request): Promise<Response> {
   );
 }
 
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+// O código de autorização vai para o redirect_uri — e quem tem o código (com o
+// verifier do PKCE que ele mesmo escolheu) troca por um token de 90 dias. Então
+// o destino tem de ser https de verdade (ou loopback, para cliente local), e a
+// tela de consentimento mostra para onde ele vai antes de a pessoa colar o token.
+export function redirectUriValido(raw: string): URL | null {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (u.username || u.password) return null;
+  if (u.protocol === "https:") return u;
+  const loopback = u.hostname === "localhost" || u.hostname === "127.0.0.1" || u.hostname === "[::1]";
+  if (u.protocol === "http:" && loopback) return u;
+  return null;
+}
+
+// A tela recebe um segredo colado: não pode ser emoldurada por outro site
+// (clickjacking) nem ficar em cache.
+const consentHeaders: Record<string, string> = {
+  "Content-Type": "text/html; charset=utf-8",
+  "Cache-Control": "no-store",
+  "X-Frame-Options": "DENY",
+  "Content-Security-Policy": "frame-ancestors 'none'",
+  "Referrer-Policy": "no-referrer",
+};
+
 function consentPage(params: Record<string, string>, errorMsg?: string): Response {
   const hidden = Object.entries(params)
-    .map(
-      ([k, v]) =>
-        `<input type="hidden" name="${k}" value="${String(v).replace(/"/g, "&quot;")}">`
-    )
+    .map(([k, v]) => `<input type="hidden" name="${escapeHtml(k)}" value="${escapeHtml(String(v))}">`)
     .join("\n");
+  const destino = redirectUriValido(params.redirect_uri || "")?.host || "";
+  const aviso = destino
+    ? `<p style="font-size:13px;color:#9aa3b2;margin:0 0 16px">
+      A autorização será enviada para <strong style="color:#e6e8ef">${escapeHtml(destino)}</strong>.
+      Só continue se foi você quem iniciou a conexão.
+    </p>`
+    : "";
   const err = errorMsg
     ? `<p style="color:#ef4444;font-size:14px;margin:0 0 12px">${errorMsg}</p>`
     : "";
@@ -5595,6 +5636,7 @@ function consentPage(params: Record<string, string>, errorMsg?: string): Respons
       Uma IA está pedindo acesso para publicar nas suas redes via PostMulti IA.
       Cole seu <strong>token MCP</strong> para autorizar.
     </p>
+    ${aviso}
     ${err}
     ${hidden}
     <input type="password" name="mcp_token" placeholder="pmia_..." autocomplete="off" required
@@ -5608,10 +5650,17 @@ function consentPage(params: Record<string, string>, errorMsg?: string): Respons
     </p>
   </form>
 </body></html>`;
-  return new Response(html, {
-    status: 200,
-    headers: { ...corsHeaders, "Content-Type": "text/html; charset=utf-8" },
-  });
+  return new Response(html, { status: 200, headers: consentHeaders });
+}
+
+// Vale para o GET e para o POST do /oauth/authorize: o POST pode ser montado à
+// mão, então não herda a validação da tela.
+function erroDeAutorizacao(params: Record<string, string>): string | null {
+  if (!params.redirect_uri) return "redirect_uri ausente";
+  if (!redirectUriValido(params.redirect_uri)) return "redirect_uri inválido: use https (ou http em localhost)";
+  if (!params.code_challenge) return "code_challenge ausente: PKCE S256 é obrigatório";
+  if (params.code_challenge_method !== "S256") return "code_challenge_method deve ser S256";
+  return null;
 }
 
 const AUTH_PARAM_KEYS = [
@@ -5636,10 +5685,8 @@ async function oauthAuthorize(request: Request, env: Env): Promise<Response> {
       const v = url.searchParams.get(k);
       if (v !== null) params[k] = v;
     }
-    if (!params.redirect_uri) return new Response("redirect_uri ausente", { status: 400 });
-    if (params.code_challenge_method && params.code_challenge_method !== "S256") {
-      return new Response("code_challenge_method deve ser S256", { status: 400 });
-    }
+    const erro = erroDeAutorizacao(params);
+    if (erro) return new Response(erro, { status: 400 });
     return consentPage(params);
   }
 
@@ -5651,7 +5698,8 @@ async function oauthAuthorize(request: Request, env: Env): Promise<Response> {
       if (typeof v === "string") params[k] = v;
     }
     const submittedToken = String(form.get("mcp_token") || "");
-    if (!params.redirect_uri) return new Response("redirect_uri ausente", { status: 400 });
+    const erro = erroDeAutorizacao(params);
+    if (erro) return new Response(erro, { status: 400 });
 
     if (!timingSafeEqual(submittedToken, secret)) {
       return consentPage(params, "Token inválido. Verifique e tente novamente.");
@@ -5660,7 +5708,7 @@ async function oauthAuthorize(request: Request, env: Env): Promise<Response> {
     const code = await signPayload(secret, {
       typ: "code",
       ru: params.redirect_uri,
-      cc: params.code_challenge || "",
+      cc: params.code_challenge,
       exp: Math.floor(Date.now() / 1000) + CODE_TTL,
     });
 
@@ -5699,19 +5747,21 @@ async function oauthToken(request: Request, env: Env): Promise<Response> {
   if (!payload || payload.typ !== "code") {
     return jsonResponse({ error: "invalid_grant", error_description: "Código inválido ou expirado" }, 400);
   }
-  if (data.redirect_uri && payload.ru && data.redirect_uri !== payload.ru) {
+  if (data.redirect_uri && data.redirect_uri !== payload.ru) {
     return jsonResponse({ error: "invalid_grant", error_description: "redirect_uri não confere" }, 400);
   }
 
-  // PKCE (required when a challenge was issued)
+  // PKCE é obrigatório: um código emitido antes desta regra (sem challenge)
+  // não é mais aceito — o cliente só precisa conectar de novo.
   const challenge = String(payload.cc || "");
-  if (challenge) {
-    const verifier = data.code_verifier || "";
-    if (!verifier) return jsonResponse({ error: "invalid_request", error_description: "code_verifier ausente" }, 400);
-    const computed = await sha256b64url(verifier);
-    if (!timingSafeEqual(computed, challenge)) {
-      return jsonResponse({ error: "invalid_grant", error_description: "PKCE inválido" }, 400);
-    }
+  if (!challenge) {
+    return jsonResponse({ error: "invalid_grant", error_description: "Código sem PKCE" }, 400);
+  }
+  const verifier = data.code_verifier || "";
+  if (!verifier) return jsonResponse({ error: "invalid_request", error_description: "code_verifier ausente" }, 400);
+  const computed = await sha256b64url(verifier);
+  if (!timingSafeEqual(computed, challenge)) {
+    return jsonResponse({ error: "invalid_grant", error_description: "PKCE inválido" }, 400);
   }
 
   const accessToken = await signPayload(secret, {
