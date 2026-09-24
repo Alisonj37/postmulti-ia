@@ -1,4 +1,5 @@
 import { AI_MODELS } from "@/services/aiService";
+import { useIdioma } from "@/contexts/IdiomaContext";
 import { Badge } from "@/components/ui/badge";
 import {
   Select,
@@ -29,6 +30,7 @@ interface Props {
 }
 
 export default function ModelSelector({ value, onChange }: Props) {
+  const { t } = useIdioma();
   const handleChange = (id: string) => {
     onChange(id);
     setStoredModel(id);
@@ -37,12 +39,12 @@ export default function ModelSelector({ value, onChange }: Props) {
   return (
     <Select value={value} onValueChange={handleChange}>
       <SelectTrigger className="w-full bg-accent/30 border-border">
-        <SelectValue placeholder="Selecionar modelo" />
+        <SelectValue placeholder={t("seletorModelo.placeholder")} />
       </SelectTrigger>
       <SelectContent>
         {FREE_MODELS.length > 0 && (
           <SelectGroup>
-            <SelectLabel className="text-xs text-muted-foreground">🟢 GRÁTIS</SelectLabel>
+            <SelectLabel className="text-xs text-muted-foreground">🟢 {t("seletorModelo.gratis")}</SelectLabel>
             {FREE_MODELS.map((m) => (
               <SelectItem key={m.id} value={m.id}>
                 <span className="flex items-center gap-2">
@@ -51,7 +53,7 @@ export default function ModelSelector({ value, onChange }: Props) {
                     variant="secondary"
                     className="bg-green-500/15 text-green-400 border-green-500/30 text-[10px] px-1.5 py-0"
                   >
-                    GRÁTIS
+                    {t("seletorModelo.gratis")}
                   </Badge>
                 </span>
               </SelectItem>

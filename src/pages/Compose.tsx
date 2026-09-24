@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
+import { useIdioma } from "@/contexts/IdiomaContext";
 import { Sparkles, Send, Clock, CalendarIcon, Loader2, AlertTriangle, FileText, Link2, Wand2, X, ChevronDown, ShieldAlert } from "lucide-react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
@@ -23,7 +24,7 @@ import { getApiKey } from "@/services/apiKeyService";
 import { Progress } from "@/components/ui/progress";
 import { invokeEdgeFunction, type GenerateHashtagsResponse } from "@/services/edgeFunctionDebug";
 import AccountSelector from "@/components/AccountSelector";
-import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit, postTypeLabel, platformLabel, hasPostTypes } from "@/components/PostTypeSelector";
+import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit, postTypeKey, platformLabel, hasPostTypes } from "@/components/PostTypeSelector";
 import { applyInference, detectMediaKind, inferPostTypes, looksLikeVideoUrl } from "../../cf-shared/postTypeInference";
 import { precisaHospedar } from "@/lib/hospedagemDaMidia";
 import { firstBlocker, hasBlockers, runComposePreflight } from "../../cf-shared/composePreflight";
@@ -53,6 +54,7 @@ const PLATFORM_MAP: Record<string, string> = {
 
 export default function Compose() {
   const location = useLocation();
+  const { t, idioma } = useIdioma();
   const [content, setContent] = useState("");
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [postTypes, setPostTypes] = useState<Record<string, string>>({});
@@ -109,7 +111,7 @@ export default function Compose() {
       setContent(scraped);
       if (state?.scrapedImages?.length) setImages(state.scrapedImages);
       window.history.replaceState({}, "");
-      toast.info("Conteúdo importado da Central de Scraping — edite antes de publicar.");
+      toast.info(t("compose.toast.importado"));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -232,15 +234,18 @@ export default function Compose() {
 
   const typeSummary = activePlatformKeys
     .filter(hasPostTypes)
-    .map((p) => `${postTypeLabel(p, postTypes[p])} no ${platformLabel(p)}`)
+    .map((p) => {
+      const chave = postTypeKey(p, postTypes[p]);
+      return t("compose.formato.tipoNaRede", { tipo: chave ? t(chave) : p, rede: platformLabel(p) });
+    })
     .join(" · ");
 
   const currentModelLabel =
-    AI_MODELS.find((m) => m.id === modelId)?.label ?? "IA";
+    AI_MODELS.find((m) => m.id === modelId)?.label ?? t("compose.ia");
 
   const handleAiGenerate = async () => {
     if (selectedAccountIds.length === 0) {
-      toast.error("Selecione pelo menos um perfil");
+      toast.error(t("compose.erro.semPerfil"));
       return;
     }
 
@@ -250,16 +255,16 @@ export default function Compose() {
     const mainPlatform = selectedPlatformNames[0] || "Instagram";
     const promptText =
       content.trim() ||
-      `Crie um post criativo e engajador sobre tecnologia e redes sociais para ${selectedPlatformNames.join(", ")}`;
+      t("compose.promptPadrao", { redes: selectedPlatformNames.join(", ") });
 
     try {
       const result = await generateContent(promptText, mainPlatform, modelId);
       setContent(result.content);
       setLastModel(result.model_used);
       addEntry(result.content, result.model_used, mainPlatform);
-      toast.success(`Gerado com ${result.model_used}`);
+      toast.success(t("compose.toast.geradoCom", { modelo: result.model_used }));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Erro desconhecido";
+      const msg = err instanceof Error ? err.message : t("comum.erroDesconhecido");
       toast.error(msg);
     } finally {
       setGenerating(false);
@@ -268,11 +273,11 @@ export default function Compose() {
 
   const handleGenerateArticle = async () => {
     if (!keyword.trim()) {
-      toast.error("Digite uma palavra-chave ou título");
+      toast.error(t("compose.erro.semPalavraChave"));
       return;
     }
     if (selectedAccountIds.length === 0 && selectedPlatformNames.length === 0) {
-      toast.error("Selecione pelo menos uma plataforma");
+      toast.error(t("compose.erro.semPlataforma"));
       return;
     }
 
@@ -286,9 +291,9 @@ export default function Compose() {
       setContent(result.content);
       setLastModel(result.model_used);
       addEntry(result.content, result.model_used, mainPlatform);
-      toast.success(`Artigo gerado com ${result.model_used} ✨`);
+      toast.success(t("compose.toast.artigoGerado", { modelo: result.model_used }));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Erro desconhecido";
+      const msg = err instanceof Error ? err.message : t("comum.erroDesconhecido");
       toast.error(msg);
     } finally {
       setGeneratingArticle(false);
@@ -297,7 +302,7 @@ export default function Compose() {
 
   const imagePreview = images[0] || null;
 
-  const ctaLine = ctaUrl.trim() ? `${ctaLabel.trim() || "🔗 Saiba mais"}: ${ctaUrl.trim()}` : "";
+  const ctaLine = ctaUrl.trim() ? `${ctaLabel.trim() || t("compose.cta.padrao")}: ${ctaUrl.trim()}` : "";
 
   /** O que de fato vai publicado quando não há variação: base + CTA + hashtags. */
   const composedText = [content, ctaLine, hashtags.length > 0 ? hashtags.join(" ") : ""]
@@ -316,11 +321,11 @@ export default function Compose() {
    */
   const handleAdaptVariants = async () => {
     if (!composedText.trim()) {
-      toast.error("Escreva o post antes de adaptar por rede");
+      toast.error(t("compose.erro.escrevaAntes"));
       return;
     }
     if (channelGroups.length === 0) {
-      toast.error("Selecione ao menos um perfil de uma rede conhecida");
+      toast.error(t("compose.erro.redeConhecida"));
       return;
     }
 
@@ -336,7 +341,7 @@ export default function Compose() {
         );
         next[group.channel] = trimToChannel(cleanVariantText(raw), group.channel);
       } catch (err) {
-        falhas.push(`${group.channel}: ${err instanceof Error ? err.message : "falhou"}`);
+        falhas.push(`${group.channel}: ${err instanceof Error ? err.message : t("comum.falhou")}`);
       }
     }
 
@@ -345,7 +350,7 @@ export default function Compose() {
     setAdapting(false);
 
     const feitas = Object.keys(next).length;
-    if (feitas > 0) toast.success(`${feitas} versão(ões) gerada(s). Revise cada aba antes de publicar.`);
+    if (feitas > 0) toast.success(t("compose.toast.versoesGeradas", { n: feitas }));
     // Uma rede que falhou não pode sumir em silêncio — ela publicaria o texto
     // genérico sem ninguém perceber.
     if (falhas.length > 0) toast.error(falhas.join(" · "), { duration: 12000 });
@@ -433,14 +438,14 @@ export default function Compose() {
       let publishCarouselUrls: string[] | undefined;
       if (isCarousel) {
         publishCarouselUrls = carouselImageUrls;
-        setPublishStatus(`Enviando carrossel (${publishCarouselUrls.length} slides)...`);
+        setPublishStatus(t("compose.status.enviandoCarrossel", { n: publishCarouselUrls.length }));
       }
 
       // Non-carousel, multiple hosted images (gallery post) — uploaded by the
       // user without AI generation.
       const isMultiImage = !isCarousel && !imageFile && images.length > 1;
 
-      setPublishStatus(isCarousel ? "Publicando carrossel..." : isStory ? "Publicando story..." : "Publicando...");
+      setPublishStatus(isCarousel ? t("compose.status.publicandoCarrossel") : isStory ? t("compose.status.publicandoStory") : t("compose.status.publicando"));
 
       // Só busca perfis do Zernio se algum foi escolhido: quem publica apenas
       // nas contas diretas não deveria depender do Zernio estar configurado.
@@ -480,7 +485,7 @@ export default function Compose() {
       });
       let falhaAoHospedar: string | null = null;
       if (sharedFile && precisaDeLink) {
-        setPublishStatus("Enviando mídia...");
+        setPublishStatus(t("compose.status.enviandoMidia"));
         try {
           sharedUrl = await uploadMedia(sharedFile);
           sharedType = sharedFile.type.startsWith("video/") ? "video" : "image";
@@ -490,7 +495,7 @@ export default function Compose() {
           // leva o arquivo direto, ainda pode. Parar tudo por causa delas
           // jogaria fora o único destino que funcionaria.
           if (!(videoLocal && temYouTubeDireto)) throw e;
-          falhaAoHospedar = e instanceof Error ? e.message : "falhou";
+          falhaAoHospedar = e instanceof Error ? e.message : t("comum.falhou");
         }
       }
 
@@ -542,7 +547,7 @@ export default function Compose() {
             const [rede, id] = k.split(":");
             const lista: { id: string; label: string }[] = rede === "meta" ? directAccounts.meta : directAccounts.linkedin;
             const label = lista.find((a) => a.id === id)?.label || rede;
-            return { label, ok: false, detail: `Não consegui hospedar o vídeo para esta rede: ${falhaAoHospedar}` };
+            return { label, ok: false, detail: t("compose.erro.hospedarRede", { motivo: String(falhaAoHospedar) }) };
           });
         setDirectResults([...linhas, ...puladas]);
         falhouDireto = linhas.filter((l) => !l.ok).length + puladas.length;
@@ -551,7 +556,7 @@ export default function Compose() {
       // Os perfis do Zernio também precisavam do link. Tentar de novo com o
       // arquivo repetiria o mesmo envio que acabou de falhar.
       if (falhaAoHospedar && batches.length > 0) {
-        toast.error(`Os perfis do Zernio não receberam o vídeo: ${falhaAoHospedar}`, { duration: 12000 });
+        toast.error(t("compose.erro.zernioSemVideo", { motivo: falhaAoHospedar }), { duration: 12000 });
         return;
       }
 
@@ -560,10 +565,10 @@ export default function Compose() {
       if (batches.length === 0) {
         // Nenhum perfil do Zernio escolhido: o post era só para os diretos.
         if (falhouDireto > 0) {
-          toast.warning("Publicado com falhas — veja o resultado de cada conta abaixo.");
+          toast.warning(t("compose.toast.comFalhas"));
           return;
         }
-        toast.success(schedule ? "Agendado! 🗓️" : "Publicado! 🚀");
+        toast.success(schedule ? t("compose.toast.agendado") : t("compose.toast.publicado"));
       } else if (batches.length === 1) {
         await publishBatch(batches[0]);
       } else {
@@ -571,13 +576,13 @@ export default function Compose() {
         let enviados = 0;
 
         for (const batch of batches) {
-          setPublishStatus(`Publicando ${batch.channel ? `no ${batch.channel}` : "nos demais perfis"}...`);
+          setPublishStatus(batch.channel ? t("compose.status.publicandoNa", { rede: batch.channel }) : t("compose.status.publicandoDemais"));
           try {
             await publishBatch(batch);
             enviados++;
           } catch (err) {
-            const onde = batch.channel || "demais perfis";
-            falhas.push(`${onde}: ${err instanceof Error ? err.message : "falhou"}`);
+            const onde = batch.channel || t("compose.demaisPerfis");
+            falhas.push(`${onde}: ${err instanceof Error ? err.message : t("comum.falhou")}`);
           }
         }
 
@@ -585,16 +590,16 @@ export default function Compose() {
           // Uma rede que caiu não pode virar "publicado com sucesso" na tela —
           // e o texto tem que continuar ali para reenviar o que faltou.
           toast.error(falhas.join(" · "), { duration: 12000 });
-          if (enviados === 0) throw new Error("Nenhuma rede recebeu o post.");
+          if (enviados === 0) throw new Error(t("compose.erro.nenhumaRede"));
           partial = true;
-          toast.warning(`Publicado em ${enviados} de ${batches.length} destinos. O texto continua aqui para reenviar o que faltou.`);
+          toast.warning(t("compose.toast.parcial", { enviados, total: batches.length }));
         }
       }
 
       if (partial) return;
       if (falhouDireto > 0) {
         // Uma conta direta que caiu não pode sumir atrás do sucesso do Zernio.
-        toast.warning("Algumas contas diretas falharam — veja o resultado de cada uma abaixo.");
+        toast.warning(t("compose.toast.diretasFalharam"));
         return;
       }
 
@@ -608,13 +613,13 @@ export default function Compose() {
       }
 
       if (isCarousel) {
-        toast.success("Carrossel publicado com sucesso! 🎠🚀");
+        toast.success(t("compose.toast.carrosselOk"));
         setCarouselSlides([]);
         setCarouselImageUrls([]);
       } else if (isStory) {
-        toast.success("Story publicado com sucesso! 📱🚀");
+        toast.success(t("compose.toast.storyOk"));
       } else {
-        toast.success(schedule ? "Post agendado com sucesso! 🗓️" : "Post publicado com sucesso! 🚀");
+        toast.success(schedule ? t("compose.toast.postAgendado") : t("compose.toast.postPublicado"));
       }
       setContent("");
       setImages([]);
@@ -622,7 +627,7 @@ export default function Compose() {
       setHashtags([]);
       clearVariants();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Erro desconhecido";
+      const msg = err instanceof Error ? err.message : t("comum.erroDesconhecido");
       toast.error(msg);
     } finally {
       setPublishing(false);
@@ -634,8 +639,8 @@ export default function Compose() {
   return (
     <div className="p-6 space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-foreground">Criar Post</h1>
-        <p className="text-muted-foreground text-sm">Componha e agende para múltiplas plataformas</p>
+        <h1 className="text-2xl font-bold text-foreground">{t("compose.titulo")}</h1>
+        <p className="text-muted-foreground text-sm">{t("compose.subtitulo")}</p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -643,7 +648,7 @@ export default function Compose() {
         <div className="lg:col-span-2 space-y-4">
           {/* Perfis / Contas */}
           <div className="glass rounded-xl p-5">
-            <h2 className="font-semibold text-foreground mb-3">Perfis</h2>
+            <h2 className="font-semibold text-foreground mb-3">{t("compose.perfis")}</h2>
             <AccountSelector
               selectedIds={selectedAccountIds}
               onChange={setSelectedAccountIds}
@@ -656,9 +661,9 @@ export default function Compose() {
               directAccounts.youtube.length > 0 ||
               directAccounts.linkedin.length > 0) && (
               <div className="mt-5 pt-5 border-t border-border">
-                <h3 className="text-sm font-semibold text-foreground mb-1">Contas conectadas direto</h3>
+                <h3 className="text-sm font-semibold text-foreground mb-1">{t("compose.diretas.titulo")}</h3>
                 <p className="text-xs text-muted-foreground mb-3">
-                  Publicam pela API oficial, sem passar pelo Zernio.
+                  {t("compose.diretas.texto")}
                 </p>
                 <DirectAccountSelector
                   accounts={directAccounts}
@@ -679,13 +684,12 @@ export default function Compose() {
           {accounts.length === 0 && (
             <div className="glass rounded-xl p-5">
               <div className="flex items-center justify-between mb-3">
-                <h2 className="font-semibold text-foreground">Plataformas</h2>
-                <span className="text-xs text-muted-foreground">Enquanto não há contas conectadas</span>
+                <h2 className="font-semibold text-foreground">{t("compose.plataformas")}</h2>
+                <span className="text-xs text-muted-foreground">{t("compose.plataformas.semContas")}</span>
               </div>
               <PlatformPicker selected={manualPlatforms} onChange={setManualPlatforms} />
               <p className="text-xs text-muted-foreground mt-2">
-                Serve para gerar o conteúdo no formato certo e copiar/baixar. Para publicar automaticamente, conecte as
-                contas em Canais.
+                {t("compose.plataformas.ajuda")}
               </p>
             </div>
           )}
@@ -696,18 +700,18 @@ export default function Compose() {
             <div className="glass rounded-xl p-5">
               <div className="flex items-start justify-between gap-3 flex-wrap">
                 <div className="min-w-0">
-                  <h2 className="font-semibold text-foreground">Formato</h2>
+                  <h2 className="font-semibold text-foreground">{t("compose.formato")}</h2>
                   <p className="text-sm text-muted-foreground mt-0.5">{typeSummary}</p>
                   <p className="text-xs text-muted-foreground mt-1">
                     {mediaKind === "video"
                       ? videoDuration != null
-                        ? `Deduzido do vídeo anexado (${Math.round(videoDuration)}s).`
-                        : "Deduzido do vídeo anexado."
+                        ? t("compose.formato.videoSeg", { s: Math.round(videoDuration) })
+                        : t("compose.formato.video")
                       : mediaKind === "images"
-                        ? "Deduzido das imagens anexadas."
+                        ? t("compose.formato.imagens")
                         : mediaKind === "image"
-                          ? "Deduzido da imagem anexada."
-                          : "Sem mídia anexada. Anexe um vídeo para virar Reels/Shorts."}
+                          ? t("compose.formato.imagem")
+                          : t("compose.formato.semMidia")}
                   </p>
                 </div>
                 <Button
@@ -716,7 +720,7 @@ export default function Compose() {
                   onClick={() => setShowTypePicker((v) => !v)}
                   className="text-primary shrink-0 gap-1"
                 >
-                  {showTypePicker ? "Fechar" : "Trocar"}
+                  {showTypePicker ? t("compose.fechar") : t("compose.trocar")}
                   <ChevronDown className={cn("w-3.5 h-3.5 transition-transform", showTypePicker && "rotate-180")} />
                 </Button>
               </div>
@@ -726,7 +730,7 @@ export default function Compose() {
               {inference.ambiguous.includes("youtube") && !manualTypePlatforms.includes("youtube") && (
                 <div className="mt-3 flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
                   <AlertTriangle className="w-4 h-4 shrink-0" />
-                  <span>Não consegui ler a duração do vídeo: deixei como vídeo longo no YouTube. Se for Shorts, troque abaixo.</span>
+                  <span>{t("compose.formato.semDuracao")}</span>
                 </div>
               )}
 
@@ -746,7 +750,7 @@ export default function Compose() {
 
           <div className="glass rounded-xl p-5">
             <div className="flex items-center justify-between mb-3">
-              <h2 className="font-semibold text-foreground">Conteúdo</h2>
+              <h2 className="font-semibold text-foreground">{t("compose.conteudo")}</h2>
             </div>
 
             {/* Model selector + quick generate button */}
@@ -760,7 +764,7 @@ export default function Compose() {
                 className="bg-primary text-primary-foreground hover:bg-primary/90 shrink-0"
               >
                 <Sparkles className="w-4 h-4 mr-1" />
-                {generating ? `Gerando (${currentModelLabel})...` : "Gerar com IA"}
+                {generating ? t("compose.gerando", { modelo: currentModelLabel }) : t("compose.gerarIa")}
               </Button>
             </div>
 
@@ -770,7 +774,7 @@ export default function Compose() {
                 value={keyword}
                 onChange={(e) => setKeyword(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && handleGenerateArticle()}
-                placeholder="Palavra-chave ou título (ex: marketing digital para pequenas empresas)"
+                placeholder={t("compose.palavraChave.placeholder")}
                 className="flex-1 bg-accent/30 border-border text-sm"
               />
               <Button
@@ -780,16 +784,16 @@ export default function Compose() {
                 className="border-primary/40 text-primary hover:bg-primary/10 shrink-0 gap-1.5"
               >
                 {generatingArticle ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
-                {generatingArticle ? "Gerando artigo..." : "Gerar Artigo (SEO/GEO)"}
+                {generatingArticle ? t("compose.gerandoArtigo") : t("compose.gerarArtigo")}
               </Button>
             </div>
             <p className="text-xs text-muted-foreground mb-3 -mt-2">
-              Gera um post completo e estruturado a partir de uma palavra-chave ou título, otimizado para buscadores (SEO) e para IAs de resposta (GEO).
+              {t("compose.artigo.ajuda")}
             </p>
 
             {lastModel && (
               <p className="text-xs text-muted-foreground mb-2">
-                ✨ Gerado com <span className="text-primary font-medium">{lastModel}</span>
+                ✨ {t("compose.geradoComRotulo")} <span className="text-primary font-medium">{lastModel}</span>
               </p>
             )}
 
@@ -800,17 +804,17 @@ export default function Compose() {
                 if (charLimit && val.length > charLimit) return;
                 setContent(val);
               }}
-              placeholder="Escreva seu post ou use a IA para gerar..."
+              placeholder={t("compose.texto.placeholder")}
               className="min-h-[180px] bg-accent/30 border-border resize-none"
               maxLength={charLimit ?? undefined}
             />
             <div className="flex items-center justify-between mt-3">
               <span className={cn("text-xs", charLimit && content.length > charLimit * 0.9 ? "text-destructive" : "text-muted-foreground")}>
-                {content.length}{charLimit ? ` / ${charLimit}` : ""} caracteres
+                {content.length}{charLimit ? ` / ${charLimit}` : ""} {t("compose.caracteres")}
               </span>
               {loadingHashtags ? (
                 <span className="text-xs text-muted-foreground flex items-center gap-1">
-                  <Loader2 className="w-3 h-3 animate-spin" /> Gerando hashtags...
+                  <Loader2 className="w-3 h-3 animate-spin" /> {t("compose.gerandoHashtags")}
                 </span>
               ) : (
                 // New generations already come clean; this is for text pasted
@@ -820,12 +824,12 @@ export default function Compose() {
                     type="button"
                     onClick={() => {
                       setContent(stripMarkdown(content));
-                      toast.success("Formatação removida");
+                      toast.success(t("compose.toast.formatacaoRemovida"));
                     }}
                     className="text-xs text-primary hover:underline"
-                    title="Remove **, #, - e outros símbolos que as redes não interpretam"
+                    title={t("compose.limpar.dica")}
                   >
-                    Limpar formatação
+                    {t("compose.limpar")}
                   </button>
                 )
               )}
@@ -836,15 +840,15 @@ export default function Compose() {
             <div className="mt-4 pt-4 border-t border-border">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div>
-                  <p className="text-sm font-medium text-foreground">Versão por rede</p>
+                  <p className="text-sm font-medium text-foreground">{t("compose.versao.titulo")}</p>
                   <p className="text-xs text-muted-foreground">
-                    Adapta o texto acima às regras de cada rede. Você revisa e edita cada uma antes de publicar.
+                    {t("compose.versao.texto")}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
                   {hasVariants && (
                     <Button variant="ghost" size="sm" onClick={clearVariants} className="text-muted-foreground gap-1">
-                      <X className="w-3.5 h-3.5" /> Descartar
+                      <X className="w-3.5 h-3.5" /> {t("compose.descartar")}
                     </Button>
                   )}
                   <Button
@@ -854,14 +858,14 @@ export default function Compose() {
                     className="border-primary/40 text-primary hover:bg-primary/10 gap-1.5 shrink-0"
                   >
                     {adapting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wand2 className="w-4 h-4" />}
-                    {adapting ? "Adaptando..." : "Adaptar por rede"}
+                    {adapting ? t("compose.adaptando") : t("compose.adaptar")}
                   </Button>
                 </div>
               </div>
 
               {channelGroups.length === 0 && (
                 <p className="text-xs text-muted-foreground mt-2">
-                  Selecione perfis em “Perfis” para adaptar o texto por rede.
+                  {t("compose.versao.semPerfis")}
                 </p>
               )}
 
@@ -910,7 +914,7 @@ export default function Compose() {
                               : "text-muted-foreground",
                           )}
                         >
-                          {(variants[activeVariant] || "").length} / {CHANNEL_CTA[activeVariant].maxChars} caracteres
+                          {(variants[activeVariant] || "").length} / {CHANNEL_CTA[activeVariant].maxChars} {t("compose.caracteres")}
                         </span>
                         <span className="text-xs text-muted-foreground">
                           {CHANNEL_CTA[activeVariant].instruction}
@@ -931,7 +935,7 @@ export default function Compose() {
                   )}
 
                   <p className="text-xs text-muted-foreground mt-3">
-                    Cada rede vira uma publicação própria com o seu texto. Perfis sem versão recebem o texto original.
+                    {t("compose.versao.rodape")}
                   </p>
                 </>
               )}
@@ -939,7 +943,7 @@ export default function Compose() {
 
             <div className="flex items-center justify-between mt-2">
               <Label htmlFor="auto-hashtags" className="text-xs text-muted-foreground cursor-pointer">
-                Sugerir hashtags automaticamente
+                {t("compose.hashtagsAuto")}
               </Label>
               <Switch
                 id="auto-hashtags"
@@ -954,11 +958,11 @@ export default function Compose() {
             {/* Story vertical preview */}
             {isStory && imagePreview && (
               <div className="mt-4">
-                <p className="text-xs font-medium text-muted-foreground mb-2">Preview Story (9:16)</p>
+                <p className="text-xs font-medium text-muted-foreground mb-2">{t("compose.previewStory")}</p>
                 <div className="mx-auto w-[180px] aspect-[9/16] rounded-xl overflow-hidden border border-border bg-background relative">
                   <img
                     src={imagePreview}
-                    alt="Story preview"
+                    alt={t("compose.previewStory")}
                     className="w-full h-full object-cover"
                   />
                   {content.trim() && (
@@ -988,23 +992,23 @@ export default function Compose() {
             {/* CTA opcional */}
             <div className="mt-4 pt-4 border-t" style={{ borderColor: "var(--border-subtle)" }}>
               <p className="text-xs font-medium text-foreground mb-2 flex items-center gap-1.5">
-                <Link2 className="w-3.5 h-3.5 text-muted-foreground" /> CTA / Link (opcional)
+                <Link2 className="w-3.5 h-3.5 text-muted-foreground" /> {t("compose.cta.titulo")}
               </p>
               <div className="flex flex-col sm:flex-row gap-2">
                 <Input
                   value={ctaLabel}
                   onChange={(e) => setCtaLabel(e.target.value)}
-                  placeholder="Texto (ex: 🔗 Saiba mais)"
+                  placeholder={t("compose.cta.textoPlaceholder")}
                   className="sm:w-[220px] bg-accent/30 border-border text-sm"
                 />
                 <Input
                   value={ctaUrl}
                   onChange={(e) => setCtaUrl(e.target.value)}
-                  placeholder="Link do produto, site, etc."
+                  placeholder={t("compose.cta.linkPlaceholder")}
                   className="flex-1 bg-accent/30 border-border text-sm"
                 />
               </div>
-              {ctaLine && <p className="text-xs text-muted-foreground mt-1.5">Será adicionado ao final do post: "{ctaLine}"</p>}
+              {ctaLine && <p className="text-xs text-muted-foreground mt-1.5">{t("compose.cta.previa", { cta: ctaLine })}</p>}
             </div>
           </div>
 
@@ -1034,7 +1038,7 @@ export default function Compose() {
           {/* Carousel Builder */}
           {isCarouselPost(postTypes) && (
             <div className="glass rounded-xl p-5 space-y-3">
-              <h2 className="font-semibold text-foreground">🎠 Carrossel — Design Consistente</h2>
+              <h2 className="font-semibold text-foreground">{t("compose.carrossel.titulo")}</h2>
               <CarouselBuilder
                 content={content}
                 modelId={modelId}
@@ -1046,7 +1050,7 @@ export default function Compose() {
           )}
 
           <div className="glass rounded-xl p-5">
-            <h2 className="font-semibold text-foreground mb-3">Agendamento</h2>
+            <h2 className="font-semibold text-foreground mb-3">{t("compose.agendamento")}</h2>
             <div className="flex flex-wrap gap-3">
               <Popover>
                 <PopoverTrigger asChild>
@@ -1058,7 +1062,7 @@ export default function Compose() {
                     )}
                   >
                     <CalendarIcon className="w-4 h-4 mr-2" />
-                    {scheduleDate ? format(scheduleDate, "dd/MM/yyyy") : "Selecionar data"}
+                    {scheduleDate ? format(scheduleDate, idioma === "en" ? "MM/dd/yyyy" : "dd/MM/yyyy") : t("compose.selecionarData")}
                   </Button>
                 </PopoverTrigger>
                 <PopoverContent className="w-auto p-0" align="start">
@@ -1104,7 +1108,7 @@ export default function Compose() {
               tela, e a falha aparece com o motivo ao lado do nome da conta. */}
           {directResults && directResults.length > 0 && (
             <div className="glass rounded-xl p-5 space-y-2">
-              <h3 className="text-sm font-semibold text-foreground">Resultado por conta</h3>
+              <h3 className="text-sm font-semibold text-foreground">{t("compose.resultadoPorConta")}</h3>
               {directResults.map((r, i) => (
                 <div key={i} className="flex items-start gap-2 text-xs">
                   <span className={cn("shrink-0 mt-0.5", r.ok ? "text-green-400" : "text-red-400")}>
@@ -1135,7 +1139,7 @@ export default function Compose() {
                     className={cn("w-4 h-4 shrink-0 mt-0.5", issue.level === "block" ? "text-red-400" : "text-amber-400")}
                   />
                   <p className={cn("text-xs", issue.level === "block" ? "text-red-300" : "text-amber-300")}>
-                    {issue.level === "block" ? "Bloqueio: " : "Aviso: "}
+                    {issue.level === "block" ? t("compose.bloqueio") : t("compose.aviso")}
                     {issue.message}
                   </p>
                 </div>
@@ -1156,7 +1160,7 @@ export default function Compose() {
               ) : (
                 <Send className="w-4 h-4 mr-2" />
               )}
-              {publishing && publishStatus ? publishStatus : "Publicar Agora"}
+              {publishing && publishStatus ? publishStatus : t("compose.publicarAgora")}
             </Button>
             <Button
               onClick={() => handlePublish(true)}
@@ -1172,7 +1176,7 @@ export default function Compose() {
               ) : (
                 <Clock className="w-4 h-4 mr-2" />
               )}
-              {publishing && publishStatus ? publishStatus : "Agendar"}
+              {publishing && publishStatus ? publishStatus : t("compose.agendar")}
             </Button>
           </div>
         </div>

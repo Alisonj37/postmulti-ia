@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useIdioma } from "@/contexts/IdiomaContext";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
@@ -30,6 +31,7 @@ interface AccountSelectorProps {
 }
 
 export default function AccountSelector({ selectedIds, onChange }: AccountSelectorProps) {
+  const { t } = useIdioma();
   const [accounts, setAccounts] = useState<ZernioAccount[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -69,7 +71,7 @@ export default function AccountSelector({ selectedIds, onChange }: AccountSelect
   if (accounts.length === 0) {
     return (
       <p className="text-sm text-muted-foreground py-4 text-center">
-        Nenhuma conta conectada. Conecte suas redes sociais em Configurações.
+        {t("seletorContas.vazio")}
       </p>
     );
   }
@@ -117,7 +119,7 @@ export default function AccountSelector({ selectedIds, onChange }: AccountSelect
                   )}
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-foreground truncate">
-                      {account.name || account.username || "Sem nome"}
+                      {account.name || account.username || t("seletorContas.semNome")}
                     </p>
                     {account.username && account.name && (
                       <p className="text-xs text-muted-foreground truncate">@{account.username}</p>

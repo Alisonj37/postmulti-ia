@@ -1,9 +1,14 @@
 import { Image, Film, CircleDot, LayoutGrid, Video, FileText, BookOpen, File, MessageSquare, Clapperboard, Smartphone } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { LucideIcon } from "lucide-react";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import type { ChaveDeTexto } from "@/lib/i18n";
 
 export interface PostTypeOption {
   id: string;
+  /** O nome na tela, no idioma de quem lê. */
+  chave: ChaveDeTexto;
+  /** O nome em português, para os testes e o servidor. */
   label: string;
   icon: LucideIcon;
   requiresVideo?: boolean;
@@ -13,32 +18,32 @@ export interface PostTypeOption {
 
 const POST_TYPES: Record<string, PostTypeOption[]> = {
   instagram: [
-    { id: "ig-feed", label: "Post no feed", icon: Image },
-    { id: "ig-reels", label: "Reels", icon: Film, requiresVideo: true },
-    { id: "ig-story", label: "Story", icon: CircleDot, isStory: true, maxChars: 2200 },
-    { id: "ig-carousel", label: "Carrossel", icon: LayoutGrid },
+    { id: "ig-feed", chave: "formatoPost.ig-feed", label: "Post no feed", icon: Image },
+    { id: "ig-reels", chave: "formatoPost.ig-reels", label: "Reels", icon: Film, requiresVideo: true },
+    { id: "ig-story", chave: "formatoPost.ig-story", label: "Story", icon: CircleDot, isStory: true, maxChars: 2200 },
+    { id: "ig-carousel", chave: "formatoPost.ig-carousel", label: "Carrossel", icon: LayoutGrid },
   ],
   facebook: [
-    { id: "fb-feed", label: "Post no feed", icon: Image },
-    { id: "fb-reels", label: "Reels", icon: Film, requiresVideo: true },
-    { id: "fb-story", label: "Story", icon: CircleDot, isStory: true, maxChars: 2200 },
-    { id: "fb-carousel", label: "Carrossel", icon: LayoutGrid },
-    { id: "fb-video", label: "Vídeo", icon: Video, requiresVideo: true },
+    { id: "fb-feed", chave: "formatoPost.fb-feed", label: "Post no feed", icon: Image },
+    { id: "fb-reels", chave: "formatoPost.fb-reels", label: "Reels", icon: Film, requiresVideo: true },
+    { id: "fb-story", chave: "formatoPost.fb-story", label: "Story", icon: CircleDot, isStory: true, maxChars: 2200 },
+    { id: "fb-carousel", chave: "formatoPost.fb-carousel", label: "Carrossel", icon: LayoutGrid },
+    { id: "fb-video", chave: "formatoPost.fb-video", label: "Vídeo", icon: Video, requiresVideo: true },
   ],
   tiktok: [
-    { id: "tt-video", label: "Vídeo normal", icon: Clapperboard, requiresVideo: true },
-    { id: "tt-story", label: "Story", icon: CircleDot, isStory: true, maxChars: 2200 },
+    { id: "tt-video", chave: "formatoPost.tt-video", label: "Vídeo normal", icon: Clapperboard, requiresVideo: true },
+    { id: "tt-story", chave: "formatoPost.tt-story", label: "Story", icon: CircleDot, isStory: true, maxChars: 2200 },
   ],
   youtube: [
-    { id: "yt-video", label: "Vídeo longo", icon: Video, requiresVideo: true },
-    { id: "yt-shorts", label: "Shorts", icon: Smartphone, requiresVideo: true },
-    { id: "yt-community", label: "Community post", icon: MessageSquare },
+    { id: "yt-video", chave: "formatoPost.yt-video", label: "Vídeo longo", icon: Video, requiresVideo: true },
+    { id: "yt-shorts", chave: "formatoPost.yt-shorts", label: "Shorts", icon: Smartphone, requiresVideo: true },
+    { id: "yt-community", chave: "formatoPost.yt-community", label: "Community post", icon: MessageSquare },
   ],
   linkedin: [
-    { id: "li-text", label: "Post de texto", icon: FileText },
-    { id: "li-article", label: "Artigo", icon: BookOpen },
-    { id: "li-video", label: "Vídeo", icon: Video, requiresVideo: true },
-    { id: "li-document", label: "Documento", icon: File },
+    { id: "li-text", chave: "formatoPost.li-text", label: "Post de texto", icon: FileText },
+    { id: "li-article", chave: "formatoPost.li-article", label: "Artigo", icon: BookOpen },
+    { id: "li-video", chave: "formatoPost.li-video", label: "Vídeo", icon: Video, requiresVideo: true },
+    { id: "li-document", chave: "formatoPost.li-document", label: "Documento", icon: File },
   ],
 };
 
@@ -66,7 +71,15 @@ interface PostTypeSelectorProps {
   onChange: (platform: string, typeId: string) => void;
 }
 
+/** A chave do nome de um formato no dicionário. */
+export function postTypeKey(platform: string, typeId: string | undefined): ChaveDeTexto | null {
+  const types = POST_TYPES[platform];
+  if (!types) return null;
+  return (types.find((t) => t.id === typeId) || types[0])?.chave ?? null;
+}
+
 export default function PostTypeSelector({ activePlatforms, selectedTypes, onChange }: PostTypeSelectorProps) {
+  const { t } = useIdioma();
   const relevantPlatforms = activePlatforms.filter((p) => POST_TYPES[p]);
 
   if (relevantPlatforms.length === 0) return null;
@@ -100,7 +113,7 @@ export default function PostTypeSelector({ activePlatforms, selectedTypes, onCha
                     )}
                   >
                     <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{type.label}</span>
+                    <span className="truncate">{t(type.chave)}</span>
                   </button>
                 );
               })}
