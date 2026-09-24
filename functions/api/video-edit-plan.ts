@@ -4,11 +4,13 @@
 // manual operations-list builder and the MCP tool itself.
 // Route: /api/video-edit-plan
 
+import { chaveOpenaiDoPedido } from "../../cf-shared/chavesDaConta";
+import { type AcessoEnv } from "../../cf-shared/acesso";
 import { requireSession } from "../../cf-shared/session";
 import { chatCompletionBody } from "../../cf-shared/openaiChat";
 import { VIDEO_OPERATION_TYPES } from "../../cf-shared/videoEditor";
 
-interface Env {
+interface Env extends AcessoEnv {
   APP_PASSWORD?: string;
 }
 
@@ -48,7 +50,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const body = await request.json();
     const description: string = typeof body.description === "string" ? body.description.trim() : "";
     if (!description) return json({ error: "Campo obrigatório: description (descreva a edição que você quer)." }, 400);
-    const openaiKey = (body.openaiApiKey || "").trim();
+    const openaiKey = await chaveOpenaiDoPedido(request, env, body.openaiApiKey);
     if (!openaiKey) return json({ error: "Chave OpenAI não configurada. Adicione em Configurações." }, 400);
 
     const response = await fetch("https://api.openai.com/v1/chat/completions", {

@@ -24,7 +24,7 @@
 // quebrar" devolveria exatamente o vazamento que este arquivo existe para
 // fechar.
 
-import { contasHabilitadas, type AcessoEnv, type Identidade } from "./acesso";
+import { contasHabilitadas, identificar, kvDoPedido, type AcessoEnv, type Identidade } from "./acesso";
 import { type KVNamespace } from "./kvStore";
 
 /** Onde a Central de APIs guarda tudo: um objeto só, nome → valor. */
@@ -41,6 +41,22 @@ export async function chaveGuardada(kv: KVNamespace | undefined, nome: string): 
   } catch {
     return "";
   }
+}
+
+/**
+ * A chave da OpenAI para esta requisição.
+ *
+ * A tela deixou de mandar as chaves no corpo (elas ficam só no servidor, na
+ * Central de APIs). Rotas que liam APENAS do corpo passaram a dizer "OpenAI não
+ * configurado" para quem tinha a chave cadastrada e crédito sobrando. Aqui o
+ * corpo ainda vale (compatibilidade), mas a fonte de verdade é a chave guardada
+ * da conta de quem pede.
+ */
+export async function chaveOpenaiDoPedido(request: Request, env: AcessoEnv, doCorpo?: unknown): Promise<string> {
+  const enviada = typeof doCorpo === "string" ? doCorpo.trim() : "";
+  if (enviada) return enviada;
+  const identidade = await identificar(request, env);
+  return (await chaveGuardada(kvDoPedido(env, identidade), "openai")).trim();
 }
 
 /**
