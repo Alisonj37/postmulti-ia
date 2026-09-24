@@ -9,6 +9,7 @@ import { identificar, type AcessoEnv } from "../../cf-shared/acesso";
 import { normalizarNumero } from "../../cf-shared/whatsappContato";
 import { enviarTemplate, faltaParaEnviar, faltaParaReceber, numeroValido, type WhatsappApiEnv } from "../../cf-shared/whatsappApi";
 import { CHAVE_WHATSAPP_AUTOMACAO, lerAutomacao, validarAutomacao } from "../../cf-shared/whatsappAutomacao";
+import { baseDoAtendente } from "../../cf-shared/baseDoAtendente";
 
 type Env = AcessoEnv & WhatsappApiEnv;
 
@@ -30,6 +31,8 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
       config: await lerAutomacao(env.PMIA_KV),
       credenciais: { faltaParaEnviar: faltaParaEnviar(env), faltaParaReceber: faltaParaReceber(env) },
       webhookUrl: `${new URL(request.url).origin}/api/whatsapp-webhook`,
+      // O que o atendente sabe, para o dono conferir antes de ligar.
+      base: baseDoAtendente(new URL(request.url).origin),
     });
   }
 

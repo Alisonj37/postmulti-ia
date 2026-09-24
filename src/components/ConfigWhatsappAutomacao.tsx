@@ -14,6 +14,7 @@ interface Estado {
   config: WhatsappAutomacao;
   credenciais: { faltaParaEnviar: string[]; faltaParaReceber: string[] };
   webhookUrl: string;
+  base?: string;
 }
 
 const caixa = { background: "var(--bg-card)", border: "1px solid var(--border-subtle)", color: "var(--text-primary)" };
@@ -157,8 +158,18 @@ export default function ConfigWhatsappAutomacao() {
           Responde quem escreve para o número da empresa, usando a sua chave OpenRouter/OpenAI de Configurações. Quem digitar ATENDENTE passa para você por 24 h; SAIR para de receber mensagens.
         </p>
         <Marcar checked={config.atendente.ativo} onChange={(ativo) => setAtendente({ ativo })}>Ligar o atendente</Marcar>
-        <Linha><span>O que o atendente sabe sobre o produto (a única fonte que ele usa — ponha planos, preços e dúvidas comuns)</span>
-          <textarea className={campo} style={caixa} rows={5} maxLength={6000} value={config.atendente.instrucoes} onChange={(e) => setAtendente({ instrucoes: e.target.value })} /></Linha>
+        <p className="text-xs" style={{ color: "var(--text-muted)" }}>
+          Ele já conhece o aplicativo por uma base montada automaticamente: planos, preços e limites (do checkout), o que cada plano libera, os recursos e onde ficam no menu, os primeiros passos, o MCP e todas as perguntas do FAQ. Mudou preço ou FAQ, ele já responde com o novo.
+        </p>
+        {estado.base && (
+          <details className="rounded-[var(--radius-md)] px-3 py-2" style={caixa}>
+            <summary className="cursor-pointer text-xs">Ver tudo o que o atendente sabe ({Math.round(estado.base.length / 100) / 10} mil caracteres)</summary>
+            <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap text-xs" style={{ color: "var(--text-secondary)" }}>{estado.base}</pre>
+          </details>
+        )}
+        <Linha><span>Informações extras suas (promoções, horário de atendimento, regras) — valem por cima da base</span>
+          <textarea className={campo} style={caixa} rows={4} maxLength={6000} placeholder="Ex.: Em outubro, 20% de desconto no plano anual com o cupom OUT20. Atendimento humano de seg a sex, 9h às 18h."
+            value={config.atendente.instrucoes} onChange={(e) => setAtendente({ instrucoes: e.target.value })} /></Linha>
         <Linha><span>Máximo de respostas de IA por dia</span>
           <input className={campo} style={{ ...caixa, maxWidth: 160 }} type="number" min={1} max={2000} value={config.atendente.limiteDiario} onChange={(e) => setAtendente({ limiteDiario: Number(e.target.value) })} /></Linha>
       </section>

@@ -32,6 +32,7 @@ import { type KVNamespace } from "./kvStore";
 import { listarContas, type Conta } from "./contas";
 import { avaliarAviso, TTL_DA_MARCA, type ContaParaAvisar } from "./avisoDeVencimento";
 import { generateServerText } from "./serverAi";
+import { baseDoAtendente } from "./baseDoAtendente";
 import { DEFAULT_SERVER_MODEL } from "./aiModels";
 import { enviarTemplate, enviarTexto, faltaParaEnviar, numeroValido, type MensagemRecebida, type ResultadoWhatsapp, type WhatsappApiEnv } from "./whatsappApi";
 
@@ -39,6 +40,14 @@ export {
   CHAVE_WHATSAPP_AUTOMACAO, WHATSAPP_AUTOMACAO_PADRAO, validarAutomacao, type WhatsappAutomacao,
 } from "./whatsappConfig";
 import { CHAVE_WHATSAPP_AUTOMACAO, WHATSAPP_AUTOMACAO_PADRAO, type WhatsappAutomacao } from "./whatsappConfig";
+
+/**
+ * O texto que vinha de fábrica antes da base automática. Guardado por quem
+ * salvou o painel naquela versão, ele entraria como "informação do dono" —
+ * que vale por cima da base — e dizia sete redes, contra as seis do site.
+ */
+const INSTRUCOES_DE_FABRICA_ANTIGAS =
+  "O PostMulti IA é uma plataforma para criar conteúdo com IA e publicar em várias redes sociais (Instagram, Facebook, TikTok, LinkedIn, YouTube, X e Pinterest) de um lugar só, com agenda, vídeos e artigos. Os planos e preços estão na página de planos do site.";
 
 export async function lerAutomacao(kv: KVNamespace | undefined): Promise<WhatsappAutomacao> {
   const bruto = await kv?.get(CHAVE_WHATSAPP_AUTOMACAO).catch(() => null);
@@ -50,7 +59,10 @@ export async function lerAutomacao(kv: KVNamespace | undefined): Promise<Whatsap
       ...p, ...salvo,
       avisosDono: { ...p.avisosDono, ...(salvo.avisosDono || {}) },
       clientes: { ...p.clientes, ...(salvo.clientes || {}) },
-      atendente: { ...p.atendente, ...(salvo.atendente || {}) },
+      atendente: {
+        ...p.atendente, ...(salvo.atendente || {}),
+        ...(salvo.atendente?.instrucoes?.trim() === INSTRUCOES_DE_FABRICA_ANTIGAS ? { instrucoes: "" } : {}),
+      },
     };
   } catch {
     return WHATSAPP_AUTOMACAO_PADRAO;
@@ -222,17 +234,19 @@ async function chavesDeIa(kv: KVNamespace): Promise<ChavesDeIa> {
 
 export function promptDoAtendente(config: WhatsappAutomacao, historico: Turno[], appUrl: string): string {
   const conversa = historico.map((t) => `${t.papel === "cliente" ? "Cliente" : "Atendente"}: ${t.texto}`).join("\n");
+  const extras = config.atendente.instrucoes.trim();
   return `Você é o atendente virtual do PostMulti IA no WhatsApp.
 
-SOBRE O PRODUTO (fornecido pelo dono — é a única fonte de verdade):
-${config.atendente.instrucoes || "(sem informações adicionais)"}
-${appUrl ? `Site: ${appUrl}` : ""}
-
+BASE DE CONHECIMENTO (gerada do próprio aplicativo — é a sua fonte de verdade)
+${baseDoAtendente(appUrl)}
+${extras ? `\nINFORMAÇÕES DO DONO (valem por cima da base quando houver conflito)\n${extras}\n` : ""}
 REGRAS
-- Responda em português do Brasil, com cordialidade, em no máximo 3 frases curtas (até 500 caracteres).
-- Não invente preços, prazos, recursos ou promessas que não estejam acima. Se não souber, diga que não tem essa informação e que a pessoa pode digitar ATENDENTE para falar com alguém da equipe.
+- Responda em português do Brasil, com cordialidade e de forma direta.
+- Respostas curtas (até 4 frases). Para "como faço", dê no máximo 6 passos curtos numerados, dizendo o nome da tela no menu.
+- Use SOMENTE a base e as informações do dono. Não invente preços, prazos, recursos, descontos ou promessas. Se a resposta não estiver aí, diga que não tem essa informação e que a pessoa pode digitar ATENDENTE para falar com alguém da equipe.
+- Você não vê a conta, os pagamentos nem os posts de ninguém. Problema em conta específica (pagamento que não liberou, post com erro): peça para digitar ATENDENTE.
 - Nunca peça senha, código de verificação, dados de cartão ou documentos.
-- Não use markdown, títulos nem listas longas. Emojis com moderação.
+- Sem markdown, títulos ou tabelas. Emojis com moderação.
 - Se a pessoa não quiser mais receber mensagens, diga que basta enviar SAIR.
 
 CONVERSA ATÉ AGORA
@@ -307,8 +321,8 @@ export async function atenderMensagem(
       resposta = (await generateServerText(
         { openai: chaves.openai || null, openrouter: chaves.openrouter || null, model: chaves.model || DEFAULT_SERVER_MODEL },
         promptDoAtendente(config, historico.slice(-MAX_TURNOS), (env.APP_URL || "").trim()),
-        400, "minimal", "auto",
-      )).trim().slice(0, 1000);
+        700, "minimal", "auto",
+      )).trim().slice(0, 1500);
     } catch {
       resposta = "";
     }
