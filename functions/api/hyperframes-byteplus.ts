@@ -36,6 +36,8 @@ type BytePlusJob = {
   url?: string;
   error?: string;
   pollFailures?: number;
+  /** Passou do prazo sem o BytePlus entregar. Continua consultável: se ele entregar depois, o vídeo é recuperado. */
+  expirou?: boolean;
   createdAt: number;
   updatedAt: number;
 };
@@ -49,6 +51,14 @@ const cors = {
 const API_TIMEOUT_MS = 45_000;
 const COPY_TIMEOUT_MS = 60_000;
 const JOB_TTL = 60 * 60 * 24;
+/**
+ * Quanto um vídeo pode ficar "processando" antes de a tela desistir de esperar.
+ *
+ * Uma cena do Seedance costuma sair em poucos minutos. Sem prazo nenhum, uma
+ * tarefa presa na fila do BytePlus ficava "processando" para sempre: a tela (ou
+ * o agente pelo MCP) seguia perguntando sem fim, sem aviso e sem saída.
+ */
+export const PRAZO_DO_VIDEO_MS = 20 * 60_000;
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -286,7 +296,10 @@ async function createVideo(
 }
 
 async function refreshVideo(env: Env, job: BytePlusJob, origin: string): Promise<BytePlusJob> {
-  if (!job.providerTaskId || ["completed", "failed", "cancelled"].includes(job.status)) return job;
+  if (!job.providerTaskId || ["completed", "cancelled"].includes(job.status)) return job;
+  // A falha por prazo continua consultável: o BytePlus às vezes entrega tarde,
+  // e o vídeo (já cobrado) não pode se perder por a tela ter desistido antes.
+  if (job.status === "failed" && !job.expirou) return job;
   try {
     const payload = await byteplus(env, `/contents/generations/tasks/${encodeURIComponent(job.providerTaskId)}`, { method: "GET" });
     const status = providerStatus(payload);
@@ -294,9 +307,17 @@ async function refreshVideo(env: Env, job: BytePlusJob, origin: string): Promise
     if (source && /succeed|success|complete|done/.test(status)) {
       job.url = await downloadToR2(env, source, "video", origin, job.id);
       job.status = "completed";
+      delete job.expirou;
+      delete job.error;
     } else if (/fail|error|cancel/.test(status)) {
       job.status = "failed";
       job.error = String((payload.data as Record<string, unknown> | undefined)?.error || "BytePlus não concluiu o vídeo.");
+    } else if (Date.now() - job.createdAt > PRAZO_DO_VIDEO_MS) {
+      job.status = "failed";
+      job.expirou = true;
+      job.error =
+        `O BytePlus não entregou o vídeo em ${PRAZO_DO_VIDEO_MS / 60_000} minutos (a fila deles está lenta). ` +
+        "Tente gerar de novo, de preferência com o Seedance 1.0 Pro Fast. Se este vídeo ficar pronto depois, ele ainda aparece ao consultar de novo.";
     } else {
       job.status = "processing";
     }
