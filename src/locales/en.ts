@@ -41,6 +41,12 @@ export const en: Dicionario = {
   "nav.mcp": "Connect via MCP",
 
   // ── Sign in and sign up ───────────────────────────────────────────────────
+  "erroNaTela.titulo": "Something went wrong on this screen",
+  "erroNaTela.texto": "Your data is safe. Reload the page to continue — if the problem comes back, contact support.",
+  "erroNaTela.recarregar": "Reload",
+  "erroNaTela.inicio": "Back to home",
+  "erroNaTela.atualizando": "Updating to the new version…",
+
   "auth.subtitulo.criar": "Create your account to get started",
   "auth.subtitulo.entrar": "Sign in to your account",
   "auth.subtitulo.dono": "Owner sign-in, using the app password",

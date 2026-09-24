@@ -1,6 +1,6 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Toaster } from "sonner";
 import { Loader2 } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -9,6 +9,7 @@ import { ContaProvider } from "@/contexts/ContaContext";
 import { IdiomaProvider } from "@/contexts/IdiomaContext";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import AppLayout from "@/components/AppLayout";
+import ErroNaTela from "@/components/ErroNaTela";
 
 // Every page is loaded on demand — with 20+ pages sharing one bundle, the
 // initial load was shipping ~1.5MB of JS the visitor's current route never
@@ -66,6 +67,13 @@ function PageFallback() {
   );
 }
 
+// A tela de erro some quando a pessoa vai para outra página: o erro era daquela
+// tela, e as outras continuam funcionando.
+function ErroPorRota({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation();
+  return <ErroNaTela chaveDeReinicio={pathname}>{children}</ErroNaTela>;
+}
+
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
@@ -90,6 +98,7 @@ export default function App() {
             }}
           />
           <BrowserRouter>
+            <ErroPorRota>
             <Suspense fallback={<PageFallback />}>
               <Routes>
                 {/* Entrada pública: é o que um visitante vê antes de qualquer login. */}
@@ -143,6 +152,7 @@ export default function App() {
                 <Route path="*" element={<NotFound />} />
               </Routes>
             </Suspense>
+            </ErroPorRota>
           </BrowserRouter>
         </TooltipProvider>
         </ContaProvider>
