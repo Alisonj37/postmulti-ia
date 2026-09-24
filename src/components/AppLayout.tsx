@@ -2,6 +2,7 @@ import { Link, NavLink, Outlet } from "react-router-dom";
 import { useContaContext } from "@/contexts/ContaContext";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import SeletorDeIdioma from "@/components/SeletorDeIdioma";
+import BotaoWhatsapp from "@/components/BotaoWhatsapp";
 import type { ChaveDeTexto } from "@/lib/i18n";
 import { precisaCriarConta } from "@/hooks/useConta";
 import { montarSelo } from "@/lib/seloDoPlano";
@@ -473,6 +474,7 @@ export default function AppLayout() {
       </div>
 
       <MaxFloatingChat />
+      <BotaoWhatsapp origem="aplicativo" acimaDoChat />
     </div>
   );
 }

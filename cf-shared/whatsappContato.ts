@@ -7,6 +7,8 @@
 // é da instalação e não de uma conta.
 
 export const CHAVE_WHATSAPP_CONTATO = "whatsapp_contato";
+/** Disparado na janela quando o dono salva — o botão flutuante se atualiza. */
+export const EVENTO_WHATSAPP_ATUALIZADO = "pmia:whatsapp-contato";
 
 export interface WhatsappContato {
   ativo: boolean;
