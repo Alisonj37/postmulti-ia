@@ -37,9 +37,11 @@ describe("a duração pedida contra o limite real do Seedance", () => {
 
   it("o limite é o da BytePlus, não um número inventado aqui", () => {
     const rota = readFileSync("functions/api/hyperframes-byteplus.ts", "utf-8");
-    // A rota corta em 12 de qualquer jeito; se os dois números divergirem, a
-    // tela prometeria uma duração que o servidor não entrega.
-    expect(rota).toContain(`Math.min(${MAXIMO_DE_SEGUNDOS}, duration)`);
+    // A rota corta pelo limite de cada modelo: 12 no Seedance 1.x (o menor),
+    // 15 no 2.0 e 30 no 2.5. O vídeo único promete o menor deles; se os
+    // números divergirem, a tela prometeria uma duração que o servidor não entrega.
+    expect(rota).toContain("Math.min(maxSegundos(selectedModel), duration)");
+    expect(rota).toContain(`BYTEPLUS_REFERENCE_MODELS.has(model) ? 15 : ${MAXIMO_DE_SEGUNDOS})`);
   });
 
   it("entrada estragada cai no mínimo, nunca no máximo", () => {

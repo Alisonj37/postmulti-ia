@@ -46,10 +46,13 @@ export default function PainelDeContinuidade({
   elenco,
   aoMudar,
   showLocks = true,
+  maxReferencias = 1,
 }: {
   elenco: Elenco;
   aoMudar: (proximo: Elenco) => void;
   showLocks?: boolean;
+  /** Fotos por elemento. A primeira é a principal e continua em `referenciaUrl`. */
+  maxReferencias?: number;
 }) {
   const { t } = useIdioma();
   const incompletos = elementosSemDescricao(elenco);
@@ -139,9 +142,15 @@ export default function PainelDeContinuidade({
               onChange={(e) => mudarElemento(elemento.id, { descricao: e.target.value })}
             />
             <p className="text-[11px] text-[var(--text-muted)]">{t("continuidade.descricao")}</p>
-            <ReferenceImages urls={elemento.referenciaUrl ? [elemento.referenciaUrl] : []}
-              onChange={(urls) => mudarElemento(elemento.id, { referenciaUrl: urls[0] })} max={1}
-              hint="Imagem oficial deste personagem, cenário ou objeto." />
+            <ReferenceImages
+              urls={[...new Set([elemento.referenciaUrl, ...(elemento.referenciaUrls ?? [])].filter((v): v is string => !!v))].slice(0, maxReferencias)}
+              onChange={(urls) => mudarElemento(elemento.id, maxReferencias > 1
+                ? { referenciaUrl: urls[0], referenciaUrls: urls.length ? urls : undefined }
+                : { referenciaUrl: urls[0] })}
+              max={maxReferencias}
+              hint={maxReferencias > 1
+                ? `Até ${maxReferencias} fotos oficiais: a primeira é a principal. Use frente, perfil, corpo inteiro e close do rosto, com o mesmo visual.`
+                : "Imagem oficial deste personagem, cenário ou objeto."} />
           </div>
         ))}
       </div>

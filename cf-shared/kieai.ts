@@ -324,6 +324,8 @@ export interface GenerateKieVideoParams {
   characterIds?: string[];
   /** IDs criados no endpoint Gemini Omni Audio. */
   audioIds?: string[];
+  /** Seedance 2.x: áudios de voz de referência (até 3, só no modo referência). */
+  referenceAudioUrls?: string[];
 }
 
 export async function createKieVideoTask(apiKey: string, params: GenerateKieVideoParams): Promise<KieTaskRef> {
@@ -356,8 +358,17 @@ export async function createKieVideoTask(apiKey: string, params: GenerateKieVide
       if (imageUrls[0]) input.first_frame_url = imageUrls[0];
       if (imageUrls[1]) input.last_frame_url = imageUrls[1];
     } else {
-      if (imageUrls.length > 3) throw new Error("Escolha no máximo 3 referências para o Seedance da Kie.ai.");
+      if (imageUrls.length > 9) throw new Error("Escolha no máximo 9 referências para o Seedance da Kie.ai.");
       if (imageUrls.length > 0) input.reference_image_urls = imageUrls;
+    }
+    const audios = [...new Set((params.referenceAudioUrls ?? []).map((value) => value.trim()).filter(Boolean))];
+    if (audios.length > 0) {
+      if (params.imageMode === "first_last" || imageUrls.length === 0) {
+        throw new Error("A voz de referência só funciona no modo referência, junto com as fotos do elenco.");
+      }
+      if (audios.length > 3) throw new Error("Use no máximo 3 áudios de referência de voz.");
+      if (audios.some((value) => !/^https:\/\//i.test(value))) throw new Error("Os áudios de referência precisam usar URLs HTTPS.");
+      input.reference_audio_urls = audios;
     }
     input.generate_audio = generateAudio;
     input.resolution = "720p";
