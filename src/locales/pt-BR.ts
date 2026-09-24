@@ -44,6 +44,12 @@ export const pt = {
   "nav.mcp": "Conectar por MCP",
 
   // ── Entrar e criar conta ──────────────────────────────────────────────────
+  "erroNaTela.titulo": "Algo deu errado nesta tela",
+  "erroNaTela.texto": "Seus dados estão guardados. Recarregue a página para continuar — se o problema voltar, fale com o suporte.",
+  "erroNaTela.recarregar": "Recarregar",
+  "erroNaTela.inicio": "Voltar ao início",
+  "erroNaTela.atualizando": "Atualizando para a versão nova…",
+
   "auth.subtitulo.criar": "Crie sua conta para começar",
   "auth.subtitulo.entrar": "Entre na sua conta",
   "auth.subtitulo.dono": "Entrada do dono, com a senha do aplicativo",
