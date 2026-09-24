@@ -42,8 +42,14 @@ export interface ElementoDeContinuidade {
    * que é guardado é o que vai para o modelo.
    */
   descricao: string;
-  /** URL de uma referência visual, quando existir. */
+  /** URL de uma referência visual, quando existir. É a foto principal. */
   referenciaUrl?: string;
+  /**
+   * Todas as fotos do elemento, a principal primeiro (frente, perfil, corpo
+   * inteiro, close do rosto…). Quem só conhece `referenciaUrl` continua
+   * funcionando: a primeira foto é sempre gravada lá também.
+   */
+  referenciaUrls?: string[];
 }
 
 /**

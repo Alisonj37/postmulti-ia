@@ -8,7 +8,7 @@ import { fetchWithTimeout, withTimeout } from "../../cf-shared/timeout";
 import { MEDIA_JOURNAL_PREFIX, MEDIA_KEY, addItems, type MediaItem } from "../../cf-shared/mediaLibrary";
 import { readList, writeList } from "../../cf-shared/kvStore";
 import { timingSafeEqual } from "../../cf-shared/session";
-import { byteplusReferences } from "../../cf-shared/byteplusReferences";
+import { byteplusAudioReferences, byteplusReferences, type BytePlusVideoRole } from "../../cf-shared/byteplusReferences";
 
 interface KvNamespace {
   get(key: string): Promise<string | null>;
@@ -110,6 +110,17 @@ const BYTEPLUS_NATIVE_AUDIO_MODELS = new Set([
   "dreamina-seedance-2-0-fast-260128",
   "dreamina-seedance-2-0-mini-260615",
 ]);
+/** Seedance 2.x aceita fotos do elenco como referência (role reference_image). */
+const BYTEPLUS_REFERENCE_MODELS = new Set([
+  "dreamina-seedance-2-5-260628",
+  "dreamina-seedance-2-0-260128",
+  "dreamina-seedance-2-0-fast-260128",
+  "dreamina-seedance-2-0-mini-260615",
+]);
+const BYTEPLUS_MAX_SECONDS: Record<string, number> = { "dreamina-seedance-2-5-260628": 30 };
+function maxSegundos(model: string): number {
+  return BYTEPLUS_MAX_SECONDS[model] ?? (BYTEPLUS_REFERENCE_MODELS.has(model) ? 15 : 12);
+}
 
 function technicalModelId(value: string | undefined, fallback: string): string {
   return DISPLAY_MODEL_IDS[(value || "").trim().toLowerCase()] || value?.trim() || fallback;
@@ -242,18 +253,30 @@ async function createVideo(
   model?: string,
   imageUrls: string[] = [],
   generateAudio = false,
+  imageRole: BytePlusVideoRole = "first_frame",
+  audioUrls: string[] = [],
 ): Promise<BytePlusJob> {
   const selectedModel = technicalModelId(model || env.BYTEPLUS_VIDEO_MODEL, "seedance-1-5-pro-251215");
   if (generateAudio && !BYTEPLUS_NATIVE_AUDIO_MODELS.has(selectedModel)) {
     throw new Error("Este modelo Seedance 1.0 cria vídeo mudo. Para personagens falando, escolha Seedance 1.5, 2.0 ou 2.5.");
   }
+  if (imageRole === "reference_image" && !BYTEPLUS_REFERENCE_MODELS.has(selectedModel)) {
+    throw new Error("Só o Seedance 2.0/2.5 aceita fotos do elenco como referência. No Seedance 1.x, anime o quadro revisado.");
+  }
+  if (audioUrls.length && (imageRole !== "reference_image" || !imageUrls.length)) {
+    throw new Error("A voz de referência só funciona no modo referência, junto com as fotos do elenco.");
+  }
   const payload = await byteplus(env, "/contents/generations/tasks", {
     method: "POST",
     body: JSON.stringify({
       model: selectedModel,
-      content: [{ type: "text", text: prompt }, ...imageUrls.map((url) => ({ type: "image_url", image_url: { url }, role: "first_frame" }))],
+      content: [
+        { type: "text", text: prompt },
+        ...imageUrls.map((url) => ({ type: "image_url", image_url: { url }, role: imageRole })),
+        ...audioUrls.map((url) => ({ type: "audio_url", audio_url: { url }, role: "reference_audio" })),
+      ],
       ratio,
-      duration: Math.max(2, Math.min(12, duration)),
+      duration: Math.max(2, Math.min(maxSegundos(selectedModel), duration)),
       ...(BYTEPLUS_NATIVE_AUDIO_MODELS.has(selectedModel) ? { generate_audio: generateAudio } : {}),
     }),
   });
@@ -355,9 +378,13 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   const prompt = String(body.prompt || "").trim();
   if (!prompt) return json({ error: "Informe o prompt da mídia." }, 400);
   if (prompt.length > 12000) return json({ error: "O prompt ultrapassa 12.000 caracteres. Reduza o texto antes de gerar." }, 400);
+  const imageRole: BytePlusVideoRole = kind === "video" && body.imageRole === "reference_image" ? "reference_image" : "first_frame";
   let imageUrls: string[];
-  try { imageUrls = byteplusReferences(body.imageUrls, kind); }
-  catch (error) { return json({ error: (error as Error).message }, 400); }
+  let audioUrls: string[];
+  try {
+    imageUrls = byteplusReferences(body.imageUrls, kind, imageRole);
+    audioUrls = kind === "video" ? byteplusAudioReferences(body.audioUrls) : [];
+  } catch (error) { return json({ error: (error as Error).message }, 400); }
   const ratio = ["9:16", "16:9", "1:1", "4:5"].includes(String(body.ratio)) ? String(body.ratio) : "9:16";
   const requestedModel = String(body.model || "").trim();
   const allowedModels = kind === "image" ? ["seedream-4-5-251128", "seedream-4-0-250828"] : [
@@ -377,6 +404,8 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
           requestedModel || undefined,
           imageUrls,
           body.generateAudio === true,
+          imageRole,
+          audioUrls,
         );
     if (job.url) job.url = await downloadToR2(configuredEnv, job.url, kind, new URL(request.url).origin, job.id);
     job.updatedAt = Date.now();

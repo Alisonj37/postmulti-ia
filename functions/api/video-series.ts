@@ -37,7 +37,8 @@ export async function onRequest({ request, env }: { request: Request; env: Env }
       ? { kind: "image", prompt: data.prompt, model: data.model, aspectRatio: data.ratio, inputImages: data.imageUrls }
       : { kind: "video", prompt: data.prompt, model: data.model, aspectRatio: data.ratio,
           duration: data.duration, imageUrls: data.imageUrls, imageMode: data.imageMode,
-          generateAudio: data.generateAudio, characterIds: data.characterIds, audioIds: data.audioIds };
+          generateAudio: data.generateAudio, characterIds: data.characterIds, audioIds: data.audioIds,
+          referenceAudioUrls: data.audioUrls };
   };
   try {
     const kv = kvDoPedido(env, identity);

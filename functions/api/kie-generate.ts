@@ -270,6 +270,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
         generateAudio: b.generateAudio === true,
         characterIds: Array.isArray(b.characterIds) ? b.characterIds.map((value) => String(value)) : undefined,
         audioIds: Array.isArray(b.audioIds) ? b.audioIds.map((value) => String(value)) : undefined,
+        referenceAudioUrls: Array.isArray(b.referenceAudioUrls) ? b.referenceAudioUrls.map((value) => String(value)) : undefined,
       });
     } else if (kind === "talking") {
       const imageUrl = String(b.imageUrl ?? "").trim();

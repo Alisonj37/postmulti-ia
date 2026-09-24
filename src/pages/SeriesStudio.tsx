@@ -6,7 +6,7 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/apiClient";
 import PainelDeContinuidade from "@/components/PainelDeContinuidade";
-import { newEpisode, SERIES_BYTEPLUS_VIDEO_MODELS, SERIES_KIE_IMAGE_MODELS, SERIES_KIE_VIDEO_MODELS, type VideoSeries, type SeriesEpisode, type SeriesScene, type SeriesSummary, type SceneMedia, type SeriesGenerationProvider } from "../../cf-shared/videoSeries";
+import { newEpisode, MAX_REFERENCIAS_POR_ELEMENTO, SERIES_BYTEPLUS_VIDEO_MODELS, SERIES_KIE_IMAGE_MODELS, SERIES_KIE_VIDEO_MODELS, type VideoSeries, type SeriesEpisode, type SeriesScene, type SeriesSummary, type SceneMedia, type SeriesGenerationProvider } from "../../cf-shared/videoSeries";
 import { findSeriesVideoModel } from "../../cf-shared/videoModelCatalog";
 import { requestRender, getRenderStatus, cancelRender, type RenderJob } from "@/services/hyperframesService";
 
@@ -19,14 +19,18 @@ async function seriesRequest<T>(action: string, body: Record<string, unknown> = 
 }
 
 const blankScene = (index: number): SeriesScene => ({ id: crypto.randomUUID(), title: `Cena ${index + 1}`,
-  direction: "", dialogue: "", elementIds: [], wardrobe: "", emotion: "", props: "" });
+  direction: "", dialogue: "", elementIds: [], wardrobe: "", emotion: "", props: "",
+  videoMode: "first_frame", continuePrevious: false });
 const emptySeries = (): VideoSeries => ({ id: crypto.randomUUID(), title: "Nova série", revision: 0,
   note: "", language: "Português brasileiro", aspectRatio: "9:16", generationProvider: "byteplus",
-  byteplusVideoModel: "seedance-1-5-pro-251215", speechMode: "native", characterVoices: {},
+  byteplusVideoModel: "seedance-1-5-pro-251215", speechMode: "native", characterVoices: {}, characterVoiceRefs: {},
   omniCharacterIds: [], omniAudioIds: [],
   kieImageModel: "gpt-image-2-text-to-image", kieVideoModel: "bytedance/seedance-2",
   elements: [], episodes: [], updatedAt: 0 });
-type MediaByScene = Record<string, Partial<Record<"image" | "video", SceneMedia>>>;
+type MediaResult = { job: SceneMedia | null; takes?: SceneMedia[] };
+type MediaByScene = Record<string, Partial<Record<"image" | "video", SceneMedia>> & { imageTakes?: SceneMedia[]; videoTakes?: SceneMedia[] }>;
+const EM_ANDAMENTO = ["queued", "processing"];
+const CONFIRMAR_NOVA_VERSAO = "Isso gera uma NOVA versão e consome créditos do provedor. A versão atual fica guardada para você comparar. Continuar?";
 
 export default function SeriesStudio() {
   const [list, setList] = useState<SeriesSummary[]>([]);
@@ -62,8 +66,13 @@ export default function SeriesStudio() {
       ...series,
       ...(series.generationProvider === "kieai" ? { kieVideoModel: model.id } : { byteplusVideoModel: model.id }),
       speechMode: model.nativeAudio ? series.speechMode : "silent",
-      episodes: series.episodes.map((item) => model.durations.includes(item.secondsPerScene)
-        ? item : { ...item, secondsPerScene: model.durations.includes(10) ? 10 : model.durations[0] }),
+      episodes: series.episodes.map((item) => {
+        const seconds = model.durations.includes(item.secondsPerScene)
+          ? item.secondsPerScene : model.durations.includes(10) ? 10 : model.durations[0];
+        // Modelo sem modo referência: as cenas voltam a animar o quadro revisado.
+        const scenes = model.referenceMode ? item.scenes : item.scenes.map((scene) => ({ ...scene, videoMode: "first_frame" as const }));
+        return { ...item, secondsPerScene: seconds, scenes };
+      }),
     });
   }
   function changeEpisode(next: SeriesEpisode) {
@@ -97,10 +106,10 @@ export default function SeriesStudio() {
       try {
         for (const scene of episode.scenes.filter((s) => s.direction.trim())) {
           for (const kind of ["image", "video"] as const) {
-            const result = await seriesRequest<{ job: SceneMedia | null }>("status", {
+            const result = await seriesRequest<MediaResult>("status", {
               series_id: series.id, episode_id: episode.id, scene_id: scene.id, kind,
             });
-            if (result.job) next[scene.id] = { ...next[scene.id], [kind]: result.job };
+            if (result.job) next[scene.id] = { ...next[scene.id], [kind]: result.job, [`${kind}Takes`]: result.takes ?? [] };
           }
         }
         if (alive) setMedia(next);
@@ -122,14 +131,27 @@ export default function SeriesStudio() {
     return () => { alive = false; clearTimeout(timer); };
   }, [render]);
 
-  async function generate(scene: SeriesScene, kind: "image" | "video") {
+  async function generate(scene: SeriesScene, kind: "image" | "video", newTake = false) {
+    if (newTake && !window.confirm(CONFIRMAR_NOVA_VERSAO)) return;
     await run(async () => {
       const saved = await save();
-      const result = await seriesRequest<{ job: SceneMedia }>(kind, { series_id: saved.id, episode_id: episodeId, scene_id: scene.id });
-      setMedia((old) => ({ ...old, [scene.id]: { ...old[scene.id], [kind]: result.job } }));
+      const result = await seriesRequest<{ job: SceneMedia; takes?: SceneMedia[] }>(kind, {
+        series_id: saved.id, episode_id: episodeId, scene_id: scene.id, ...(newTake ? { new_take: true } : {}),
+      });
+      setMedia((old) => ({ ...old, [scene.id]: { ...old[scene.id], [kind]: result.job, [`${kind}Takes`]: result.takes ?? [] } }));
       toast.success(kind === "image" && result.job.status === "completed"
         ? "Imagem de cena pronta para revisão."
         : `${kind === "image" ? "Imagem" : "Vídeo"} iniciado. O andamento fica salvo nesta cena.`);
+    });
+  }
+  async function selectTake(scene: SeriesScene, kind: "image" | "video", takeId: string) {
+    await run(async () => {
+      if (!series) return;
+      const result = await seriesRequest<{ job: SceneMedia; takes: SceneMedia[] }>("select_take", {
+        series_id: series.id, episode_id: episodeId, scene_id: scene.id, kind, take_id: takeId,
+      });
+      setMedia((old) => ({ ...old, [scene.id]: { ...old[scene.id], [kind]: result.job, [`${kind}Takes`]: result.takes } }));
+      toast.success("Versão escolhida. É ela que entra na montagem.");
     });
   }
 
@@ -197,15 +219,24 @@ export default function SeriesStudio() {
       <Label className="block">Orientações visuais permanentes (em inglês)<Textarea value={series.note} onChange={(e) => change({ ...series, note: e.target.value })} /></Label>
       <details className="rounded-xl border p-4" open={!series.elements.length}>
         <summary className="cursor-pointer font-medium">Referências oficiais da série — personagens, locais e objetos</summary>
-        <p className="my-2 text-xs text-muted-foreground">Descreva identidade e idade aparente. Defina as roupas em cada cena. Alterações aqui serão usadas nos próximos episódios.</p>
-        <PainelDeContinuidade showLocks={false} elenco={{ elementos: series.elements, travas: { rosto: true } }}
+        <p className="my-2 text-xs text-muted-foreground">Descreva identidade e idade aparente. Envie até {MAX_REFERENCIAS_POR_ELEMENTO} fotos por personagem (frente, perfil, corpo inteiro e close do rosto), todas com o mesmo visual. Defina as roupas em cada cena. Alterações aqui serão usadas nos próximos episódios.</p>
+        <PainelDeContinuidade showLocks={false} maxReferencias={MAX_REFERENCIAS_POR_ELEMENTO} elenco={{ elementos: series.elements, travas: { rosto: true } }}
           aoMudar={(next) => change({ ...series, elements: next.elementos })} />
       </details>
       {series.elements.some((element) => element.tipo === "personagem") && <section className="rounded-xl border p-4 space-y-3">
-        <div><h3 className="font-medium">Voz fixa dos personagens</h3><p className="text-xs text-muted-foreground">Repita a mesma descrição vocal em todas as cenas para reduzir mudanças de voz.</p></div>
+        <div><h3 className="font-medium">Voz fixa dos personagens</h3><p className="text-xs text-muted-foreground">Repita a mesma descrição vocal em todas as cenas para reduzir mudanças de voz. No Seedance 2.0/2.5 com o modo "fotos do elenco", um áudio curto da voz (URL https, até 15 s somando as vozes da cena) ajuda a manter a mesma voz.</p></div>
         <div className="grid gap-3 sm:grid-cols-2">{series.elements.filter((element) => element.tipo === "personagem").map((character) =>
-          <Label key={character.id}>{character.nome || "Personagem"}<Input placeholder="Ex.: voz masculina grave, calma, 35 anos" value={series.characterVoices[character.id] || ""}
-            onChange={(e) => change({ ...series, characterVoices: { ...series.characterVoices, [character.id]: e.target.value } })} /></Label>)}</div>
+          <div key={character.id} className="space-y-2">
+            <Label>{character.nome || "Personagem"}<Input placeholder="Ex.: voz masculina grave, calma, 35 anos" value={series.characterVoices[character.id] || ""}
+              onChange={(e) => change({ ...series, characterVoices: { ...series.characterVoices, [character.id]: e.target.value } })} /></Label>
+            {selectedVideoModel?.referenceMode && <Label className="block text-xs">Áudio de referência da voz (opcional)<Input placeholder="https://…/voz.mp3" value={series.characterVoiceRefs?.[character.id] || ""}
+              onChange={(e) => {
+                const refs = { ...(series.characterVoiceRefs || {}) };
+                const value = e.target.value.trim();
+                if (value) refs[character.id] = value; else delete refs[character.id];
+                change({ ...series, characterVoiceRefs: refs });
+              }} /></Label>}
+          </div>)}</div>
       </section>}
       <div className="flex flex-wrap gap-2">
         {series.episodes.map((ep) => <Button key={ep.id} variant={ep.id === episodeId ? "default" : "outline"} onClick={() => { setEpisodeId(ep.id); setMedia({}); setRender(null); setProject(null); }}>{ep.title}</Button>)}
@@ -220,7 +251,7 @@ export default function SeriesStudio() {
         <Label className="block">Resumo e continuidade da história<Textarea value={episode.summary} onChange={(e) => changeEpisode({ ...episode, summary: e.target.value })} /></Label>
         <details className="rounded-xl border p-4"><summary className="cursor-pointer font-medium">Elenco e cenários deste episódio</summary>
           <p className="my-2 text-xs text-muted-foreground">Esta cópia preserva os episódios anteriores. Ajuste aqui as referências usadas neste episódio.</p>
-          <PainelDeContinuidade showLocks={false} elenco={{ elementos: episode.elements, travas: { rosto: true } }} aoMudar={(next) => {
+          <PainelDeContinuidade showLocks={false} maxReferencias={MAX_REFERENCIAS_POR_ELEMENTO} elenco={{ elementos: episode.elements, travas: { rosto: true } }} aoMudar={(next) => {
             const keys = new Set(next.elementos.map((e) => e.id));
             changeEpisode({ ...episode, elements: next.elementos, scenes: episode.scenes.map((s) => ({ ...s, elementIds: s.elementIds.filter((id) => keys.has(id)) })) });
           }} />
@@ -239,10 +270,34 @@ export default function SeriesStudio() {
             <Label>Emoção e objetivo da cena (em inglês)<Textarea value={scene.emotion} onChange={(e) => changeScene(scene.id, { emotion: e.target.value })} /></Label>
           </div>
           <Label className="block">Acessórios importantes (em inglês)<Input value={scene.props} onChange={(e) => changeScene(scene.id, { props: e.target.value })} /></Label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Label>Como gerar o vídeo<select className="mt-1 block w-full rounded-md border bg-background p-2" value={scene.videoMode || "first_frame"}
+              onChange={(e) => changeScene(scene.id, { videoMode: e.target.value as SeriesScene["videoMode"] })}>
+              <option value="first_frame">Quadro inicial — gero e aprovo a imagem, depois animo</option>
+              {selectedVideoModel?.referenceMode && <option value="reference">Fotos do elenco — o vídeo recebe as fotos direto (rosto mais fiel)</option>}
+            </select></Label>
+            {index > 0 && <label className="flex items-start gap-2 text-sm pt-6">
+              <input type="checkbox" className="mt-1" checked={!!scene.continuePrevious} onChange={(e) => changeScene(scene.id, { continuePrevious: e.target.checked })} />
+              <span>Continuar da cena anterior — usa a imagem aprovada da cena {index} como referência de local e luz</span>
+            </label>}
+          </div>
+          {scene.videoMode === "reference" && <p className="text-xs text-muted-foreground">Neste modo a imagem da cena é opcional: o vídeo usa até {selectedVideoModel?.maxReferenceImages} fotos do elenco. O Seedance não combina fotos do elenco com quadro inicial na mesma geração.</p>}
           <Label className="block">Falas reais — uma por linha no formato Personagem: texto<Textarea placeholder={"Alison: Vamos transformar esta ideia em resultado.\nMaria: Eu preparo a próxima cena."} value={scene.dialogue} onChange={(e) => changeScene(scene.id, { dialogue: e.target.value })} /></Label>
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" disabled={!!media[scene.id]?.image?.url} onClick={() => void generate(scene, "image")}>1. Gerar imagem da cena</Button>
-            <Button disabled={(selectedVideoModel?.inputKind !== "text" && !media[scene.id]?.image?.url) || ["queued", "processing", "completed"].includes(media[scene.id]?.video?.status || "")} onClick={() => void generate(scene, "video")}>2. {selectedVideoModel?.inputKind === "text" ? "Gerar vídeo da cena" : "Animar imagem revisada"}</Button>
+            {(() => {
+              const image = media[scene.id]?.image, video = media[scene.id]?.video;
+              const reference = scene.videoMode === "reference";
+              const needsFrame = !reference && selectedVideoModel?.inputKind !== "text";
+              return <>
+                {image?.status === "completed"
+                  ? <Button variant="outline" onClick={() => void generate(scene, "image", true)}>Gerar outra imagem</Button>
+                  : <Button variant="outline" disabled={EM_ANDAMENTO.includes(image?.status || "")} onClick={() => void generate(scene, "image")}>1. Gerar imagem da cena{reference ? " (opcional)" : ""}</Button>}
+                {video?.status === "completed"
+                  ? <Button variant="outline" onClick={() => void generate(scene, "video", true)}>Gerar outra versão do vídeo</Button>
+                  : <Button disabled={(needsFrame && !image?.url) || EM_ANDAMENTO.includes(video?.status || "")} onClick={() => void generate(scene, "video")}>
+                    2. {reference ? "Gerar vídeo com as fotos do elenco" : selectedVideoModel?.inputKind === "text" ? "Gerar vídeo da cena" : "Animar imagem revisada"}</Button>}
+              </>;
+            })()}
             {["queued", "processing"].includes(media[scene.id]?.video?.status || "") && <Button variant="destructive" onClick={() => void run(async () => {
               const result = await seriesRequest<{ job: SceneMedia }>("cancel", { series_id: series.id, episode_id: episode.id, scene_id: scene.id });
               setMedia((old) => ({ ...old, [scene.id]: { ...old[scene.id], video: result.job } }));
@@ -256,6 +311,19 @@ export default function SeriesStudio() {
             {media[scene.id]?.video?.url && <div><video src={media[scene.id].video!.url} controls className="max-h-72 rounded-lg" /><a className="text-sm underline" href={media[scene.id].video!.url} target="_blank" rel="noreferrer">Abrir / baixar cena</a></div>}
           </div>
           {media[scene.id]?.video && <p role="status" className="text-sm">Vídeo: {media[scene.id].video!.status}{media[scene.id].video!.error ? ` — ${media[scene.id].video!.error}` : ""}</p>}
+          {(["image", "video"] as const).map((kind) => {
+            const takes = (media[scene.id]?.[`${kind}Takes`] || []).filter((take) => take.status === "completed" && take.url);
+            if (!takes.length) return null;
+            return <details key={kind} className="rounded-md border p-3">
+              <summary className="cursor-pointer text-sm">Versões anteriores {kind === "image" ? "da imagem" : "do vídeo"} ({takes.length})</summary>
+              <div className="mt-2 grid gap-3 sm:grid-cols-3">{takes.map((take) => <div key={take.id} className="space-y-1">
+                {kind === "image"
+                  ? <img className="max-h-40 rounded object-contain" src={take.url} alt="Versão anterior" />
+                  : <video className="max-h-40 rounded" src={take.url} controls />}
+                <Button size="sm" variant="outline" onClick={() => void selectTake(scene, kind, take.id)}>Usar esta versão</Button>
+              </div>)}</div>
+            </details>;
+          })}
         </article>)}
         <div className="flex flex-wrap items-center gap-3">
           <Button variant="outline" disabled={episode.scenes.length >= 10} onClick={() => changeEpisode({ ...episode, scenes: [...episode.scenes, blankScene(episode.scenes.length)] })}>Adicionar cena</Button>

@@ -4661,11 +4661,13 @@ export const TOOLS = [
       type: "object",
       properties: {
         prompt: { type: "string", description: "Descrição da cena, movimento e estilo." },
-        image_urls: { type: "array", items: { type: "string" }, maxItems: 1, description: "Quadro inicial da cena revisado; Seedance 1.x anima uma imagem. Para vários personagens, componha o quadro no Seedream primeiro." },
+        image_urls: { type: "array", items: { type: "string" }, maxItems: 9, description: "Com image_role=first_frame (padrão): exatamente o quadro inicial revisado. Com image_role=reference_image (só Seedance 2.0/2.5): até 9 fotos oficiais do elenco." },
+        image_role: { type: "string", enum: ["first_frame", "reference_image"], description: "first_frame anima o quadro revisado; reference_image usa as fotos como identidade (Seedance 2.x). Os dois não se combinam." },
+        audio_urls: { type: "array", items: { type: "string" }, maxItems: 3, description: "Até 3 áudios de voz de referência (Seedance 2.x). Só com image_role=reference_image." },
         ratio: { type: "string", enum: ["9:16", "16:9", "1:1", "4:5"], description: "Proporção; padrão 9:16." },
-        duration: { type: "number", minimum: 4, maximum: 12, description: "Duração da cena em segundos, de 4 a 12; padrão 5." },
+        duration: { type: "number", minimum: 4, maximum: 30, description: "Duração em segundos: Seedance 1.x 4–12, 2.0 4–15, 2.5 4–30; padrão 5." },
         model: { type: "string", enum: SERIES_BYTEPLUS_VIDEO_MODELS.map((model) => model.id), description: `Modelo Seedance BytePlus; padrão seedance-1-5-pro-251215. Opções: ${SERIES_BYTEPLUS_VIDEO_MODELS.map((model) => model.label).join("; ")}.` },
-        generate_audio: { type: "boolean", description: "Ativa fala e lip-sync nativos. Só é aceito no Seedance 1.5 Pro; padrão false." },
+        generate_audio: { type: "boolean", description: "Ativa fala e lip-sync nativos (Seedance 1.5 e 2.x); padrão false." },
       },
       required: ["prompt"],
       additionalProperties: false,
@@ -5078,12 +5080,15 @@ async function executarFerramenta(env: Env, name: string, args: Record<string, u
                   generateAudio: body.generateAudio === true,
                   characterIds: Array.isArray(body.characterIds) ? body.characterIds.map(String) : undefined,
                   audioIds: Array.isArray(body.audioIds) ? body.audioIds.map(String) : undefined,
+                  referenceAudioUrls: Array.isArray(body.audioUrls) ? body.audioUrls.map(String) : undefined,
                 });
             return { job: { id: crypto.randomUUID(), status: "completed", url } };
           }
           if (!body.kind) return toolHyperframesBytePlus(env, origin, body);
           const result = await callTool(env, body.kind === "image" ? "generate_hyperframes_image" : "generate_hyperframes_video",
-            { prompt: body.prompt, model: body.model, ratio: body.ratio, duration: body.duration, image_urls: body.imageUrls, generate_audio: body.generateAudio }, origin);
+            { prompt: body.prompt, model: body.model, ratio: body.ratio, duration: body.duration, image_urls: body.imageUrls, generate_audio: body.generateAudio,
+              ...(body.kind === "video" && body.imageRole ? { image_role: body.imageRole } : {}),
+              ...(body.kind === "video" && Array.isArray(body.audioUrls) && body.audioUrls.length ? { audio_urls: body.audioUrls } : {}) }, origin);
           return result as { job: import("../cf-shared/videoSeries").SceneMedia };
         },
         compose: (body) => toolHyperframes(env, origin, "projects", "POST", body),
@@ -5105,7 +5110,7 @@ async function executarFerramenta(env: Env, name: string, args: Record<string, u
     case "generate_hyperframes_image":
       return toolHyperframesBytePlus(env, origin, { kind: "image", prompt: args.prompt, ratio: args.ratio, model: args.model, imageUrls: args.image_urls });
     case "generate_hyperframes_video":
-      return toolHyperframesBytePlus(env, origin, { kind: "video", prompt: args.prompt, ratio: args.ratio, duration: args.duration, model: args.model, imageUrls: args.image_urls, generateAudio: args.generate_audio });
+      return toolHyperframesBytePlus(env, origin, { kind: "video", prompt: args.prompt, ratio: args.ratio, duration: args.duration, model: args.model, imageUrls: args.image_urls, generateAudio: args.generate_audio, imageRole: args.image_role, audioUrls: args.audio_urls });
     case "get_hyperframes_media_status":
       return toolHyperframesBytePlus(env, origin, { action: "status", jobId: args.job_id });
     case "generate_hyperframes_narration":
