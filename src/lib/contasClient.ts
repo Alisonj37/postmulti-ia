@@ -92,6 +92,26 @@ export async function entrarNaConta(email: string, senha: string): Promise<Respo
   return corpo<RespostaDeEntrada>(res);
 }
 
+/** "Esqueci minha senha": a resposta é a mesma exista a conta ou não. */
+export async function pedirLinkDeSenha(email: string): Promise<string> {
+  const res = await apiFetch("/api/esqueci-senha", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ email }),
+  });
+  return (await corpo<{ mensagem: string }>(res)).mensagem;
+}
+
+/** Usa o link do e-mail. Depois disso, quem estava dentro com a senha antiga sai. */
+export async function redefinirSenha(token: string, senha: string): Promise<{ email: string }> {
+  const res = await apiFetch("/api/redefinir-senha", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token, senha }),
+  });
+  return corpo<{ email: string }>(res);
+}
+
 /** WhatsApp e aceite de mensagens automáticas. Número vazio remove os dois. */
 export async function salvarMeuWhatsapp(whatsapp: string, aceitaWhatsapp: boolean): Promise<ContaPublica> {
   const res = await apiFetch("/api/minha-conta", {

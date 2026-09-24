@@ -38,6 +38,8 @@ export const ROTAS_SEMPRE_ABERTAS = [
   "/api/login", // entrada do dono
   "/api/cadastrar", // criar conta
   "/api/entrar", // entrar na conta
+  "/api/esqueci-senha", // pedir o link de nova senha — quem pede não tem sessão
+  "/api/redefinir-senha", // usar o link
   "/api/minha-conta", // ler o motivo do bloqueio, trocar a senha
   "/api/health", // saúde da instalação
   "/api/status", // idem

@@ -175,6 +175,8 @@ const GLOBAIS_DE_PROPOSITO = [
   "entrar.ts", // limite de tentativas por IP
   "login.ts", // idem, entrada do dono
   "minha-conta.ts", // a própria conta
+  "esqueci-senha.ts", // pedido de link de nova senha: cadastro de contas e limite por IP/e-mail
+  "redefinir-senha.ts", // usa o link: cadastro de contas
   "status.ts", // saúde da instalação, não de um cliente
   "process-comment-queue.ts", // a amostra de disponibilidade é da instalação; a fila em si já é por conta
   "whatsapp-contato.ts", // o número do botão "Falar no WhatsApp" é do dono/instalação; só o dono grava

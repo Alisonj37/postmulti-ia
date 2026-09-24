@@ -79,6 +79,12 @@ export interface Conta {
   whatsappOptIn?: boolean;
   /** Quando o aceite foi dado (segundos). Prova do consentimento. */
   whatsappOptInEm?: number;
+  /**
+   * Quando a senha foi REDEFINIDA pelo link de "esqueci minha senha". Toda
+   * sessão nascida antes disso deixa de valer — quem pediu o link pode estar
+   * justamente tirando o acesso de alguém que tinha a sessão.
+   */
+  senhaTrocadaEm?: number;
 }
 
 /** O que pode sair para a tela: tudo menos o que serve para entrar na conta. */

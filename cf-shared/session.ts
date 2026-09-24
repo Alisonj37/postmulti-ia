@@ -64,7 +64,10 @@ export function timingSafeEqual(a: string, b: string): boolean {
  * Sem `uid` continua valendo: é a sessão do dono, aberta com APP_PASSWORD.
  */
 export async function signSession(secret: string, ttlSeconds: number, uid?: string): Promise<string> {
-  const payload: Record<string, unknown> = { typ: "session", exp: Math.floor(Date.now() / 1000) + ttlSeconds };
+  const agora = Math.floor(Date.now() / 1000);
+  // `iat`: quando a sessão nasceu. Uma senha redefinida depois disso a invalida
+  // (ver `senhaTrocadaEm` em contas.ts e `identificar` em acesso.ts).
+  const payload: Record<string, unknown> = { typ: "session", iat: agora, exp: agora + ttlSeconds };
   if (uid) payload.uid = uid;
   const p = b64urlFromStr(JSON.stringify(payload));
   const sig = b64urlFromBytes(await hmac(secret, p));
@@ -75,6 +78,8 @@ export interface Sessao {
   /** Id da conta de cliente. Ausente na sessão do dono por APP_PASSWORD. */
   uid?: string;
   exp?: number;
+  /** Quando a sessão nasceu. Sessões antigas (sem isto) não têm. */
+  iat?: number;
 }
 
 /** Confere a assinatura e o prazo, e devolve o que o token diz. `null` se não presta. */
@@ -89,7 +94,11 @@ export async function lerSessao(secret: string, token: string): Promise<Sessao |
     const payload = JSON.parse(b64urlToStr(p));
     if (payload.typ !== "session") return null;
     if (typeof payload.exp === "number" && Date.now() / 1000 > payload.exp) return null;
-    return { uid: typeof payload.uid === "string" ? payload.uid : undefined, exp: payload.exp };
+    return {
+      uid: typeof payload.uid === "string" ? payload.uid : undefined,
+      exp: payload.exp,
+      iat: typeof payload.iat === "number" ? payload.iat : undefined,
+    };
   } catch {
     return null;
   }

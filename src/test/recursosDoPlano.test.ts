@@ -322,7 +322,7 @@ describe("toda tela do aplicativo tem dono", () => {
     // nome: entrar aqui por acidente abriria um recurso pago.
     const abertas = new Set([
       "/", "/login", "/sobre", "/privacidade", "/termos", "/cookies",
-      "/exclusao-de-dados", "/contato", "/faq", "/planos",
+      "/exclusao-de-dados", "/contato", "/faq", "/planos", "/redefinir-senha",
       "/status", "/clientes", "*",
     ]);
 
