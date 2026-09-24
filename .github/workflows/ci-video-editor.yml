@@ -1,0 +1,48 @@
+name: CI — Worker de edição de vídeo
+
+# Só roda quando o Worker muda: ele não importa nada de fora de workers/video-editor/,
+# então os outros PRs não têm como quebrá-lo. Ver o cabeçalho de ci.yml.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "workers/video-editor/**"
+      - ".github/workflows/ci-video-editor.yml"
+  push:
+    branches: [main]
+    paths:
+      - "workers/video-editor/**"
+      - ".github/workflows/ci-video-editor.yml"
+  workflow_dispatch: {}
+
+concurrency:
+  group: ci-video-editor-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  video-editor-worker-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: workers/video-editor
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: workers/video-editor/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+      - name: Test
+        run: npm run test

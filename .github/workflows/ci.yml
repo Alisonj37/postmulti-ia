@@ -1,14 +1,37 @@
 name: CI
 
+# ECONOMIA DE MINUTOS (repositório privado: o GitHub cobra por minuto, com
+# mínimo de um minuto por job, e a cota gratuita acabava no meio do mês — os
+# jobs passavam a falhar em 2 s, sem runner):
+#
+# - Os testes dos Workers moram em ci-video-editor.yml e ci-hyperframes.yml,
+#   e só rodam quando a pasta do Worker muda. Eles não importam nada de fora
+#   da própria pasta, então pular não deixa nada sem teste. O de HyperFrames
+#   renderiza um vídeo de verdade e podia levar até 20 min em TODO PR.
+# - Push novo no mesmo PR cancela a execução antiga (concurrency).
+# - Mudança só em documentação não roda nada.
+# - timeout-minutes: um job travado não consome a cota até o limite de 6 h.
+
 on:
   pull_request:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
   push:
     branches: [main]
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-lint-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -33,55 +56,3 @@ jobs:
 
       - name: Build
         run: npm run build
-
-  video-editor-worker-tests:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: workers/video-editor
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: workers/video-editor/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Typecheck
-        run: npx tsc --noEmit
-
-      - name: Test
-        run: npm run test
-
-
-  hyperframes-worker-tests:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: workers/hyperframes
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      # Este Worker ainda não tem package-lock; npm ci e o cache do
-      # setup-node falham antes da validação. A instalação é só de CI.
-      - name: Install dependencies
-        run: npm install --ignore-scripts
-
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Smoke real — vídeo vertical, narração e AAC
-        timeout-minutes: 20
-        run: bash smoke/run.sh
