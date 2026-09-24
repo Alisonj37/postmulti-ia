@@ -32,7 +32,7 @@ function memoriaKv() {
   };
 }
 
-const CREDENCIAIS = { WHATSAPP_TOKEN: "tok", WHATSAPP_PHONE_NUMBER_ID: "123", WHATSAPP_APP_SECRET: "segredo", WHATSAPP_VERIFY_TOKEN: "verifica" };
+const CREDENCIAIS = { WHATSAPP_TOKEN: "TOKEN_DE_TESTE_9f3a", WHATSAPP_PHONE_NUMBER_ID: "123", WHATSAPP_APP_SECRET: "SEGREDO_DE_TESTE_7c1e", WHATSAPP_VERIFY_TOKEN: "verifica" };
 const DONO = "5511999990000";
 
 function config(patch: Partial<WhatsappAutomacao> = {}): WhatsappAutomacao {
@@ -103,9 +103,10 @@ describe("cliente da API", () => {
     const evento = eventoDeMensagem("m1", "5521988887777", "Oi");
     expect(extrairMensagens(evento)).toEqual([{ id: "m1", de: "5521988887777", nome: "Ana", tipo: "text", texto: "Oi" }]);
     const corpo = JSON.stringify(evento);
-    expect(await assinaturaValida(corpo, await assinar(corpo), "segredo")).toBe(true);
-    expect(await assinaturaValida(corpo, await assinar(corpo, "outro"), "segredo")).toBe(false);
-    expect(await assinaturaValida(corpo, null, "segredo")).toBe(false);
+    const segredo = CREDENCIAIS.WHATSAPP_APP_SECRET;
+    expect(await assinaturaValida(corpo, await assinar(corpo), segredo)).toBe(true);
+    expect(await assinaturaValida(corpo, await assinar(corpo, "outro"), segredo)).toBe(false);
+    expect(await assinaturaValida(corpo, null, segredo)).toBe(false);
   });
 });
 
@@ -269,8 +270,8 @@ describe("painel do dono", () => {
     const token = await signSession(env.APP_PASSWORD, 3600);
     const lido = await automacao({ request: new Request("https://app.test/api/whatsapp-automacao", { headers: { Authorization: `Bearer ${token}` } }), env });
     const texto = await lido.text();
-    expect(texto).not.toContain("tok");
-    expect(texto).not.toContain("segredo");
+    expect(texto).not.toContain(CREDENCIAIS.WHATSAPP_TOKEN);
+    expect(texto).not.toContain(CREDENCIAIS.WHATSAPP_APP_SECRET);
     expect(JSON.parse(texto)).toMatchObject({ credenciais: { faltaParaEnviar: [], faltaParaReceber: [] }, webhookUrl: "https://app.test/api/whatsapp-webhook" });
     const salvo = await automacao({ request: new Request("https://app.test/api/whatsapp-automacao", {
       method: "POST", headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },

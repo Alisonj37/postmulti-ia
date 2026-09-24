@@ -56,7 +56,9 @@ Cliente só recebe se informou o WhatsApp **e** marcou o aceite (no cadastro ou 
 ## Atendente com IA
 
 - Usa a chave OpenRouter/OpenAI da Central de APIs do dono e o modelo configurado lá.
-- Responde só com base no texto "O que o atendente sabe" do painel; não inventa preço.
+- **Base de conhecimento automática** (`cf-shared/baseDoAtendente.ts`), montada a cada resposta a partir do próprio app: preços e ciclos do checkout (`PLANOS_PAGOS`), limites (`LIMITES`, `CONEXOES_POR_FAIXA`), o que cada plano libera (`RECURSOS_POR_FAIXA`), recursos e primeiros passos da landing, onde fica cada tela, MCP, privacidade e todas as perguntas do FAQ (dicionário pt-BR). Mudou preço ou FAQ, a resposta muda junto — não há modelo para "retreinar". O painel mostra a base inteira em "Ver tudo o que o atendente sabe".
+- "Informações extras" do painel (promoções, horário, regras do dono) entram por cima da base.
+- Responde só com a base e as informações do dono; não inventa preço. Não vê conta, pagamento nem posts de ninguém — nesses casos manda digitar ATENDENTE.
 - **ATENDENTE** / humano / pessoa: o bot se cala para aquele contato por 24 h e avisa o dono.
 - Limite de respostas de IA por dia (padrão 100, soma de todos os contatos); passou, vai para humano.
 - Histórico curto por contato (12 turnos, 24 h), trava por id de mensagem contra reentrega da Meta.

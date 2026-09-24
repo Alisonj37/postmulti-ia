@@ -39,8 +39,9 @@ export const WHATSAPP_AUTOMACAO_PADRAO: WhatsappAutomacao = {
   clientes: { ativo: false, boasVindas: "", pagamento: "", vencimento: "" },
   atendente: {
     ativo: false,
-    instrucoes:
-      "O PostMulti IA é uma plataforma para criar conteúdo com IA e publicar em várias redes sociais (Instagram, Facebook, TikTok, LinkedIn, YouTube, X e Pinterest) de um lugar só, com agenda, vídeos e artigos. Os planos e preços estão na página de planos do site.",
+    // A base automática (cf-shared/baseDoAtendente.ts) já cobre planos, preços,
+    // recursos e FAQ. Aqui vai só o que é do dono: promoções, horário, regras.
+    instrucoes: "",
     limiteDiario: 100,
   },
 };
