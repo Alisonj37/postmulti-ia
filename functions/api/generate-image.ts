@@ -10,6 +10,7 @@ import { type KVNamespace } from "../../cf-shared/kvStore";
 import { generateKieImage, type KieAspectRatio } from "../../cf-shared/kieai";
 import { generateFreeImage, FREE_ENGINE, type WorkersAiBinding } from "../../cf-shared/workersAi";
 import { chatCompletionBody } from "../../cf-shared/openaiChat";
+import { DEFAULT_SERVER_MODEL } from "../../cf-shared/aiModels";
 
 /** O KV já no escopo da conta — é o que estas funções auxiliares recebem. */
 type KVDoPedido =
@@ -93,7 +94,7 @@ async function generateImagePrompt(postText: string, keys: Keys, ctx?: string): 
 
   try {
     if (keys.openai) {
-      return await chat("https://api.openai.com/v1/chat/completions", keys.openai, "gpt-5.5", system, user);
+      return await chat("https://api.openai.com/v1/chat/completions", keys.openai, DEFAULT_SERVER_MODEL, system, user);
     }
     if (keys.openrouter) {
       return await chat("https://openrouter.ai/api/v1/chat/completions", keys.openrouter, "openrouter/auto", system, user, {

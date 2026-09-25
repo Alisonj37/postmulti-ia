@@ -381,7 +381,8 @@ describe("buildContentPrompt — estrutura e voz do review", () => {
 
   it("carrega a voz que evita o tom de IA", () => {
     const p = buildContentPrompt({ mode: "review", topic: "Fone XYZ" });
-    expect(p).toContain("é importante notar que");
+    expect(p).toContain("Voz do texto");
+    expect(p).toContain("sem frases de transição que só anunciam o que vem depois");
   });
 
   it("artigo comum não carrega nada disso", () => {

@@ -185,7 +185,7 @@ const ARTICLE_SECTIONS = `Seções: de 4 a 7 blocos com <h2>, cada um respondend
 const REVIEW_VOICE = `Voz do texto — escreva como um analista de produtos que conversa com o leitor, não como um catálogo:
 - Frases de tamanhos diferentes. Uma curta depois de uma longa muda o ritmo e prende quem lê.
 - Fale direto com a pessoa ("se você usa o notebook fora de casa, isso importa"), em vez de descrever no vácuo.
-- PROIBIDAS as muletas de IA: "é importante notar que", "vale ressaltar", "em suma", "em conclusão", "no mundo de hoje", "quando se trata de", "não é à toa que".
+- Vá direto ao ponto: cada frase traz uma informação ou uma opinião sobre o produto, sem frases de transição que só anunciam o que vem depois.
 - Nada de elogio genérico. Em vez de "ótimo custo-benefício", escreva o que justifica isso.
 - Honestidade vende mais que entusiasmo: aponte a limitação real e diga para quem ela pesa.`;
 

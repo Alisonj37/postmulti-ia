@@ -6,6 +6,7 @@ import { chaveOpenaiDoPedido } from "../../cf-shared/chavesDaConta";
 import { type AcessoEnv } from "../../cf-shared/acesso";
 import { requireSession } from "../../cf-shared/session";
 import { chatCompletionBody } from "../../cf-shared/openaiChat";
+import { DEFAULT_SERVER_MODEL } from "../../cf-shared/aiModels";
 
 interface Env extends AcessoEnv {
   APP_PASSWORD?: string;
@@ -40,7 +41,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       headers: { Authorization: `Bearer ${openaiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify(
         chatCompletionBody("openai", {
-          model: "gpt-5.5",
+          model: DEFAULT_SERVER_MODEL,
           messages: [
             {
               role: "system",
