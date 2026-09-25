@@ -143,7 +143,7 @@ export function buildAdaptPrompt(options: AdaptOptions): string {
     canLink ? `Inclua este link, exatamente como está: ${options.linkUrl}` : "Não inclua nenhuma URL no texto.",
     `LIMITE: ${rules.maxChars} caracteres.`,
     "",
-    "Responda APENAS com o texto final do post, em português do Brasil, sem Markdown, sem aspas em volta e sem comentários.",
+    "Responda apenas com o texto final do post, no mesmo idioma do texto original, sem Markdown, sem aspas em volta e sem comentários.",
     "Não invente dado que não esteja no texto original — nem preço, nem número, nem promessa.",
   ]
     .filter(Boolean)

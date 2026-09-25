@@ -62,9 +62,9 @@ const DEFAULT_MAX_TOKENS = 1600;
 const PLATFORM_HINTS: Record<string, string> = {
   instagram: "Use emojis, hashtags, short punchy sentences. Max ~2200 chars.",
   facebook: "Conversational tone, can be longer. Use emojis moderately.",
-  tiktok: "Gen-Z language, trending references, very short and catchy.",
+  tiktok: "Young, casual language; very short and catchy.",
   linkedin: "Professional tone, insightful, use bullet points.",
-  youtube: "Engaging description with keywords, CTAs, and timestamps.",
+  youtube: "Engaging description with keywords and a clear call to action.",
   x: "Concise, max 280 chars. Punchy and shareable.",
   pinterest: "Descriptive, keyword-rich, inspirational tone.",
 };
