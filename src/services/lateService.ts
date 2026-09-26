@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/apiClient";
+import { enviarEmPartes, SemArmazenamentoDoApp } from "@/lib/envioEmPartes";
 
 // Backend now runs on Cloudflare (same origin), not Supabase.
 const API_BASE = "/api";
@@ -67,14 +68,34 @@ async function getPresignedUrl(
   return res.json();
 }
 
-export async function uploadMedia(file: File): Promise<string> {
+/**
+ * Hospeda o arquivo e devolve o link público.
+ *
+ * Primeiro no bucket do próprio app, em pedaços que se reenviam sozinhos. O
+ * envio de uma vez só para o armazenamento do Zernio caía com "Failed to
+ * fetch" na primeira oscilação da rede do celular. O Zernio continua como
+ * reserva para instalações sem o bucket.
+ */
+export async function uploadMedia(file: File, aoProgredir?: (fracao: number) => void): Promise<string> {
+  try {
+    return await enviarEmPartes(file, { aoProgredir });
+  } catch (err) {
+    if (!(err instanceof SemArmazenamentoDoApp)) throw err;
+  }
+
   const { uploadUrl, publicUrl } = await getPresignedUrl(file.name, file.type);
 
-  const putRes = await fetch(uploadUrl, {
-    method: "PUT",
-    headers: { "Content-Type": file.type },
-    body: file,
-  });
+  let putRes: Response;
+  try {
+    putRes = await fetch(uploadUrl, {
+      method: "PUT",
+      headers: { "Content-Type": file.type },
+      body: file,
+    });
+  } catch (err) {
+    const motivo = err instanceof Error ? err.message : String(err);
+    throw new Error(`A conexão caiu ao enviar a mídia para o Zernio (${motivo}). Confira a internet e tente de novo.`);
+  }
 
   if (!putRes.ok) {
     throw new Error(`Erro ao enviar mídia: ${putRes.status}`);
