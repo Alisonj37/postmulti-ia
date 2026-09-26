@@ -487,7 +487,9 @@ export default function Compose() {
       if (sharedFile && precisaDeLink) {
         setPublishStatus(t("compose.status.enviandoMidia"));
         try {
-          sharedUrl = await uploadMedia(sharedFile);
+          sharedUrl = await uploadMedia(sharedFile, (fracao) =>
+            setPublishStatus(`${t("compose.status.enviandoMidia")} ${Math.round(fracao * 100)}%`),
+          );
           sharedType = sharedFile.type.startsWith("video/") ? "video" : "image";
           sharedFile = null;
         } catch (e) {
