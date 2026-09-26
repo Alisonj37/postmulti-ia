@@ -7,6 +7,8 @@ import { fetchAccounts, type ZernioAccount } from "@/services/lateService";
 import { toast } from "sonner";
 import PlatformIcon from "@/components/PlatformIcon";
 import EmptyState from "@/components/EmptyState";
+import AvisoPerfilSemContas from "@/components/AvisoPerfilSemContas";
+import { usePerfilSemContas } from "@/hooks/usePerfilSemContas";
 import { apiFetch } from "@/lib/apiClient";
 import { CabecalhoDaPagina } from "@/components/CascaDaPagina";
 import { useIdioma } from "@/contexts/IdiomaContext";
@@ -57,6 +59,7 @@ function platformLabel(platform: string): string {
 
 export default function Accounts() {
   const { t } = useIdioma();
+  const perfilSemContas = usePerfilSemContas();
   const [accounts, setAccounts] = useState<ZernioAccount[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -174,7 +177,11 @@ export default function Accounts() {
         </div>
       )}
 
-      {!loading && !error && accounts.length === 0 && (
+      {!loading && !error && accounts.length === 0 && perfilSemContas && (
+        <AvisoPerfilSemContas perfil={perfilSemContas} />
+      )}
+
+      {!loading && !error && accounts.length === 0 && !perfilSemContas && (
         <EmptyState
           title={t("contas.vazio.titulo")}
           description={t("contas.vazio.texto")}

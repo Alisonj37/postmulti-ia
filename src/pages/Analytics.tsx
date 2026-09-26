@@ -13,6 +13,8 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "sonner";
 import PlatformIcon from "@/components/PlatformIcon";
 import EmptyState from "@/components/EmptyState";
+import AvisoPerfilSemContas from "@/components/AvisoPerfilSemContas";
+import { usePerfilSemContas } from "@/hooks/usePerfilSemContas";
 import { apiFetch } from "@/lib/apiClient";
 import DirectAnalyticsPanel from "@/components/DirectAnalyticsPanel";
 import { fetchDirectAnalytics } from "@/services/directAnalyticsService";
@@ -154,6 +156,7 @@ interface AnalyticsProps {
 
 export default function Analytics({ embedded = false }: AnalyticsProps) {
   const { t } = useIdioma();
+  const perfilSemContas = usePerfilSemContas();
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("all");
@@ -270,7 +273,9 @@ export default function Analytics({ embedded = false }: AnalyticsProps) {
         </div>
         {/* The server explains when the emptiness is a profile with no
             accounts — telling that user to "connect a network" is wrong. */}
-        {data.reason ? (
+        {perfilSemContas ? (
+          <AvisoPerfilSemContas perfil={perfilSemContas} />
+        ) : data.reason ? (
           <EmptyState title="Nenhuma conta neste perfil" description={data.reason} ctaLabel="Gerenciar perfis" ctaHref="/perfis" />
         ) : (
           <EmptyState
