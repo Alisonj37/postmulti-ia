@@ -13,6 +13,8 @@ import MetricCard from "@/components/dashboard/MetricCard";
 import PlatformDonut from "@/components/dashboard/PlatformDonut";
 import RecentActivity from "@/components/dashboard/RecentActivity";
 import EmptyState from "@/components/EmptyState";
+import AvisoPerfilSemContas from "@/components/AvisoPerfilSemContas";
+import { usePerfilSemContas } from "@/hooks/usePerfilSemContas";
 import { apiFetch } from "@/lib/apiClient";
 import { fetchDirectAnalytics } from "@/services/directAnalyticsService";
 import { pickAnalytics, type AnalyticsSource } from "@/services/mergedAnalytics";
@@ -115,6 +117,7 @@ interface DashboardProps {
 
 export default function Dashboard({ embedded = false }: DashboardProps) {
   const { t } = useIdioma();
+  const perfilSemContas = usePerfilSemContas();
   const [period, setPeriod] = useState<typeof periods[number]>("30d");
   const [loading, setLoading] = useState(true);
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
@@ -264,10 +267,11 @@ export default function Dashboard({ embedded = false }: DashboardProps) {
       )}
 
       {noAccounts ? (
-        <EmptyState
-          title="Nenhuma conta conectada"
-          description={t("painel.conecteParaVer")}
-        />
+        perfilSemContas ? (
+          <AvisoPerfilSemContas perfil={perfilSemContas} />
+        ) : (
+          <EmptyState title={t("painel.nenhumaConta")} description={t("painel.conecteParaVer")} />
+        )
       ) : (
         <>
           {/* METRIC CARDS (real) */}
