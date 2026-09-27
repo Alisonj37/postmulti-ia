@@ -338,6 +338,9 @@ export const CONSUMO_POR_ROTA: Record<string, Recurso> = {
   "/api/generate-image": "ia",
   "/api/kie-generate": "ia",
   "/api/analisar-produto": "ia",
+  // Um pedido do Robô de Criativos conta uma vez, como no assistente. A
+  // consulta (/api/criativos-status) não conta: acompanhar não é gerar.
+  "/api/criativos": "ia",
   "/api/viral-intelligence-script": "ia",
   "/api/instagram-carousel": "ia",
 };

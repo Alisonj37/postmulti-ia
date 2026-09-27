@@ -213,6 +213,7 @@ import {
   type JobDeCriativos,
   type PecaDoCriativo,
 } from "../cf-shared/criativosJob";
+import { atualizarJobDeCriativos, iniciarJobDeCriativos } from "../cf-shared/criativosServico";
 import {
   analisarProdutoComVisao,
   ESTILOS_DE_CRIATIVO,
@@ -2688,83 +2689,31 @@ async function toolGenerateCriativos(env: Env, args: Record<string, unknown>): P
   }
   const kv = kvDosCriativos(env);
 
-  const detalhe = String(args.product_detail ?? "").trim();
-  const estilo = String(args.style ?? "auto");
-  const formato = (typeof args.aspect_ratio === "string" ? args.aspect_ratio : "1:1") as KieAspectRatio;
-  const quantos = quantidadeValida(args.count);
-  const modeloImagem = modeloComReferencia(String(args.model ?? ""))
-    ? String(args.model)
-    : MODELOS_COM_REFERENCIA[0].id;
-
-  // 1. O modelo olha a foto — a mesma chamada que a tela faz.
-  const analise = lerAnaliseDoProduto(await analisarProdutoComVisao({ chaveOpenai, fotoUrl, detalhe }));
-
-  // 2. O modelo escreve os anúncios, com o roteador barato do servidor.
   const modelo = resolveServerModel(await getStoredKey(env, "modelo_servidor"));
-  const bruto = await generateServerText(
-    { openrouter: await getStoredKey(env, "openrouter"), openai: chaveOpenai, model: modelo.model },
-    promptDosCriativos({
-      detalheDoProduto: detalhe,
-      analise,
-      formato,
-      quantidade: quantos,
-      estilo,
-      instrucaoPropria: String(args.extra_instruction ?? ""),
-    }),
-    2000,
+  const openrouter = await getStoredKey(env, "openrouter");
+  // O mesmo caminho da tela (cf-shared/criativosServico): olhar, escrever e
+  // CRIAR as tarefas, sem esperar por elas.
+  const job = await iniciarJobDeCriativos(
+    {
+      analisar: (foto, detalhe) => analisarProdutoComVisao({ chaveOpenai, fotoUrl: foto, detalhe }),
+      escrever: (prompt) => generateServerText({ openrouter, openai: chaveOpenai, model: modelo.model }, prompt, 2000),
+      criarTarefa: (p) =>
+        createKieImageTask(chaveKie, { prompt: p.prompt, model: p.model, aspectRatio: p.aspectRatio as KieAspectRatio, inputImage: p.inputImage }),
+      novoId: () => crypto.randomUUID(),
+      agora: () => Date.now(),
+    },
+    {
+      fotoUrl,
+      detalhe: String(args.product_detail ?? ""),
+      estilo: String(args.style ?? "auto"),
+      formato: typeof args.aspect_ratio === "string" ? args.aspect_ratio : "1:1",
+      quantidade: args.count,
+      modeloImagem: String(args.model ?? ""),
+      instrucao: String(args.extra_instruction ?? ""),
+    },
   );
-  const prompts = lerPromptsGerados(bruto, quantos);
-  if (prompts.length === 0) throw new Error("O modelo não devolveu nenhum prompt de anúncio utilizável.");
-
-  // 3. Cada prompt vira imagem COM a foto do produto como referência. É a
-  //    linha que faz o anúncio mostrar o produto DA PESSOA, e não um produto
-  //    genérico parecido.
-  // 3. As tarefas são CRIADAS, não esperadas.
-  //
-  //    `createKieImageTask` devolve o identificador na hora; quem esperava era
-  //    o nosso código. Guardando os identificadores, esta ferramenta responde
-  //    em segundos em vez de segurar o cliente MCP por até doze minutos — que
-  //    é mais do que qualquer cliente espera.
-  //
-  //    A foto vai como referência em cada uma. É a linha que faz o anúncio
-  //    mostrar o produto DA PESSOA, e não um genérico parecido.
-  const pecas: PecaDoCriativo[] = [];
-  for (const p of prompts) {
-    try {
-      const tarefa = await createKieImageTask(chaveKie, {
-        prompt: p.prompt,
-        model: modeloImagem,
-        aspectRatio: formato,
-        inputImage: fotoUrl,
-      });
-      pecas.push({ taskId: tarefa.taskId, prompt: p.prompt, estado: "gerando" });
-    } catch (erro) {
-      // Uma tarefa recusada não derruba as outras, e a recusa fica registrada
-      // no job em vez de sumir.
-      pecas.push({
-        taskId: "",
-        prompt: p.prompt,
-        estado: "falhou",
-        erro: erro instanceof Error ? erro.message : "O Kie.ai recusou a tarefa.",
-      });
-    }
-  }
-  if (!pecas.some((peca) => peca.estado === "gerando")) {
-    throw new Error(
-      `Nenhuma imagem entrou na fila. ${pecas.map((peca) => peca.erro).filter(Boolean).join(" · ") || "Confira a chave do Kie.ai e o saldo da conta."}`,
-    );
-  }
-
-  const agora = Date.now();
-  const job: JobDeCriativos = {
-    jobId: crypto.randomUUID(),
-    criadoEm: agora,
-    atualizadoEm: agora,
-    fotoUrl,
-    estilo,
-    analise: analise as unknown as Record<string, unknown>,
-    pecas,
-  };
+  const { pecas, estilo } = job;
+  const analise = job.analise;
   await kv.put(chaveDoJobDeCriativos(job.jobId), JSON.stringify(job), { expirationTtl: TTL_DO_JOB });
 
   return {
@@ -2796,30 +2745,11 @@ async function toolGetCriativosJob(env: Env, args: Record<string, unknown>): Pro
   const chaveKie = await getStoredKey(env, "kieai");
   if (!chaveKie) throw new Error("Cadastre a chave do Kie.ai em Configurações para acompanhar a geração.");
 
-  let mudou = false;
-  for (const peca of job.pecas) {
-    if (peca.estado !== "gerando" || !peca.taskId) continue;
-    try {
-      const situacao = await getKieTaskStatus(chaveKie, { taskId: peca.taskId, family: "jobs" });
-      if (situacao.status === "completed" && situacao.urls[0]) {
-        peca.estado = "pronta";
-        peca.url = situacao.urls[0];
-        mudou = true;
-      } else if (situacao.status === "failed") {
-        peca.estado = "falhou";
-        peca.erro = situacao.error || "O Kie.ai não concluiu esta peça.";
-        mudou = true;
-      }
-    } catch (erro) {
-      // Falha de REDE não é falha da peça: o Kie.ai continua trabalhando, e
-      // marcar "falhou" aqui descartaria uma imagem que talvez já esteja
-      // pronta. A peça segue "gerando" e a próxima consulta tenta de novo.
-      peca.erro = erro instanceof Error ? erro.message : "Consulta indisponível.";
-    }
-  }
-
+  const mudou = await atualizarJobDeCriativos(job, {
+    consultar: (taskId) => getKieTaskStatus(chaveKie, { taskId, family: "jobs" }),
+    agora: () => Date.now(),
+  });
   if (mudou) {
-    job.atualizadoEm = Date.now();
     await kv.put(chaveDoJobDeCriativos(jobId), JSON.stringify(job), { expirationTtl: TTL_DO_JOB });
   }
 
