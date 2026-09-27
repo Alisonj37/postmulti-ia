@@ -50,6 +50,8 @@ export const updateProject = (id: string, patch: Record<string, unknown>) =>
 
 export interface RenderJob {
   jobId: string;
+  /** Versão do servidor que processou — ver servidorDeRenderDesatualizado. */
+  workerVersion?: string;
   status: string;
   progress: number;
   stage?: string;

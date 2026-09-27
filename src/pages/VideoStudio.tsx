@@ -55,9 +55,9 @@ export default function VideoStudio() {
   const MODOS = [
     {
       id: "series" as const,
-      titulo: "Séries e personagens",
-      resumo: "Referências, episódios e cenas",
-      descricao: "Cadastre as referências, planeje cada episódio, revise as imagens e anime as cenas. Cada episódio guarda o próprio elenco.",
+      titulo: t("videoStudio.series"),
+      resumo: t("videoStudio.seriesResumo"),
+      descricao: t("videoStudio.seriesDescricao"),
       Icone: Film,
       largura: "max-w-5xl",
       cabecalhoProprio: false,
@@ -65,7 +65,7 @@ export default function VideoStudio() {
     {
       id: "automatic" as const,
       titulo: t("videoStudio.automatico"),
-      resumo: "Roteiro, cenas, voz e legendas",
+      resumo: t("videoStudio.automaticoResumo"),
       descricao: "",
       Icone: Sparkles,
       largura: "max-w-none",
@@ -73,18 +73,18 @@ export default function VideoStudio() {
     },
     {
       id: "ai" as const,
-      titulo: "Cena realista com IA",
+      titulo: t("videoStudio.cena"),
       resumo: t("videoStudio.veo"),
-      descricao: "Gere um clipe curto por prompt e use fotos de referência quando precisar preservar rosto, roupa e personagem.",
+      descricao: t("videoStudio.cenaDescricao"),
       Icone: Film,
       largura: "max-w-4xl",
       cabecalhoProprio: false,
     },
     {
       id: "talking" as const,
-      titulo: "Foto ou objeto falando",
+      titulo: t("videoStudio.falando"),
       resumo: t("videoStudio.lipsync"),
-      descricao: "Dê voz a uma imagem parada, com narração e lip-sync sincronizados.",
+      descricao: t("videoStudio.falandoDescricao"),
       Icone: MessageSquareText,
       largura: "max-w-4xl",
       cabecalhoProprio: false,
@@ -103,10 +103,10 @@ export default function VideoStudio() {
       <div>
         <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
           <Film className="w-6 h-6 text-primary" />
-          Estúdio de Vídeo
+          {t("videoStudio.titulo")}
         </h1>
         <p className="text-muted-foreground text-sm">
-          Escolha o tipo de produção. Roteiro, cenas, narração e arquivos finais permanecem organizados no mesmo lugar.
+          {t("videoStudio.subtitulo")}
         </p>
       </div>
 

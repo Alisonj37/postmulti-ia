@@ -68,6 +68,7 @@ import {
 } from "../../cf-shared/storyboard";
 import { ehApenasPiso, estimarGasto } from "../../cf-shared/custoEmDinheiro";
 import PainelDeContinuidade from "@/components/PainelDeContinuidade";
+import AvisoServidorDeRender from "@/components/AvisoServidorDeRender";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import type { ChaveDeTexto } from "@/lib/i18n";
 import { estimarCusto, emMinutos, PRAZO_DO_RENDER_S } from "../../cf-shared/hyperframesCusto";
@@ -325,7 +326,7 @@ export default function HyperframesStudio() {
       media.preload = "metadata";
       media.onloadedmetadata = () =>
         setAssetWarning(assetResolutionWarning(media.videoWidth, media.videoHeight, formato.width, formato.height, mediaFit));
-      media.onerror = () => setAssetWarning("Não foi possível validar a resolução do vídeo antes do render.");
+      media.onerror = () => setAssetWarning(t("hf.erroValidarVideo"));
       media.src = src;
       return () => {
         media.removeAttribute("src");
@@ -336,13 +337,13 @@ export default function HyperframesStudio() {
     const media = new Image();
     media.onload = () =>
       setAssetWarning(assetResolutionWarning(media.naturalWidth, media.naturalHeight, formato.width, formato.height, mediaFit));
-    media.onerror = () => setAssetWarning("Não foi possível validar a resolução da imagem antes do render.");
+    media.onerror = () => setAssetWarning(t("hf.erroValidarImagem"));
     media.src = src;
     return () => {
       media.onload = null;
       media.onerror = null;
     };
-  }, [imageUrl, mediaType, mediaFit, formato.width, formato.height]);
+  }, [imageUrl, mediaType, mediaFit, formato.width, formato.height, t]);
 
   const rodando = job ? VIVOS.includes(job.status) : false;
 
@@ -388,7 +389,7 @@ export default function HyperframesStudio() {
       link.click();
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(href), 1_000);
-      toast.success(`Imagem baixada: ${nome}`);
+      toast.success(t("hf.imagemBaixada", { nome }));
     } catch {
       const link = document.createElement("a");
       link.href = src;
@@ -399,7 +400,7 @@ export default function HyperframesStudio() {
       link.remove();
       toast.info("A imagem abriu em outra aba. Use o menu do navegador para salvá-la.");
     }
-  }, []);
+  }, [t]);
 
   const aplicarSnapshot = useCallback((value: Record<string, unknown>) => {
     if (typeof value.templateId === "string") setTemplateId(value.templateId);
@@ -454,23 +455,23 @@ export default function HyperframesStudio() {
       }
       localStorage.setItem(RECOVERY_KEY, JSON.stringify({ projectId: project.id }));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Não foi possível abrir o projeto.");
+      toast.error(error instanceof Error ? error.message : t("hf.erroAbrirProjeto"));
     } finally {
       setLoadingProject(false);
     }
-  }, [aplicarSnapshot]);
+  }, [aplicarSnapshot, t]);
 
   const salvarProjeto = useCallback(async (silencioso = false) => {
-    const dados = { title: title || "Novo vídeo", templateId, aspectRatio, fps: 30, html: composicao, files: { "studio-state.json": JSON.stringify(studioSnapshot) } };
+    const dados = { title: title || t("hf.novoVideo"), templateId, aspectRatio, fps: 30, html: composicao, files: { "studio-state.json": JSON.stringify(studioSnapshot) } };
     const { project } = projectId ? await updateProject(projectId, dados) : await createProject(dados);
     setProjectId(project.id);
     setProjects((current) => [{ id: project.id, title: project.title, templateId: project.templateId, aspectRatio: project.aspectRatio, compositionVersion: project.compositionVersion, updatedAt: project.updatedAt }, ...current.filter((item) => item.id !== project.id)]);
     let recovery: { jobId?: string } = {};
     try { recovery = JSON.parse(localStorage.getItem(RECOVERY_KEY) || "{}"); } catch { /* vazio */ }
     localStorage.setItem(RECOVERY_KEY, JSON.stringify({ projectId: project.id, jobId: recovery.jobId }));
-    if (!silencioso) toast.success("Projeto salvo.");
+    if (!silencioso) toast.success(t("hf.projetoSalvo"));
     return project;
-  }, [title, templateId, aspectRatio, composicao, studioSnapshot, projectId]);
+  }, [title, templateId, aspectRatio, composicao, studioSnapshot, projectId, t]);
 
   useEffect(() => {
     let active = true;
@@ -558,11 +559,11 @@ export default function HyperframesStudio() {
         );
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Não foi possível gerar a narração.");
+      toast.error(error instanceof Error ? error.message : t("hf.erroNarracao"));
     } finally {
       setNarrando(false);
     }
-  }, [script, title, subtitle, voz, duracao]);
+  }, [script, title, subtitle, voz, duracao, t]);
 
   const buscarTrilha = useCallback(async () => {
     setBuscandoMusica(true);
@@ -578,16 +579,16 @@ export default function HyperframesStudio() {
           : `Trilha encontrada: ${faixa.title}.`,
       );
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Não foi possível buscar trilha.");
+      toast.error(error instanceof Error ? error.message : t("hf.erroTrilha"));
     } finally {
       setBuscandoMusica(false);
     }
-  }, [climaMusica, duracao]);
+  }, [climaMusica, duracao, t]);
 
   const gerarRoteiroPorTema = useCallback(async () => {
     const topic = scriptTopic.trim();
     if (!topic) {
-      toast.error("Digite o tema que deseja pesquisar.");
+      toast.error(t("hf.faltaTema"));
       return;
     }
     setGeneratingScript(true);
@@ -608,11 +609,11 @@ export default function HyperframesStudio() {
         `Roteiro pronto com ${generated.wordCount} palavras para ${generated.durationSeconds}s · ${generated.provider === "openai" ? "OpenAI" : "OpenRouter"} / ${generated.model}.`,
       );
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Não foi possível pesquisar e gerar o roteiro.");
+      toast.error(error instanceof Error ? error.message : t("hf.erroRoteiro"));
     } finally {
       setGeneratingScript(false);
     }
-  }, [scriptTopic, duracao, scriptProvider, researchScript, setScenes]);
+  }, [scriptTopic, duracao, scriptProvider, researchScript, setScenes, t]);
 
   const montarMinhasCenas = useCallback(() => {
     setJob(null);
@@ -636,7 +637,7 @@ export default function HyperframesStudio() {
     toast.success(
       `${planned.length} cenas preparadas para ${duracao}s (cerca de ${segundosPorCenaPropria}s por cena). Escolha os clipes ou imagens na Biblioteca.`,
     );
-  }, [script, duracao, brand, cta, logoUrl, quantidadeCenasProprias, segundosPorCenaPropria, setScenes]);
+  }, [script, duracao, brand, cta, logoUrl, quantidadeCenasProprias, segundosPorCenaPropria, setScenes, t]);
 
   const montarCenasDoRoteiro = useCallback(async () => {
     if (!script.trim()) {
@@ -683,11 +684,11 @@ export default function HyperframesStudio() {
         toast.success(`${ready.length} cenas montadas, todas com fotografia gratuita.`);
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Não foi possível montar as cenas.");
+      toast.error(error instanceof Error ? error.message : t("hf.erroMontar"));
     } finally {
       setMontandoCenas(false);
     }
-  }, [script, duracao, brand, cta, logoUrl, formato, setScenes]);
+  }, [script, duracao, brand, cta, logoUrl, formato, setScenes, t]);
 
   /**
    * O roteiro inteiro num vídeo só, sem cenas e sem render final.
@@ -703,7 +704,7 @@ export default function HyperframesStudio() {
    */
   const gerarVideoUnico = useCallback(async () => {
     if (!script.trim()) {
-      toast.error("Escreva o roteiro ou tema antes de gerar o vídeo.");
+      toast.error(t("hf.faltaRoteiroVideo"));
       return;
     }
     const { segundos, precisaDeCenas } = avaliarDuracao(duracao);
@@ -749,23 +750,23 @@ export default function HyperframesStudio() {
       if (bytePlusCancelRef.current) return;
       if (job.status === "completed" && job.url) {
         setVideoUnicoUrl(job.url);
-        toast.success("Vídeo pronto e guardado na Biblioteca.");
+        toast.success(t("hf.videoProntoBiblioteca"));
       } else if (job.status === "failed") {
         toast.error(job.error || "O Seedance não conseguiu gerar o vídeo.", { duration: 12000 });
       } else {
         toast.info("O vídeo ainda está sendo gerado. Ele aparece na Biblioteca quando ficar pronto.", { duration: 12000 });
       }
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Não foi possível gerar o vídeo.", { duration: 12000 });
+      toast.error(error instanceof Error ? error.message : t("hf.erroVideo"), { duration: 12000 });
     } finally {
       setGerandoVideoUnico(false);
     }
-  }, [script, duracao, brand, cta, aspectRatio, modeloVideo, elenco, imageUrl]);
+  }, [script, duracao, brand, cta, aspectRatio, modeloVideo, elenco, imageUrl, t]);
 
   const montarCenasBytePlus = useCallback(
     async (kind: "image" | "video") => {
       if (!script.trim()) {
-        toast.error("Escreva o roteiro ou tema antes de gerar as cenas.");
+        toast.error(t("hf.faltaRoteiroCenas"));
         return;
       }
       bytePlusCancelRef.current = false;
@@ -924,7 +925,7 @@ export default function HyperframesStudio() {
         else if (pending > 0) toast.info(`${completed} cena(s) prontas e ${pending} ainda processando. Você pode sair e voltar: o projeto continuará acompanhando.`);
         else toast.success(kind === "video" ? `${completed} cenas Seedance prontas para o vídeo de ${duracao}s.` : `${completed} cenas realistas geradas com BytePlus.`);
       } catch (error) {
-        toast.error(error instanceof Error ? error.message : "Não foi possível gerar as cenas no BytePlus.");
+        toast.error(error instanceof Error ? error.message : t("hf.erroByteplus"));
       } finally {
         setGerandoBytePlus(null);
       }
@@ -1088,11 +1089,11 @@ export default function HyperframesStudio() {
       setJob(cancelado);
       toast.info(t("hf.cancelada"));
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Não foi possível cancelar a renderização.");
+      toast.error(error instanceof Error ? error.message : t("hf.erroCancelarRender"));
     } finally {
       setEnviando(false);
     }
-  }, [job]);
+  }, [job, t]);
 
   const renderizar = useCallback(
     async (quality: RenderQuality) => {
@@ -1115,7 +1116,7 @@ export default function HyperframesStudio() {
         setEnviando(false);
       }
     },
-    [salvarProjeto],
+    [salvarProjeto, t],
   );
 
   if (desligado) {
@@ -1154,20 +1155,20 @@ export default function HyperframesStudio() {
                 void carregarProjeto(value);
               }}
             >
-              <SelectTrigger disabled={loadingProject}><SelectValue placeholder="Meus projetos" /></SelectTrigger>
+              <SelectTrigger disabled={loadingProject}><SelectValue placeholder={t("hf.meusProjetos")} /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="new">+ Novo projeto</SelectItem>
+                <SelectItem value="new">{t("hf.novoProjeto")}</SelectItem>
                 {projects.map((project) => <SelectItem key={project.id} value={project.id}>{project.title}</SelectItem>)}
               </SelectContent>
             </Select>
-            <Button type="button" variant="outline" size="icon" title="Salvar projeto" disabled={loadingProject || enviando} onClick={() => void salvarProjeto(false)}>
+            <Button type="button" variant="outline" size="icon" title={t("hf.salvarProjeto")} disabled={loadingProject || enviando} onClick={() => void salvarProjeto(false)}>
               {loadingProject ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             </Button>
           </div>
 
           <div className="grid grid-cols-[1fr_108px] gap-3">
             <div className="space-y-2">
-              <Label>Formato</Label>
+              <Label>{t("series.formato")}</Label>
               <Select value={aspectRatio} onValueChange={(v) => setAspectRatio(v as AspectRatio)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
@@ -1181,28 +1182,28 @@ export default function HyperframesStudio() {
             <div className="space-y-2">
               <Label htmlFor="hf-dur">{t("hf.duracao")}</Label>
               <Input id="hf-dur" type="number" min={2} max={60} value={duracao} onChange={(e) => setDuracao(Math.min(60, Math.max(2, Number(e.target.value) || 10)))} />
-              <p className="text-xs text-muted-foreground">segundos</p>
+              <p className="text-xs text-muted-foreground">{t("hf.segundos")}</p>
             </div>
           </div>
 
           <div className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4">
             <div className="space-y-1">
               <Label htmlFor="hf-script">{t("hf.passo1")}</Label>
-              <p className="text-xs text-muted-foreground">Escreva o roteiro se quiser a estrutura pronta. Depois escolha seus clipes ou imagens — sem usar Seedance.</p>
+              <p className="text-xs text-muted-foreground">{t("hf.passo1Dica")}</p>
             </div>
             <div className="space-y-3 rounded-lg border border-border bg-background/60 p-3">
               <div className="space-y-1">
-                <Label htmlFor="hf-script-topic" className="text-xs">Tema para pesquisar e transformar em roteiro</Label>
+                <Label htmlFor="hf-script-topic" className="text-xs">{t("hf.temaPesquisa")}</Label>
                 <Input
                   id="hf-script-topic"
                   value={scriptTopic}
                   onChange={(event) => setScriptTopic(event.target.value)}
-                  placeholder="Ex.: a novidade do Claude Fable 5.1"
+                  placeholder={t("hf.temaExemplo")}
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
-                  <Label className="text-xs">Provedor do roteiro</Label>
+                  <Label className="text-xs">{t("hf.provedorRoteiro")}</Label>
                   <Select value={scriptProvider} onValueChange={(value) => setScriptProvider(value as "openai" | "openrouter")}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
@@ -1212,46 +1213,46 @@ export default function HyperframesStudio() {
                   </Select>
                 </div>
                 <div className="flex flex-col justify-end gap-1">
-                  <Label htmlFor="hf-research" className="text-xs">Pesquisa atualizada</Label>
+                  <Label htmlFor="hf-research" className="text-xs">{t("hf.pesquisaAtualizada")}</Label>
                   <label htmlFor="hf-research" className="flex h-10 cursor-pointer items-center gap-2 rounded-md border border-border px-3 text-xs text-foreground">
                     <input id="hf-research" type="checkbox" checked={researchScript} onChange={(event) => setResearchScript(event.target.checked)} />
-                    Pesquisar na web
+                    {t("hf.pesquisarWeb")}
                   </label>
                 </div>
               </div>
               <Button type="button" variant="outline" className="w-full gap-2" onClick={() => void gerarRoteiroPorTema()} disabled={generatingScript}>
                 {generatingScript ? <Loader2 className="w-4 h-4 animate-spin" /> : <WandSparkles className="w-4 h-4" />}
-                {generatingScript ? "Pesquisando e escrevendo..." : `Gerar roteiro para ${duracao} segundos`}
+                {generatingScript ? t("hf.pesquisandoEscrevendo") : t("hf.gerarRoteiroPara", { n: duracao })}
               </Button>
               <p className="text-[11px] text-muted-foreground">
-                Modelo: GPT-5.6 Luna · o roteiro é dimensionado para a duração final.
-                {scriptSourceCount > 0 ? ` Pesquisa concluída com ${scriptSourceCount} fontes.` : ""}
+                {t("hf.roteiroDimensionado")}
+                {scriptSourceCount > 0 ? ` ${t("hf.pesquisaConcluida", { n: scriptSourceCount })}` : ""}
               </p>
             </div>
             <Textarea id="hf-script" value={script} onChange={(event) => setScript(event.target.value)} rows={7} placeholder={t("hf.roteiroPlaceholder")} />
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
-                <Label className="text-xs">Tempo por cena</Label>
+                <Label className="text-xs">{t("hf.tempoPorCena")}</Label>
                 <Select value={String(duracaoPorCena)} onValueChange={(value) => setDuracaoPorCena(Number(value))}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>{[4, 5, 6, 10, 12, 15, 20].map((seconds) => <SelectItem key={seconds} value={String(seconds)}>{seconds} segundos</SelectItem>)}</SelectContent>
+                  <SelectContent>{[4, 5, 6, 10, 12, 15, 20].map((seconds) => <SelectItem key={seconds} value={String(seconds)}>{t("hf.nSegundos", { n: seconds })}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
               <div className="rounded-md border border-border bg-background/60 px-3 py-2">
-                <p className="text-xs font-medium text-foreground">{quantidadeCenasProprias} {quantidadeCenasProprias === 1 ? "cena para montar" : "cenas para montar"}</p>
-                <p className="text-[11px] text-muted-foreground">~{segundosPorCenaPropria}s por cena · {duracao}s final</p>
+                <p className="text-xs font-medium text-foreground">{quantidadeCenasProprias === 1 ? t("hf.umaCena") : t("hf.nCenas", { n: quantidadeCenasProprias })}</p>
+                <p className="text-[11px] text-muted-foreground">{t("hf.porCenaFinal", { s: segundosPorCenaPropria, d: duracao })}</p>
               </div>
             </div>
             <Button className="w-full gap-2" onClick={montarMinhasCenas} disabled={!!gerandoBytePlus || montandoCenas}>
               <Images className="w-4 h-4" />
-              Criar {quantidadeCenasProprias} {quantidadeCenasProprias === 1 ? "cena para montar" : "cenas para montar"}
+              {quantidadeCenasProprias === 1 ? t("hf.criarUmaCena") : t("hf.criarNCenas", { n: quantidadeCenasProprias })}
             </Button>
-            <p className="text-xs text-muted-foreground">Para um vídeo de 60 segundos, escolha 10 segundos por cena: serão 6 cenas. Em cada uma, selecione um arquivo da Biblioteca ou cole uma URL pública.</p>
+            <p className="text-xs text-muted-foreground">{t("hf.exemploCenas")}</p>
 
             <div className="border-t border-primary/15 pt-3 space-y-2">
-              <p className="text-xs font-medium text-muted-foreground">Gerar dentro do aplicativo (opcional)</p>
+              <p className="text-xs font-medium text-muted-foreground">{t("hf.gerarNoApp")}</p>
               <div className="grid grid-cols-2 gap-3">
-                <div className="space-y-1"><Label className="text-xs">Modelo de imagem</Label><Select value={modeloImagem} onValueChange={setModeloImagem}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{BYTEPLUS_IMAGE_MODELS.map((m) => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}</SelectContent></Select></div>
+                <div className="space-y-1"><Label className="text-xs">{t("series.modeloImagem")}</Label><Select value={modeloImagem} onValueChange={setModeloImagem}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{BYTEPLUS_IMAGE_MODELS.map((m) => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}</SelectContent></Select></div>
                 <div className="space-y-1"><Label className="text-xs">{t("hf.modeloVideo")}</Label><Select value={modeloVideo} onValueChange={setModeloVideo}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{BYTEPLUS_VIDEO_MODELS.map((m) => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}</SelectContent></Select></div>
               </div>
               {/* O número sai ANTES do clique: com BYO API, quantas cenas serão
@@ -1292,11 +1293,11 @@ export default function HyperframesStudio() {
               <div className="grid gap-2">
                 <Button variant="outline" className="w-full gap-2" onClick={() => void montarCenasBytePlus("image")} disabled={!!gerandoBytePlus || montandoCenas}>
                   {gerandoBytePlus === "image" ? <Loader2 className="w-4 h-4 animate-spin" /> : <WandSparkles className="w-4 h-4" />}
-                  {gerandoBytePlus === "image" ? "Gerando imagens realistas..." : "Criar imagens realistas com Seedream"}
+                  {gerandoBytePlus === "image" ? t("hf.gerandoImagens") : t("hf.criarImagens")}
                 </Button>
                 <Button variant="outline" className="w-full gap-2" onClick={() => void montarCenasBytePlus("video")} disabled={!!gerandoBytePlus || montandoCenas}>
                   {gerandoBytePlus === "video" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
-                  {gerandoBytePlus === "video" ? "Gerando vídeos realistas..." : "Criar vídeos com Seedance"}
+                  {gerandoBytePlus === "video" ? t("hf.gerandoVideos") : t("hf.criarVideos")}
                 </Button>
                 {/* O caminho curto: até 12s o Seedance entrega o vídeo INTEIRO
                     numa geração só. Sem cenas para aprovar, sem render final
@@ -1308,29 +1309,29 @@ export default function HyperframesStudio() {
                   className="w-full gap-2"
                   onClick={() => void gerarVideoUnico()}
                   disabled={gerandoVideoUnico || !!gerandoBytePlus || montandoCenas}
-                  title={`Gera o roteiro inteiro num vídeo só, até ${MAXIMO_DE_SEGUNDOS}s. Não passa pelo render final.`}
+                  title={t("hf.videoUnicoDica", { n: MAXIMO_DE_SEGUNDOS })}
                 >
                   {gerandoVideoUnico ? <Loader2 className="w-4 h-4 animate-spin" /> : <Film className="w-4 h-4" />}
                   {gerandoVideoUnico
-                    ? "Gerando o vídeo inteiro..."
-                    : `Vídeo único com Seedance (até ${MAXIMO_DE_SEGUNDOS}s, sem render)`}
+                    ? t("hf.gerandoVideoUnico")
+                    : t("hf.videoUnico", { n: MAXIMO_DE_SEGUNDOS })}
                 </Button>
                 {videoUnicoUrl && (
                   <div className="rounded-lg border border-border p-2 space-y-2">
                     <video src={videoUnicoUrl} controls playsInline className="w-full rounded-md" />
                     <p className="text-[11px] text-muted-foreground">
-                      Guardado na Biblioteca de Mídia, pronto para publicar.
+                      {t("hf.guardadoBiblioteca")}
                     </p>
                   </div>
                 )}
                 {gerandoBytePlus && (
                   <Button type="button" variant="destructive" className="w-full gap-2" onClick={() => void cancelarGeracaoBytePlus()}>
-                    <XCircle className="w-4 h-4" /> Cancelar geração BytePlus
+                    <XCircle className="w-4 h-4" /> {t("hf.cancelarByteplus")}
                   </Button>
                 )}
                 <Button variant="ghost" className="w-full gap-2 text-muted-foreground" onClick={() => void montarCenasDoRoteiro()} disabled={montandoCenas || !!gerandoBytePlus}>
                   {montandoCenas ? <Loader2 className="w-4 h-4 animate-spin" /> : <Images className="w-4 h-4" />}
-                  Usar fotos gratuitas
+                  {t("hf.fotosGratuitas")}
                 </Button>
               </div>
             </div>
@@ -1339,8 +1340,8 @@ export default function HyperframesStudio() {
             <div className="space-y-3 rounded-xl border border-border p-3">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <Label>Cenas do roteiro ({scenes.length})</Label>
-                  <p className="text-xs text-muted-foreground">Edite texto, foto, layout e movimento antes do render.</p>
+                  <Label>{t("hf.cenasDoRoteiro", { n: scenes.length })}</Label>
+                  <p className="text-xs text-muted-foreground">{t("hf.editeAntes")}</p>
                 </div>
                 <div className="flex flex-wrap justify-end gap-1">
                   {scenes.some((scene) => !cenaAprovada(scene)) && (
@@ -1493,12 +1494,12 @@ export default function HyperframesStudio() {
                       <div className="flex items-center gap-2 font-medium">
                         {["queued", "processing"].includes(scene.generationStatus) && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                         {scene.generationStatus === "queued"
-                          ? "Geração na fila"
+                          ? t("hf.naFila")
                           : scene.generationStatus === "processing"
-                            ? "BytePlus processando esta cena"
+                            ? t("hf.processandoCena")
                             : scene.generationStatus === "cancelled"
-                              ? "Geração cancelada"
-                              : "Esta cena falhou"}
+                              ? t("estudio.cancelada")
+                              : t("hf.cenaFalhou")}
                       </div>
                       {scene.generationError && <p className="mt-1 break-words opacity-90">{scene.generationError}</p>}
                     </div>
@@ -1522,7 +1523,7 @@ export default function HyperframesStudio() {
                           onClick={() => void baixarImagemCena(scene, index)}
                         >
                           <Download className="h-3.5 w-3.5" />
-                          Baixar imagem
+                          {t("hf.baixarImagem")}
                         </Button>
                       )}
                       <Button
@@ -1557,10 +1558,10 @@ export default function HyperframesStudio() {
                       type="button"
                       variant="outline"
                       size="icon"
-                      title="Buscar outra foto gratuita"
+                      title={t("hf.outraFoto")}
                       onClick={() =>
                         void buscarFotoCena(index, scene.query).catch((error) =>
-                          toast.error(error instanceof Error ? error.message : "Busca de foto falhou"),
+                          toast.error(error instanceof Error ? error.message : t("hf.erroBuscaFoto")),
                         )
                       }
                     >
@@ -1612,7 +1613,7 @@ export default function HyperframesStudio() {
             open={bibliotecaCenaIndex !== null}
             onOpenChange={(open) => { if (!open) setBibliotecaCenaIndex(null); }}
             accept={["image", "video"]}
-            title={bibliotecaCenaIndex === null ? "Escolher da Biblioteca" : `Mídia para a cena ${bibliotecaCenaIndex + 1}`}
+            title={bibliotecaCenaIndex === null ? t("hf.escolherBiblioteca") : t("hf.midiaDaCena", { n: bibliotecaCenaIndex + 1 })}
             onPick={(url, kind) => {
               if (bibliotecaCenaIndex === null) return;
               updateScene(bibliotecaCenaIndex, { mediaUrl: url, mediaType: kind as MediaType, mediaFit: "cover", stored: true });
@@ -1651,7 +1652,7 @@ export default function HyperframesStudio() {
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-2">
-                    <Label>Layout principal</Label>
+                    <Label>{t("hf.layoutPrincipal")}</Label>
                     <Select value={layout} onValueChange={(v) => setLayout(v as SceneLayout)}>
                       <SelectTrigger><SelectValue /></SelectTrigger>
                       <SelectContent>{SCENE_LAYOUTS.map((item) => <SelectItem key={item.id} value={item.id}>{item.nome}</SelectItem>)}</SelectContent>
@@ -1731,13 +1732,13 @@ export default function HyperframesStudio() {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="hf-marca">Marca</Label>
+            <Label htmlFor="hf-marca">{t("hf.marca")}</Label>
             <Input id="hf-marca" value={brand} onChange={(e) => setBrand(e.target.value)} />
           </div>
 
           <div className="space-y-2">
             <Label htmlFor="hf-cta">{t("hf.cta")}</Label>
-            <Input id="hf-cta" value={cta} onChange={(e) => setCta(e.target.value)} placeholder="Link na bio" />
+            <Input id="hf-cta" value={cta} onChange={(e) => setCta(e.target.value)} placeholder={t("hf.linkNaBio")} />
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -1752,12 +1753,12 @@ export default function HyperframesStudio() {
               </Select>
             </div>
             <div className="space-y-2">
-              <Label>Ajuste</Label>
+              <Label>{t("hf.ajuste")}</Label>
               <Select value={mediaFit} onValueChange={(v) => setMediaFit(v as MediaFit)}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="cover">Cover — recorta</SelectItem>
-                  <SelectItem value="contain">Contain — inteiro</SelectItem>
+                  <SelectItem value="cover">{t("hf.cover")}</SelectItem>
+                  <SelectItem value="contain">{t("hf.contain")}</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -1772,7 +1773,7 @@ export default function HyperframesStudio() {
               placeholder="https://..."
             />
             <p className="text-xs text-muted-foreground">
-              Só endereços públicos. A mídia usa cover/contain e nunca é esticada.
+              {t("hf.soPublicos")}
             </p>
             {assetWarning && (
               <p className="text-xs text-amber-500 flex items-start gap-1">
@@ -1783,13 +1784,13 @@ export default function HyperframesStudio() {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="hf-logo">Logo (URL)</Label>
+            <Label htmlFor="hf-logo">{t("hf.logo")}</Label>
             <Input id="hf-logo" value={logoUrl} onChange={(e) => setLogoUrl(e.target.value)} placeholder="https://.../logo.png" />
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="hf-captions">Captions</Label>
-            <Textarea id="hf-captions" value={captions} onChange={(e) => setCaptions(e.target.value)} rows={2} placeholder="Legenda exibida na cena principal" />
+            <Label htmlFor="hf-captions">{t("hf.legenda")}</Label>
+            <Textarea id="hf-captions" value={captions} onChange={(e) => setCaptions(e.target.value)} rows={2} placeholder={t("hf.legendaExemplo")} />
           </div>
 
               </div>
@@ -1826,19 +1827,18 @@ export default function HyperframesStudio() {
                 ))}
               </div>
               <Button type="button" variant="outline" size="sm" className="w-full" onClick={gerarNarracao} disabled={narrando}>
-                {narrando ? "Gerando narração…" : "Gerar narração do roteiro (grátis)"}
+                {narrando ? t("hf.gerandoNarracao") : t("hf.gerarNarracao")}
               </Button>
               {legendasCronometradas.length > 0 && (
                 <p className="text-xs text-green-500">
-                  {legendasCronometradas.length} legendas sincronizadas com a fala.
+                  {t("hf.legendasSincronizadas", { n: legendasCronometradas.length })}
                 </p>
               )}
               {/* A fala foi encaixada na duração da época; se a pessoa trocou o
                   tempo depois, a sobra seria cortada ou ficaria muda. */}
               {narrationSeconds > 0 && (narrationSeconds > duracao + 0.05 || narrationSeconds < duracao * 0.6) && (
                 <p className="text-xs text-amber-500">
-                  A narração tem {narrationSeconds.toFixed(1)}s e o vídeo {duracao}s. Gere a narração de novo para ela
-                  caber exatamente no tempo escolhido.
+                  {t("hf.narracaoForaDoTempo", { n: narrationSeconds.toFixed(1), d: duracao })}
                 </p>
               )}
             </div>
@@ -1864,14 +1864,14 @@ export default function HyperframesStudio() {
                 ))}
               </div>
               <Button type="button" variant="outline" size="sm" className="w-full" onClick={buscarTrilha} disabled={buscandoMusica}>
-                {buscandoMusica ? "Procurando trilha…" : "Buscar trilha gratuita"}
+                {buscandoMusica ? t("hf.procurandoTrilha") : t("hf.buscarTrilha")}
               </Button>
               {creditoMusica && <p className="text-xs text-muted-foreground">{creditoMusica}</p>}
             </div>
             <p className={`text-xs ${narrationUrl || musicUrl ? "text-green-500" : "text-amber-500"}`}>
               {narrationUrl || musicUrl
-                ? "Áudio será mixado e entregue como AAC 48 kHz."
-                : "Sem narração ou música: o MP4 será silencioso e não terá faixa de áudio."}
+                ? t("hf.audioMixado")
+                : t("hf.semAudio")}
             </p>
           </div>              </div>
             )}
@@ -1894,38 +1894,33 @@ export default function HyperframesStudio() {
               >
                 {custoDoRender.passaDoPrazo ? (
                   <>
-                    Este vídeo tem <strong>{emMinutos(custoDoRender.duracaoS)}</strong> e o render deve levar cerca
-                    de <strong>{emMinutos(custoDoRender.estimativaS)}</strong> — acima do limite de {emMinutos(PRAZO_DO_RENDER_S)} do
-                    servidor. Ele provavelmente vai morrer no fim, sem entregar nada. Encurte o roteiro até uns{" "}
-                    <strong>{emMinutos(custoDoRender.duracaoQueCabeS)}</strong> de vídeo, ou use o Rascunho, que
-                    aguenta o dobro.
+                    {t("hf.passaDoPrazo", { duracao: emMinutos(custoDoRender.duracaoS), estimativa: emMinutos(custoDoRender.estimativaS), limite: emMinutos(PRAZO_DO_RENDER_S), cabe: emMinutos(custoDoRender.duracaoQueCabeS) })}
                   </>
                 ) : (
                   <>
-                    Vídeo de <strong>{emMinutos(custoDoRender.duracaoS)}</strong> — o render deve levar cerca de{" "}
-                    <strong>{emMinutos(custoDoRender.estimativaS)}</strong>. Pode sair desta tela enquanto isso.
+                    {t("hf.tempoDoRender", { duracao: emMinutos(custoDoRender.duracaoS), estimativa: emMinutos(custoDoRender.estimativaS) })}
                   </>
                 )}
               </div>
             )}
             <div className="flex items-center justify-between">
               <p className="text-sm font-semibold text-foreground">{t("hf.passo4")}</p>
-              {!scenes.length && !imageUrl.trim() && <span className="text-xs text-muted-foreground">Crie cenas primeiro</span>}
+              {!scenes.length && !imageUrl.trim() && <span className="text-xs text-muted-foreground">{t("hf.crieCenas")}</span>}
             </div>
             <div className="grid grid-cols-2 gap-3">
               <Button variant="outline" disabled={enviando || rodando || (!scenes.length && !imageUrl.trim())} onClick={() => void renderizar("draft")}>
                 {enviando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4 mr-1" />}
-                Rascunho
+                {t("hf.rascunho")}
               </Button>
               <Button disabled={enviando || rodando || (!scenes.length && !imageUrl.trim())} onClick={() => void renderizar("high")}>
                 {enviando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Film className="w-4 h-4 mr-1" />}
-                Render final
+                {t("hf.renderFinal")}
               </Button>
             </div>
             {rodando && (
               <Button type="button" variant="outline" className="w-full gap-2 border-destructive/40 text-destructive hover:bg-destructive/10" onClick={() => void cancelarRenderizacao()} disabled={enviando}>
                 <XCircle className="w-4 h-4" />
-                Cancelar renderização
+                {t("series.cancelarRender")}
               </Button>
             )}
           </div>
@@ -1933,9 +1928,10 @@ export default function HyperframesStudio() {
           {pollError && job && (
             <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-foreground space-y-2">
               <p>{pollError}</p>
-              <Button type="button" size="sm" variant="outline" onClick={() => { setPollError(null); setPollAttempt((current) => current + 1); }}>Tentar novamente</Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => { setPollError(null); setPollAttempt((current) => current + 1); }}>{t("hf.tentarDeNovo")}</Button>
             </div>
           )}
+          {job && <AvisoServidorDeRender job={job} />}
           {job && <EstadoDoRender job={job} titulo={title} />}
         </div>
       </div>
@@ -1974,7 +1970,7 @@ function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
       <div className="glass rounded-lg p-4 space-y-3">
         <div className="flex items-center gap-2 text-green-400 text-sm font-medium">
           <CheckCircle2 className="w-4 h-4" />
-          Vídeo pronto
+          {t("hf.videoPronto")}
         </div>
 
         {/* O vídeo já está no bucket e já entrou na biblioteca quando esta tela
@@ -1999,9 +1995,9 @@ function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
             <p>
               {job.outputProbe.hasAudio
                 ? `Áudio ${job.outputProbe.audioCodec} · ${job.outputProbe.audioSampleRate} Hz · ${Math.round((job.outputProbe.audioBitrate || 0) / 1000)} kbps`
-                : "Sem faixa de áudio — nenhuma narração ou música foi fornecida."}
+                : t("hf.semFaixa")}
             </p>
-            <p>Tamanho: {formatBytes(job.outputProbe.fileSize)}</p>
+            <p>{t("hf.tamanho", { n: formatBytes(job.outputProbe.fileSize) })}</p>
           </div>
         )}
 
@@ -2024,13 +2020,13 @@ function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
               }
             >
               <Send className="w-4 h-4" />
-              Publicar nas redes
+              {t("hf.publicar")}
             </Button>
 
             <Button asChild variant="outline" size="sm" className="w-full gap-2">
               <a href={job.downloadUrl || job.outputUrl} download={job.downloadName || `${titulo || "video-hyperframes"}.mp4`}>
                 <Download className="w-4 h-4" />
-                Baixar
+                {t("hf.baixar")}
               </a>
             </Button>
           </>
@@ -2044,7 +2040,7 @@ function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
       <div className="rounded-lg p-4 bg-muted text-muted-foreground text-sm space-y-1">
         <div className="flex items-center gap-2 font-medium">
           <XCircle className="w-4 h-4" />
-          Renderização cancelada
+          {t("hf.renderCancelado")}
         </div>
         <p className="text-xs">{t("hf.nadaSalvo")}</p>
       </div>
@@ -2056,11 +2052,11 @@ function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
       <div className="rounded-lg p-4 bg-destructive/10 text-destructive text-sm space-y-1">
         <div className="flex items-center gap-2 font-medium">
           <AlertTriangle className="w-4 h-4" />
-          A renderização falhou
+          {t("hf.renderFalhou")}
         </div>
         {/* Em QUAL etapa falhou é o dado que o plano exige guardar: preparar,
             renderizar e salvar quebram por motivos diferentes. */}
-        {job.failedStage && <p className="text-xs opacity-80">Etapa: {job.failedStage}</p>}
+        {job.failedStage && <p className="text-xs opacity-80">{t("hf.etapa", { n: job.failedStage })}</p>}
         {job.errorMessage && <p className="text-xs">{job.errorMessage}</p>}
       </div>
     );
@@ -2076,7 +2072,7 @@ function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
         <div className="h-full bg-primary transition-all" style={{ width: `${job.progress || 0}%` }} />
       </div>
       <p className="text-xs text-muted-foreground">
-        Pode sair desta tela — o vídeo continua sendo gerado no servidor.
+        {t("hf.podeSair")}
       </p>
     </div>
   );

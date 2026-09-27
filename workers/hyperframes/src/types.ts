@@ -29,7 +29,21 @@ export const PROGRESS: Record<Exclude<RenderStatus, "draft" | "failed" | "cancel
   completed: 100,
 };
 
+/**
+ * A versão deste servidor, gravada em cada render.
+ *
+ * O Estúdio compara com a versão que ele espera (cf-shared/hyperframes.ts,
+ * VERSAO_DO_SERVIDOR_DE_RENDER) e avisa quando o servidor publicado está
+ * atrasado. Foi o que aconteceu em 2026-09: a tela nova foi ao ar sozinha e o
+ * servidor ficou duas semanas sem publicar, fazendo os renders morrerem em 92%.
+ * Troque o número aqui E lá sempre que a tela passar a depender de algo novo
+ * do servidor — um teste confere que os dois são iguais.
+ */
+export const VERSAO_DO_SERVIDOR_DE_RENDER = "2026-09-27";
+
 export interface RenderJobRecord {
+  /** Qual servidor processou (ver VERSAO_DO_SERVIDOR_DE_RENDER). */
+  workerVersion?: string;
   jobId: string;
   tenantId?: string;
   projectId?: string;
