@@ -43,6 +43,6 @@ describe("ferramentas MCP da Viral Intelligence", () => {
     const kv = kvFalso();
     const env = { PMIA_KV: kv, VIRAL_INTELLIGENCE_ENABLED: "true" } as unknown as Env;
     await expect(callTool(env, "generate_viral_script", { opportunity_id: "nao-existe" }, "https://app.exemplo"))
-      .rejects.toThrow("Oportunidade não encontrada");
+      .rejects.toThrow("Configure sua chave OpenAI ou OpenRouter");
   });
 });

@@ -10,10 +10,12 @@ function request(body?: unknown) {
 }
 
 describe("API Viral Intelligence Script", () => {
-  it("mantém a geração desativada sem a feature flag", async () => {
+  // Ligada por padrão agora: antes, sem a variável no Cloudflare, a página
+  // respondia "desligada" para todo mundo. O "false" continua desligando.
+  it("desliga na hora com VIRAL_INTELLIGENCE_ENABLED=false", async () => {
     const result = await gerarRoteiro({
       request: request({ opportunityId: "oportunidade-1" }),
-      env: { APP_PASSWORD: "segredo-do-servidor" },
+      env: { APP_PASSWORD: "segredo-do-servidor", VIRAL_INTELLIGENCE_ENABLED: "false" },
     });
     expect(result.status).toBe(503);
   });

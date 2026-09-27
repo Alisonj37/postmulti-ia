@@ -214,6 +214,7 @@ export const RECURSO_DA_ROTA: Record<string, RecursoDoPlano> = {
   "/api/criativos-status": "criativos",
   "/api/viral-intelligence": "inteligenciaViral",
   "/api/viral-intelligence-script": "inteligenciaViral",
+  "/api/viral-intelligence-pesquisa": "inteligenciaViral",
   // A porta que EMITE a chave da API. A que a USA não passa por aqui: quem
   // chega com PMIA API key não tem sessão, então `comLimiteDoPlano` não o
   // reconhece e o deixa seguir. Por isso a trava da API está também dentro de
@@ -276,6 +277,7 @@ export const RECURSO_DA_FERRAMENTA: Record<string, RecursoDoPlano> = {
   analyze_viral_opportunity: "inteligenciaViral",
   list_viral_opportunities: "inteligenciaViral",
   generate_viral_script: "inteligenciaViral",
+  research_viral_opportunity: "inteligenciaViral",
 };
 
 export function recursoDaFerramenta(nome: string): RecursoDoPlano | null {

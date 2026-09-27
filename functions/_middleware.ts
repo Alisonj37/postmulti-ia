@@ -128,7 +128,7 @@ import { evaluateContentQuality, qualityAsPreflightIssues } from "../cf-shared/c
 import { VIDEO_URL_HELP, buildVideoEmbed } from "../cf-shared/videoEmbed";
 import { parseSearchResults, searchRequest } from "../cf-shared/productLookup";
 import { generateServerText } from "../cf-shared/serverAi";
-import { analyzeViralForMcp, generateViralBriefForMcp, listViralForMcp } from "../cf-shared/viralMcp";
+import { analisarManual, gerarRoteiro, guardarRegistro, lerPedido, listarRegistros, pesquisarOportunidade, viralLigada, type KvDoViral } from "../cf-shared/viralServico";
 import { CONTENT_STUDIO_MCP_TOOLS, executeContentStudioMcpTool, isContentStudioMcpTool } from "../cf-shared/contentStudioMcp";
 import { SEARCH_CONSOLE_MCP_TOOLS, executeSearchConsoleMcpTool, isSearchConsoleMcpTool } from "../cf-shared/searchConsoleMcp";
 import { VIDEO_SERIES_MCP_TOOLS, SERIES_BYTEPLUS_VIDEO_MODELS, executeVideoSeries } from "../cf-shared/videoSeries";
@@ -4685,7 +4685,7 @@ export const TOOLS = [
   },
   {
     name: "analyze_viral_opportunity",
-    description: "Avalia uma oportunidade editorial com score explicável e salva o histórico isolado da conta. Usa somente sinais informados; não faz scraping.",
+    description: "Avalia uma oportunidade editorial com as notas INFORMADAS (0-100) e salva no histórico da conta. Não pesquisa nem gasta crédito. Para a IA pesquisar o tema na web e sugerir as notas com fontes reais, use research_viral_opportunity.",
     inputSchema: {
       type: "object",
       properties: {
@@ -4695,8 +4695,26 @@ export const TOOLS = [
         platform: { type: "string", description: "Plataforma-alvo." },
         signals: { type: "object", properties: { growth: { type: "number" }, competition: { type: "number" }, freshness: { type: "number" }, formatFit: { type: "number" }, evidenceQuality: { type: "number" } }, required: ["growth","competition","freshness","formatFit","evidenceQuality"], additionalProperties: false },
         source_urls: { type: "array", items: { type: "string" }, description: "Somente URLs públicas https autorizadas (opcional)." },
+        language: { type: "string", enum: ["pt-BR", "pt-PT", "en", "es", "fr", "ht"], description: "Idioma do público (padrão: o do país)." },
       },
       required: ["topic","niche","country","platform","signals"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "research_viral_opportunity",
+    description: "Inteligência Viral com pesquisa: procura o tema na web com as chaves de busca da conta (Jina/Firecrawl/Tavily/Exa), lê as páginas indicadas em source_urls e devolve as cinco notas sugeridas com o porquê de cada uma, um resumo, as FONTES reais encontradas e três ideias originais no idioma do público. Salva no histórico. Gasta crédito de busca e de IA; use analyze_viral_opportunity quando a pessoa já tiver as notas.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        topic: { type: "string", description: "Tema da oportunidade." },
+        niche: { type: "string", description: "Nicho." },
+        country: { type: "string", description: "País ou mercado." },
+        platform: { type: "string", description: "Plataforma-alvo." },
+        language: { type: "string", enum: ["pt-BR", "pt-PT", "en", "es", "fr", "ht"], description: "Idioma do público (padrão: o do país)." },
+        source_urls: { type: "array", items: { type: "string" }, description: "Até 3 páginas https que a pessoa quer que sejam lidas (opcional)." },
+      },
+      required: ["topic","niche","country","platform"],
       additionalProperties: false,
     },
   },
@@ -4893,25 +4911,65 @@ async function toolCreateHyperframesComposition(env: Env, origin: string, args: 
 }
 
 /** Executa uma ferramenta pelo nome. Compartilhada com o agente Max — ver TOOLS. */
-function requireViralKv(env: Env): NonNullable<Env["PMIA_KV"]> {
-  if (env.VIRAL_INTELLIGENCE_ENABLED !== "true") throw new Error("Viral Intelligence está desligada no momento.");
+function requireViralKv(env: Env): KvDoViral {
+  if (!viralLigada(env.VIRAL_INTELLIGENCE_ENABLED)) throw new Error("A Inteligência Viral está desligada no momento.");
   if (!env.PMIA_KV) throw new Error("Armazenamento (KV) não configurado no Cloudflare.");
-  return env.PMIA_KV;
+  return env.PMIA_KV as unknown as KvDoViral;
+}
+
+/** O mesmo pedido da tela (cf-shared/viralServico), com o nome de campo do MCP. */
+function pedidoViral(args: Record<string, unknown>) {
+  const pedido = lerPedido({ ...args, sourceUrls: args.source_urls, idioma: args.language });
+  if (typeof pedido === "string") throw new Error(pedido);
+  return pedido;
+}
+
+async function escritorDoServidor(env: Env) {
+  const openai = await getStoredKey(env, "openai");
+  const openrouter = await getStoredKey(env, "openrouter");
+  if (!openai && !openrouter) throw new Error("Configure sua chave OpenAI ou OpenRouter em Configurações.");
+  const modelo = resolveServerModel(await getStoredKey(env, "modelo_servidor"));
+  return (prompt: string) => generateServerText({ openai, openrouter, model: modelo.model }, prompt, 2200, "low", "auto");
 }
 
 async function toolAnalyzeViral(env: Env, args: Record<string, unknown>) {
-  const sourceUrls = Array.isArray(args.source_urls) ? args.source_urls.map(String) : [];
-  return analyzeViralForMcp(requireViralKv(env), args, sourceUrls);
+  const kv = requireViralKv(env);
+  const registro = analisarManual({ novoId: () => crypto.randomUUID(), agora: () => Date.now() }, pedidoViral(args));
+  await guardarRegistro(kv, registro, true);
+  return { ...registro.analysis, source: registro.source, sourceUrls: registro.sourceUrls, record: registro };
+}
+
+async function toolResearchViral(env: Env, args: Record<string, unknown>) {
+  const kv = requireViralKv(env);
+  const pedido = pedidoViral(args);
+  const busca = await getScrapeKeys(env);
+  if (!busca.jina && !busca.firecrawl && !busca.tavily && !busca.exa) {
+    throw new Error("Para pesquisar, cadastre ao menos uma chave de busca (Jina, Firecrawl, Tavily ou Exa) em Configurações. Sem ela, use analyze_viral_opportunity com as suas notas.");
+  }
+  const escrever = await escritorDoServidor(env);
+  const registro = await pesquisarOportunidade(
+    {
+      buscar: async (consulta, foco) => (await pesquisarEconomizando(env.PMIA_KV, consulta, busca, foco)).results,
+      extrair: (url) => extrairEconomizando(env.PMIA_KV, url, busca),
+      escrever,
+      novoId: () => crypto.randomUUID(),
+      agora: () => Date.now(),
+    },
+    pedido,
+  );
+  await guardarRegistro(kv, registro, true);
+  return { ...registro.analysis, source: registro.source, pesquisa: registro.pesquisa, record: registro };
 }
 
 function toolListViral(env: Env) {
-  return listViralForMcp(requireViralKv(env));
+  return listarRegistros(requireViralKv(env));
 }
 
 async function toolGenerateViralScript(env: Env, args: Record<string, unknown>) {
   const id = String(args.opportunity_id || "").trim();
   if (!id) throw new Error("Informe opportunity_id.");
-  return generateViralBriefForMcp(requireViralKv(env), id);
+  const kv = requireViralKv(env);
+  return gerarRoteiro(kv, await escritorDoServidor(env), id);
 }
 
 /**
@@ -5217,6 +5275,8 @@ async function executarFerramenta(env: Env, name: string, args: Record<string, u
       return toolSearchWeb(env, args);
     case "analyze_viral_opportunity":
       return toolAnalyzeViral(env, args);
+    case "research_viral_opportunity":
+      return toolResearchViral(env, args);
     case "list_viral_opportunities":
       return toolListViral(env);
     case "generate_viral_script":

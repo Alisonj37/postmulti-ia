@@ -1,91 +1,58 @@
-export type ViralSignals = {
-  growth: number;
-  competition: number;
-  freshness: number;
-  formatFit: number;
-  evidenceQuality: number;
-};
+// Cliente da Inteligência Viral.
+//
+// Usa `apiFetch`, que leva o token da sessão. Antes era `fetch` puro: o
+// servidor só reconhece o login pelo token, então TODA chamada voltava 401 e
+// a página não funcionava para ninguém.
+import { apiFetch } from "@/lib/apiClient";
+import type { OpportunitySignal } from "../../cf-shared/viralIntelligence";
+import type { IdiomaDoRoteiro, RoteiroViral, ViralOpportunityRecord } from "../../cf-shared/viralServico";
 
-export type ViralIdea = {
-  title: string;
-  hook: string;
-  angle: string;
-  outline: string[];
-  cta: string;
-};
+export type ViralSignals = OpportunitySignal;
+export type ViralScriptBrief = RoteiroViral;
+export type { ViralOpportunityRecord, IdiomaDoRoteiro };
 
-export type ViralAnalysis = {
-  score: number;
-  band: "alta" | "media" | "baixa";
-  confidence: number;
-  recommendation: string;
-  factors: Array<{ label: string; value: number; weight: number; contribution: number }>;
-  ideas: ViralIdea[];
-  source: "manual";
-  sourceUrls: string[];
-  record: ViralOpportunityRecord;
-};
-
-export type ViralOpportunityRecord = {
-  id: string;
-  createdAt: number;
-  input: {
-    topic: string;
-    niche: string;
-    country: string;
-    platform: string;
-    signals: ViralSignals;
-  };
-  analysis: Omit<ViralAnalysis, "source" | "sourceUrls" | "record">;
-  source: "manual";
-  sourceUrls: string[];
-};
-
-export async function analyzeViralOpportunity(input: {
+export interface PedidoViral {
   topic: string;
   niche: string;
   country: string;
   platform: string;
-  signals: ViralSignals;
-  sourceUrls?: string[];
-}): Promise<ViralAnalysis> {
-  const response = await fetch("/api/viral-intelligence", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(String(payload.error || "Não foi possível analisar a oportunidade."));
-  return payload as ViralAnalysis;
+  idioma: IdiomaDoRoteiro;
+  sourceUrls: string[];
+  signals?: ViralSignals;
+}
+
+async function ler<T>(res: Response, reserva: string): Promise<T> {
+  const dados = (await res.json().catch(() => ({}))) as T & { error?: string };
+  if (!res.ok) throw new Error(String(dados.error || reserva));
+  return dados;
+}
+
+const JSON_HEADERS = { "Content-Type": "application/json" };
+
+/** A IA pesquisa o tema na web e sugere as notas, com fontes. */
+export async function pesquisarOportunidade(pedido: PedidoViral): Promise<ViralOpportunityRecord> {
+  const res = await apiFetch("/api/viral-intelligence-pesquisa", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(pedido) });
+  return (await ler<{ record: ViralOpportunityRecord }>(res, "Não foi possível pesquisar a oportunidade.")).record;
+}
+
+/** Avalia só com as notas da pessoa — sem IA, sem gasto. */
+export async function avaliarManual(pedido: PedidoViral): Promise<ViralOpportunityRecord> {
+  const res = await apiFetch("/api/viral-intelligence", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(pedido) });
+  return (await ler<{ record: ViralOpportunityRecord }>(res, "Não foi possível analisar a oportunidade.")).record;
+}
+
+export async function recalcularOportunidade(id: string, signals: ViralSignals): Promise<ViralOpportunityRecord> {
+  const res = await apiFetch("/api/viral-intelligence", { method: "PATCH", headers: JSON_HEADERS, body: JSON.stringify({ id, signals }) });
+  return (await ler<{ record: ViralOpportunityRecord }>(res, "Não foi possível recalcular.")).record;
 }
 
 export async function listViralOpportunities(): Promise<ViralOpportunityRecord[]> {
-  const response = await fetch("/api/viral-intelligence");
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(String(payload.error || "Não foi possível carregar o histórico."));
-  return Array.isArray(payload.opportunities) ? payload.opportunities as ViralOpportunityRecord[] : [];
+  const res = await apiFetch("/api/viral-intelligence");
+  const dados = await ler<{ opportunities?: ViralOpportunityRecord[] }>(res, "Não foi possível carregar o histórico.");
+  return Array.isArray(dados.opportunities) ? dados.opportunities : [];
 }
 
-
-export type ViralScriptBrief = {
-  title: string;
-  hook: string;
-  problem: string;
-  promise: string;
-  development: string[];
-  proof: string;
-  cta: string;
-  script: string;
-  scenes: Array<{ visual: string; narration: string }>;
-};
-
 export async function generateViralScript(opportunityId: string): Promise<{ opportunityId: string; brief: ViralScriptBrief }> {
-  const response = await fetch("/api/viral-intelligence-script", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ opportunityId }),
-  });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(String(payload.error || "Não foi possível gerar o briefing e roteiro."));
-  return payload as { opportunityId: string; brief: ViralScriptBrief };
+  const res = await apiFetch("/api/viral-intelligence-script", { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ opportunityId }) });
+  return ler(res, "Não foi possível gerar o briefing e roteiro.");
 }

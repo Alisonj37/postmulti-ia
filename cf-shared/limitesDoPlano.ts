@@ -342,6 +342,8 @@ export const CONSUMO_POR_ROTA: Record<string, Recurso> = {
   // consulta (/api/criativos-status) não conta: acompanhar não é gerar.
   "/api/criativos": "ia",
   "/api/viral-intelligence-script": "ia",
+  // A pesquisa lê a web e chama a IA: um uso. A avaliação manual não conta.
+  "/api/viral-intelligence-pesquisa": "ia",
   "/api/instagram-carousel": "ia",
 };
 
@@ -376,6 +378,7 @@ export const CONSUMO_POR_FERRAMENTA: Record<string, Recurso> = {
   generate_speech: "ia",
   generate_social_card: "ia",
   generate_viral_script: "ia",
+  research_viral_opportunity: "ia",
   create_article: "ia",
 };
 

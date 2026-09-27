@@ -79,21 +79,23 @@ export function buildOriginalIdeas(topic: string, platform: string): Opportunity
   return [
     {
       title: `${clean}: o erro que atrasa resultados`,
-      hook: `Antes de tentar ${clean}, evite este erro que quase todo mundo comete.`,
+      // O tema entra entre aspas: encaixado no meio da frase ("antes de tentar
+      // smartphones para criadores") ele quebrava a gramática.
+      hook: `Sobre "${clean}": o erro que quase todo mundo comete — e como evitar.`,
       angle: "Quebra de crença com orientação prática.",
       outline: ["Erro comum", "Por que ele acontece", "Alternativa prática", "Primeiro passo hoje"],
       cta: "Salve para aplicar no próximo conteúdo.",
     },
     {
       title: `${clean}: teste simples em 3 passos`,
-      hook: `Quer avaliar ${clean} sem perder tempo? Use este teste de 3 passos.`,
+      hook: `"${clean}" vale a pena para você? Descubra com este teste de 3 passos.`,
       angle: "Checklist rápido e demonstrável.",
       outline: ["Critério 1", "Critério 2", "Critério 3", "Como interpretar o resultado"],
       cta: "Envie para quem precisa testar isso.",
     },
     {
       title: `O que mudou em ${clean}`,
-      hook: `Se você ainda olha para ${clean} como há alguns meses, pode estar deixando uma oportunidade passar.`,
+      hook: `"${clean}" mudou nos últimos meses — e quem não percebeu está perdendo espaço.`,
       angle: `Atualização e comparação adaptada para ${platform}.`,
       outline: ["Mudança observada", "Impacto para o público", "Formato recomendado", "Próxima ação"],
       cta: "Comente qual ângulo você quer ver primeiro.",
