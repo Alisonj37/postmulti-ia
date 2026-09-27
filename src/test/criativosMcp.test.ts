@@ -24,6 +24,8 @@ import {
 
 const ferramenta = TOOLS.find((t) => t.name === "generate_criativos");
 const middleware = readFileSync("functions/_middleware.ts", "utf-8");
+// A tela e o assistente passaram a usar o mesmo caminho: as regras moram aqui.
+const servico = readFileSync("cf-shared/criativosServico.ts", "utf-8");
 
 describe("a ferramenta existe e está ligada", () => {
   it("está declarada na lista que o assistente lê", () => {
@@ -82,8 +84,10 @@ describe("o dinheiro do cliente tem freio, também por conversa", () => {
   it("a implementação usa o teto compartilhado, não um número solto", () => {
     const impl = middleware.slice(middleware.indexOf("async function toolGenerateCriativos"));
     const corpo = impl.slice(0, impl.indexOf("\nasync function "));
-    expect(corpo).toContain("quantidadeValida(args.count)");
-    expect(corpo).toContain("inputImage: fotoUrl");
+    expect(corpo).toContain("iniciarJobDeCriativos(");
+    expect(corpo).toContain("quantidade: args.count");
+    expect(servico).toContain("quantidadeValida(pedido.quantidade");
+    expect(servico).toContain("inputImage: fotoUrl");
   });
 
   it("uma tarefa recusada não derruba as outras, e a recusa fica registrada", () => {
@@ -91,8 +95,9 @@ describe("o dinheiro do cliente tem freio, também por conversa", () => {
     const corpo = impl.slice(0, impl.indexOf("\nasync function "));
     // Cada peça carrega o próprio estado; uma recusa vira `falhou` com motivo,
     // em vez de interromper as demais.
-    expect(corpo).toContain('estado: "falhou"');
-    expect(corpo).toContain("erro:");
+    expect(corpo).toContain("iniciarJobDeCriativos(");
+    expect(servico).toContain('estado: "falhou"');
+    expect(servico).toContain("erro:");
   });
 
   it("NÃO ESPERA pelas imagens — é o que impede o timeout do cliente MCP", () => {

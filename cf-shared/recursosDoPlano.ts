@@ -210,6 +210,8 @@ export const RECURSO_DA_ROTA: Record<string, RecursoDoPlano> = {
   "/api/wp-sites": "contentStudio",
   "/api/wp-image-recovery": "contentStudio",
   "/api/analisar-produto": "criativos",
+  "/api/criativos": "criativos",
+  "/api/criativos-status": "criativos",
   "/api/viral-intelligence": "inteligenciaViral",
   "/api/viral-intelligence-script": "inteligenciaViral",
   // A porta que EMITE a chave da API. A que a USA não passa por aqui: quem

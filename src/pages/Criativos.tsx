@@ -1,18 +1,24 @@
 // Robô de Criativos: a foto do produto vira anúncio.
 //
-// O caminho inteiro, e cada passo reusa o que o aplicativo já tinha:
+// O caminho inteiro:
 //
-//   1. a pessoa envia a foto          → uploadMedia (Cloudinary), o mesmo de sempre
-//   2. o modelo OLHA a foto           → /api/analisar-produto (a única peça nova)
-//   3. o modelo escreve os anúncios   → generateRaw, com o modelo que a pessoa escolheu
-//   4. o modelo gera as imagens       → generateAIImage COM a foto de referência
-//   5. vai para a Biblioteca          → saveMedia, o mesmo de todo o resto
+//   1. a pessoa envia a foto          → bucket do app, em partes (Cloudinary só de reserva)
+//   2. o servidor olha a foto, escreve os anúncios e CRIA as tarefas no Kie.ai
+//                                      → /api/criativos, que volta em segundos
+//   3. a tela acompanha               → /api/criativos-status, a cada 5 segundos
+//   4. cada imagem pronta é guardada no bucket e entra sozinha na Biblioteca
 //
-// A engenharia de prompt está em cf-shared/criativos.ts, testada lá.
+// Antes a tela fazia os passos 2 a 4 no navegador, uma imagem de cada vez.
+// Fechar a aba no meio deixava o Kie.ai cobrando imagens que ninguém via, e
+// os links expiravam se a pessoa não lembrasse de clicar em "Salvar". Agora a
+// geração continua no servidor, e voltar à página retoma o acompanhamento.
+//
+// A engenharia de prompt está em cf-shared/criativos.ts; o caminho do pedido,
+// o mesmo do assistente, em cf-shared/criativosServico.ts.
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ImagePlus, Loader2, Sparkles, Upload, Save, Film } from "lucide-react";
+import { ImagePlus, Loader2, Sparkles, Upload, Film, FolderOpen, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,27 +27,49 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { CabecalhoDaPagina } from "@/components/CascaDaPagina";
 import { useIdioma } from "@/contexts/IdiomaContext";
-import { apiFetch } from "@/lib/apiClient";
-import { uploadMedia } from "@/services/cloudinaryService";
-import { generateRaw } from "@/services/aiService";
-import { generateAIImage, type ImageAspectRatio } from "@/services/kieai";
-import { saveMedia } from "@/services/mediaLibraryService";
+import { uploadMedia as enviarParaCloudinary } from "@/services/cloudinaryService";
+import { enviarEmPartes, SemArmazenamentoDoApp } from "@/lib/envioEmPartes";
+import { type ImageAspectRatio } from "@/services/kieai";
 import { caminhoParaAnimar } from "@/lib/estudioDeVideo";
-import { getApiKey } from "@/services/apiKeyService";
+import { hasApiKey } from "@/services/apiKeyService";
+import { AI_MODELS } from "@/services/aiService";
 import ModelSelector from "@/components/ModelSelector";
+import {
+  consultarCriativos,
+  historicoDeCriativos,
+  pedirCriativos,
+  type ResumoDoJob,
+} from "@/services/criativosService";
 import {
   ESTILOS_DE_CRIATIVO,
   MODELOS_COM_REFERENCIA,
   MAXIMO_DE_IMAGENS,
-  lerAnaliseDoProduto,
-  lerPromptsGerados,
+  fotoAceitavel,
   oQueFalta,
-  promptDosCriativos,
   quantidadeValida,
 } from "../../cf-shared/criativos";
 import type { ChaveDeTexto } from "@/lib/i18n";
 
 const FORMATOS: ImageAspectRatio[] = ["1:1", "4:5", "9:16", "16:9"];
+/** De quanto em quanto tempo a tela pergunta pelas peças que ainda estão gerando. */
+const INTERVALO_DA_CONSULTA_MS = 5000;
+
+const ESTADOS: Record<ResumoDoJob["estado"], ChaveDeTexto> = {
+  gerando: "criativos.estado.gerando",
+  pronto: "criativos.estado.pronto",
+  parcial: "criativos.estado.parcial",
+  falhou: "criativos.estado.falhou",
+};
+
+/** Sobe a foto pelo bucket do app; sem ele, pelo Cloudinary, como antes. */
+async function hospedarFoto(arquivo: File): Promise<string> {
+  try {
+    return await enviarEmPartes(arquivo);
+  } catch (erro) {
+    if (!(erro instanceof SemArmazenamentoDoApp)) throw erro;
+    return (await enviarParaCloudinary(arquivo)).originalUrl;
+  }
+}
 
 export default function Criativos() {
   const { t } = useIdioma();
@@ -52,21 +80,64 @@ export default function Criativos() {
   const [formato, setFormato] = useState<ImageAspectRatio>("1:1");
   const [quantidade, setQuantidade] = useState(3);
   const [instrucao, setInstrucao] = useState("");
-  // Os dois modelos, escolhidos por quem paga a conta. Antes estavam cravados:
-  // o de texto caía no primeiro da lista (OpenRouter Auto) e o de imagem era
-  // sempre Nano Banana — nenhum dos dois era decisão de ninguém.
+  // Os dois modelos, escolhidos por quem paga a conta. O de texto roda no
+  // servidor agora, e cai no modelo barato de lá se o escolhido falhar.
   const [modeloTexto, setModeloTexto] = useState("");
   const [modeloImagem, setModeloImagem] = useState<string>(MODELOS_COM_REFERENCIA[0].id);
-  const [passo, setPasso] = useState("");
-  const [gerando, setGerando] = useState(false);
-  const [imagens, setImagens] = useState<string[]>([]);
-  const [salvando, setSalvando] = useState(false);
+  const [pedindo, setPedindo] = useState(false);
+  const [jobs, setJobs] = useState<ResumoDoJob[]>([]);
+  const [aberto, setAberto] = useState<string | null>(null);
+  const consultando = useRef(false);
+
+  const linkInvalido = fotoUrl.trim() !== "" && !fotoAceitavel(fotoUrl);
+
+  const trocarJob = useCallback((novo: ResumoDoJob) => {
+    setJobs((atuais) => {
+      const sem = atuais.filter((j) => j.jobId !== novo.jobId);
+      return [novo, ...sem].sort((a, b) => b.criadoEm - a.criadoEm);
+    });
+  }, []);
+
+  // O histórico chega ao abrir a página. É ele que faz "sair e voltar" funcionar:
+  // um pedido ainda gerando reaparece e volta a ser acompanhado.
+  useEffect(() => {
+    historicoDeCriativos()
+      .then((lista) => {
+        setJobs(lista);
+        if (lista[0]) setAberto(lista[0].jobId);
+      })
+      .catch(() => {
+        /* sem histórico, a página funciona igual */
+      });
+  }, []);
+
+  const gerandoIds = jobs.filter((j) => j.estado === "gerando").map((j) => j.jobId).join(",");
+
+  useEffect(() => {
+    if (!gerandoIds) return;
+    const ids = gerandoIds.split(",");
+    const timer = setInterval(async () => {
+      if (consultando.current) return;
+      consultando.current = true;
+      try {
+        for (const id of ids) {
+          try {
+            trocarJob(await consultarCriativos(id));
+          } catch {
+            /* rede oscilou: a próxima volta tenta de novo */
+          }
+        }
+      } finally {
+        consultando.current = false;
+      }
+    }, INTERVALO_DA_CONSULTA_MS);
+    return () => clearInterval(timer);
+  }, [gerandoIds, trocarJob]);
 
   const enviarFoto = async (arquivo: File) => {
     setEnviando(true);
     try {
-      const { originalUrl } = await uploadMedia(arquivo);
-      setFotoUrl(originalUrl);
+      setFotoUrl(await hospedarFoto(arquivo));
     } catch (erro) {
       toast.error(erro instanceof Error ? erro.message : t("comum.erroEnviarMidia"), { duration: 10000 });
     } finally {
@@ -75,94 +146,41 @@ export default function Criativos() {
   };
 
   const gerar = async () => {
-    // A chave da OpenAI é conferida ANTES de qualquer chamada: descobrir que
-    // ela falta depois de subir a foto e esperar é o pior momento possível.
-    const falta = oQueFalta({ fotoUrl, chaveOpenai: Boolean(await getApiKey("openai")) });
+    // As DUAS chaves são conferidas antes de qualquer gasto: descobrir que a
+    // do Kie.ai falta depois de pagar a análise e os textos é o pior momento.
+    const [chaveOpenai, chaveKie] = await Promise.all([hasApiKey("openai"), hasApiKey("kieai")]);
+    const falta = oQueFalta({ fotoUrl, chaveOpenai, chaveKie });
     if (falta) {
       toast.error(t(falta as ChaveDeTexto), { duration: 10000 });
       return;
     }
 
-    setGerando(true);
-    setImagens([]);
+    setPedindo(true);
     try {
-      // 1. O modelo olha a foto.
-      setPasso(t("criativos.analisando"));
-      const resposta = await apiFetch("/api/analisar-produto", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ fotoUrl, detalhe }),
-      });
-      const dados = await resposta.json().catch(() => ({}));
-      if (!resposta.ok) throw new Error(dados.error || t("criativos.erroAnalise"));
-      const analise = lerAnaliseDoProduto(dados.analise || "");
-
-      // 2. O modelo escreve os anúncios.
-      setPasso(t("criativos.escrevendo"));
-      const quantos = quantidadeValida(quantidade);
-      const bruto = await generateRaw(
-        promptDosCriativos({
-          detalheDoProduto: detalhe,
-          analise,
-          formato,
-          quantidade: quantos,
-          estilo,
-          instrucaoPropria: instrucao,
-        }),
+      const provedor = AI_MODELS.find((m) => m.id === modeloTexto)?.provider === "openrouter" ? "openrouter" : "openai";
+      const job = await pedirCriativos({
+        fotoUrl: fotoUrl.trim(),
+        detalhe,
+        estilo,
+        formato,
+        quantidade: quantidadeValida(quantidade),
+        modeloImagem,
         modeloTexto,
-        2000,
-      );
-      const prompts = lerPromptsGerados(bruto.content, quantos);
-      if (prompts.length === 0) throw new Error(t("criativos.semPrompts"));
-
-      // 3. Nano Banana gera cada imagem, COM a foto do produto como referência
-      //    — é isso que faz o anúncio mostrar o produto da pessoa, e não um
-      //    produto genérico parecido.
-      const saiu: string[] = [];
-      for (let i = 0; i < prompts.length; i++) {
-        setPasso(t("criativos.gerandoN", { atual: i + 1, total: prompts.length }));
-        try {
-          const url = await generateAIImage({
-            prompt: prompts[i].prompt,
-            model: modeloImagem,
-            aspectRatio: formato,
-            inputImage: fotoUrl,
-          });
-          saiu.push(url);
-          // Mostra assim que sai, em vez de esperar todas: numa geração de seis
-          // imagens, ver a primeira em trinta segundos muda a espera.
-          setImagens([...saiu]);
-        } catch (erro) {
-          // Uma imagem que falha não derruba as outras — mas precisa aparecer,
-          // e não sumir em silêncio.
-          toast.warning(
-            t("criativos.erroImagem", { n: i + 1, motivo: erro instanceof Error ? erro.message : "?" }),
-            { duration: 9000 },
-          );
-        }
-      }
-
-      if (saiu.length === 0) throw new Error(t("criativos.nenhumaSaiu"));
-      toast.success(t("criativos.pronto", { quantas: saiu.length }));
+        provedorTexto: provedor,
+        instrucao,
+      });
+      trocarJob(job);
+      setAberto(job.jobId);
+      toast.success(t("criativos.naFila"), { duration: 8000 });
     } catch (erro) {
       toast.error(erro instanceof Error ? erro.message : t("criativos.erroAnalise"), { duration: 12000 });
     } finally {
-      setGerando(false);
-      setPasso("");
+      setPedindo(false);
     }
   };
 
-  const salvar = async () => {
-    setSalvando(true);
-    try {
-      await saveMedia(imagens.map((url) => ({ url, type: "image" as const, title: detalhe.slice(0, 60) || "Criativo" })));
-      toast.success(t("criativos.salvos"));
-    } catch (erro) {
-      toast.error(erro instanceof Error ? erro.message : t("criativos.erroSalvar"), { duration: 9000 });
-    } finally {
-      setSalvando(false);
-    }
-  };
+  const atual = jobs.find((j) => j.jobId === aberto) ?? null;
+  const anteriores = jobs.filter((j) => j.jobId !== aberto);
 
   return (
     <div className="p-4 sm:p-6 space-y-5 max-w-5xl">
@@ -173,7 +191,7 @@ export default function Criativos() {
 
         <div>
           <Label className="text-xs mb-1 block">{t("criativos.foto")}</Label>
-          {fotoUrl ? (
+          {fotoUrl && !linkInvalido ? (
             <div className="flex items-start gap-3">
               <img src={fotoUrl} alt="" className="h-32 rounded-lg border border-border object-contain bg-accent/20" />
               <Button variant="ghost" size="sm" onClick={() => setFotoUrl("")}>
@@ -201,8 +219,10 @@ export default function Criativos() {
                 value={fotoUrl}
                 onChange={(e) => setFotoUrl(e.target.value)}
                 placeholder={t("criativos.ouColeUrl")}
+                aria-invalid={linkInvalido}
                 className="text-sm bg-accent/20 border-border max-w-md"
               />
+              {linkInvalido && <p className="text-xs text-destructive">{t("criativos.fotoInvalida")}</p>}
             </div>
           )}
         </div>
@@ -285,47 +305,96 @@ export default function Criativos() {
             fatura, é a diferença entre transparência e surpresa. */}
         <p className="text-[11px] text-muted-foreground">{t("criativos.custoAviso")}</p>
 
-        <Button onClick={gerar} disabled={gerando || enviando} className="w-full gap-2">
-          {gerando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-          {gerando ? passo || t("criativos.analisando") : t("criativos.gerar")}
+        <Button onClick={gerar} disabled={pedindo || enviando || linkInvalido} className="w-full gap-2">
+          {pedindo ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+          {pedindo ? t("criativos.analisando") : t("criativos.gerar")}
         </Button>
       </div>
 
-      {imagens.length > 0 && (
+      {atual && <PedidoDeCriativos job={atual} />}
+
+      {anteriores.length > 0 && (
         <div className="glass rounded-xl p-5 space-y-3">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <h3 className="text-lg font-semibold text-foreground">{t("criativos.resultado")}</h3>
-            <Button variant="outline" size="sm" className="gap-2" onClick={salvar} disabled={salvando}>
-              {salvando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-              {t("criativos.salvarBiblioteca")}
-            </Button>
-          </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            {imagens.map((url) => (
-              <div key={url} className="space-y-1.5">
-                <a href={url} target="_blank" rel="noreferrer" title={t("criativos.abrir")}>
-                  <img src={url} alt="" className="w-full rounded-lg border border-border" />
-                </a>
-                {/* O vídeo é gerado no Estúdio, não aqui: lá já existem o
-                    modelo, a duração, a proporção e o aviso de custo. Este
-                    botão é o caminho até lá, com a imagem já dentro. */}
-                <Button
-                  asChild
-                  variant="outline"
-                  size="sm"
-                  className="w-full gap-1.5 h-8 text-xs"
-                  title={t("criativos.animarDica")}
+          <h3 className="text-sm font-semibold text-foreground">{t("criativos.historico")}</h3>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {anteriores.map((j) => {
+              const capa = j.pecas.find((p) => p.url)?.url || j.fotoUrl;
+              const prontas = j.pecas.filter((p) => p.estado === "pronta").length;
+              return (
+                <button
+                  key={j.jobId}
+                  onClick={() => setAberto(j.jobId)}
+                  className="flex items-center gap-3 rounded-lg border border-border p-2 text-left hover:bg-accent/30 transition"
                 >
-                  <Link to={caminhoParaAnimar(url)}>
+                  <img src={capa} alt="" className="w-12 h-12 rounded object-cover bg-accent/20 shrink-0" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm truncate">{j.detalhe || t("criativos.titulo")}</span>
+                    <span className="block text-xs text-muted-foreground">
+                      {t(ESTADOS[j.estado])} · {t("criativos.progresso", { prontas, total: j.pecas.length })}
+                    </span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PedidoDeCriativos({ job }: { job: ResumoDoJob }) {
+  const { t } = useIdioma();
+  const prontas = job.pecas.filter((p) => p.estado === "pronta").length;
+  return (
+    <div className="glass rounded-xl p-5 space-y-3">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div>
+          <h3 className="text-lg font-semibold text-foreground">{t("criativos.resultado")}</h3>
+          <p className="text-xs text-muted-foreground">
+            {t(ESTADOS[job.estado])} · {t("criativos.progresso", { prontas, total: job.pecas.length })}
+          </p>
+        </div>
+        <Button asChild variant="outline" size="sm" className="gap-2">
+          <Link to="/biblioteca">
+            <FolderOpen className="w-3.5 h-3.5" />
+            {t("criativos.abrirBiblioteca")}
+          </Link>
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">{t("criativos.salvasAuto")}</p>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+        {job.pecas.map((peca, i) => (
+          <div key={`${job.jobId}-${i}`} className="space-y-1.5">
+            {peca.estado === "pronta" && peca.url ? (
+              <>
+                <a href={peca.url} target="_blank" rel="noreferrer" title={t("criativos.abrir")}>
+                  <img src={peca.url} alt={peca.descricao || ""} className="w-full rounded-lg border border-border" />
+                </a>
+                {peca.descricao && <p className="text-[11px] text-muted-foreground line-clamp-2">{peca.descricao}</p>}
+                {/* O vídeo é gerado no Estúdio, não aqui: lá já existem o
+                    modelo, a duração, a proporção e o aviso de custo. */}
+                <Button asChild variant="outline" size="sm" className="w-full gap-1.5 h-8 text-xs" title={t("criativos.animarDica")}>
+                  <Link to={caminhoParaAnimar(peca.url)}>
                     <Film className="w-3.5 h-3.5" />
                     {t("criativos.animar")}
                   </Link>
                 </Button>
+              </>
+            ) : peca.estado === "gerando" ? (
+              <div className="aspect-square rounded-lg border border-dashed border-border flex flex-col items-center justify-center gap-2 text-xs text-muted-foreground">
+                <Loader2 className="w-5 h-5 animate-spin" />
+                {t("criativos.pecaGerando")}
               </div>
-            ))}
+            ) : (
+              <div className="aspect-square rounded-lg border border-destructive/40 p-3 flex flex-col items-center justify-center gap-2 text-xs text-destructive text-center">
+                <AlertCircle className="w-5 h-5" />
+                {t("criativos.pecaFalhou", { motivo: peca.erro || "?" })}
+              </div>
+            )}
           </div>
-        </div>
-      )}
+        ))}
+      </div>
     </div>
   );
 }

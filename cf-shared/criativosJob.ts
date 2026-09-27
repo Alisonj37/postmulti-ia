@@ -28,8 +28,14 @@ export interface PecaDoCriativo {
   taskId: string;
   /** O prompt que gerou esta peça — útil para a pessoa entender o resultado. */
   prompt: string;
+  /** O que a peça mostra, escrito pela IA junto do prompt. */
+  descricao?: string;
   estado: "gerando" | "pronta" | "falhou";
   url?: string;
+  /** A imagem foi copiada para o bucket do app (o link não expira). */
+  guardada?: boolean;
+  /** A chave do objeto no bucket, quando guardada. */
+  chaveNoBucket?: string;
   erro?: string;
 }
 
@@ -40,6 +46,9 @@ export interface JobDeCriativos {
   /** A foto do produto, guardada para a resposta final fazer sentido sozinha. */
   fotoUrl: string;
   estilo: string;
+  formato?: string;
+  /** O detalhe que a pessoa escreveu, curto — vira o título no histórico. */
+  detalhe?: string;
   /** A análise da foto, já interpretada. */
   analise: Record<string, unknown>;
   pecas: PecaDoCriativo[];
@@ -49,6 +58,10 @@ export interface JobDeCriativos {
 export const TTL_DO_JOB = 60 * 60 * 24 * 7;
 
 export const chaveDoJobDeCriativos = (jobId: string) => `criativos_job:${jobId}`;
+
+/** Os últimos pedidos da tela, mais novo primeiro — é o histórico. */
+export const CHAVE_DO_HISTORICO_DE_CRIATIVOS = "criativos_historico";
+export const TAMANHO_DO_HISTORICO = 30;
 
 export type EstadoDoJob = "gerando" | "pronto" | "parcial" | "falhou";
 

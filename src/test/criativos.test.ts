@@ -119,6 +119,14 @@ describe("o prompt que pede os prompts", () => {
     expect(p).toContain("Formato: 9:16");
   });
 
+  it("O PRODUTO FICA IGUAL À FOTO, sem texto inventado nem promessa que a rede recusa", () => {
+    const p = promptDosCriativos(pedido);
+    expect(p).toContain("The exact product from the reference image");
+    expect(p).toContain("Nunca redesenhe");
+    expect(p).toContain("Não escreva texto, preço, slogan");
+    expect(p).toContain("Nada de promessa de saúde");
+  });
+
   it("produto sem descrição não deixa um buraco no prompt", () => {
     expect(promptDosCriativos({ ...pedido, detalheDoProduto: "" })).toContain("(não informado)");
   });
@@ -240,61 +248,78 @@ describe("quais modelos de imagem servem aqui", () => {
 });
 
 describe("o que falta antes de gerar", () => {
+  const tudo = { fotoUrl: "https://x/p.jpg", chaveOpenai: true, chaveKie: true };
+
   it("diz na ordem em que a pessoa resolve", () => {
-    expect(oQueFalta({ fotoUrl: "", chaveOpenai: true })).toBe("criativos.faltaFoto");
-    expect(oQueFalta({ fotoUrl: "https://x/p.jpg", chaveOpenai: false })).toBe("criativos.faltaOpenai");
-    expect(oQueFalta({ fotoUrl: "https://x/p.jpg", chaveOpenai: true })).toBeNull();
+    expect(oQueFalta({ ...tudo, fotoUrl: "" })).toBe("criativos.faltaFoto");
+    expect(oQueFalta({ ...tudo, fotoUrl: "http://x/p.jpg" })).toBe("criativos.fotoInvalida");
+    expect(oQueFalta({ ...tudo, chaveOpenai: false })).toBe("criativos.faltaOpenai");
+    expect(oQueFalta(tudo)).toBeNull();
+  });
+
+  it("A CHAVE DO KIE.AI TAMBÉM É CONFERIDA ANTES — sem ela, análise e textos seriam pagos à toa", () => {
+    expect(oQueFalta({ ...tudo, chaveKie: false })).toBe("criativos.faltaKie");
   });
 
   it("devolve a CHAVE, e não o texto — quem sabe o idioma é a tela", () => {
-    expect(oQueFalta({ fotoUrl: "", chaveOpenai: true })).toMatch(/^criativos\./);
+    expect(oQueFalta({ ...tudo, fotoUrl: "" })).toMatch(/^criativos\./);
   });
 });
 
 describe("o robô está ligado na tela, e não só no módulo", () => {
   // A lição das quatro vezes em que um motor ficou ligado a nada nesta sessão.
   const tela = () => readFileSync("src/pages/Criativos.tsx", "utf-8");
+  const rota = () => readFileSync("functions/api/criativos.ts", "utf-8");
+  const servico = () => readFileSync("cf-shared/criativosServico.ts", "utf-8");
 
-  it("a tela usa os prompts do módulo, e não escreve os dela", () => {
+  it("a geração roda no SERVIDOR — fechar a aba não perde imagens pagas", () => {
     const fonte = tela();
-    expect(fonte).toContain("promptDosCriativos");
-    expect(fonte).toContain("lerPromptsGerados");
-    expect(fonte).toContain("lerAnaliseDoProduto");
+    expect(fonte).toContain("pedirCriativos(");
+    expect(fonte).toContain("consultarCriativos(");
+    // A tela não chama mais o gerador de imagem direto, uma por uma.
+    expect(fonte).not.toContain("generateAIImage");
+  });
+
+  it("voltar à página retoma o acompanhamento, pelo histórico", () => {
+    expect(tela()).toContain("historicoDeCriativos()");
+  });
+
+  it("a rota usa o mesmo caminho do assistente, com os prompts do módulo", () => {
+    expect(rota()).toContain("iniciarJobDeCriativos(");
+    expect(servico()).toContain("promptDosCriativos(");
+    expect(servico()).toContain("lerPromptsGerados(");
+    expect(servico()).toContain("lerAnaliseDoProduto(");
   });
 
   it("A FOTO DO PRODUTO VAI COMO REFERÊNCIA — sem isso o anúncio é de outro produto", () => {
-    // É `inputImage` que faz o Nano Banana mostrar o produto DA PESSOA, e não
-    // um produto genérico parecido. Sem essa linha, o recurso inteiro perde o
-    // sentido e ninguém perceberia olhando a tela.
-    expect(tela()).toContain("inputImage: fotoUrl");
+    expect(servico()).toContain("inputImage: fotoUrl");
   });
 
   it("O MODELO DE IMAGEM É ESCOLHIDO, não cravado", () => {
-    expect(tela()).toContain("model: modeloImagem");
+    expect(tela()).toContain("modeloImagem,");
     expect(tela()).toContain("MODELOS_COM_REFERENCIA");
   });
 
-  it("E O MODELO DE TEXTO TAMBÉM — antes caía no primeiro da lista", () => {
-    // Passar id vazio para generateRaw faz cair em AI_MODELS[0], que é o
-    // OpenRouter Auto. Ninguém tinha escolhido isso.
+  it("E O MODELO DE TEXTO TAMBÉM — e chega ao servidor", () => {
     expect(tela()).toContain("ModelSelector");
     expect(tela()).toContain("modeloTexto,");
+    expect(rota()).toContain("corpo.modeloTexto");
   });
 
   it("o formato e o estilo escolhidos chegam na geração", () => {
     const fonte = tela();
-    expect(fonte).toContain("aspectRatio: formato");
+    expect(fonte).toContain("formato,");
     expect(fonte).toContain("estilo,");
   });
 
-  it("A CHAVE É CONFERIDA ANTES, não depois de subir a foto e esperar", () => {
+  it("AS DUAS CHAVES SÃO CONFERIDAS ANTES, na tela e na rota", () => {
     expect(tela()).toContain("oQueFalta");
+    expect(tela()).toContain('hasApiKey("kieai")');
+    expect(rota()).toContain('chaveGuardada(kv, "kieai")');
   });
 
-  it("uma imagem que falha não derruba as outras", () => {
-    const fonte = tela();
-    expect(fonte).toContain("toast.warning");
-    expect(fonte).toContain("criativos.erroImagem");
+  it("uma peça que falha aparece com o motivo, sem derrubar as outras", () => {
+    expect(tela()).toContain("criativos.pecaFalhou");
   });
 
   it("a rota de visão existe e usa a chave do cliente, do KV escopado", () => {

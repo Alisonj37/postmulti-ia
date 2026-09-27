@@ -167,6 +167,23 @@ export interface PedidoDeCriativo {
 }
 
 /**
+ * O que todo anúncio respeita, qualquer que seja o estilo.
+ *
+ * Sem isto o modelo "melhorava" o produto: trocava o rótulo, inventava uma
+ * marca, escrevia preço e slogan dentro da imagem — e prometia resultado de
+ * saúde que a Meta e o TikTok recusam no anúncio. Bonito e errado é o pior
+ * resultado, porque ninguém percebe olhando a tela.
+ */
+export const REGRAS_DO_ANUNCIO = [
+  "REGRAS PARA TODOS OS PROMPTS:",
+  "- A foto enviada é a REFERÊNCIA do produto. Cada prompt deve começar com \"The exact product from the reference image\" e mandar manter embalagem, rótulo, logotipo, cores e formato idênticos. Nunca redesenhe, renomeie nem troque a marca.",
+  "- Não escreva texto, preço, slogan, selo ou logotipo inventado dentro da imagem, a não ser que as instruções do usuário peçam.",
+  "- Nada de promessa de saúde, emagrecimento, cura, renda ou resultado garantido. No estilo Antes/Depois, mostre a mudança no ambiente ou na situação, nunca no corpo de uma pessoa.",
+  "- Pessoas, quando houver, aparecem de forma natural e realista, com mãos e rostos bem formados.",
+  "- Em cada item, `descricao` é uma frase curta em português dizendo o que a imagem mostra.",
+].join("\n");
+
+/**
  * O prompt que pede os prompts.
  *
  * Duas coisas que vieram da fonte e que eu manteria mesmo se fossem minhas:
@@ -198,6 +215,8 @@ export function promptDosCriativos(pedido: PedidoDeCriativo): string {
     "",
     "Análise visual do produto:",
     JSON.stringify(pedido.analise, null, 2),
+    "",
+    REGRAS_DO_ANUNCIO,
     "",
     "Retorne APENAS um JSON válido, sem texto em volta, nesta forma:",
     '{ "prompts": [ { "prompt": "...", "descricao": "..." } ] }',
@@ -293,14 +312,16 @@ export function modeloComReferencia(id: string): boolean {
  * sabe o idioma de quem está lendo.
  */
 /**
- * A foto aceita: só http(s), e curta o bastante para caber num pedido.
+ * A foto aceita: só https, e curta o bastante para caber num pedido.
  *
  * Um `data:` gigante ou um esquema estranho não vai para a OpenAI. Fica aqui,
  * e não na rota, porque agora existem DOIS chamadores — a tela e o assistente
  * pelo MCP — e o filtro precisa ser o mesmo nos dois.
  */
 export function fotoAceitavel(url: string): boolean {
-  return /^https?:\/\//i.test(url) && url.length <= 2000;
+  // Só https: o Kie.ai recusa referência http, e descobrir isso depois de
+  // pagar a análise e os textos era o pior momento.
+  return /^https:\/\/[^\s]+$/i.test(url.trim()) && url.length <= 2000;
 }
 
 /**
@@ -360,8 +381,12 @@ export async function analisarProdutoComVisao(dados: {
   return conteudo;
 }
 
-export function oQueFalta(dados: { fotoUrl: string; chaveOpenai: boolean }): string | null {
+export function oQueFalta(dados: { fotoUrl: string; chaveOpenai: boolean; chaveKie: boolean }): string | null {
   if (!dados.fotoUrl.trim()) return "criativos.faltaFoto";
+  if (!fotoAceitavel(dados.fotoUrl)) return "criativos.fotoInvalida";
   if (!dados.chaveOpenai) return "criativos.faltaOpenai";
+  // O Kie.ai também, e ANTES: sem ele a análise e os textos seriam pagos para
+  // nenhuma imagem sair.
+  if (!dados.chaveKie) return "criativos.faltaKie";
   return null;
 }
