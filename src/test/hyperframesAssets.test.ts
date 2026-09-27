@@ -174,7 +174,12 @@ describe("rota das fotografias gratuitas", () => {
 
     const { assets } = (await (await p).json()) as { assets: unknown[] };
     expect(assets[0]).toBeNull();
-  });
+    // Prazo próprio: o padrão de 5 s do vitest estourava sob carga (suíte
+    // inteira em paralelo), porque cada passo do relógio falso também espera o
+    // relógio real e o crypto.subtle. Reproduzido rodando quatro cópias ao
+    // mesmo tempo: "Test timed out in 5000ms". O que o teste mede — a rota
+    // desistir do Openverse pendurado — não muda.
+  }, 30_000);
 
   it("sem busca nenhuma, recusa antes de gastar chamada", async () => {
     const f = servir([{ results: [] }]);

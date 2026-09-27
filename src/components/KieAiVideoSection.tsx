@@ -21,19 +21,22 @@ import { ReferenceImages } from "@/components/ReferenceImages";
 import { VEO_MAX_REFERENCE_IMAGES } from "../../cf-shared/kieai";
 import { Link, useSearchParams } from "react-router-dom";
 import { PARAMETRO_DA_IMAGEM, imagemAceitavel } from "@/lib/estudioDeVideo";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import type { ChaveDeTexto } from "@/lib/i18n";
 
-const ASPECT_RATIOS: { value: VideoAspectRatio; label: string }[] = [
-  { value: "16:9", label: "16:9 (horizontal)" },
-  { value: "9:16", label: "9:16 (vertical)" },
-  { value: "auto", label: "Auto" },
+const ASPECT_RATIOS: { value: VideoAspectRatio; label: ChaveDeTexto }[] = [
+  { value: "16:9", label: "estudio.proporcao.horizontal" },
+  { value: "9:16", label: "estudio.proporcao.vertical" },
+  { value: "auto", label: "estudio.proporcao.auto" },
 ];
 
-const DURATIONS: { value: 5 | 10; label: string }[] = [
-  { value: 5, label: "5 segundos" },
-  { value: 10, label: "10 segundos" },
+const DURATIONS: { value: 5 | 10; label: ChaveDeTexto }[] = [
+  { value: 5, label: "estudio.duracao.5" },
+  { value: 10, label: "estudio.duracao.10" },
 ];
 
 export default function KieAiVideoSection() {
+  const { t } = useIdioma();
   const [model, setModel] = useState<string>(DEFAULT_VIDEO_MODEL);
   const [prompt, setPrompt] = useState("");
   const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>("16:9");
@@ -65,15 +68,15 @@ export default function KieAiVideoSection() {
         const url = await resumeKieGeneration(pending, setActiveJob);
         setResultUrl(url);
         setHistory((await listKieGenerations()).filter((job) => job.kind === "video"));
-        toast.success("A geração anterior foi retomada e concluída.");
+        toast.success(t("estudio.retomadaConcluida"));
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Não foi possível retomar o vídeo.");
+        setError(err instanceof Error ? err.message : t("estudio.cena.erroRetomar"));
       } finally {
         setGenerating(false);
         setActiveJob(null);
       }
     }).catch(() => undefined);
-  }, []);
+  }, [t]);
 
   // O Robô de Criativos abre este estúdio com a imagem já preparada. Depois
   // de consumi-la, removemos a URL para que recarregar a tela não a restaure.
@@ -88,7 +91,7 @@ export default function KieAiVideoSection() {
 
   const handleGenerate = async () => {
     if (!prompt.trim()) {
-      toast.error("Digite o prompt do vídeo");
+      toast.error(t("estudio.cena.faltaPrompt"));
       return;
     }
     setGenerating(true);
@@ -106,9 +109,9 @@ export default function KieAiVideoSection() {
       }, setActiveJob);
       setResultUrl(url);
       setHistory((await listKieGenerations()).filter((job) => job.kind === "video"));
-      toast.success("Vídeo gerado com sucesso!");
+      toast.success(t("estudio.cena.pronto"));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Erro ao gerar vídeo";
+      const msg = err instanceof Error ? err.message : t("estudio.cena.erroGerar");
       setError(msg);
       toast.error(msg);
     } finally {
@@ -123,10 +126,10 @@ export default function KieAiVideoSection() {
       const cancelled = await cancelKieGeneration(activeJob.id);
       setActiveJob(cancelled);
       setGenerating(false);
-      setError(cancelled.error || "Geração cancelada.");
+      setError(cancelled.error || t("estudio.cancelada"));
       setHistory((await listKieGenerations()).filter((job) => job.kind === "video"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Não foi possível cancelar.");
+      toast.error(err instanceof Error ? err.message : t("estudio.erroCancelar"));
     }
   };
 
@@ -136,16 +139,15 @@ export default function KieAiVideoSection() {
         <div className="flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>
-            Configure sua chave Kie.ai em{" "}
-            <Link to="/settings" className="underline text-primary">Configurações</Link>
-            {" "}para gerar vídeos com IA.
+            {t("estudio.kie.configure")}{" "}
+            <Link to="/settings" className="underline text-primary">{t("estudio.configuracoes")}</Link>
           </span>
         </div>
       )}
 
       {/* Model selector */}
       <div className="glass rounded-xl p-5 space-y-4">
-        <Label className="text-foreground font-medium">Modelo de IA</Label>
+        <Label className="text-foreground font-medium">{t("estudio.modeloIa")}</Label>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
           {MODELS.map((m) => (
             <button
@@ -167,28 +169,28 @@ export default function KieAiVideoSection() {
       {/* Prompt + Image ref */}
       <div className="glass rounded-xl p-5 space-y-4">
         <div className="space-y-1.5">
-          <Label className="text-foreground font-medium">Prompt</Label>
+          <Label className="text-foreground font-medium">{t("estudio.prompt")}</Label>
           {/* Alto e redimensionável: um prompt de vídeo bom passa de 2.000
               caracteres, e revisar isso numa caixa de três linhas é inviável. */}
           <Textarea
-            placeholder="Descreva o vídeo: quem aparece, o que acontece a cada segundo, o cenário, o áudio e o que EVITAR."
+            placeholder={t("estudio.cena.promptExemplo")}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             className="bg-accent/30 border-border min-h-[220px]"
           />
-          <p className="text-[11px] text-muted-foreground">{prompt.length} caracteres</p>
+          <p className="text-[11px] text-muted-foreground">{t("estudio.caracteres", { n: prompt.length })}</p>
         </div>
 
         <div className="space-y-1.5">
-          <Label className="text-foreground font-medium">Fotos de referência (opcional)</Label>
+          <Label className="text-foreground font-medium">{t("estudio.cena.fotosRef")}</Label>
           <ReferenceImages
             urls={imageUrls}
             onChange={setImageUrls}
             max={VEO_MAX_REFERENCE_IMAGES}
             hint={
               imageUrls.length === 0
-                ? "Sem fotos, o vídeo é criado só a partir do texto. Com fotos, a IA mantém o mesmo rosto e a mesma roupa do início ao fim."
-                : "Escolha as que mostram melhor o rosto e a roupa — mais fotos não deixam a identidade mais fiel."
+                ? t("estudio.cena.semFotos")
+                : t("estudio.cena.comFotos")
             }
           />
         </div>
@@ -198,7 +200,7 @@ export default function KieAiVideoSection() {
       <div className="glass rounded-xl p-5 space-y-4">
         <div className="grid grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <Label className="text-foreground font-medium">Proporção</Label>
+            <Label className="text-foreground font-medium">{t("estudio.proporcao")}</Label>
             <div className="flex flex-col gap-1.5">
               {ASPECT_RATIOS.map((ar) => (
                 <button
@@ -210,14 +212,14 @@ export default function KieAiVideoSection() {
                       : "border-border bg-accent/20 text-muted-foreground hover:border-primary/50"
                   }`}
                 >
-                  {ar.label}
+                  {t(ar.label)}
                 </button>
               ))}
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <Label className="text-foreground font-medium">Duração</Label>
+            <Label className="text-foreground font-medium">{t("estudio.duracao")}</Label>
             <div className="flex flex-col gap-1.5">
               {DURATIONS.map((d) => (
                 <button
@@ -229,7 +231,7 @@ export default function KieAiVideoSection() {
                       : "border-border bg-accent/20 text-muted-foreground hover:border-primary/50"
                   }`}
                 >
-                  {d.label}
+                  {t(d.label)}
                 </button>
               ))}
             </div>
@@ -246,18 +248,18 @@ export default function KieAiVideoSection() {
         {generating ? (
           <span className="flex items-center gap-2">
             <Loader2 className="w-5 h-5 animate-spin" />
-            Gerando...
+            {t("estudio.gerando")}
           </span>
         ) : (
           <span className="flex items-center gap-2">
             <Clapperboard className="w-5 h-5" />
-            Gerar vídeo com IA
+            {t("estudio.cena.gerar")}
           </span>
         )}
       </Button>
       {generating && activeJob && (
         <Button type="button" variant="destructive" className="w-full gap-2" onClick={() => void handleCancel()}>
-          <XCircle className="h-4 w-4" /> Cancelar geração
+          <XCircle className="h-4 w-4" /> {t("estudio.cancelar")}
         </Button>
       )}
 
@@ -267,7 +269,7 @@ export default function KieAiVideoSection() {
         <div className="glass rounded-xl p-4 space-y-2">
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            <span>Gerando o vídeo… você pode sair desta tela e retomar depois sem iniciar outra cobrança.</span>
+            <span>{t("estudio.podeSair")}</span>
           </div>
           <Progress value={undefined} className="h-2" />
         </div>
@@ -284,7 +286,7 @@ export default function KieAiVideoSection() {
       {/* Result */}
       {resultUrl && (
         <div className="glass rounded-xl p-5 space-y-3">
-          <h3 className="font-semibold text-foreground">Resultado</h3>
+          <h3 className="font-semibold text-foreground">{t("estudio.resultado")}</h3>
           <div className={`rounded-lg overflow-hidden border border-border bg-black ${
             aspectRatio === "9:16" ? "aspect-[9/16] max-h-[500px]" : aspectRatio === "16:9" ? "aspect-video" : "aspect-video"
           }`}>
@@ -296,7 +298,7 @@ export default function KieAiVideoSection() {
 
       {history.some((item) => item.status === "completed" && item.url && item.url !== resultUrl) && (
         <div className="glass rounded-xl p-4 space-y-3">
-          <h3 className="font-semibold text-foreground">Vídeos anteriores</h3>
+          <h3 className="font-semibold text-foreground">{t("estudio.anteriores")}</h3>
           {history.filter((item) => item.status === "completed" && item.url && item.url !== resultUrl).slice(0, 5).map((item) => (
             <div key={item.id} className="space-y-2 rounded-lg border border-border p-3">
               <p className="line-clamp-2 text-xs text-muted-foreground">{item.prompt}</p>

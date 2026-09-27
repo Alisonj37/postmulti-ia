@@ -20,20 +20,22 @@ import { apiFetch } from "@/lib/apiClient";
 import { uploadMedia } from "@/services/lateService";
 import { dataUrlToBlob } from "@/lib/dataUrl";
 import VideoActions from "@/components/VideoActions";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import type { ChaveDeTexto } from "@/lib/i18n";
 
 type InputMode = "url" | "file" | "ai";
 
-const STYLES = [
-  { value: "cartoon_2d", label: "Cartoon 2D", icon: "🎨" },
-  { value: "3d_realistic", label: "3D Realista", icon: "🧊" },
-  { value: "anime", label: "Anime", icon: "🌸" },
+const STYLES: { value: string; label: ChaveDeTexto; icon: string }[] = [
+  { value: "cartoon_2d", label: "estudio.falando.estilo.cartoon", icon: "🎨" },
+  { value: "3d_realistic", label: "estudio.falando.estilo.3d", icon: "🧊" },
+  { value: "anime", label: "estudio.falando.estilo.anime", icon: "🌸" },
 ];
 
-const EMOTIONS = [
-  { value: "happy", label: "Feliz", icon: "😄" },
-  { value: "angry", label: "Bravo", icon: "😠" },
-  { value: "excited", label: "Animado", icon: "🤩" },
-  { value: "funny", label: "Engraçado", icon: "😂" },
+const EMOTIONS: { value: string; label: ChaveDeTexto; icon: string }[] = [
+  { value: "happy", label: "estudio.falando.emocao.feliz", icon: "😄" },
+  { value: "angry", label: "estudio.falando.emocao.bravo", icon: "😠" },
+  { value: "excited", label: "estudio.falando.emocao.animado", icon: "🤩" },
+  { value: "funny", label: "estudio.falando.emocao.engracado", icon: "😂" },
 ];
 
 function getStylePrompt(objectDesc: string, style: string, emotion: string): string {
@@ -62,6 +64,7 @@ async function ensureHostedUrl(url: string, filenameHint: string): Promise<strin
 }
 
 export default function KieAiTalkingSection() {
+  const { t } = useIdioma();
   const [imageMode, setImageMode] = useState<InputMode>("ai");
   const [audioMode, setAudioMode] = useState<InputMode>("ai");
   const [imageUrl, setImageUrl] = useState("");
@@ -103,22 +106,22 @@ export default function KieAiTalkingSection() {
       try {
         const url = await resumeKieGeneration(pending, setActiveJob);
         setResultUrl(url);
-        toast.success("O Talking Video anterior foi retomado e concluído.");
+        toast.success(t("estudio.retomadaConcluida"));
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Não foi possível retomar o Talking Video.");
+        setError(err instanceof Error ? err.message : t("estudio.falando.erroRetomar"));
       } finally {
         setGenerating(false);
         setActiveJob(null);
       }
     }).catch(() => undefined);
-  }, []);
+  }, [t]);
 
   const hasImage = imageMode === "url" ? !!imageUrl.trim() : imageMode === "file" ? !!imageFile : !!aiImageUrl;
   const hasAudio = audioMode === "url" ? !!audioUrl.trim() : audioMode === "file" ? !!audioFile : !!aiAudioUrl;
 
   const handleGenerateImage = async () => {
     if (!objectDesc.trim()) {
-      toast.error("Descreva o personagem/objeto que deseja animar");
+      toast.error(t("estudio.falando.faltaDescricao"));
       return;
     }
     setGeneratingImage(true);
@@ -128,12 +131,12 @@ export default function KieAiTalkingSection() {
         prompt: getStylePrompt(objectDesc, style, emotion),
         aspectRatio: "1:1",
       });
-      if (!raw) throw new Error("Nenhuma imagem foi retornada. Configure sua API Key do Kie.ai em Configurações.");
+      if (!raw) throw new Error(t("estudio.falando.semImagem"));
       const hosted = await ensureHostedUrl(raw, `talking-object-${Date.now()}.png`);
       setAiImageUrl(hosted);
-      toast.success("Imagem do personagem gerada! 🎨");
+      toast.success(t("estudio.falando.imagemPronta"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao gerar imagem");
+      toast.error(err instanceof Error ? err.message : t("estudio.falando.erroImagem"));
     } finally {
       setGeneratingImage(false);
     }
@@ -141,7 +144,7 @@ export default function KieAiTalkingSection() {
 
   const handleGenerateAudio = async () => {
     if (!speechText.trim()) {
-      toast.error("Digite o texto que o personagem vai falar");
+      toast.error(t("estudio.falando.faltaFala"));
       return;
     }
     setGeneratingAudio(true);
@@ -160,9 +163,9 @@ export default function KieAiTalkingSection() {
       const file = new File([blob], `talking-object-speech-${Date.now()}.mp3`, { type: "audio/mpeg" });
       const hosted = await uploadMedia(file);
       setAiAudioUrl(hosted);
-      toast.success("Narração gerada! 🎙️");
+      toast.success(t("estudio.falando.narracaoPronta"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao gerar áudio");
+      toast.error(err instanceof Error ? err.message : t("estudio.falando.erroAudio"));
     } finally {
       setGeneratingAudio(false);
     }
@@ -170,11 +173,11 @@ export default function KieAiTalkingSection() {
 
   const handleGenerate = async () => {
     if (!hasImage) {
-      toast.error("Adicione a imagem do personagem");
+      toast.error(t("estudio.falando.faltaImagem"));
       return;
     }
     if (!hasAudio) {
-      toast.error("Adicione o áudio da fala");
+      toast.error(t("estudio.falando.faltaAudio"));
       return;
     }
 
@@ -194,9 +197,9 @@ export default function KieAiTalkingSection() {
         setActiveJob,
       );
       setResultUrl(url);
-      toast.success("Talking video gerado com sucesso!");
+      toast.success(t("estudio.falando.pronto"));
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "Erro ao gerar talking video";
+      const msg = err instanceof Error ? err.message : t("estudio.falando.erroGerar");
       setError(msg);
       toast.error(msg);
     } finally {
@@ -211,9 +214,9 @@ export default function KieAiTalkingSection() {
       const cancelled = await cancelKieGeneration(activeJob.id);
       setActiveJob(cancelled);
       setGenerating(false);
-      setError(cancelled.error || "Geração cancelada.");
+      setError(cancelled.error || t("estudio.cancelada"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Não foi possível cancelar.");
+      toast.error(err instanceof Error ? err.message : t("estudio.erroCancelar"));
     }
   };
 
@@ -226,7 +229,7 @@ export default function KieAiTalkingSection() {
           mode === "ai" ? "bg-primary/10 text-primary border border-primary/30" : "text-muted-foreground hover:text-foreground"
         }`}
       >
-        <Sparkles className="w-3 h-3" /> Gerar com IA
+        <Sparkles className="w-3 h-3" /> {t("estudio.falando.modoIa")}
       </button>
       <button
         type="button"
@@ -235,7 +238,7 @@ export default function KieAiTalkingSection() {
           mode === "file" ? "bg-primary/10 text-primary border border-primary/30" : "text-muted-foreground hover:text-foreground"
         }`}
       >
-        <Upload className="w-3 h-3" /> Upload
+        <Upload className="w-3 h-3" /> {t("estudio.falando.modoArquivo")}
       </button>
       <button
         type="button"
@@ -244,7 +247,7 @@ export default function KieAiTalkingSection() {
           mode === "url" ? "bg-primary/10 text-primary border border-primary/30" : "text-muted-foreground hover:text-foreground"
         }`}
       >
-        <LinkIcon className="w-3 h-3" /> Colar URL
+        <LinkIcon className="w-3 h-3" /> {t("estudio.falando.modoUrl")}
       </button>
     </div>
   );
@@ -255,29 +258,28 @@ export default function KieAiTalkingSection() {
         <h3 className="font-semibold text-foreground">🎬 Talking Objects</h3>
       </div>
       <p className="text-xs text-muted-foreground -mt-3">
-        Crie vídeos de personagens/objetos animados que falam com lip sync — descreva o personagem e o texto, ou traga sua própria imagem e áudio.
+        {t("estudio.falando.explicacao")}
       </p>
 
       {configured === false && (
         <div className="flex items-center gap-2 text-sm text-yellow-500 bg-yellow-500/10 border border-yellow-500/20 rounded-lg px-3 py-2">
           <AlertTriangle className="w-4 h-4 shrink-0" />
           <span>
-            ⚠️ Configure sua chave Kie.ai em{" "}
-            <Link to="/settings" className="underline text-primary">Configurações</Link>
-            {" "}para usar esta funcionalidade.
+            {t("estudio.kie.configure")}{" "}
+            <Link to="/settings" className="underline text-primary">{t("estudio.configuracoes")}</Link>
           </span>
         </div>
       )}
 
       {/* Image input */}
       <div className="space-y-1">
-        <Label className="text-foreground text-sm font-medium">Imagem do Personagem</Label>
+        <Label className="text-foreground text-sm font-medium">{t("estudio.falando.imagem")}</Label>
         <ModeToggle mode={imageMode} onChange={setImageMode} />
 
         {imageMode === "ai" && (
           <div className="space-y-3 rounded-lg border border-border bg-accent/10 p-3">
             <Input
-              placeholder="Ex: banana animada feliz, abacaxi dançarino..."
+              placeholder={t("estudio.falando.descricaoExemplo")}
               value={objectDesc}
               onChange={(e) => setObjectDesc(e.target.value)}
               className="bg-accent/30 border-border"
@@ -293,7 +295,7 @@ export default function KieAiTalkingSection() {
                   }`}
                 >
                   <span>{s.icon}</span>
-                  <span>{s.label}</span>
+                  <span>{t(s.label)}</span>
                 </button>
               ))}
             </div>
@@ -308,7 +310,7 @@ export default function KieAiTalkingSection() {
                   }`}
                 >
                   <span>{e.icon}</span>
-                  <span>{e.label}</span>
+                  <span>{t(e.label)}</span>
                 </button>
               ))}
             </div>
@@ -320,16 +322,16 @@ export default function KieAiTalkingSection() {
               className="w-full gap-2 border-primary/30 text-primary hover:bg-primary/10"
             >
               {generatingImage ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImagePlus className="w-4 h-4" />}
-              {generatingImage ? "Gerando imagem..." : "Gerar Imagem"}
+              {generatingImage ? t("estudio.falando.gerandoImagem") : t("estudio.falando.gerarImagem")}
             </Button>
             {aiImageUrl && (
-              <img src={aiImageUrl} alt="Personagem gerado" className="w-full max-h-48 object-contain rounded-lg border border-border" />
+              <img src={aiImageUrl} alt={t("estudio.falando.imagem")} className="w-full max-h-48 object-contain rounded-lg border border-border" />
             )}
           </div>
         )}
         {imageMode === "url" && (
           <Input
-            placeholder="Cole a URL da imagem (PNG/JPG)"
+            placeholder={t("estudio.falando.urlImagem")}
             value={imageUrl}
             onChange={(e) => setImageUrl(e.target.value)}
             className="bg-accent/30 border-border"
@@ -347,20 +349,20 @@ export default function KieAiTalkingSection() {
 
       {/* Audio input */}
       <div className="space-y-1">
-        <Label className="text-foreground text-sm font-medium">Áudio da Fala</Label>
+        <Label className="text-foreground text-sm font-medium">{t("estudio.falando.audio")}</Label>
         <ModeToggle mode={audioMode} onChange={setAudioMode} />
 
         {audioMode === "ai" && (
           <div className="space-y-2 rounded-lg border border-border bg-accent/10 p-3">
             <Textarea
-              placeholder="Digite aqui o que o personagem vai dizer..."
+              placeholder={t("estudio.falando.falaExemplo")}
               value={speechText}
               onChange={(e) => setSpeechText(e.target.value)}
               className="bg-accent/30 border-border min-h-[80px] resize-none"
               maxLength={3000}
             />
             <p className="text-[11px] text-muted-foreground">
-              A narração sai automaticamente no mesmo idioma do texto digitado. A emoção escolhida acima também influencia o tom da voz.
+              {t("estudio.falando.idiomaDaNarracao")}
             </p>
             <Button
               type="button"
@@ -370,14 +372,14 @@ export default function KieAiTalkingSection() {
               className="w-full gap-2 border-primary/30 text-primary hover:bg-primary/10"
             >
               {generatingAudio ? <Loader2 className="w-4 h-4 animate-spin" /> : <Mic className="w-4 h-4" />}
-              {generatingAudio ? "Gerando narração..." : "Gerar Narração"}
+              {generatingAudio ? t("estudio.falando.gerandoNarracao") : t("estudio.falando.gerarNarracao")}
             </Button>
             {aiAudioUrl && <audio src={aiAudioUrl} controls className="w-full h-10" />}
           </div>
         )}
         {audioMode === "url" && (
           <Input
-            placeholder="Cole a URL do áudio"
+            placeholder={t("estudio.falando.urlAudio")}
             value={audioUrl}
             onChange={(e) => setAudioUrl(e.target.value)}
             className="bg-accent/30 border-border"
@@ -395,9 +397,9 @@ export default function KieAiTalkingSection() {
 
       {/* Optional prompt */}
       <div className="space-y-1.5">
-        <Label className="text-foreground text-sm font-medium">Descrição visual opcional</Label>
+        <Label className="text-foreground text-sm font-medium">{t("estudio.falando.descricaoVisual")}</Label>
         <Textarea
-          placeholder="Ex: personagem sorrindo, olhando para câmera..."
+          placeholder={t("estudio.falando.descricaoVisualExemplo")}
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           className="bg-accent/30 border-border min-h-[60px] resize-none"
@@ -413,22 +415,22 @@ export default function KieAiTalkingSection() {
         {generating ? (
           <span className="flex items-center gap-2">
             <Loader2 className="w-4 h-4 animate-spin" />
-            Gerando...
+            {t("estudio.gerando")}
           </span>
         ) : (
           <span className="flex items-center gap-2">
-            🎬 Gerar Talking Video
+            🎬 {t("estudio.falando.gerar")}
           </span>
         )}
       </Button>
       {generating && activeJob && (
         <Button type="button" variant="destructive" className="w-full gap-2" onClick={() => void handleCancel()}>
-          <XCircle className="h-4 w-4" /> Cancelar geração
+          <XCircle className="h-4 w-4" /> {t("estudio.cancelar")}
         </Button>
       )}
 
       <p className="text-[10px] text-muted-foreground text-center">
-        Powered by Kie.ai · InfiniteTalk API {speechText || aiAudioUrl || objectDesc || aiImageUrl ? "+ OpenAI (imagem/narração)" : ""}
+        Powered by Kie.ai · InfiniteTalk API {speechText || aiAudioUrl || objectDesc || aiImageUrl ? t("estudio.falando.maisOpenai") : ""}
       </p>
 
       {/* Progress — Kie.ai reports no percentage, so this is an
@@ -436,7 +438,7 @@ export default function KieAiTalkingSection() {
       {generating && (
         <div className="glass rounded-xl p-4 space-y-2">
           <p className="text-xs text-muted-foreground">
-            Gerando o talking video… você pode sair desta tela e retomar depois sem iniciar outra cobrança.
+            {t("estudio.podeSair")}
           </p>
           <Progress value={undefined} className="h-2" />
         </div>

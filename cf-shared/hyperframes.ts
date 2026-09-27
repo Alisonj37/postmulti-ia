@@ -62,6 +62,20 @@ export interface HyperframesProject {
   updatedAt: number;
 }
 
+/**
+ * A versão do servidor de render que esta tela espera.
+ *
+ * Igual à de workers/hyperframes/src/types.ts — um teste confere. O servidor
+ * grava a dele em cada render (`workerVersion`); quando falta ou é outra, o
+ * servidor publicado está atrasado em relação à tela, e o Estúdio avisa.
+ */
+export const VERSAO_DO_SERVIDOR_DE_RENDER = "2026-09-27";
+
+export function servidorDeRenderDesatualizado(job: { workerVersion?: unknown } | null | undefined): boolean {
+  if (!job) return false;
+  return job.workerVersion !== VERSAO_DO_SERVIDOR_DE_RENDER;
+}
+
 export const projectKey = (id: string) => `hf_project:${id}`;
 export const PROJECTS_INDEX = "hf_projects";
 export const JOBS_INDEX = "hf_jobs";

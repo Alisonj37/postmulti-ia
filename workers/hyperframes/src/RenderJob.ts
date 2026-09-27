@@ -13,6 +13,7 @@ import {
   scopedJobKey,
   scopedKey,
   renderProbeFromHeaders,
+  VERSAO_DO_SERVIDOR_DE_RENDER,
   type RenderJobRecord,
   type RenderStatus,
 } from "./types.js";
@@ -167,6 +168,7 @@ async function setStatus(env: Env, tenantId: string | undefined, jobId: string, 
     createdAt: Date.now(),
     ...atual,
     ...patch,
+    workerVersion: VERSAO_DO_SERVIDOR_DE_RENDER,
     updatedAt: Date.now(),
   } as RenderJobRecord;
   await env.PMIA_KV.put(key, JSON.stringify(proximo), { expirationTtl: JOB_TTL_SECONDS });
