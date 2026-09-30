@@ -8,6 +8,7 @@
 // renderer vai abrir. Não é uma aproximação desenhada em React, que
 // inevitavelmente divergiria do resultado e viraria mentira.
 
+import { buildHyperframesPreview } from "../../cf-shared/hyperframesPreview";
 import MotionDesignerPanel from "@/components/MotionDesignerPanel";
 import { normalizeMotionDesign, type MotionDesign } from "../../cf-shared/motionDesign";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -1956,7 +1957,7 @@ export default function HyperframesStudio() {
         </div>
         {script.trim() || imageUrl.trim() || scenes.length ? (
           <div className="mx-auto bg-black rounded-xl overflow-hidden shadow-2xl ring-1 ring-black/10" style={{ width: "min(100%, 360px)", aspectRatio: `${formato.width} / ${formato.height}` }}>
-            <iframe ref={iframeRef} title={t("hf.previa")} srcDoc={composicao} sandbox="" className="border-0 origin-top-left" style={{ width: formato.width, height: formato.height, transform: `scale(${360 / formato.width})` }} />
+            <iframe ref={iframeRef} title={t("hf.previa")} srcDoc={buildHyperframesPreview(composicao)} sandbox="allow-scripts" className="border-0 origin-top-left" style={{ width: formato.width, height: formato.height, transform: `scale(${360 / formato.width})` }} />
           </div>
         ) : (
           <div className="mx-auto flex min-h-[440px] max-w-md flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-background/70 p-8 text-center shadow-sm">
