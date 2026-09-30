@@ -1,6 +1,7 @@
 // HyperFrames Studio — templates versionados e composição adaptativa.
 // A saída é HTML autocontido: animação CSS seek-safe, sem CDN ou script remoto.
 
+import { normalizeMotionDesign, motionDesignCss, type MotionDesign } from "./motionDesign";
 import { ehMovimentoDeCamera, tweenDoMovimento, type MovimentoDeCamera } from "./movimentoDeCamera";
 
 export function escapeHtml(texto: string): string {
@@ -89,6 +90,7 @@ export interface TemplateSceneInput {
 }
 
 export interface TemplateInput {
+  motionDesign?: MotionDesign;
   title: string;
   subtitle?: string;
   brand?: string;
@@ -453,13 +455,13 @@ export function legendasDentroDoTempo<T extends { texto: string; inicio: number;
   return saida.slice(0, 200);
 }
 
-function sceneTweens(scene: TemplateSceneInput, timing: SceneTiming, width: number, ultima: boolean): string[] {
+function sceneTweens(scene: TemplateSceneInput, timing: SceneTiming, width: number, ultima: boolean, design?: MotionDesign): string[] {
   const t = timing.transitionSeconds;
   const alvo = `"#hf-scene-${timing.index + 1}"`;
   const entrada = Math.max(0, timing.start);
   const linhas: string[] = [];
 
-  const transicao = scene.transition || "crossfade";
+  const transicao = design?.transition || scene.transition || "crossfade";
   // O primeiro quadro é a capa do vídeo. Se começar invisível, plataformas e
   // aparelhos escolhem uma miniatura preta antes de o primeiro tween aparecer.
   if (timing.index === 0) {
@@ -497,11 +499,18 @@ function sceneTweens(scene: TemplateSceneInput, timing: SceneTiming, width: numb
   if (temMidia) {
     const midia = `"#hf-media-${timing.index + 1}"`;
     const dur = Math.max(0.5, timing.logicalEnd - timing.logicalStart + t);
-    const pedido = scene.motion || "";
+    const pedido = design?.camera || scene.motion || "";
     const movimento: MovimentoDeCamera = ehMovimentoDeCamera(pedido) ? pedido : "zoomIn";
     // A altura acompanha a proporção do formato; o gerador só recebe a largura,
     // e um pan vertical precisa de uma altura para calcular o deslocamento.
     const { de, para, ease } = tweenDoMovimento(movimento, { width, height: Math.round(width * (16 / 9)) }, timing.index);
+    const fator = design ? design.intensity / 60 : 1;
+    const ajustar = (q: typeof de) => ({
+      ...q, scale: q.scale === undefined ? undefined : 1 + (q.scale - 1) * fator,
+      x: q.x === undefined ? undefined : q.x * fator,
+      y: q.y === undefined ? undefined : q.y * fator,
+      rotation: q.rotation === undefined ? undefined : q.rotation * fator,
+    });
     const quadro = (q: typeof de) =>
       "{" +
       [
@@ -514,7 +523,7 @@ function sceneTweens(scene: TemplateSceneInput, timing: SceneTiming, width: numb
         .join(",") +
       "}";
     linhas.push(
-      `tl.fromTo(${midia},${quadro(de)},${quadro(para).slice(0, -1)},duration:${num(dur)},ease:"${ease}"},${num(entrada)});`,
+      `tl.fromTo(${midia},${quadro(ajustar(de))},${quadro(ajustar(para)).slice(0, -1)},duration:${num(dur)},ease:"${ease}"},${num(entrada)});`,
     );
   }
 
@@ -526,7 +535,8 @@ function sceneTweens(scene: TemplateSceneInput, timing: SceneTiming, width: numb
   // O texto entra logo depois da cena, para não chegar junto com a transição.
   const copia = `"#hf-copy-${timing.index + 1}"`;
   const atraso = Math.min(Math.max(0, timing.logicalEnd - 0.2), timing.logicalStart + 0.12);
-  const mov = scene.motion || "fadeIn";
+  const mov = design?.textAnimation || scene.motion || "fadeIn";
+  const textDuration = design?.pace === "calm" ? 0.9 : design?.pace === "dynamic" ? 0.35 : 0.6;
   const de =
     mov === "slideUp" ? "{opacity:0,y:48}"
     : mov === "slideLeft" ? "{opacity:0,x:48}"
@@ -539,7 +549,7 @@ function sceneTweens(scene: TemplateSceneInput, timing: SceneTiming, width: numb
     : mov === "scaleIn" ? "{opacity:1,scale:1"
     : "{opacity:1";
   if (timing.index !== 0) {
-    linhas.push(`tl.fromTo(${copia},${de},${para},duration:0.6,ease:"power2.out"},${num(atraso)});`);
+    linhas.push(`tl.fromTo(${copia},${de},${para},duration:${num(Math.min(textDuration, Math.max(0.1, timing.logicalEnd - atraso)))},ease:"power2.out"},${num(atraso)});`);
   }
 
   return linhas;
@@ -586,14 +596,14 @@ function renderMedia(scene: TemplateSceneInput, timing: SceneTiming) {
   return `<div class="hf-media"><img id="${id}" src="${safeUrl}" alt="" style="${style}" /></div>`;
 }
 
-function renderScene(scene: TemplateSceneInput, timing: SceneTiming, width: number, track: number) {
+function renderScene(scene: TemplateSceneInput, timing: SceneTiming, width: number, track: number, design?: MotionDesign) {
   const headline = escapeHtml(scene.headline || "");
   const body = escapeHtml(scene.body || "");
   const brand = escapeHtml(scene.brand || "");
   const cta = escapeHtml(scene.cta || "");
   const logo = mediaSegura(scene.logoUrl);
   const scale = width / 1080;
-  const headlineSize = Math.round((headline.length > 60 ? 70 : 96) * scale);
+  const headlineSize = Math.round((headline.length > 60 ? 70 : 96) * scale * (design?.titleScale ?? 1));
   const bodySize = Math.round(42 * scale);
   const brandSize = Math.round(28 * scale);
   const layout = scene.layout || "media-fullscreen";
@@ -625,6 +635,7 @@ function renderScene(scene: TemplateSceneInput, timing: SceneTiming, width: numb
 }
 
 export function buildComposition(templateId: string, entrada: TemplateInput): string {
+  const design = entrada.motionDesign ? normalizeMotionDesign(entrada.motionDesign) : undefined;
   const width = Math.max(2, Math.round(entrada.width));
   const height = Math.max(2, Math.round(entrada.height));
   const supplied = entrada.scenes?.filter(Boolean).slice(0, 10) || [];
@@ -635,9 +646,9 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
     entrada.timedCaptions || [],
   );
   const timeline = buildAdaptiveTimeline(total, scenes.length, entrada.equalSceneTiming);
-  const blocks = timeline.map((timing, index) => renderScene(scenes[index] || {}, timing, width, index * 10));
+  const blocks = timeline.map((timing, index) => renderScene(scenes[index] || {}, timing, width, index * 10, design));
   const tweens = timeline.map((timing, index) =>
-    sceneTweens(scenes[index] || {}, timing, width, index === timeline.length - 1),
+    sceneTweens(scenes[index] || {}, timing, width, index === timeline.length - 1, design),
   );
   const legendaTweens: string[] = [];
   const narration = mediaSegura(entrada.narrationUrl);
@@ -722,6 +733,7 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
     <style>
       html, body { width: ${width}px; height: ${height}px; }
       ${CSS_BASE}
+      ${design ? motionDesignCss(design) : ""}
     </style>
   </head>
   <body>
@@ -743,3 +755,4 @@ export function buildComposition(templateId: string, entrada: TemplateInput): st
   </body>
 </html>`;
 }
+
