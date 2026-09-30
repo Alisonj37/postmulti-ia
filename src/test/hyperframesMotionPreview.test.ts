@@ -1,3 +1,4 @@
+import { URL as NodeURL } from "node:url";
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { describe, it, expect } from "vitest";
@@ -11,7 +12,7 @@ describe("prévia animada do Motion Designer", () => {
     const preview = buildHyperframesPreview(html);
     expect(preview).toContain('src="/vendor/gsap-3.13.0.min.js"');
     expect(preview).not.toContain('src="./gsap.min.js"');
-    const gsap = readFileSync(new URL("../../public/vendor/gsap-3.13.0.min.js", import.meta.url), "utf8");
+    const gsap = readFileSync(new NodeURL("../../public/vendor/gsap-3.13.0.min.js", import.meta.url), "utf8");
     const dom = new JSDOM(preview.replace('<script src="/vendor/gsap-3.13.0.min.js"></script>', () => `<script>${gsap}</script>`), { runScripts: "dangerously", pretendToBeVisual: true });
     try {
       const timeline = (dom.window as unknown as { __timelines: { main: { pause(): void; seek(time: number): void; duration(): number } } }).__timelines.main;
