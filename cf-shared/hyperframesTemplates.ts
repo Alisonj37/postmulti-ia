@@ -606,7 +606,7 @@ function renderScene(scene: TemplateSceneInput, timing: SceneTiming, width: numb
   const headlineSize = Math.round((headline.length > 60 ? 70 : 96) * scale * (design?.titleScale ?? 1));
   const bodySize = Math.round(42 * scale);
   const brandSize = Math.round(28 * scale);
-  const layout = scene.layout || "media-fullscreen";
+  const layout = SCENE_LAYOUTS.some((item) => item.id === scene.layout) ? scene.layout : "media-fullscreen";
 
   return `<section
         id="hf-scene-${timing.index + 1}"
