@@ -8,6 +8,8 @@
 // renderer vai abrir. Não é uma aproximação desenhada em React, que
 // inevitavelmente divergiria do resultado e viraria mentira.
 
+import MotionDesignerPanel from "@/components/MotionDesignerPanel";
+import { normalizeMotionDesign, type MotionDesign } from "../../cf-shared/motionDesign";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -128,6 +130,7 @@ type StudioScene = TemplateSceneInput & {
 
 export default function HyperframesStudio() {
   const { t, preco } = useIdioma();
+  const [motionDesign, setMotionDesign] = useState<MotionDesign | null>(null);
   const [templateId, setTemplateId] = useState(TEMPLATES[0].id);
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("9:16");
   const [duracao, setDuracao] = useState(10);
@@ -255,6 +258,7 @@ export default function HyperframesStudio() {
   const composicao = useMemo(
     () =>
       buildComposition(templateId, {
+        motionDesign: motionDesign || undefined,
         title,
         subtitle,
         brand,
@@ -281,6 +285,7 @@ export default function HyperframesStudio() {
         durationSeconds: duracao,
       }),
     [
+      motionDesign,
       templateId,
       title,
       subtitle,
@@ -305,12 +310,12 @@ export default function HyperframesStudio() {
   );
 
   const studioSnapshot = useMemo(() => ({
-    version: 1, templateId, aspectRatio, duracao, script, scriptTopic, scriptProvider, researchScript,
+    version: 1, motionDesign, templateId, aspectRatio, duracao, script, scriptTopic, scriptProvider, researchScript,
     title, subtitle, brand, cta, imageUrl, mediaType, mediaFit, layout, motion, transition, logoUrl,
     narrationUrl, narrationSeconds, musicUrl, climaMusica, voz, legendasCronometradas, captions, scenes,
     duracaoPorCena, modeloImagem, modeloVideo, cinema, elenco,
   }), [
-    templateId, aspectRatio, duracao, script, scriptTopic, scriptProvider, researchScript, title, subtitle,
+    motionDesign, templateId, aspectRatio, duracao, script, scriptTopic, scriptProvider, researchScript, title, subtitle,
     brand, cta, imageUrl, mediaType, mediaFit, layout, motion, transition, logoUrl, narrationUrl,
     narrationSeconds, musicUrl, climaMusica, voz, legendasCronometradas, captions, scenes, duracaoPorCena,
     modeloImagem, modeloVideo, cinema, elenco,
@@ -403,6 +408,7 @@ export default function HyperframesStudio() {
   }, [t]);
 
   const aplicarSnapshot = useCallback((value: Record<string, unknown>) => {
+    setMotionDesign(value.motionDesign ? normalizeMotionDesign(value.motionDesign) : null);
     if (typeof value.templateId === "string") setTemplateId(value.templateId);
     if (typeof value.aspectRatio === "string" && value.aspectRatio in FORMATOS) setAspectRatio(value.aspectRatio as AspectRatio);
     if (typeof value.duracao === "number") setDuracao(Math.min(60, Math.max(2, value.duracao)));
@@ -441,6 +447,7 @@ export default function HyperframesStudio() {
     try {
       const { project } = await getProject(id);
       setProjectId(project.id);
+      setMotionDesign(null);
       setTitle(project.title);
       setTemplateId(project.templateId);
       setAspectRatio(project.aspectRatio);
@@ -1151,7 +1158,7 @@ export default function HyperframesStudio() {
             <Select
               value={projectId || "new"}
               onValueChange={(value) => {
-                if (value === "new") { setProjectId(null); setJob(null); return; }
+                if (value === "new") { setProjectId(null); setJob(null); setMotionDesign(null); return; }
                 void carregarProjeto(value);
               }}
             >
@@ -1185,6 +1192,8 @@ export default function HyperframesStudio() {
               <p className="text-xs text-muted-foreground">{t("hf.segundos")}</p>
             </div>
           </div>
+
+          <MotionDesignerPanel value={motionDesign} onChange={setMotionDesign} />
 
           <div className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4">
             <div className="space-y-1">
@@ -2083,3 +2092,4 @@ function formatBytes(bytes: number | null | undefined): string {
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 }
+
