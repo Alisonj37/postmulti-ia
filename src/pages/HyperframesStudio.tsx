@@ -2021,7 +2021,8 @@ export default function HyperframesStudio() {
             )}
           </div>
 
-          </> )}
+          </>
+          )}
 
           {/* Rascunho e final são trabalhos diferentes de propósito: durante a
               edição, pagar por qualidade de entrega é desperdício. */}
@@ -2092,6 +2093,7 @@ export default function HyperframesStudio() {
           <span className="rounded-full bg-background px-3 py-1 text-xs text-muted-foreground shadow-sm">{aspectRatio} · {sourceEditing ? (previewDuration || duracaoDoHtml(sourceHtml) || duracao) : duracao}s</span>
         </div>
         {htmlForPreview.trim() || script.trim() || imageUrl.trim() || scenes.length ? (
+          <>
           <div className="mx-auto flex max-w-xl items-center gap-3 pb-3">
             <Button
               type="button"
@@ -2147,6 +2149,7 @@ export default function HyperframesStudio() {
           {!previewDuration && (
             <p className="mx-auto max-w-xl pt-2 text-xs text-muted-foreground">{t("hf.timelineIndisponivel")}</p>
           )}
+          </>
         ) : (
           <div className="mx-auto flex min-h-[440px] max-w-md flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-background/70 p-8 text-center shadow-sm">
             <div className="mb-4 rounded-2xl bg-primary/10 p-4 text-primary"><Film className="h-7 w-7" /></div>

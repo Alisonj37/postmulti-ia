@@ -44,6 +44,7 @@ export function normalizeMotionDesign(value: unknown): MotionDesign {
   const v = record(value), d = DEFAULT_MOTION_DESIGN;
   return {
     version: 1,
+    // eslint-disable-next-line no-control-regex -- remove control characters from user supplied labels
     name: typeof v.name === "string" ? v.name.replace(/[\u0000-\u001f]/g, "").trim().slice(0, 80) || d.name : d.name,
     background: color(v.background, d.background), primary: color(v.primary, d.primary),
     accent: color(v.accent, d.accent), text: color(v.text, d.text),
