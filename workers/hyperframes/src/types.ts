@@ -39,7 +39,7 @@ export const PROGRESS: Record<Exclude<RenderStatus, "draft" | "failed" | "cancel
  * Troque o número aqui E lá sempre que a tela passar a depender de algo novo
  * do servidor — um teste confere que os dois são iguais.
  */
-export const VERSAO_DO_SERVIDOR_DE_RENDER = "2026-09-27";
+export const VERSAO_DO_SERVIDOR_DE_RENDER = "2026-10-03";
 
 export interface RenderJobRecord {
   /** Qual servidor processou (ver VERSAO_DO_SERVIDOR_DE_RENDER). */

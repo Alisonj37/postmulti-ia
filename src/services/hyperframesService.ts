@@ -6,7 +6,7 @@
 // completamente diferente nos dois casos.
 
 import { apiFetch } from "@/lib/apiClient";
-import type { AspectRatio, HyperframesProject, ProjectSummary, RenderQuality } from "../../cf-shared/hyperframes";
+import type { AspectRatio, HyperframesProject, ProjectSummary, RenderQuality, RenderServerHealth } from "../../cf-shared/hyperframes";
 
 export type { HyperframesProject, ProjectSummary, RenderQuality };
 
@@ -34,6 +34,8 @@ const corpoJson = (corpo: unknown): RequestInit => ({
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(corpo),
 });
+
+export const getRenderServerHealth = () => chamar<RenderServerHealth>("/health");
 
 export const listProjects = () => chamar<{ projects: ProjectSummary[] }>("/projects");
 
