@@ -156,7 +156,7 @@ describe("envio de vídeo em partes", () => {
     const partes = chamar.mock.calls.filter(([url]) => new URL(url, ORIGEM).searchParams.get("action") === "part");
     expect(partes).toHaveLength(2);
     expect(partes.every(([, init]) => init?.method === "POST")).toBe(true);
-    expect(partes[0][1]?.headers).toEqual(expect.objectContaining({ "Content-Type": "application/octet-stream" }));
+    expect(new Headers(partes[0][1]?.headers).get("content-type")).toBe("application/octet-stream");
   });
 
   it("aceita PUT de clientes antigos no endpoint", async () => {
