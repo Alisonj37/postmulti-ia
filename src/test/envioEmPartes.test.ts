@@ -204,4 +204,30 @@ describe("envio de vídeo em partes", () => {
     globalThis.fetch = vi.fn(async () => new Response("Serviço indisponível", { status: 503 }));
     await expect(enviarEmPartes(video(100))).rejects.toThrow("Erro 503 ao iniciar o envio");
   });
+
+  it("uma parte pendurada é abortada sem repetir mais três esperas de dois minutos", async () => {
+    const bucket = bucketFalso();
+    ligar(bucket);
+    const original = globalThis.fetch;
+    let signal: AbortSignal | undefined;
+    let tentativas = 0;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      if (String(input).includes("action=part")) {
+        tentativas++;
+        signal = init?.signal as AbortSignal;
+        return new Promise<Response>(() => {});
+      }
+      return original(input, init);
+    }) as typeof fetch;
+    vi.useFakeTimers();
+    try {
+      const resultado = expect(enviarEmPartes(video(100))).rejects.toThrow("dentro do prazo");
+      await vi.waitFor(() => expect(tentativas).toBe(1));
+      await vi.advanceTimersByTimeAsync(120_000);
+      await resultado;
+      expect(signal?.aborted).toBe(true);
+      expect(tentativas).toBe(1);
+      await vi.waitFor(() => expect(bucket.envios.size).toBe(0));
+    } finally { vi.useRealTimers(); }
+  });
 });
