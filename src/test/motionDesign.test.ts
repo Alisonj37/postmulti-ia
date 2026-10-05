@@ -8,7 +8,7 @@ const base = { title: "PostMulti IA", width: 1080, height: 1920, durationSeconds
 ] };
 describe("Motion Designer", () => {
   it("não deixa configurações ou respostas de IA injetarem CSS/script", () => {
-    const design = normalizeMotionDesign({ ...DEFAULT_MOTION_DESIGN, primary: '</style><script>alert(1)</script>', camera: 'zoomIn\");alert(1)', font: 'sans;url(x)', intensity: Infinity, titleScale: NaN });
+    const design = normalizeMotionDesign({ ...DEFAULT_MOTION_DESIGN, primary: '</style><script>alert(1)</script>', camera: 'zoomIn");alert(1)', font: 'sans;url(x)', intensity: Infinity, titleScale: NaN });
     expect(design.primary).toBe(DEFAULT_MOTION_DESIGN.primary);
     expect(design.camera).toBe(DEFAULT_MOTION_DESIGN.camera);
     expect(motionDesignCss(design)).not.toMatch(/<script>|alert\(|url\(/);

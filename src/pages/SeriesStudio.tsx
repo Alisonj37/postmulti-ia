@@ -339,7 +339,7 @@ export default function SeriesStudio() {
           })}>{t("series.montar")}</Button>
         </div>
         {project && <p className="text-sm text-muted-foreground">{t("series.montagemSalva", { serie: series.title, episodio: episode.title })}</p>}
-        {render && <div className="space-y-2"><AvisoServidorDeRender job={render} /><p role="status">{t("series.renderizacao")}: {render.status} {render.errorMessage || ""}</p>
+        {render && <div className="space-y-2"><AvisoServidorDeRender /><p role="status">{t("series.renderizacao")}: {render.status} {render.errorMessage || ""}</p>
           {["queued", "preparing", "rendering", "uploading"].includes(render.status) && <Button variant="outline" onClick={() => void run(async () => { setRender((await cancelRender(render.jobId)).job); })}>{t("series.cancelarRender")}</Button>}
           {render.outputUrl && <><video src={render.outputUrl} controls className="max-h-96" /><a className="underline" href={render.downloadUrl || render.outputUrl} target="_blank" rel="noreferrer">{t("series.baixarEpisodio")}</a></>}
         </div>}

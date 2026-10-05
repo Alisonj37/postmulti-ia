@@ -191,6 +191,25 @@ export const onRequest = async (context: {
   );
   const [recurso, id, acao] = partes;
 
+  // ── Saúde do renderer publicado. A URL pode ficar ausente em produção
+  // quando a fila faz o encaminhamento; nesse caso, não inventamos um estado.
+  if (request.method === "GET" && recurso === "health") {
+    const workerUrl = env.HYPERFRAMES_WORKER_URL?.trim().replace(/\/+$/, "");
+    if (!workerUrl) return json({ configured: false, available: false, version: null });
+
+    try {
+      const response = await fetchWithTimeout(`${workerUrl}/health`, { method: "GET" }, 5_000);
+      const health = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+      return json({
+        configured: true,
+        available: response.ok && health.ok === true,
+        version: typeof health.version === "string" ? health.version : null,
+      });
+    } catch {
+      return json({ configured: true, available: false, version: null });
+    }
+  }
+
   // ── Formatos: a tela precisa deles para montar o seletor.
   if (request.method === "GET" && recurso === "formats") {
     return json({

@@ -9,6 +9,7 @@
 // inevitavelmente divergiria do resultado e viraria mentira.
 
 import { buildHyperframesPreview } from "../../cf-shared/hyperframesPreview";
+import { mergeStudioProjectFiles, MAX_SOURCE_HTML_CHARS, restoreStudioProjectState } from "@/lib/hyperframesProject";
 import MotionDesignerPanel from "@/components/MotionDesignerPanel";
 import { normalizeMotionDesign, type MotionDesign } from "../../cf-shared/motionDesign";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -34,6 +35,7 @@ import {
   ArrowDown,
   Copy,
   Save,
+  Pause,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,7 +44,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import MediaLibraryPicker from "@/components/MediaLibraryPicker";
 import { toast } from "sonner";
-import { FORMATOS, type AspectRatio, type RenderQuality } from "../../cf-shared/hyperframes";
+import { FORMATOS, servidorAtualDeRenderPrecisaAtencao, type AspectRatio, type RenderQuality } from "../../cf-shared/hyperframes";
 import {
   SCENE_LAYOUTS,
   TEMPLATES,
@@ -94,6 +96,7 @@ import {
   listRenderJobs,
   listProjects,
   getProject,
+  getRenderServerHealth,
   cancelRender,
   requestRender,
   updateProject,
@@ -191,6 +194,13 @@ export default function HyperframesStudio() {
   const [bibliotecaCenaIndex, setBibliotecaCenaIndex] = useState<number | null>(null);
 
   const [projectId, setProjectId] = useState<string | null>(null);
+  const [projectFiles, setProjectFiles] = useState<Record<string, string>>({});
+  const [sourceEditing, setSourceEditing] = useState(false);
+  const [sourceHtml, setSourceHtml] = useState("");
+  const [previewMarkup, setPreviewMarkup] = useState("");
+  const [previewTime, setPreviewTime] = useState(0);
+  const [previewDuration, setPreviewDuration] = useState(0);
+  const [previewPlaying, setPreviewPlaying] = useState(true);
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [loadingProject, setLoadingProject] = useState(false);
   const [job, setJob] = useState<RenderJob | null>(null);
@@ -311,16 +321,43 @@ export default function HyperframesStudio() {
   );
 
   const studioSnapshot = useMemo(() => ({
-    version: 1, motionDesign, templateId, aspectRatio, duracao, script, scriptTopic, scriptProvider, researchScript,
+    version: 1, sourceEditing, motionDesign, templateId, aspectRatio, duracao, script, scriptTopic, scriptProvider, researchScript,
     title, subtitle, brand, cta, imageUrl, mediaType, mediaFit, layout, motion, transition, logoUrl,
     narrationUrl, narrationSeconds, musicUrl, climaMusica, voz, legendasCronometradas, captions, scenes,
     duracaoPorCena, modeloImagem, modeloVideo, cinema, elenco,
   }), [
-    motionDesign, templateId, aspectRatio, duracao, script, scriptTopic, scriptProvider, researchScript, title, subtitle,
+    sourceEditing, motionDesign, templateId, aspectRatio, duracao, script, scriptTopic, scriptProvider, researchScript, title, subtitle,
     brand, cta, imageUrl, mediaType, mediaFit, layout, motion, transition, logoUrl, narrationUrl,
     narrationSeconds, musicUrl, climaMusica, voz, legendasCronometradas, captions, scenes, duracaoPorCena,
     modeloImagem, modeloVideo, cinema, elenco,
   ]);
+
+  const sourceHtmlOverLimit = sourceEditing && sourceHtml.length > MAX_SOURCE_HTML_CHARS;
+  const podeRenderizar = sourceEditing
+    ? Boolean(sourceHtml.trim()) && !sourceHtmlOverLimit
+    : Boolean(scenes.length || imageUrl.trim());
+  const htmlForPreview = sourceEditing ? sourceHtml : composicao;
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setPreviewMarkup(htmlForPreview), sourceEditing ? 250 : 0);
+    return () => window.clearTimeout(timer);
+  }, [htmlForPreview, sourceEditing]);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.source !== iframeRef.current?.contentWindow) return;
+      const data = event.data as { type?: unknown; duration?: unknown; seconds?: unknown } | null;
+      if (data?.type === "hyperframes:ready" && typeof data.duration === "number" && Number.isFinite(data.duration)) {
+        setPreviewDuration(Math.max(0, data.duration));
+        setPreviewTime(0);
+      }
+      if (data?.type === "hyperframes:time" && typeof data.seconds === "number" && Number.isFinite(data.seconds)) {
+        setPreviewTime(Math.max(0, data.seconds));
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
 
   useEffect(() => {
     setAssetWarning(null);
@@ -352,6 +389,10 @@ export default function HyperframesStudio() {
   }, [imageUrl, mediaType, mediaFit, formato.width, formato.height, t]);
 
   const rodando = job ? VIVOS.includes(job.status) : false;
+
+  const enviarComandoParaPrevia = useCallback((type: string, seconds?: number) => {
+    iframeRef.current?.contentWindow?.postMessage({ type, seconds }, "*");
+  }, []);
 
   const updateScene = useCallback((index: number, patch: Partial<StudioScene>) => {
     setScenes((current) => current.map((scene, sceneIndex) => (sceneIndex === index ? { ...scene, ...patch } : scene)));
@@ -441,6 +482,7 @@ export default function HyperframesStudio() {
     if (typeof value.modeloVideo === "string") setModeloVideo(value.modeloVideo);
     if (value.cinema && typeof value.cinema === "object") setCinema(value.cinema as EscolhaDeCinema);
     if (value.elenco && typeof value.elenco === "object") setElenco(value.elenco as Elenco);
+    if (typeof value.sourceEditing === "boolean") setSourceEditing(value.sourceEditing);
   }, [setScenes]);
 
   const carregarProjeto = useCallback(async (id: string) => {
@@ -452,12 +494,14 @@ export default function HyperframesStudio() {
       setTitle(project.title);
       setTemplateId(project.templateId);
       setAspectRatio(project.aspectRatio);
-      const raw = project.files?.["studio-state.json"];
-      if (raw) aplicarSnapshot(JSON.parse(raw) as Record<string, unknown>);
-      else {
-        // Projeto criado fora do Studio (pelo MCP, antes de ele salvar o
-        // estado): sem isto a tela mantinha a duração do projeto anterior e
-        // mostrava 60 s para um vídeo de 30 s.
+      setProjectFiles(project.files || {});
+      const restored = restoreStudioProjectState(project.html, project.files);
+      setSourceHtml(restored.sourceHtml);
+      setSourceEditing(restored.sourceEditing);
+      if (restored.snapshot) aplicarSnapshot(restored.snapshot);
+      if (!restored.snapshot) {
+        // Projetos criados pela API/MCP abrem o HTML salvo diretamente para
+        // que o autosave nunca substitua uma composição externa pela padrão.
         const segundos = duracaoDoHtml(project.html);
         if (segundos > 0) setDuracao(Math.min(60, Math.max(2, Math.round(segundos))));
       }
@@ -470,8 +514,20 @@ export default function HyperframesStudio() {
   }, [aplicarSnapshot, t]);
 
   const salvarProjeto = useCallback(async (silencioso = false) => {
-    const dados = { title: title || t("hf.novoVideo"), templateId, aspectRatio, fps: 30, html: composicao, files: { "studio-state.json": JSON.stringify(studioSnapshot) } };
+    if (sourceEditing && sourceHtml.length > MAX_SOURCE_HTML_CHARS) {
+      throw new Error(t("hf.limiteHtml", { limite: MAX_SOURCE_HTML_CHARS.toLocaleString() }));
+    }
+    const files = mergeStudioProjectFiles(projectFiles, studioSnapshot);
+    const dados = {
+      title: title || t("hf.novoVideo"),
+      templateId,
+      aspectRatio,
+      fps: 30,
+      html: sourceEditing ? sourceHtml : composicao,
+      files,
+    };
     const { project } = projectId ? await updateProject(projectId, dados) : await createProject(dados);
+    // Auxiliary files are loaded with the project; saving must not restart autosave.
     setProjectId(project.id);
     setProjects((current) => [{ id: project.id, title: project.title, templateId: project.templateId, aspectRatio: project.aspectRatio, compositionVersion: project.compositionVersion, updatedAt: project.updatedAt }, ...current.filter((item) => item.id !== project.id)]);
     let recovery: { jobId?: string } = {};
@@ -479,7 +535,7 @@ export default function HyperframesStudio() {
     localStorage.setItem(RECOVERY_KEY, JSON.stringify({ projectId: project.id, jobId: recovery.jobId }));
     if (!silencioso) toast.success(t("hf.projetoSalvo"));
     return project;
-  }, [title, templateId, aspectRatio, composicao, studioSnapshot, projectId, t]);
+  }, [title, templateId, aspectRatio, composicao, sourceEditing, sourceHtml, projectFiles, studioSnapshot, projectId, t]);
 
   useEffect(() => {
     let active = true;
@@ -505,7 +561,7 @@ export default function HyperframesStudio() {
     if (!projectId) return;
     const timer = window.setTimeout(() => { void salvarProjeto(true).catch(() => undefined); }, 1800);
     return () => window.clearTimeout(timer);
-  }, [projectId, studioSnapshot, salvarProjeto]);
+  }, [projectId, studioSnapshot, sourceHtml, salvarProjeto]);
 
   useEffect(() => {
     if (!projectId && !job) return;
@@ -1106,8 +1162,17 @@ export default function HyperframesStudio() {
   const renderizar = useCallback(
     async (quality: RenderQuality) => {
       setEnviando(true);
-      setJob(null);
       try {
+        if (quality === "high") {
+          const health = await getRenderServerHealth().catch(() => null);
+          if (servidorAtualDeRenderPrecisaAtencao(health)) {
+            toast.error(health?.available
+              ? t("estudio.servidorDesatualizado")
+              : t("estudio.servidorIndisponivel"));
+            return;
+          }
+        }
+        setJob(null);
         // Salva composição e estado editável antes de renderizar.
         const project = await salvarProjeto(true);
 
@@ -1159,7 +1224,15 @@ export default function HyperframesStudio() {
             <Select
               value={projectId || "new"}
               onValueChange={(value) => {
-                if (value === "new") { setProjectId(null); setJob(null); setMotionDesign(null); return; }
+                if (value === "new") {
+                  setProjectId(null);
+                  setJob(null);
+                  setMotionDesign(null);
+                  setProjectFiles({});
+                  setSourceEditing(false);
+                  setSourceHtml("");
+                  return;
+                }
                 void carregarProjeto(value);
               }}
             >
@@ -1169,11 +1242,72 @@ export default function HyperframesStudio() {
                 {projects.map((project) => <SelectItem key={project.id} value={project.id}>{project.title}</SelectItem>)}
               </SelectContent>
             </Select>
-            <Button type="button" variant="outline" size="icon" title={t("hf.salvarProjeto")} disabled={loadingProject || enviando} onClick={() => void salvarProjeto(false)}>
+            <Button type="button" variant="outline" size="icon" title={t("hf.salvarProjeto")} disabled={loadingProject || enviando || sourceHtmlOverLimit} onClick={() => void salvarProjeto(false)}>
               {loadingProject ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
             </Button>
           </div>
 
+          <Button
+            type="button"
+            variant="outline"
+            className="w-full"
+            onClick={() => {
+              if (sourceEditing) {
+                if (window.confirm(t("hf.descartarHtml"))) setSourceEditing(false);
+              } else {
+                setSourceHtml(composicao);
+                setSourceEditing(true);
+              }
+            }}
+          >
+            {sourceEditing ? t("hf.editorVisual") : t("hf.editarHtml")}
+          </Button>
+
+          {sourceEditing ? (
+            <div className="space-y-3">
+              <div className="space-y-2">
+                <Label htmlFor="hf-project-name">{t("hf.nomeProjeto")}</Label>
+                <Input id="hf-project-name" value={title} onChange={(event) => setTitle(event.target.value)} />
+              </div>
+              <div className="space-y-2">
+                <Label>{t("series.formato")}</Label>
+                <Select value={aspectRatio} onValueChange={(value) => setAspectRatio(value as AspectRatio)}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {(Object.keys(FORMATOS) as AspectRatio[]).map((key) => (
+                      <SelectItem key={key} value={key}>{key} — {FORMATOS[key].width}×{FORMATOS[key].height}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">{formato.rotulo}</p>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="hf-html">{t("hf.codigoHtml")}</Label>
+                <p className="text-xs text-muted-foreground">{t("hf.editorHtmlAjuda")}</p>
+              </div>
+              <Textarea
+                id="hf-html"
+                value={sourceHtml}
+                onChange={(event) => setSourceHtml(event.target.value)}
+                rows={24}
+                spellCheck={false}
+                aria-invalid={sourceHtmlOverLimit}
+                className="min-h-[55vh] font-mono text-xs leading-relaxed"
+              />
+              <div className="flex justify-end text-xs text-muted-foreground">
+                {t("hf.caracteresHtml", {
+                  atual: sourceHtml.length.toLocaleString(),
+                  limite: MAX_SOURCE_HTML_CHARS.toLocaleString(),
+                })}
+              </div>
+              {sourceHtmlOverLimit && (
+                <p role="alert" className="text-xs text-destructive">
+                  {t("hf.limiteHtml", { limite: MAX_SOURCE_HTML_CHARS.toLocaleString() })}
+                </p>
+              )}
+            </div>
+          ) : (
+            <>
           <div className="grid grid-cols-[1fr_108px] gap-3">
             <div className="space-y-2">
               <Label>{t("series.formato")}</Label>
@@ -1887,6 +2021,9 @@ export default function HyperframesStudio() {
             )}
           </div>
 
+          </>
+          )}
+
           {/* Rascunho e final são trabalhos diferentes de propósito: durante a
               edição, pagar por qualidade de entrega é desperdício. */}
           <div className="sticky bottom-0 -mx-1 space-y-2 border-t border-border bg-background/95 px-1 pt-4 pb-1 backdrop-blur">
@@ -1894,7 +2031,7 @@ export default function HyperframesStudio() {
                 template vai renderizar depois de crescer para caber a fala.
                 Avisar sobre o número do seletor seria avisar sobre um vídeo
                 que não existe. */}
-            {custoDoRender.vaiAvisar && (
+            {!sourceEditing && custoDoRender.vaiAvisar && (
               <div
                 className={`rounded-md border p-2 text-xs ${
                   custoDoRender.passaDoPrazo
@@ -1915,14 +2052,14 @@ export default function HyperframesStudio() {
             )}
             <div className="flex items-center justify-between">
               <p className="text-sm font-semibold text-foreground">{t("hf.passo4")}</p>
-              {!scenes.length && !imageUrl.trim() && <span className="text-xs text-muted-foreground">{t("hf.crieCenas")}</span>}
+              {!sourceEditing && !scenes.length && !imageUrl.trim() && <span className="text-xs text-muted-foreground">{t("hf.crieCenas")}</span>}
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <Button variant="outline" disabled={enviando || rodando || (!scenes.length && !imageUrl.trim())} onClick={() => void renderizar("draft")}>
+              <Button variant="outline" disabled={enviando || rodando || !podeRenderizar} onClick={() => void renderizar("draft")}>
                 {enviando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4 mr-1" />}
                 {t("hf.rascunho")}
               </Button>
-              <Button disabled={enviando || rodando || (!scenes.length && !imageUrl.trim())} onClick={() => void renderizar("high")}>
+              <Button disabled={enviando || rodando || !podeRenderizar} onClick={() => void renderizar("high")}>
                 {enviando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Film className="w-4 h-4 mr-1" />}
                 {t("hf.renderFinal")}
               </Button>
@@ -1941,7 +2078,7 @@ export default function HyperframesStudio() {
               <Button type="button" size="sm" variant="outline" onClick={() => { setPollError(null); setPollAttempt((current) => current + 1); }}>{t("hf.tentarDeNovo")}</Button>
             </div>
           )}
-          {job && <AvisoServidorDeRender job={job} />}
+          <AvisoServidorDeRender />
           {job && <EstadoDoRender job={job} titulo={title} />}
         </div>
       </div>
@@ -1953,12 +2090,66 @@ export default function HyperframesStudio() {
             <p className="text-sm font-semibold text-foreground">{t("hf.previaAoVivo")}</p>
             <p className="text-xs text-muted-foreground">{t("hf.previaDescricao")}</p>
           </div>
-          <span className="rounded-full bg-background px-3 py-1 text-xs text-muted-foreground shadow-sm">{aspectRatio} · {duracao}s</span>
+          <span className="rounded-full bg-background px-3 py-1 text-xs text-muted-foreground shadow-sm">{aspectRatio} · {sourceEditing ? (previewDuration || duracaoDoHtml(sourceHtml) || duracao) : duracao}s</span>
         </div>
-        {script.trim() || imageUrl.trim() || scenes.length ? (
-          <div className="mx-auto bg-black rounded-xl overflow-hidden shadow-2xl ring-1 ring-black/10" style={{ width: "min(100%, 360px)", aspectRatio: `${formato.width} / ${formato.height}` }}>
-            <iframe ref={iframeRef} title={t("hf.previa")} srcDoc={buildHyperframesPreview(composicao)} sandbox="allow-scripts" className="border-0 origin-top-left" style={{ width: formato.width, height: formato.height, transform: `scale(${360 / formato.width})` }} />
+        {htmlForPreview.trim() || script.trim() || imageUrl.trim() || scenes.length ? (
+          <>
+          <div className="mx-auto flex max-w-xl items-center gap-3 pb-3">
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              aria-label={previewPlaying ? t("hf.pausarPrevia") : t("hf.reproduzirPrevia")}
+              title={previewPlaying ? t("hf.pausarPrevia") : t("hf.reproduzirPrevia")}
+              disabled={!previewDuration}
+              onClick={() => {
+                const nextPlaying = !previewPlaying;
+                setPreviewPlaying(nextPlaying);
+                enviarComandoParaPrevia(nextPlaying ? "hyperframes:play" : "hyperframes:pause");
+              }}
+            >
+              {previewPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+            </Button>
+            <input
+              type="range"
+              min={0}
+              max={previewDuration || 1}
+              step={0.05}
+              value={Math.min(previewTime, previewDuration || 0)}
+              aria-label={t("hf.previa")}
+              disabled={!previewDuration}
+              className="min-w-0 flex-1 accent-primary"
+              onChange={(event) => {
+                const seconds = Number(event.target.value);
+                setPreviewTime(seconds);
+                setPreviewPlaying(false);
+                enviarComandoParaPrevia("hyperframes:seek", seconds);
+              }}
+            />
+            <span className="w-24 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+              {formatPreviewTime(previewTime)} / {formatPreviewTime(previewDuration)}
+            </span>
           </div>
+          <div className="mx-auto bg-black rounded-xl overflow-hidden shadow-2xl ring-1 ring-black/10" style={{ width: "min(100%, 360px)", aspectRatio: `${formato.width} / ${formato.height}` }}>
+            <iframe
+              ref={iframeRef}
+              title={t("hf.previa")}
+              srcDoc={buildHyperframesPreview(previewMarkup)}
+              sandbox="allow-scripts"
+              onLoad={() => {
+                setPreviewDuration(0);
+                setPreviewTime(0);
+                setPreviewPlaying(true);
+                iframeRef.current?.contentWindow?.postMessage({ type: "hyperframes:connect" }, "*");
+              }}
+              className="border-0 origin-top-left"
+              style={{ width: formato.width, height: formato.height, transform: `scale(${360 / formato.width})` }}
+            />
+          </div>
+          {!previewDuration && (
+            <p className="mx-auto max-w-xl pt-2 text-xs text-muted-foreground">{t("hf.timelineIndisponivel")}</p>
+          )}
+          </>
         ) : (
           <div className="mx-auto flex min-h-[440px] max-w-md flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-background/70 p-8 text-center shadow-sm">
             <div className="mb-4 rounded-2xl bg-primary/10 p-4 text-primary"><Film className="h-7 w-7" /></div>
@@ -2086,6 +2277,11 @@ function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
       </p>
     </div>
   );
+}
+
+function formatPreviewTime(seconds: number): string {
+  const value = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+  return `${value.toFixed(1)}s`;
 }
 
 function formatBytes(bytes: number | null | undefined): string {

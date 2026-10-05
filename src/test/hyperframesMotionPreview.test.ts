@@ -12,10 +12,12 @@ describe("prévia animada do Motion Designer", () => {
     const preview = buildHyperframesPreview(html);
     expect(preview).toContain('src="/vendor/gsap-3.13.0.min.js"');
     expect(preview).not.toContain('src="./gsap.min.js"');
+    expect(preview).toContain("hyperframes:seek");
+    expect(preview).toContain("hyperframes:connect");
     const gsap = readFileSync(new NodeURL("../../public/vendor/gsap-3.13.0.min.js", import.meta.url), "utf8");
     const dom = new JSDOM(preview.replace('<script src="/vendor/gsap-3.13.0.min.js"></script>', () => `<script>${gsap}</script>`), { runScripts: "dangerously", pretendToBeVisual: true });
     try {
-      const timeline = (dom.window as unknown as { __timelines: { main: { pause(): void; seek(time: number): void; duration(): number } } }).__timelines.main;
+      const timeline = (dom.window as unknown as { __timelines: { main: { pause(): void; seek(time: number): void; duration(): number; time(): number } } }).__timelines.main;
       timeline.pause();
       expect(timeline.duration()).toBe(10);
       timeline.seek(0.001);
@@ -25,6 +27,12 @@ describe("prévia animada do Motion Designer", () => {
       expect(dom.window.getComputedStyle(dom.window.document.querySelector(".hf-brand")!).color).toBe("rgb(0, 255, 0)");
       timeline.seek(9.9);
       expect(dom.window.getComputedStyle(dom.window.document.querySelector("#hf-scene-3")!).opacity).toBe("1");
+      const message = new dom.window.MessageEvent("message", {
+        data: { type: "hyperframes:seek", seconds: 4 },
+        source: dom.window as unknown as MessageEventSource,
+      });
+      dom.window.dispatchEvent(message);
+      expect(timeline.time()).toBeCloseTo(4, 1);
     } finally { dom.window.close(); }
   });
 });

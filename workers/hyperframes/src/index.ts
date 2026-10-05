@@ -10,7 +10,7 @@
 
 export { RenderJob } from "./RenderJob.js";
 
-import { PROGRESS, scopedJobKey, scopedKey, type RenderJobRecord } from "./types.js";
+import { PROGRESS, scopedJobKey, scopedKey, VERSAO_DO_SERVIDOR_DE_RENDER, type RenderJobRecord } from "./types.js";
 
 export interface Env {
   RENDER_JOB: DurableObjectNamespace;
@@ -48,7 +48,7 @@ const worker = {
     // /health é a única rota aberta: serve para o deploy saber que o Worker
     // subiu, e não expõe nem revela nada.
     if (request.method === "GET" && url.pathname === "/health") {
-      return json({ ok: true });
+      return json({ ok: true, version: VERSAO_DO_SERVIDOR_DE_RENDER });
     }
 
     if (!autorizado(request, env)) return json({ error: "Não autorizado" }, 401);

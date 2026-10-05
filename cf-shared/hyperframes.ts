@@ -67,9 +67,22 @@ export interface HyperframesProject {
  *
  * Igual à de workers/hyperframes/src/types.ts — um teste confere. O servidor
  * grava a dele em cada render (`workerVersion`); quando falta ou é outra, o
- * servidor publicado está atrasado em relação à tela, e o Estúdio avisa.
+ * estado do job fica para compatibilidade; o Estúdio compara a saúde do Worker atual.
  */
-export const VERSAO_DO_SERVIDOR_DE_RENDER = "2026-09-27";
+export const VERSAO_DO_SERVIDOR_DE_RENDER = "2026-10-03";
+
+export interface RenderServerHealth {
+  configured: boolean;
+  available: boolean;
+  version: string | null;
+}
+
+/** Historical job versions do not describe the worker that is live now. */
+export function servidorAtualDeRenderPrecisaAtencao(
+  health: RenderServerHealth | null | undefined,
+): boolean {
+  return health?.configured === true && (!health.available || health.version !== VERSAO_DO_SERVIDOR_DE_RENDER);
+}
 
 export function servidorDeRenderDesatualizado(job: { workerVersion?: unknown } | null | undefined): boolean {
   if (!job) return false;

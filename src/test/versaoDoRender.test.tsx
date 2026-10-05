@@ -1,17 +1,21 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import AvisoServidorDeRender from "@/components/AvisoServidorDeRender";
-import { VERSAO_DO_SERVIDOR_DE_RENDER, servidorDeRenderDesatualizado } from "../../cf-shared/hyperframes";
+import { getRenderServerHealth } from "@/services/hyperframesService";
+import {
+  VERSAO_DO_SERVIDOR_DE_RENDER,
+  servidorAtualDeRenderPrecisaAtencao,
+  servidorDeRenderDesatualizado,
+} from "../../cf-shared/hyperframes";
 
-// SERVIDOR DE RENDER ATRASADO NÃO PODE SER SILENCIOSO.
-//
-// Em 2026-09 a tela foi ao ar e o servidor de render ficou duas semanas sem
-// publicar: os vídeos em qualidade alta morriam em 92% e ninguém sabia por
-// quê. Agora o servidor grava a própria versão em cada render e a tela avisa.
+vi.mock("@/services/hyperframesService", () => ({ getRenderServerHealth: vi.fn() }));
+const getHealth = vi.mocked(getRenderServerHealth);
 
 describe("versão do servidor de render", () => {
-  it("a tela e o servidor esperam a MESMA versão", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("a tela e o servidor esperam a mesma versão", () => {
     const tipos = readFileSync("workers/hyperframes/src/types.ts", "utf-8");
     const doServidor = /VERSAO_DO_SERVIDOR_DE_RENDER = "([^"]+)"/.exec(tipos)?.[1];
     expect(doServidor).toBe(VERSAO_DO_SERVIDOR_DE_RENDER);
@@ -22,17 +26,37 @@ describe("versão do servidor de render", () => {
     expect(job).toContain("workerVersion: VERSAO_DO_SERVIDOR_DE_RENDER");
   });
 
-  it("render sem versão (servidor antigo) ou com outra versão é desatualizado", () => {
+  it("reconhece job histórico sem inferir a versão atual do worker", () => {
     expect(servidorDeRenderDesatualizado({})).toBe(true);
     expect(servidorDeRenderDesatualizado({ workerVersion: "2026-01-01" })).toBe(true);
     expect(servidorDeRenderDesatualizado({ workerVersion: VERSAO_DO_SERVIDOR_DE_RENDER })).toBe(false);
     expect(servidorDeRenderDesatualizado(null)).toBe(false);
   });
 
-  it("o aviso aparece só quando o servidor está atrasado", () => {
-    const { rerender } = render(<AvisoServidorDeRender job={{}} />);
-    expect(screen.getByRole("alert").textContent).toContain("92%");
-    rerender(<AvisoServidorDeRender job={{ workerVersion: VERSAO_DO_SERVIDOR_DE_RENDER }} />);
-    expect(screen.queryByRole("alert")).toBeNull();
+  it("avisa quando a instância ativa está atrasada ou indisponível", () => {
+    expect(servidorAtualDeRenderPrecisaAtencao({ configured: true, available: true, version: "2026-01-01" })).toBe(true);
+    expect(servidorAtualDeRenderPrecisaAtencao({ configured: true, available: false, version: null })).toBe(true);
+    expect(servidorAtualDeRenderPrecisaAtencao({ configured: false, available: false, version: null })).toBe(false);
+    expect(servidorAtualDeRenderPrecisaAtencao({
+      configured: true,
+      available: true,
+      version: VERSAO_DO_SERVIDOR_DE_RENDER,
+    })).toBe(false);
+  });
+
+  it("não dá falso positivo por causa de um render antigo quando o worker atual está atualizado", async () => {
+    getHealth.mockResolvedValue({
+      configured: true,
+      available: true,
+      version: VERSAO_DO_SERVIDOR_DE_RENDER,
+    });
+    render(<AvisoServidorDeRender />);
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
+
+  it("mostra a falha real quando o endpoint configurado do worker não responde", async () => {
+    getHealth.mockResolvedValue({ configured: true, available: false, version: null });
+    render(<AvisoServidorDeRender />);
+    expect(await screen.findByRole("alert")).not.toBeNull();
   });
 });
