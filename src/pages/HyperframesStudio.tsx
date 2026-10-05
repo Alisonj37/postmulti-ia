@@ -527,7 +527,7 @@ export default function HyperframesStudio() {
       files,
     };
     const { project } = projectId ? await updateProject(projectId, dados) : await createProject(dados);
-    setProjectFiles(project.files || files);
+    // Auxiliary files are loaded with the project; saving must not restart autosave.
     setProjectId(project.id);
     setProjects((current) => [{ id: project.id, title: project.title, templateId: project.templateId, aspectRatio: project.aspectRatio, compositionVersion: project.compositionVersion, updatedAt: project.updatedAt }, ...current.filter((item) => item.id !== project.id)]);
     let recovery: { jobId?: string } = {};
