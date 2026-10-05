@@ -30,7 +30,7 @@ async function pedir(input: string, init: RequestInit, prazoMs: number): Promise
   let timer: ReturnType<typeof setTimeout> | undefined;
   const expirou = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
-      reject(new FalhaDeEnvio("O envio não recebeu resposta dentro do prazo. A conexão ou o servidor podem estar indisponíveis."));
+      reject(new FalhaDeEnvio("O envio não recebeu resposta dentro do prazo. A conexão ou o servidor podem estar indisponíveis.", false));
       controller.abort();
     }, prazoMs);
   });
