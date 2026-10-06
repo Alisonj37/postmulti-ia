@@ -219,6 +219,7 @@ export default function HyperframesStudio() {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const bytePlusCancelRef = useRef(false);
   const bytePlusResumeRef = useRef(new Set<string>());
+  const projectEpochRef = useRef(0);
 
   const formato = FORMATOS[aspectRatio];
   // A linha do tempo aceita no máximo dez cenas. Para 60 segundos, o padrão
@@ -348,7 +349,7 @@ export default function HyperframesStudio() {
     try { return validateMotionComposition(JSON.parse(projectFiles[MOTION_COMPOSITION_FILE]), { assets: motionDraft.assets, durationSeconds: duracao }); }
     catch { return null; }
   }, [sourceEditing, projectFiles, motionDraft.assets, duracao]);
-  const motionRevision = JSON.stringify([projectId, aspectRatio, duracao, htmlForPreview, motionDraft.assets, motionDesign, narrationUrl, musicUrl]);
+  const motionRevision = JSON.stringify([projectEpochRef.current, projectId, aspectRatio, duracao, htmlForPreview, motionDraft.assets, motionDesign, narrationUrl, musicUrl]);
   const applyGeneratedMotion = (result: GeneratedMotion) => {
     setPreviousMotion({ html: htmlForPreview, editing: sourceEditing, files: projectFiles, title, aspectRatio, duration: duracao });
     setSourceHtml(result.html);
@@ -525,11 +526,13 @@ export default function HyperframesStudio() {
   }, [setScenes]);
 
   const carregarProjeto = useCallback(async (id: string) => {
+    const epoch = ++projectEpochRef.current;
     setLoadingProject(true);
     setPreviousMotion(null); setPreviewError(null);
     setMotionDraft({ prompt: "", provider: "openai", model: "", assets: [] });
     try {
       const { project } = await getProject(id);
+      if (epoch !== projectEpochRef.current) return;
       setProjectId(project.id);
       setMotionDesign(null);
       setTitle(project.title);
@@ -550,11 +553,12 @@ export default function HyperframesStudio() {
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("hf.erroAbrirProjeto"));
     } finally {
-      setLoadingProject(false);
+      if (epoch === projectEpochRef.current) setLoadingProject(false);
     }
   }, [aplicarSnapshot, t]);
 
   const salvarProjeto = useCallback(async (silencioso = false) => {
+    const epoch = projectEpochRef.current;
     if (sourceEditing && sourceHtml.length > MAX_SOURCE_HTML_CHARS) {
       throw new Error(t("hf.limiteHtml", { limite: MAX_SOURCE_HTML_CHARS.toLocaleString() }));
     }
@@ -568,6 +572,7 @@ export default function HyperframesStudio() {
       files,
     };
     const { project } = projectId ? await updateProject(projectId, dados) : await createProject(dados);
+    if (epoch !== projectEpochRef.current) return project;
     // Auxiliary files are loaded with the project; saving must not restart autosave.
     setProjectId(project.id);
     setProjects((current) => [{ id: project.id, title: project.title, templateId: project.templateId, aspectRatio: project.aspectRatio, compositionVersion: project.compositionVersion, updatedAt: project.updatedAt }, ...current.filter((item) => item.id !== project.id)]);
@@ -1266,6 +1271,7 @@ export default function HyperframesStudio() {
               value={projectId || "new"}
               onValueChange={(value) => {
                 if (value === "new") {
+                  projectEpochRef.current++;
                   setProjectId(null);
                   setJob(null);
                   setMotionDesign(null);

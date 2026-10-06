@@ -24,6 +24,17 @@ function stubProviders(handler: (url: string) => { status?: number; content?: st
 }
 
 describe("generateServerText", () => {
+  it("aborta a geração sem repetir chamadas depois do limite de tempo", async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn(async (_url: string, options: RequestInit) => {
+      expect(options.signal).toBe(controller.signal);
+      controller.abort();
+      throw new DOMException("Aborted", "AbortError");
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(generateServerText({ openai: "test" }, "motion", 14000, "low", "openai", controller.signal)).rejects.toThrow("limite de tempo");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
   it("usa o OpenRouter primeiro — é roteador e não quebra quando um modelo sai do ar", async () => {
     const calls = stubProviders(() => ({ content: "texto gerado" }));
     const out = await generateServerText({ openrouter: "or-key", openai: "oa-key" }, "prompt");
