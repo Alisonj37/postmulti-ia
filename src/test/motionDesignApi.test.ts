@@ -66,8 +66,8 @@ describe("perfis de movimento", () => {
     await kv.put("c:a:api_keys", JSON.stringify({ openrouter: "account-a-router", openai: "account-a-openai" }));
     vi.mocked(generateServerText).mockResolvedValue(JSON.stringify(composition));
     const response = await request("a", { ...input, model: "anthropic/claude-sonnet-4.5" });
-    expect(response.status).toBe(200);
     const data = await response.json();
+    expect(response.status, JSON.stringify(data)).toBe(200);
     expect(data.html).toContain('id="md-title"');
     expect(data.html).toContain('data-duration="30"');
     expect(data.html).not.toContain("account-a-router");

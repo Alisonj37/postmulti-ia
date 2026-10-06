@@ -38,7 +38,11 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
         const keys = JSON.parse(await kv.get("api_keys") || "{}") as { openai?: string; openrouter?: string };
         if (!keys[provider]) return json({ error: `Configure a chave ${provider === "openai" ? "OpenAI" : "OpenRouter"} em Configurações.` }, 400);
         input.style = body.style ? normalizeMotionDesign(body.style) : null;
-        const result = await generateServerText({ [provider]: keys[provider], model }, motionCompositionPrompt(input), 14000, "low", provider, AbortSignal.timeout(120_000));
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 120_000);
+        let result: string;
+        try { result = await generateServerText({ [provider]: keys[provider], model }, motionCompositionPrompt(input), 14000, "low", provider, controller.signal); }
+        finally { clearTimeout(timer); }
         const composition = parseMotionComposition(result, input);
         return json({ composition, html: buildMotionComposition(composition, input), provider, model, aspectRatio: input.aspectRatio, durationSeconds: input.durationSeconds });
       }
