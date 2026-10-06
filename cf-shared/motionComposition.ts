@@ -71,7 +71,8 @@ export function normalizeMotionRequest(body: Record<string, unknown>): MotionCom
 }
 
 function checkResources(value: string, allowed: Set<string>) {
-  if (/\\|<|>|@import|@font-face|@keyframes|expression\s*\(|random\s*\(|(?:animation|transition)(?:-[\w-]+)?\s*:/i.test(value)) fail("use apenas CSS estático; anime os elementos na timeline.");
+  const declarations = value.replace(/\/\*[\s\S]*?\*\//g, "");
+  if (/\\|<|>|@import|@font-face|@keyframes|expression\s*\(|random\s*\(/i.test(value) || /(?:^|[;{])\s*(?:-[a-z]+-)?(?:animation|transition)(?:-[\w-]+)?\s*:/i.test(declarations)) fail("use apenas CSS estático; anime os elementos na timeline.");
   for (const match of value.matchAll(/url\(\s*(["']?)(.*?)\1\s*\)/gi)) {
     const url = match[2].trim();
     if (!/^#md-[\w-]+$/.test(url) && !allowed.has(url)) fail("o CSS usa uma mídia que não foi fornecida.");

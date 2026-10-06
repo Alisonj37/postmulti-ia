@@ -74,9 +74,12 @@ describe("composição completa de motion", () => {
     expect(() => validateMotionComposition({ ...spec, timeline: [tween] }, request)).toThrow();
   });
   it("recusa animações CSS que continuariam rodando entre saltos na timeline", () => {
-    for (const css of ['#md-title{animation-name:pulse;animation-duration:1s}', '#md-title{transition-property:transform;transition-duration:1s}']) {
+    for (const css of ['#md-title{animation-name:pulse;animation-duration:1s}', '#md-title{transition-property:transform;transition-duration:1s}', '#md-title{/* movimento */-webkit-animation:spin 1s}']) {
       expect(() => validateMotionComposition({ ...spec, css }, request)).toThrow("CSS estático");
     }
+  });
+  it("permite classes de transição e pseudo-elementos que desenham formas estáticas", () => {
+    expect(() => validateMotionComposition({ ...spec, css: '.md-transition::before{content:"";background:#fff}' }, request)).not.toThrow();
   });
   it("aceita as referências explícitas e mantém o resultado independente de scripts externos", () => {
     const input = { ...request, assets: [{ name: "Tela real", url: "https://cdn.example.com/app.png", kind: "image" as const }] };
