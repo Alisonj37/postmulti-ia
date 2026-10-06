@@ -528,11 +528,11 @@ export default function HyperframesStudio() {
   const carregarProjeto = useCallback(async (id: string) => {
     const epoch = ++projectEpochRef.current;
     setLoadingProject(true);
-    setPreviousMotion(null); setPreviewError(null);
-    setMotionDraft({ prompt: "", provider: "openai", model: "", assets: [] });
     try {
       const { project } = await getProject(id);
       if (epoch !== projectEpochRef.current) return;
+      setPreviousMotion(null); setPreviewError(null);
+      setMotionDraft({ prompt: "", provider: "openai", model: "", assets: [] });
       setProjectId(project.id);
       setMotionDesign(null);
       setTitle(project.title);
