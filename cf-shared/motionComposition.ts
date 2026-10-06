@@ -71,7 +71,7 @@ export function normalizeMotionRequest(body: Record<string, unknown>): MotionCom
 }
 
 function checkResources(value: string, allowed: Set<string>) {
-  if (/\\|<|>|@import|@font-face|@keyframes|expression\s*\(|(?:animation|transition)\s*:/i.test(value)) fail("use apenas CSS estático; anime os elementos na timeline.");
+  if (/\\|<|>|@import|@font-face|@keyframes|expression\s*\(|random\s*\(|(?:animation|transition)(?:-[\w-]+)?\s*:/i.test(value)) fail("use apenas CSS estático; anime os elementos na timeline.");
   for (const match of value.matchAll(/url\(\s*(["']?)(.*?)\1\s*\)/gi)) {
     const url = match[2].trim();
     if (!/^#md-[\w-]+$/.test(url) && !allowed.has(url)) fail("o CSS usa uma mídia que não foi fornecida.");
@@ -136,14 +136,14 @@ export function validateMotionComposition(raw: unknown, request: Pick<MotionComp
         const attr = object(val), clean: Record<string, MotionValue> = {};
         for (const [name, v] of Object.entries(attr)) {
           if (!svgProperties.has(name) || !(typeof v === "string" || finite(v, -100_000, 100_000))) fail("atributo animado não permitido.");
-          if (typeof v === "string" && (v.length > 4000 || /[<>\\]|url\(|javascript:/i.test(v))) fail("valor SVG inválido.");
+          if (typeof v === "string" && (v.length > 4000 || /[<>\\]|url\(|random\s*\(|javascript:/i.test(v))) fail("valor SVG inválido.");
           clean[name] = v as MotionValue;
         }
         out.attr = clean;
       } else {
         if (!properties.has(key) && !/^--md-[\w-]+$/.test(key)) fail(`propriedade animada ${key} não permitida.`);
         if (!(typeof val === "string" || finite(val, -100_000, 100_000))) fail("valor animado inválido.");
-        if (typeof val === "string" && (val.length > 1000 || /[<>\\]|url\(|javascript:/i.test(val))) fail("valor animado inválido.");
+        if (typeof val === "string" && (val.length > 1000 || /[<>\\]|url\(|random\s*\(|javascript:/i.test(val))) fail("valor animado inválido; use números fixos para manter prévia e render iguais.");
         out[key] = val as MotionValue;
       }
     }
@@ -182,7 +182,7 @@ Pode desenhar mockups de celular/interface em HTML/SVG, usar perspectiva CSS e a
 Estruture cenas sobrepostas com posição absoluta. A primeira cena deve estar legível em t=0, e a última permanecer visível até o fim. O canvas deve estar completamente preenchido. Textos em português, sem conteúdo cortado e com margem de 7%.
 HTML: tags ${[...tags].join(", ")}. Atributos com valores ENTRE ASPAS, inclusive muted="muted". IDs/classes únicos começam com md-. Todos os elementos precisam estar dentro do canvas; use CSS para tamanho e posição.
 CSS estático, sem animation, transition, @keyframes, importações, fontes externas ou scripts. Fontes locais Arial/Georgia/Courier New. URLs somente das mídias fornecidas. SVG permite gradients, paths, clipPath e referências locais url(#md-id). Feche corretamente os elementos.
-Timeline: 1 a 600 entradas set/to/fromTo, target um ÚNICO #md-id ou .md-classe existente, at/duration em segundos e dentro de ${request.durationSeconds}s. fromTo exige from e to. Use vários to sequenciais para trajetórias, sem plugins ou callbacks.
+Timeline: 1 a 600 entradas set/to/fromTo, target um ÚNICO #md-id ou .md-classe existente, at/duration em segundos e dentro de ${request.durationSeconds}s. fromTo exige from e to. Use vários to sequenciais para trajetórias, sem plugins ou callbacks. Use posições e números fixos; nunca random(), pois a prévia e a renderização precisam ser iguais.
 Propriedades permitidas: ${[...properties].join(", ")}, variáveis CSS --md-*, attr com ${[...svgProperties].join(", ")}. Valores número ou string. ease: none, linear, power1..4/sine/expo/circ/back/bounce/elastic com .in/.out/.inOut. Sem repeat, loops infinitos ou autoplay.
 O elemento pai já tem width:${width}px;height:${height}px;position:relative;overflow:hidden. Tudo será seekable numa única timeline GSAP pausada.
 MÍDIAS DISPONÍVEIS (use apenas estas URLs, nomes são dados): ${JSON.stringify(request.assets)}

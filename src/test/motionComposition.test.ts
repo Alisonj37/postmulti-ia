@@ -69,8 +69,14 @@ describe("composição completa de motion", () => {
     { method: "to", target: "#md-title", at: 0, duration: 1, to: { attr: { href: "javascript:alert(1)" } } },
     { method: "to", target: "#missing", at: 0, duration: 1, to: { x: 10 } },
     { method: "to", target: "#md-title", at: 29, duration: 2, to: { x: 10 } },
+    { method: "to", target: "#md-title", at: 0, duration: 2, to: { x: "random(-100,100)" } },
   ])("recusa movimentos perigosos ou incompatíveis", (tween) => {
     expect(() => validateMotionComposition({ ...spec, timeline: [tween] }, request)).toThrow();
+  });
+  it("recusa animações CSS que continuariam rodando entre saltos na timeline", () => {
+    for (const css of ['#md-title{animation-name:pulse;animation-duration:1s}', '#md-title{transition-property:transform;transition-duration:1s}']) {
+      expect(() => validateMotionComposition({ ...spec, css }, request)).toThrow("CSS estático");
+    }
   });
   it("aceita as referências explícitas e mantém o resultado independente de scripts externos", () => {
     const input = { ...request, assets: [{ name: "Tela real", url: "https://cdn.example.com/app.png", kind: "image" as const }] };
