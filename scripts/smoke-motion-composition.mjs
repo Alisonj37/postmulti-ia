@@ -70,7 +70,7 @@ try {
   await page.evaluate((doc) => { const iframe = document.createElement("iframe"); iframe.sandbox = "allow-scripts"; iframe.srcdoc = doc; document.body.appendChild(iframe); }, buildHyperframesPreview(html));
   const handle = await page.locator("iframe").elementHandle();
   const child = await handle.contentFrame();
-  await child.waitForFunction(() => window.__timelines?.main, null, { timeout: 15_000, polling: 100 });
+  await child.waitForFunction(() => Boolean(window.__timelines?.main), null, { timeout: 15_000, polling: 100 });
   assert.equal(await child.evaluate(() => window.__timelines.main.duration()), 30);
   assert.equal(await child.evaluate(() => { try { return parent.document.cookie; } catch { return "isolated"; } }), "isolated");
   assert.equal(await child.evaluate(() => { try { return localStorage.getItem("auth"); } catch { return "isolated"; } }), "isolated");
