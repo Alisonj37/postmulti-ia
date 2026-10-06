@@ -54,11 +54,11 @@ try {
   assert.equal(await page.evaluate(() => window.__timelines.main.duration()), 30);
   assert.equal(await page.evaluate(() => window.__motionCompositionError), undefined);
   for (const time of [0, 5, 10, 15, 23, 29]) {
-    await page.evaluate((t) => window.__timelines.main.pause().seek(t), time);
+    await page.evaluate((t) => { window.__timelines.main.pause().seek(t); }, time);
     await page.screenshot({ path: path.join(output, `frame-${time}.png`) });
   }
   assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById("md-close")).opacity), "1");
-  await page.evaluate(() => window.__timelines.main.pause().seek(10));
+  await page.evaluate(() => { window.__timelines.main.pause().seek(10); });
   const forward = await page.screenshot();
   await page.evaluate(() => { window.__timelines.main.seek(29).seek(0).seek(10); });
   assert.deepEqual(await page.screenshot(), forward, "Reverse seek changed the captured frame");
