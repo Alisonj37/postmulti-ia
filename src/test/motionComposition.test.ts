@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { buildMotionComposition, motionCompositionPrompt, normalizeMotionRequest, parseMotionComposition, validateMotionComposition, type MotionCompositionRequest } from "../../cf-shared/motionComposition";
 import { buildHyperframesPreview } from "../../cf-shared/hyperframesPreview";
+import { mergeStudioProjectFiles, restoreStudioProjectState } from "../lib/hyperframesProject";
+import { MOTION_COMPOSITION_FILE } from "../../cf-shared/motionComposition";
 
 const request: MotionCompositionRequest = { prompt: "Crie um anúncio com linhas e um celular", aspectRatio: "9:16", durationSeconds: 30, assets: [] };
 const spec = {
@@ -15,6 +17,16 @@ const spec = {
   ],
 };
 describe("composição completa de motion", () => {
+  it("reabre o HTML gerado e o briefing sem cair no template visual", () => {
+    const composition = validateMotionComposition(spec, request);
+    const html = buildMotionComposition(composition, request);
+    const files = mergeStudioProjectFiles({ [MOTION_COMPOSITION_FILE]: JSON.stringify(composition) }, { version: 1, sourceEditing: true, motionDraft: { prompt: request.prompt, assets: [] } });
+    const restored = restoreStudioProjectState(html, files);
+    expect(restored.sourceEditing).toBe(true);
+    expect(restored.sourceHtml).toBe(html);
+    expect(restored.snapshot?.motionDraft).toMatchObject({ prompt: request.prompt });
+    expect(buildMotionComposition(validateMotionComposition(JSON.parse(files[MOTION_COMPOSITION_FILE]), request), request)).toBe(html);
+  });
   it("preserva o layout original, SVG e movimentos por elemento", () => {
     const composition = parseMotionComposition(JSON.stringify(spec), request);
     const html = buildMotionComposition(composition, request);

@@ -203,8 +203,9 @@ export function buildMotionComposition(spec: MotionComposition, request: MotionC
 <html><head><meta charset="UTF-8"><meta name="viewport" content="width=${width}, height=${height}">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'self' https: http:; style-src 'unsafe-inline'; img-src https:; media-src https:; connect-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>${escape(design.name)}</title><style>
+html,body{margin:0;padding:0;overflow:hidden;background:#070b14;color:#fff;font-family:Arial,sans-serif}*{box-sizing:border-box}
 ${design.css}
-html,body{margin:0;padding:0;width:${width}px;height:${height}px;overflow:hidden;background:#070b14;color:#fff;font-family:Arial,sans-serif}
+html,body{margin:0;padding:0;width:${width}px;height:${height}px;overflow:hidden}
 #root,#md-stage{position:relative;width:${width}px;height:${height}px;overflow:hidden}#md-stage{position:absolute;inset:0}*{box-sizing:border-box}
 </style></head><body>
 <div id="root" data-composition-id="main" data-start="0" data-duration="${duration}" data-width="${width}" data-height="${height}" data-fps="30" data-template="motion-generated-v1">

@@ -38,9 +38,15 @@ const server = createServer((req, res) => {
 await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 const origin = `http://127.0.0.1:${server.address().port}`;
 let browser;
+const bounded = (promise, label, ms = 20_000) => {
+  let timer;
+  return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(label + " timed out")), ms); })]).finally(() => clearTimeout(timer));
+};
 try {
-  browser = await chromium.launch({ executablePath: process.env.MOTION_CHROME_PATH || "/usr/bin/google-chrome", headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
-  const page = await browser.newPage({ viewport: { width: 1080, height: 1920 } });
+  console.log("Launching Chrome");
+  browser = await chromium.launch({ ...(process.env.MOTION_CHROME_PATH ? { executablePath: process.env.MOTION_CHROME_PATH } : {}), timeout: 20_000, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"] });
+  console.log("Chrome launched");
+  const page = await bounded(browser.newPage({ viewport: { width: 1080, height: 1920 } }), "New browser page");
   page.setDefaultTimeout(15_000);
   const errors = []; page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(origin + "/composition.html");
@@ -70,7 +76,7 @@ try {
   assert.deepEqual(errors, []);
   console.log("Passed: 30s GSAP timeline, six frames, deterministic reverse seek, real preview validation and opaque sandbox isolation.");
 } finally {
-  if (browser) await browser.close();
+  if (browser) await bounded(browser.close(), "Browser close", 10_000);
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   await fs.rm(directory, { recursive: true, force: true });
