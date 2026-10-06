@@ -1,0 +1,136 @@
+{
+  "input": {
+    "prompt": "Anúncio PostMulti IA",
+    "aspectRatio": "9:16",
+    "durationSeconds": 30,
+    "assets": []
+  },
+  "composition": {
+    "version": 1,
+    "name": "PostMulti IA",
+    "markup": "<div id=\"md-intro\"><div id=\"md-orb\"></div><h1 id=\"md-title\">Sua ideia.<br>Em movimento.</h1><p id=\"md-sub\">PostMulti IA</p></div><div id=\"md-phone\"><div id=\"md-screen\"><span id=\"md-logo\">PostMulti IA</span><div class=\"md-card\">Crie com IA</div><div class=\"md-card\">Planeje seu conteúdo</div><div class=\"md-card\">Publique nas suas redes</div></div></div><div id=\"md-close\"><h1>Crie. Anime.<br>Compartilhe.</h1><p>PostMulti IA</p><div id=\"md-cta\">Conheça o aplicativo</div></div>",
+    "css": "#md-intro,#md-close{position:absolute;inset:0;padding:140px 90px;background:radial-gradient(ellipse at 80% 20%,#443399,#07101e 70%)}h1{font-size:110px;line-height:1.05;letter-spacing:-5px}p{font-size:46px;color:#6bdafa}#md-orb{position:absolute;width:600px;height:600px;background:linear-gradient(45deg,#08cde7,#6a49ff);border-radius:50%;top:750px;left:280px;filter:blur(20px)}#md-title,#md-sub{position:relative}#md-phone{position:absolute;left:190px;top:160px;width:700px;height:1430px;background:#151722;border:12px solid #666983;border-radius:100px;padding:42px;opacity:0;box-shadow:0 0 150px #443399}#md-screen{height:100%;border-radius:70px;background:#0a0e1a;padding:90px 35px}#md-logo{font-size:62px;color:#52d0f2;font-weight:bold}.md-card{background:linear-gradient(110deg,#292344,#182536);border:2px solid #535175;margin-top:80px;padding:70px 25px;font-size:52px;border-radius:35px}#md-close{opacity:0;padding-top:360px}#md-cta{padding:40px;background:#00c4e6;border-radius:30px;font-size:52px;font-weight:bold;color:#07101e;margin-top:100px}",
+    "timeline": [
+      {
+        "method": "fromTo",
+        "target": "#md-title",
+        "at": 0,
+        "duration": 1,
+        "ease": "power2.out",
+        "to": {
+          "y": 0,
+          "opacity": 1
+        },
+        "from": {
+          "y": 60,
+          "opacity": 0.7
+        }
+      },
+      {
+        "method": "to",
+        "target": "#md-orb",
+        "at": 0,
+        "duration": 7,
+        "ease": "power2.out",
+        "to": {
+          "rotation": 160,
+          "scale": 1.3,
+          "x": -80
+        }
+      },
+      {
+        "method": "to",
+        "target": "#md-intro",
+        "at": 7,
+        "duration": 1,
+        "ease": "power2.out",
+        "to": {
+          "opacity": 0,
+          "scale": 1.1
+        }
+      },
+      {
+        "method": "fromTo",
+        "target": "#md-phone",
+        "at": 7,
+        "duration": 2,
+        "ease": "power2.out",
+        "to": {
+          "opacity": 1,
+          "rotationY": 0,
+          "rotationZ": 0,
+          "scale": 1
+        },
+        "from": {
+          "opacity": 0,
+          "rotationY": 35,
+          "rotationZ": -8,
+          "scale": 0.8
+        }
+      },
+      {
+        "method": "fromTo",
+        "target": ".md-card",
+        "at": 9,
+        "duration": 2,
+        "ease": "power2.out",
+        "to": {
+          "x": 0,
+          "opacity": 1
+        },
+        "from": {
+          "x": 150,
+          "opacity": 0
+        }
+      },
+      {
+        "method": "to",
+        "target": "#md-phone",
+        "at": 15,
+        "duration": 5,
+        "ease": "power2.out",
+        "to": {
+          "rotationY": -15,
+          "rotationZ": 4,
+          "y": -50
+        }
+      },
+      {
+        "method": "to",
+        "target": "#md-phone",
+        "at": 22,
+        "duration": 1,
+        "ease": "power2.out",
+        "to": {
+          "opacity": 0,
+          "scale": 0.8
+        }
+      },
+      {
+        "method": "to",
+        "target": "#md-close",
+        "at": 22,
+        "duration": 1,
+        "ease": "power2.out",
+        "to": {
+          "opacity": 1
+        }
+      },
+      {
+        "method": "fromTo",
+        "target": "#md-cta",
+        "at": 23,
+        "duration": 1,
+        "ease": "power2.out",
+        "to": {
+          "y": 0,
+          "opacity": 1
+        },
+        "from": {
+          "y": 80,
+          "opacity": 0
+        }
+      }
+    ]
+  }
+}
