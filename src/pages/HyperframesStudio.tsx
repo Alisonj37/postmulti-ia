@@ -1309,7 +1309,10 @@ export default function HyperframesStudio() {
             className="w-full"
             onClick={() => {
               if (sourceEditing) {
-                if (window.confirm(t("hf.descartarHtml"))) { setSourceEditing(false); setPreviousMotion(null); }
+                if (window.confirm(t("hf.descartarHtml"))) {
+                  setSourceEditing(false); setPreviousMotion(null);
+                  setProjectFiles((files) => { const next = { ...files }; delete next[MOTION_COMPOSITION_FILE]; return next; });
+                }
               } else {
                 setSourceHtml(composicao);
                 setSourceEditing(true);
