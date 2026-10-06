@@ -41,8 +41,10 @@ let browser;
 try {
   browser = await chromium.launch({ executablePath: process.env.MOTION_CHROME_PATH || "/usr/bin/google-chrome", headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
   const page = await browser.newPage({ viewport: { width: 1080, height: 1920 } });
+  page.setDefaultTimeout(15_000);
   const errors = []; page.on("pageerror", (e) => errors.push(e.message));
   await page.goto(origin + "/composition.html");
+  console.log("Opened render composition");
   assert.equal(await page.evaluate(() => window.__timelines.main.duration()), 30);
   assert.equal(await page.evaluate(() => window.__motionCompositionError), undefined);
   for (const time of [0, 5, 10, 15, 23, 29]) {
@@ -54,12 +56,14 @@ try {
   const forward = await page.screenshot();
   await page.evaluate(() => { window.__timelines.main.seek(29).seek(0).seek(10); });
   assert.deepEqual(await page.screenshot(), forward, "Reverse seek changed the captured frame");
+  console.log("Verified frames and reverse seek");
   await page.goto(origin + "/parent.html");
   await page.evaluate(async (html) => { const { validateMotionPreview } = await import("/probe.mjs"); await validateMotionPreview(html, 30); }, html);
+  console.log("Validated browser preview");
   assert.equal(await page.locator("iframe").count(), 0, "Probe left an iframe behind");
   await page.evaluate((doc) => { const iframe = document.createElement("iframe"); iframe.sandbox = "allow-scripts"; iframe.srcdoc = doc; document.body.appendChild(iframe); }, buildHyperframesPreview(html));
   const child = page.frames().find((f) => f.parentFrame());
-  await child.waitForFunction(() => window.__timelines?.main);
+  await child.waitForFunction(() => window.__timelines?.main, null, { timeout: 15_000 });
   assert.equal(await child.evaluate(() => window.__timelines.main.duration()), 30);
   assert.equal(await child.evaluate(() => { try { return parent.document.cookie; } catch { return "isolated"; } }), "isolated");
   assert.equal(await child.evaluate(() => { try { return localStorage.getItem("auth"); } catch { return "isolated"; } }), "isolated");
@@ -67,6 +71,7 @@ try {
   console.log("Passed: 30s GSAP timeline, six frames, deterministic reverse seek, real preview validation and opaque sandbox isolation.");
 } finally {
   if (browser) await browser.close();
+  server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
   await fs.rm(directory, { recursive: true, force: true });
 }

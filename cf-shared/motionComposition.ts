@@ -38,7 +38,7 @@ const object = (v: unknown): Record<string, unknown> => {
   if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("A composição precisa ser um objeto JSON.");
   return v as Record<string, unknown>;
 };
-const fail = (detail: string): never => { throw new Error(`Composição inválida: ${detail}`); };
+function fail(detail: string): never { throw new Error(`Composição inválida: ${detail}`); }
 const finite = (v: unknown, min: number, max: number): v is number => typeof v === "number" && Number.isFinite(v) && v >= min && v <= max;
 const tags = new Set("div span p h1 h2 h3 strong em b i br img video svg g path circle ellipse rect line polyline polygon text tspan defs lineargradient radialgradient stop clippath mask pattern use".split(" "));
 const attrs = new Set("id class style src alt muted playsinline preload loop width height viewbox xmlns x y x1 x2 y1 y2 cx cy r rx ry d points fill fill-opacity fill-rule stroke stroke-width stroke-linecap stroke-linejoin stroke-dasharray stroke-dashoffset stroke-opacity opacity transform transform-origin gradientunits gradienttransform offset stop-color stop-opacity clip-path mask href preserveaspectratio text-anchor dominant-baseline font-size font-weight font-family letter-spacing role aria-label".split(" "));
