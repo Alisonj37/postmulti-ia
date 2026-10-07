@@ -4,6 +4,7 @@ import { generateServerText } from "../../cf-shared/serverAi";
 import { DEFAULT_SERVER_MODEL } from "../../cf-shared/aiModels";
 import { normalizeMotionDesign, parseMotionDesign, DEFAULT_MOTION_DESIGN, TEXT_ANIMATIONS, type MotionProfile } from "../../cf-shared/motionDesign";
 import { MOVIMENTOS_DE_CAMERA } from "../../cf-shared/movimentoDeCamera";
+import { buildMotionComposition, motionCompositionPrompt, normalizeMotionRequest, parseMotionComposition } from "../../cf-shared/motionComposition";
 
 interface Env extends AcessoEnv { HYPERFRAMES_ENABLED?: string }
 const PREFIX = "motion_design_profile_v1:";
@@ -22,6 +23,30 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   if (!kv) return json({ error: "O armazenamento de estilos não está configurado." }, 503);
 
   try {
+    // Composition generation does not need profile listing support.
+    if (request.method === "POST") {
+      const cloned = request.clone();
+      const body = await cloned.json().catch(() => null) as Record<string, unknown> | null;
+      if (body?.action === "compose") {
+        let input;
+        try { input = normalizeMotionRequest(body); }
+        catch (error) { return json({ error: error instanceof Error ? error.message : "Pedido inválido." }, 400); }
+        if (body.provider !== "openai" && body.provider !== "openrouter") return json({ error: "Escolha OpenAI ou OpenRouter." }, 400);
+        const provider = body.provider;
+        if (body.model !== undefined && (typeof body.model !== "string" || !/^[a-zA-Z0-9._:/-]{1,100}$/.test(body.model))) return json({ error: "Modelo de IA inválido." }, 400);
+        const model = typeof body.model === "string" ? body.model : DEFAULT_SERVER_MODEL;
+        const keys = JSON.parse(await kv.get("api_keys") || "{}") as { openai?: string; openrouter?: string };
+        if (!keys[provider]) return json({ error: `Configure a chave ${provider === "openai" ? "OpenAI" : "OpenRouter"} em Configurações.` }, 400);
+        input.style = body.style ? normalizeMotionDesign(body.style) : null;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 120_000);
+        let result: string;
+        try { result = await generateServerText({ [provider]: keys[provider], model }, motionCompositionPrompt(input), 14000, "low", provider, controller.signal); }
+        finally { clearTimeout(timer); }
+        const composition = parseMotionComposition(result, input);
+        return json({ composition, html: buildMotionComposition(composition, input), provider, model, aspectRatio: input.aspectRatio, durationSeconds: input.durationSeconds });
+      }
+    }
     if (!kv.list) return json({ error: "O armazenamento não permite listar estilos." }, 503);
     const listed = await kv.list({ prefix: PREFIX });
     const stored = await Promise.all(listed.keys.slice(0, 20).map(async ({ name }) => {

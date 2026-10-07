@@ -11,6 +11,9 @@
 import { buildHyperframesPreview } from "../../cf-shared/hyperframesPreview";
 import { mergeStudioProjectFiles, MAX_SOURCE_HTML_CHARS, restoreStudioProjectState } from "@/lib/hyperframesProject";
 import MotionDesignerPanel from "@/components/MotionDesignerPanel";
+import MotionCompositionPanel, { type MotionPromptDraft } from "@/components/MotionCompositionPanel";
+import { MOTION_COMPOSITION_FILE, validateMotionComposition, type MotionComposition } from "../../cf-shared/motionComposition";
+import type { GeneratedMotion } from "@/services/motionDesignService";
 import { normalizeMotionDesign, type MotionDesign } from "../../cf-shared/motionDesign";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -197,6 +200,9 @@ export default function HyperframesStudio() {
   const [projectFiles, setProjectFiles] = useState<Record<string, string>>({});
   const [sourceEditing, setSourceEditing] = useState(false);
   const [sourceHtml, setSourceHtml] = useState("");
+  const [motionDraft, setMotionDraft] = useState<MotionPromptDraft>({ prompt: "", provider: "openai", model: "", assets: [] });
+  const [previousMotion, setPreviousMotion] = useState<{ html: string; editing: boolean; files: Record<string, string>; title: string; aspectRatio: AspectRatio; duration: number } | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [previewMarkup, setPreviewMarkup] = useState("");
   const [previewTime, setPreviewTime] = useState(0);
   const [previewDuration, setPreviewDuration] = useState(0);
@@ -213,6 +219,7 @@ export default function HyperframesStudio() {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const bytePlusCancelRef = useRef(false);
   const bytePlusResumeRef = useRef(new Set<string>());
+  const projectEpochRef = useRef(0);
 
   const formato = FORMATOS[aspectRatio];
   // A linha do tempo aceita no máximo dez cenas. Para 60 segundos, o padrão
@@ -321,12 +328,12 @@ export default function HyperframesStudio() {
   );
 
   const studioSnapshot = useMemo(() => ({
-    version: 1, sourceEditing, motionDesign, templateId, aspectRatio, duracao, script, scriptTopic, scriptProvider, researchScript,
+    version: 1, sourceEditing, motionDesign, motionDraft, templateId, aspectRatio, duracao, script, scriptTopic, scriptProvider, researchScript,
     title, subtitle, brand, cta, imageUrl, mediaType, mediaFit, layout, motion, transition, logoUrl,
     narrationUrl, narrationSeconds, musicUrl, climaMusica, voz, legendasCronometradas, captions, scenes,
     duracaoPorCena, modeloImagem, modeloVideo, cinema, elenco,
   }), [
-    sourceEditing, motionDesign, templateId, aspectRatio, duracao, script, scriptTopic, scriptProvider, researchScript, title, subtitle,
+    sourceEditing, motionDesign, motionDraft, templateId, aspectRatio, duracao, script, scriptTopic, scriptProvider, researchScript, title, subtitle,
     brand, cta, imageUrl, mediaType, mediaFit, layout, motion, transition, logoUrl, narrationUrl,
     narrationSeconds, musicUrl, climaMusica, voz, legendasCronometradas, captions, scenes, duracaoPorCena,
     modeloImagem, modeloVideo, cinema, elenco,
@@ -334,12 +341,35 @@ export default function HyperframesStudio() {
 
   const sourceHtmlOverLimit = sourceEditing && sourceHtml.length > MAX_SOURCE_HTML_CHARS;
   const podeRenderizar = sourceEditing
-    ? Boolean(sourceHtml.trim()) && !sourceHtmlOverLimit
+    ? Boolean(sourceHtml.trim()) && !sourceHtmlOverLimit && !previewError
     : Boolean(scenes.length || imageUrl.trim());
   const htmlForPreview = sourceEditing ? sourceHtml : composicao;
+  const currentMotion = useMemo<MotionComposition | null>(() => {
+    if (!sourceEditing || !projectFiles[MOTION_COMPOSITION_FILE]) return null;
+    try { return validateMotionComposition(JSON.parse(projectFiles[MOTION_COMPOSITION_FILE]), { assets: motionDraft.assets, durationSeconds: duracao }); }
+    catch { return null; }
+  }, [sourceEditing, projectFiles, motionDraft.assets, duracao]);
+  const motionRevision = JSON.stringify([projectEpochRef.current, projectId, aspectRatio, duracao, htmlForPreview, motionDraft.assets, motionDesign, narrationUrl, musicUrl]);
+  const applyGeneratedMotion = (result: GeneratedMotion) => {
+    setPreviousMotion({ html: htmlForPreview, editing: sourceEditing, files: projectFiles, title, aspectRatio, duration: duracao });
+    setSourceHtml(result.html);
+    setSourceEditing(true);
+    setProjectFiles((files) => ({ ...files, [MOTION_COMPOSITION_FILE]: JSON.stringify(result.composition) }));
+    setTitle(result.composition.name);
+    setAspectRatio(result.aspectRatio);
+    setDuracao(result.durationSeconds);
+    setPreviewError(null);
+  };
+  const undoGeneratedMotion = () => {
+    if (!previousMotion) return;
+    setSourceHtml(previousMotion.html); setSourceEditing(previousMotion.editing); setProjectFiles(previousMotion.files);
+    setTitle(previousMotion.title); setAspectRatio(previousMotion.aspectRatio); setDuracao(previousMotion.duration);
+    setPreviousMotion(null); setPreviewError(null);
+  };
 
   useEffect(() => {
     const timer = window.setTimeout(() => setPreviewMarkup(htmlForPreview), sourceEditing ? 250 : 0);
+    setPreviewError(null);
     return () => window.clearTimeout(timer);
   }, [htmlForPreview, sourceEditing]);
 
@@ -351,6 +381,7 @@ export default function HyperframesStudio() {
         setPreviewDuration(Math.max(0, data.duration));
         setPreviewTime(0);
       }
+      if (data?.type === "hyperframes:error") setPreviewError(String((data as { message?: unknown }).message || "Não foi possível carregar a animação.").slice(0, 300));
       if (data?.type === "hyperframes:time" && typeof data.seconds === "number" && Number.isFinite(data.seconds)) {
         setPreviewTime(Math.max(0, data.seconds));
       }
@@ -451,6 +482,15 @@ export default function HyperframesStudio() {
 
   const aplicarSnapshot = useCallback((value: Record<string, unknown>) => {
     setMotionDesign(value.motionDesign ? normalizeMotionDesign(value.motionDesign) : null);
+    const draft = value.motionDraft as Partial<MotionPromptDraft> | undefined;
+    setMotionDraft({
+      prompt: typeof draft?.prompt === "string" ? draft.prompt.slice(0, 6000) : "",
+      provider: draft?.provider === "openrouter" ? "openrouter" : "openai",
+      model: typeof draft?.model === "string" ? draft.model.slice(0, 100) : "",
+      assets: Array.isArray(draft?.assets) ? draft.assets.filter((asset) => asset && typeof asset.url === "string" && typeof asset.name === "string" && (asset.kind === "image" || asset.kind === "video")).slice(0, 12) : [],
+      ...(draft?.aspectRatio && Object.prototype.hasOwnProperty.call(FORMATOS, draft.aspectRatio) ? { aspectRatio: draft.aspectRatio } : {}),
+      ...(typeof draft?.durationSeconds === "number" ? { durationSeconds: Math.min(60, Math.max(2, draft.durationSeconds)) } : {}),
+    });
     if (typeof value.templateId === "string") setTemplateId(value.templateId);
     if (typeof value.aspectRatio === "string" && value.aspectRatio in FORMATOS) setAspectRatio(value.aspectRatio as AspectRatio);
     if (typeof value.duracao === "number") setDuracao(Math.min(60, Math.max(2, value.duracao)));
@@ -486,9 +526,13 @@ export default function HyperframesStudio() {
   }, [setScenes]);
 
   const carregarProjeto = useCallback(async (id: string) => {
+    const epoch = ++projectEpochRef.current;
     setLoadingProject(true);
     try {
       const { project } = await getProject(id);
+      if (epoch !== projectEpochRef.current) return;
+      setPreviousMotion(null); setPreviewError(null);
+      setMotionDraft({ prompt: "", provider: "openai", model: "", assets: [] });
       setProjectId(project.id);
       setMotionDesign(null);
       setTitle(project.title);
@@ -509,11 +553,12 @@ export default function HyperframesStudio() {
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("hf.erroAbrirProjeto"));
     } finally {
-      setLoadingProject(false);
+      if (epoch === projectEpochRef.current) setLoadingProject(false);
     }
   }, [aplicarSnapshot, t]);
 
   const salvarProjeto = useCallback(async (silencioso = false) => {
+    const epoch = projectEpochRef.current;
     if (sourceEditing && sourceHtml.length > MAX_SOURCE_HTML_CHARS) {
       throw new Error(t("hf.limiteHtml", { limite: MAX_SOURCE_HTML_CHARS.toLocaleString() }));
     }
@@ -527,6 +572,7 @@ export default function HyperframesStudio() {
       files,
     };
     const { project } = projectId ? await updateProject(projectId, dados) : await createProject(dados);
+    if (epoch !== projectEpochRef.current) return project;
     // Auxiliary files are loaded with the project; saving must not restart autosave.
     setProjectId(project.id);
     setProjects((current) => [{ id: project.id, title: project.title, templateId: project.templateId, aspectRatio: project.aspectRatio, compositionVersion: project.compositionVersion, updatedAt: project.updatedAt }, ...current.filter((item) => item.id !== project.id)]);
@@ -558,10 +604,10 @@ export default function HyperframesStudio() {
   }, [carregarProjeto]);
 
   useEffect(() => {
-    if (!projectId) return;
+    if (!projectId || loadingProject) return;
     const timer = window.setTimeout(() => { void salvarProjeto(true).catch(() => undefined); }, 1800);
     return () => window.clearTimeout(timer);
-  }, [projectId, studioSnapshot, sourceHtml, salvarProjeto]);
+  }, [projectId, loadingProject, studioSnapshot, sourceHtml, salvarProjeto]);
 
   useEffect(() => {
     if (!projectId && !job) return;
@@ -1225,12 +1271,15 @@ export default function HyperframesStudio() {
               value={projectId || "new"}
               onValueChange={(value) => {
                 if (value === "new") {
+                  projectEpochRef.current++;
                   setProjectId(null);
                   setJob(null);
                   setMotionDesign(null);
                   setProjectFiles({});
                   setSourceEditing(false);
                   setSourceHtml("");
+                  setMotionDraft({ prompt: "", provider: "openai", model: "", assets: [] });
+                  setPreviousMotion(null); setPreviewError(null);
                   return;
                 }
                 void carregarProjeto(value);
@@ -1247,13 +1296,23 @@ export default function HyperframesStudio() {
             </Button>
           </div>
 
+          <MotionCompositionPanel
+            input={{ aspectRatio, durationSeconds: duracao, style: motionDesign, narrationUrl: narrationUrl || undefined, musicUrl: musicUrl || undefined }}
+            current={currentMotion} draft={motionDraft} onDraftChange={setMotionDraft}
+            onApply={applyGeneratedMotion} onUndo={undoGeneratedMotion} canUndo={previousMotion !== null}
+            disabled={loadingProject || enviando || rodando} revision={motionRevision}
+          />
+
           <Button
             type="button"
             variant="outline"
             className="w-full"
             onClick={() => {
               if (sourceEditing) {
-                if (window.confirm(t("hf.descartarHtml"))) setSourceEditing(false);
+                if (window.confirm(t("hf.descartarHtml"))) {
+                  setSourceEditing(false); setPreviousMotion(null);
+                  setProjectFiles((files) => { const next = { ...files }; delete next[MOTION_COMPOSITION_FILE]; return next; });
+                }
               } else {
                 setSourceHtml(composicao);
                 setSourceEditing(true);
@@ -1271,7 +1330,7 @@ export default function HyperframesStudio() {
               </div>
               <div className="space-y-2">
                 <Label>{t("series.formato")}</Label>
-                <Select value={aspectRatio} onValueChange={(value) => setAspectRatio(value as AspectRatio)}>
+                <Select value={aspectRatio} onValueChange={(value) => setAspectRatio(value as AspectRatio)} disabled={currentMotion !== null}>
                   <SelectTrigger><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {(Object.keys(FORMATOS) as AspectRatio[]).map((key) => (
@@ -1281,6 +1340,8 @@ export default function HyperframesStudio() {
                 </Select>
                 <p className="text-xs text-muted-foreground">{formato.rotulo}</p>
               </div>
+              <details className="rounded-lg border border-border p-3">
+              <summary className="cursor-pointer text-sm">Editar código (avançado)</summary>
               <div className="space-y-1">
                 <Label htmlFor="hf-html">{t("hf.codigoHtml")}</Label>
                 <p className="text-xs text-muted-foreground">{t("hf.editorHtmlAjuda")}</p>
@@ -1288,7 +1349,10 @@ export default function HyperframesStudio() {
               <Textarea
                 id="hf-html"
                 value={sourceHtml}
-                onChange={(event) => setSourceHtml(event.target.value)}
+                onChange={(event) => {
+                  setSourceHtml(event.target.value);
+                  setProjectFiles((files) => { const next = { ...files }; delete next[MOTION_COMPOSITION_FILE]; return next; });
+                }}
                 rows={24}
                 spellCheck={false}
                 aria-invalid={sourceHtmlOverLimit}
@@ -1305,6 +1369,7 @@ export default function HyperframesStudio() {
                   {t("hf.limiteHtml", { limite: MAX_SOURCE_HTML_CHARS.toLocaleString() })}
                 </p>
               )}
+              </details>
             </div>
           ) : (
             <>
@@ -2149,6 +2214,7 @@ export default function HyperframesStudio() {
           {!previewDuration && (
             <p className="mx-auto max-w-xl pt-2 text-xs text-muted-foreground">{t("hf.timelineIndisponivel")}</p>
           )}
+          {previewError && <p role="alert" className="mx-auto max-w-xl pt-2 text-xs text-destructive">{previewError}</p>}
           </>
         ) : (
           <div className="mx-auto flex min-h-[440px] max-w-md flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-background/70 p-8 text-center shadow-sm">
@@ -2289,4 +2355,3 @@ function formatBytes(bytes: number | null | undefined): string {
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 }
-

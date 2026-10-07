@@ -93,6 +93,7 @@ export async function generateServerText(
    */
   reasoningEffort: "minimal" | "low" | "medium" | "high" | undefined = "low",
   preferredVendor: ServerAiVendor = "auto",
+  signal?: AbortSignal,
 ): Promise<string> {
   const attempts = attemptsFor(keys, preferredVendor);
   if (attempts.length === 0) {
@@ -115,6 +116,7 @@ export async function generateServerText(
       const isLastTry = tryIndex === RETRY_DELAYS_MS.length;
       try {
         const res = await fetch(attempt.url, {
+          ...(signal ? { signal } : {}),
           method: "POST",
           headers: { Authorization: `Bearer ${attempt.key}`, "Content-Type": "application/json" },
           body: JSON.stringify(
@@ -154,6 +156,7 @@ export async function generateServerText(
         }
         failures.push(`${attempt.vendor}: resposta vazia (após ${RETRY_DELAYS_MS.length + 1} tentativas)`);
       } catch (e) {
+        if (signal?.aborted) throw new Error("A geração atingiu o limite de tempo. Tente um briefing mais curto ou outro modelo.");
         const detail = `${attempt.vendor}: ${e instanceof Error ? e.message : "erro de rede"}`;
         if (!isLastTry) {
           await sleep(RETRY_DELAYS_MS[tryIndex]);

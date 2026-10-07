@@ -4,6 +4,7 @@ import { salvarConta, type Conta } from "../../cf-shared/contas";
 import { DEFAULT_MOTION_DESIGN } from "../../cf-shared/motionDesign";
 import { onRequest } from "../../functions/api/hyperframes-motion";
 import { generateServerText } from "../../cf-shared/serverAi";
+import { DEFAULT_SERVER_MODEL } from "../../cf-shared/aiModels";
 vi.mock("../../cf-shared/serverAi", () => ({ generateServerText: vi.fn() }));
 
 function memoryKV() {
@@ -54,5 +55,47 @@ describe("perfis de movimento", () => {
     expect((await result.json()).design.camera).toBe(DEFAULT_MOTION_DESIGN.camera);
     expect(vi.mocked(generateServerText).mock.calls.at(-1)?.[0]).toMatchObject({ openai: "test-account-key" });
     expect((await request("b", { action: "design", prompt: "Verde", provider: "openai" })).status).toBe(400);
+  });
+  const composition = {
+    name: "Anúncio original", markup: '<div id="md-title">Meu app</div>', css: '#md-title{font-size:90px}',
+    timeline: [{ method: "to", target: "#md-title", at: 0, duration: 2, to: { x: 150 } }],
+  };
+  const input = { action: "compose", prompt: "Crie uma apresentação animada", aspectRatio: "9:16", durationSeconds: 30, assets: [], provider: "openrouter" };
+  it("cria uma composição completa com a chave da conta e o modelo selecionados", async () => {
+    const { kv, request } = await setup();
+    await kv.put("c:a:api_keys", JSON.stringify({ openrouter: "account-a-router", openai: "account-a-openai" }));
+    vi.mocked(generateServerText).mockResolvedValue(JSON.stringify(composition));
+    const response = await request("a", { ...input, model: "anthropic/claude-sonnet-4.5" });
+    const data = await response.json();
+    expect(response.status, JSON.stringify(data)).toBe(200);
+    expect(data.html).toContain('id="md-title"');
+    expect(data.html).toContain('data-duration="30"');
+    expect(data.html).not.toContain("account-a-router");
+    expect(data.composition.timeline[0].to.x).toBe(150);
+    expect(vi.mocked(generateServerText).mock.calls.at(-1)?.[0]).toEqual({ openrouter: "account-a-router", model: "anthropic/claude-sonnet-4.5" });
+    expect(vi.mocked(generateServerText).mock.calls.at(-1)?.[4]).toBe("openrouter");
+    expect((await request("b", input)).status).toBe(400);
+  });
+  it("mantém o modelo econômico quando o usuário não escolhe outro", async () => {
+    const { kv, request } = await setup();
+    await kv.put("c:a:api_keys", JSON.stringify({ openrouter: "account-a-router" }));
+    vi.mocked(generateServerText).mockResolvedValue(JSON.stringify(composition));
+    expect((await request("a", input)).status).toBe(200);
+    expect(vi.mocked(generateServerText).mock.calls.at(-1)?.[0].model).toBe(DEFAULT_SERVER_MODEL);
+  });
+  it("recusa resposta ativa e não devolve uma composição executável", async () => {
+    const { kv, request } = await setup();
+    await kv.put("c:a:api_keys", JSON.stringify({ openrouter: "account-a-router" }));
+    vi.mocked(generateServerText).mockResolvedValue(JSON.stringify({ ...composition, markup: '<script>fetch("/api/keys")</script>' }));
+    const response = await request("a", input);
+    expect(response.status).toBe(502);
+    expect((await response.json()).html).toBeUndefined();
+  });
+  it("rejeita pedido inválido antes de gastar uma geração", async () => {
+    const { request } = await setup();
+    vi.mocked(generateServerText).mockClear();
+    expect((await request("a", { ...input, durationSeconds: 999 })).status).toBe(400);
+    expect((await request("a", { ...input, prompt: "" })).status).toBe(400);
+    expect(generateServerText).not.toHaveBeenCalled();
   });
 });

@@ -1,0 +1,46 @@
+name: Motion composition browser smoke
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "cf-shared/motionComposition.ts"
+      - "cf-shared/hyperframesPreview.ts"
+      - "src/lib/motionCompositionPreview.ts"
+      - "src/test/fixtures/motionComposition.json"
+      - "scripts/smoke-motion-composition.mjs"
+      - ".github/workflows/ci-motion.yml"
+  push:
+    branches: [main]
+    paths:
+      - "cf-shared/motionComposition.ts"
+      - "cf-shared/hyperframesPreview.ts"
+      - "src/lib/motionCompositionPreview.ts"
+      - "src/test/fixtures/motionComposition.json"
+      - "scripts/smoke-motion-composition.mjs"
+      - ".github/workflows/ci-motion.yml"
+concurrency:
+  group: motion-smoke-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  browser-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install isolated browser test dependency
+        run: npm install --prefix "$RUNNER_TEMP/motion-browser" --no-save --ignore-scripts playwright@1.56.1
+      - name: Install matching headless Chromium
+        run: '"$RUNNER_TEMP/motion-browser/node_modules/.bin/playwright" install chromium --only-shell'
+      - name: Exercise complete composition and sandbox preview
+        env:
+          MOTION_BROWSER_ROOT: ${{ runner.temp }}/motion-browser
+        run: node scripts/smoke-motion-composition.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: motion-composition-frames
+          path: motion-smoke-output/
+          retention-days: 3
