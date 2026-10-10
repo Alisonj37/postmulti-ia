@@ -5,7 +5,7 @@ import { generateMotionComposition } from "../services/motionDesignService";
 import { validateMotionPreview } from "../lib/motionCompositionPreview";
 
 vi.mock("../contexts/IdiomaContext", () => ({ useIdioma: () => ({ idioma: "pt" }) }));
-vi.mock("../components/MediaLibraryPicker", () => ({ default: () => null }));
+vi.mock("../components/MediaLibraryPicker", () => ({ default: ({ onPick }: { onPick: (url: string, kind: string) => void }) => <button onClick={() => onPick("https://cdn.example.com/ready.mp4", "video")}>Selecionar vídeo pronto</button> }));
 vi.mock("../services/motionDesignService", () => ({ generateMotionComposition: vi.fn() }));
 vi.mock("../lib/motionCompositionPreview", () => ({ validateMotionPreview: vi.fn() }));
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
@@ -17,6 +17,24 @@ const props = () => ({
   onDraftChange: vi.fn(), onApply: vi.fn(), onUndo: vi.fn(), canUndo: false, disabled: false, revision: "project-a",
 });
 describe("motion completo por prompt", () => {
+  it("envia as cores, as cenas e o movimento de texto escolhidos", async () => {
+    const p = { ...props(), draft: { ...props().draft, visual: { background: "#ffffff", text: "#111111", primary: "#123456", accent: "#654321", sceneCount: 5, textReveal: "letters" as const, treatment: "realistic" as const } } };
+    vi.mocked(generateMotionComposition).mockResolvedValue(result);
+    vi.mocked(validateMotionPreview).mockResolvedValue();
+    render(<MotionCompositionPanel {...p} audioControls={<div>Voz disponível</div>} />);
+    fireEvent.click(screen.getByText("Criar motion completo"));
+    await waitFor(() => expect(p.onApply).toHaveBeenCalled());
+    expect(vi.mocked(generateMotionComposition).mock.calls.at(-1)?.[0].visual).toEqual(p.draft.visual);
+    expect(screen.getByText("Voz disponível")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Quantidade de cenas"), { target: { value: "3" } });
+    expect(p.onDraftChange).toHaveBeenCalledWith(expect.objectContaining({ visual: expect.objectContaining({ sceneCount: 3 }) }));
+  });
+  it("inclui vídeos prontos escolhidos na biblioteca", () => {
+    const p = props();
+    render(<MotionCompositionPanel {...p} />);
+    fireEvent.click(screen.getByText("Selecionar vídeo pronto"));
+    expect(p.onDraftChange).toHaveBeenCalledWith(expect.objectContaining({ assets: [{ name: "Referência 1", kind: "video", url: "https://cdn.example.com/ready.mp4" }] }));
+  });
   it("aplica somente depois de validar a timeline real na prévia", async () => {
     const p = props();
     vi.mocked(generateMotionComposition).mockResolvedValue(result);
