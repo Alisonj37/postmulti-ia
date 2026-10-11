@@ -11,7 +11,7 @@ const { chromium } = require("playwright");
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), "motion-smoke-"));
 const output = path.resolve("motion-smoke-output");
 await fs.mkdir(output, { recursive: true });
-for (const file of ["motionComposition", "hyperframes", "hyperframesTemplates", "motionDesign", "movimentoDeCamera", "hyperframesPreview"]) {
+for (const file of ["motionOptions", "motionComposition", "hyperframes", "hyperframesTemplates", "motionDesign", "movimentoDeCamera", "hyperframesPreview"]) {
   const code = stripTypeScriptTypes(await fs.readFile(`cf-shared/${file}.ts`, "utf8"), { mode: "transform" }).replace(/from "\.\/([^".]+)"/g, 'from "./$1.mjs"');
   await fs.writeFile(path.join(directory, file + ".mjs"), code);
 }
@@ -74,8 +74,36 @@ try {
   assert.equal(await child.evaluate(() => window.__timelines.main.duration()), 30);
   assert.equal(await child.evaluate(() => { try { return parent.document.cookie; } catch { return "isolated"; } }), "isolated");
   assert.equal(await child.evaluate(() => { try { return localStorage.getItem("auth"); } catch { return "isolated"; } }), "isolated");
+  // A real decoded video must follow the authored offset, including backwards
+  // seeks. Route the HTTPS fixture locally so this check never needs a CDN.
+  const mediaUrl = "https://motion-fixture.example/video.webm";
+  const mediaBytes = await fs.readFile("src/test/fixtures/motion-video.webm");
+  await page.route(mediaUrl, (route) => {
+    const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range || "");
+    const start = range ? Number(range[1]) : 0;
+    const end = range && range[2] ? Number(range[2]) : mediaBytes.length - 1;
+    return route.fulfill({ status: range ? 206 : 200, contentType: "video/webm", headers: { "access-control-allow-origin": "*", "accept-ranges": "bytes", ...(range ? { "content-range": `bytes ${start}-${end}/${mediaBytes.length}` } : {}) }, body: mediaBytes.subarray(start, end + 1) });
+  });
+  const videoInput = { prompt: "Vídeo pronto", aspectRatio: "9:16", durationSeconds: 10, assets: [{ name: "Filmagem", kind: "video", url: mediaUrl }] };
+  const videoHtml = buildMotionComposition({ version: 1, name: "Filmagem", markup: `<video id="md-video" src="${mediaUrl}" muted="muted" preload="auto" data-start="2" data-duration="3" data-media-start="0.5"></video>`, css: "#md-video{width:100%;height:100%;object-fit:cover}", timeline: [{ method: "to", target: "#md-video", at: 0, duration: 1, ease: "none", to: { x: 0 } }] }, videoInput);
+  await page.evaluate((doc) => { document.querySelector("iframe").srcdoc = doc; }, buildHyperframesPreview(videoHtml));
+  const videoFrame = await (await page.locator("iframe").elementHandle()).contentFrame();
+  await videoFrame.waitForFunction(() => document.querySelector("video")?.readyState >= 2);
+  async function seekVideo(time, expected) {
+    await page.evaluate((seconds) => document.querySelector("iframe").contentWindow.postMessage({ type: "hyperframes:seek", seconds }, "*"), time);
+    await videoFrame.waitForFunction((target) => {
+      const video = document.querySelector("video");
+      return video.paused && !video.seeking && Math.abs(video.currentTime - target) < 0.05;
+    }, expected).catch(async (error) => { console.error("Video state:", await videoFrame.evaluate(() => { const v = document.querySelector("video"); return { time: v.currentTime, paused: v.paused, seeking: v.seeking, ready: v.readyState, duration: v.duration, timeline: window.__timelines?.main?.time(), error: v.error?.message }; })); throw error; });
+  }
+  await seekVideo(3, 1.5);
+  const videoForward = await videoFrame.locator("video").screenshot();
+  await seekVideo(4, 2.5);
+  await seekVideo(3, 1.5);
+  assert.deepEqual(await videoFrame.locator("video").screenshot(), videoForward, "Video reverse seek changed the decoded frame");
+  console.log("Verified real video decoding, source offset, pause and deterministic reverse seek");
   assert.deepEqual(errors, []);
-  console.log("Passed: 30s GSAP timeline, six frames, deterministic reverse seek, real preview validation and opaque sandbox isolation.");
+  console.log("Passed: 30s GSAP timeline, six frames, deterministic reverse seek, real preview validation, opaque sandbox isolation and real video seeking.");
 } finally {
   if (browser) await bounded(browser.close(), "Browser close", 10_000);
   server.closeAllConnections();

@@ -4,18 +4,22 @@ on:
     branches: [main]
     paths:
       - "cf-shared/motionComposition.ts"
+      - "cf-shared/motionOptions.ts"
       - "cf-shared/hyperframesPreview.ts"
       - "src/lib/motionCompositionPreview.ts"
       - "src/test/fixtures/motionComposition.json"
+      - "src/test/fixtures/motion-video.webm"
       - "scripts/smoke-motion-composition.mjs"
       - ".github/workflows/ci-motion.yml"
   push:
     branches: [main]
     paths:
       - "cf-shared/motionComposition.ts"
+      - "cf-shared/motionOptions.ts"
       - "cf-shared/hyperframesPreview.ts"
       - "src/lib/motionCompositionPreview.ts"
       - "src/test/fixtures/motionComposition.json"
+      - "src/test/fixtures/motion-video.webm"
       - "scripts/smoke-motion-composition.mjs"
       - ".github/workflows/ci-motion.yml"
 concurrency:

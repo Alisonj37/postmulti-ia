@@ -11,8 +11,10 @@
 import { buildHyperframesPreview } from "../../cf-shared/hyperframesPreview";
 import { mergeStudioProjectFiles, MAX_SOURCE_HTML_CHARS, restoreStudioProjectState } from "@/lib/hyperframesProject";
 import MotionDesignerPanel from "@/components/MotionDesignerPanel";
+import MotionAudioControls from "@/components/MotionAudioControls";
+import { normalizeMotionVisual } from "../../cf-shared/motionOptions";
 import MotionCompositionPanel, { type MotionPromptDraft } from "@/components/MotionCompositionPanel";
-import { MOTION_COMPOSITION_FILE, validateMotionComposition, type MotionComposition } from "../../cf-shared/motionComposition";
+import { MOTION_COMPOSITION_FILE, updateMotionAudio, validateMotionComposition, type MotionComposition } from "../../cf-shared/motionComposition";
 import type { GeneratedMotion } from "@/services/motionDesignService";
 import { normalizeMotionDesign, type MotionDesign } from "../../cf-shared/motionDesign";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -343,7 +345,11 @@ export default function HyperframesStudio() {
   const podeRenderizar = sourceEditing
     ? Boolean(sourceHtml.trim()) && !sourceHtmlOverLimit && !previewError
     : Boolean(scenes.length || imageUrl.trim());
-  const htmlForPreview = sourceEditing ? sourceHtml : composicao;
+  const htmlForPreview = sourceEditing
+    ? projectFiles[MOTION_COMPOSITION_FILE]
+      ? updateMotionAudio(sourceHtml, { narrationUrl, musicUrl, durationSeconds: duracao })
+      : sourceHtml
+    : composicao;
   const currentMotion = useMemo<MotionComposition | null>(() => {
     if (!sourceEditing || !projectFiles[MOTION_COMPOSITION_FILE]) return null;
     try { return validateMotionComposition(JSON.parse(projectFiles[MOTION_COMPOSITION_FILE]), { assets: motionDraft.assets, durationSeconds: duracao }); }
@@ -488,6 +494,7 @@ export default function HyperframesStudio() {
       provider: draft?.provider === "openrouter" ? "openrouter" : "openai",
       model: typeof draft?.model === "string" ? draft.model.slice(0, 100) : "",
       assets: Array.isArray(draft?.assets) ? draft.assets.filter((asset) => asset && typeof asset.url === "string" && typeof asset.name === "string" && (asset.kind === "image" || asset.kind === "video")).slice(0, 12) : [],
+      ...(draft?.visual ? { visual: normalizeMotionVisual(draft.visual) } : {}),
       ...(draft?.aspectRatio && Object.prototype.hasOwnProperty.call(FORMATOS, draft.aspectRatio) ? { aspectRatio: draft.aspectRatio } : {}),
       ...(typeof draft?.durationSeconds === "number" ? { durationSeconds: Math.min(60, Math.max(2, draft.durationSeconds)) } : {}),
     });
@@ -568,7 +575,7 @@ export default function HyperframesStudio() {
       templateId,
       aspectRatio,
       fps: 30,
-      html: sourceEditing ? sourceHtml : composicao,
+      html: htmlForPreview,
       files,
     };
     const { project } = projectId ? await updateProject(projectId, dados) : await createProject(dados);
@@ -581,7 +588,7 @@ export default function HyperframesStudio() {
     localStorage.setItem(RECOVERY_KEY, JSON.stringify({ projectId: project.id, jobId: recovery.jobId }));
     if (!silencioso) toast.success(t("hf.projetoSalvo"));
     return project;
-  }, [title, templateId, aspectRatio, composicao, sourceEditing, sourceHtml, projectFiles, studioSnapshot, projectId, t]);
+  }, [title, templateId, aspectRatio, htmlForPreview, sourceEditing, sourceHtml, projectFiles, studioSnapshot, projectId, t]);
 
   useEffect(() => {
     let active = true;
@@ -641,7 +648,8 @@ export default function HyperframesStudio() {
     [formato, updateScene, scenes, script],
   );
 
-  const gerarNarracao = useCallback(async () => {
+  const gerarNarracao = useCallback(async (targetSeconds = duracao) => {
+    const epoch = projectEpochRef.current;
     // O TEXTO DA NARRAÇÃO É O ROTEIRO, e não o título: é o roteiro que tem
     // frase inteira para ser lida. Sem ele não há o que falar.
     const texto = (script || [title, subtitle].filter(Boolean).join(". ")).trim();
@@ -654,18 +662,19 @@ export default function HyperframesStudio() {
       // O TEMPO ESCOLHIDO É A LEI: a narração é encaixada em `duracao`. Se o
       // roteiro não couber, o servidor corta e devolve o texto que foi falado,
       // e é ele que vira o roteiro — assim legenda, voz e texto batem.
-      const r = await generateNarration(texto, voz, duracao);
+      const r = await generateNarration(texto, voz, targetSeconds);
+      if (projectEpochRef.current !== epoch) return;
       setNarrationUrl(r.url);
       setNarrationSeconds(r.seconds);
       setLegendasCronometradas(r.captions || []);
       if (r.trimmed && r.textUsed) {
         setScript(r.textUsed);
         toast.success(
-          `Narração pronta em ${r.seconds.toFixed(1)}s para um vídeo de ${duracao}s. O roteiro foi encurtado de ${r.wordsOriginal} para ${r.wordsUsed} palavras para caber no tempo escolhido.`,
+          `Narração pronta em ${r.seconds.toFixed(1)}s para um vídeo de ${targetSeconds}s. O roteiro foi encurtado de ${r.wordsOriginal} para ${r.wordsUsed} palavras para caber no tempo escolhido.`,
         );
       } else {
         toast.success(
-          `Narração pronta: ${r.seconds.toFixed(1)}s para um vídeo de ${duracao}s, com ${r.captions?.length || 0} legendas sincronizadas.`,
+          `Narração pronta: ${r.seconds.toFixed(1)}s para um vídeo de ${targetSeconds}s, com ${r.captions?.length || 0} legendas sincronizadas.`,
         );
       }
     } catch (error) {
@@ -1300,7 +1309,14 @@ export default function HyperframesStudio() {
             input={{ aspectRatio, durationSeconds: duracao, style: motionDesign, narrationUrl: narrationUrl || undefined, musicUrl: musicUrl || undefined }}
             current={currentMotion} draft={motionDraft} onDraftChange={setMotionDraft}
             onApply={applyGeneratedMotion} onUndo={undoGeneratedMotion} canUndo={previousMotion !== null}
-            disabled={loadingProject || enviando || rodando} revision={motionRevision}
+            disabled={loadingProject || enviando || rodando || narrando} revision={motionRevision}
+            audioControls={(!sourceEditing || Boolean(projectFiles[MOTION_COMPOSITION_FILE])) && <MotionAudioControls
+              text={script} voice={voz} url={narrationUrl} musicUrl={musicUrl} seconds={narrationSeconds}
+              duration={motionDraft.durationSeconds || duracao} busy={narrando} disabled={loadingProject || enviando || rodando}
+              onTextChange={setScript} onVoiceChange={setVoz}
+              onUrlChange={(url) => { setNarrationUrl(url); setNarrationSeconds(0); }} onMusicChange={setMusicUrl}
+              onGenerate={() => void gerarNarracao(motionDraft.durationSeconds || duracao)}
+            />}
           />
 
           <Button
@@ -1348,7 +1364,7 @@ export default function HyperframesStudio() {
               </div>
               <Textarea
                 id="hf-html"
-                value={sourceHtml}
+                value={htmlForPreview}
                 onChange={(event) => {
                   setSourceHtml(event.target.value);
                   setProjectFiles((files) => { const next = { ...files }; delete next[MOTION_COMPOSITION_FILE]; return next; });
@@ -2035,7 +2051,7 @@ export default function HyperframesStudio() {
                   </button>
                 ))}
               </div>
-              <Button type="button" variant="outline" size="sm" className="w-full" onClick={gerarNarracao} disabled={narrando}>
+              <Button type="button" variant="outline" size="sm" className="w-full" onClick={() => void gerarNarracao()} disabled={narrando}>
                 {narrando ? t("hf.gerandoNarracao") : t("hf.gerarNarracao")}
               </Button>
               {legendasCronometradas.length > 0 && (

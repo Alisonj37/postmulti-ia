@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { buildMotionComposition, motionCompositionPrompt, normalizeMotionRequest, parseMotionComposition, validateMotionComposition, type MotionCompositionRequest } from "../../cf-shared/motionComposition";
+import { buildMotionComposition, updateMotionAudio, motionCompositionPrompt, normalizeMotionRequest, parseMotionComposition, validateMotionComposition, type MotionCompositionRequest } from "../../cf-shared/motionComposition";
 import { buildHyperframesPreview } from "../../cf-shared/hyperframesPreview";
 import { mergeStudioProjectFiles, restoreStudioProjectState } from "../lib/hyperframesProject";
 import { MOTION_COMPOSITION_FILE } from "../../cf-shared/motionComposition";
+
+import { DEFAULT_MOTION_VISUAL, normalizeMotionVisual } from "../../cf-shared/motionOptions";
 
 const request: MotionCompositionRequest = { prompt: "Crie um anúncio com linhas e um celular", aspectRatio: "9:16", durationSeconds: 30, assets: [] };
 const spec = {
@@ -46,6 +48,39 @@ describe("composição completa de motion", () => {
       { src: "https://cdn.example.com/voice.mp3", kind: "narration", start: 0, duration: 30, volume: 1, loop: false },
       { src: "https://cdn.example.com/music.mp3", kind: "music", start: 0, duration: 30, volume: 0.2, loop: true },
     ]);
+  });
+  it("atualiza e remove áudio de um motion já criado sem alterar o desenho", () => {
+    const html = buildMotionComposition(validateMotionComposition(spec, request), request);
+    const updated = updateMotionAudio(html, { durationSeconds: 30, narrationUrl: "https://cdn.example.com/voice.mp3" });
+    expect(updated).toContain('"kind":"narration"');
+    expect(updated).toContain(spec.markup);
+    const files = mergeStudioProjectFiles({ [MOTION_COMPOSITION_FILE]: JSON.stringify(spec) }, { version: 1, sourceEditing: true, narrationUrl: "https://cdn.example.com/voice.mp3" });
+    expect(restoreStudioProjectState(updated, files).sourceHtml).toBe(updated);
+    expect(updateMotionAudio(updated, { durationSeconds: 30 })).toBe(html);
+    expect(updateMotionAudio(html, { durationSeconds: 30, narrationUrl: "javascript:alert(1)" })).toBe(html);
+  });
+  it("valida a paleta e usa fundo claro com direção de cenas e letras", () => {
+    const visual = normalizeMotionVisual({ ...DEFAULT_MOTION_VISUAL, sceneCount: 4, textReveal: "letters", background: "#ffffff" });
+    const input = normalizeMotionRequest({ ...request, visual });
+    expect(input.visual).toEqual(visual);
+    const html = buildMotionComposition(validateMotionComposition(spec, input), input);
+    expect(html).toContain("--md-background:#ffffff");
+    expect(html).toContain("#md-stage{background:var(--md-background)");
+    const prompt = motionCompositionPrompt(input);
+    expect(prompt).toContain("exatamente 4 cenas");
+    expect(prompt).toContain("separe letras em spans");
+    expect(prompt).toContain("fotos e vídeos REAIS");
+    expect(normalizeMotionVisual({ background: 'red;}</style>', sceneCount: Infinity }).background).toBe(DEFAULT_MOTION_VISUAL.background);
+    expect(normalizeMotionVisual({ sceneCount: 500 }).sceneCount).toBe(12);
+  });
+  it("aceita vídeo pronto com início na cena e recorte do arquivo, e rejeita tempos inválidos", () => {
+    const input = { ...request, assets: [{ name: "Produto", kind: "video" as const, url: "https://cdn.example.com/product.mp4" }] };
+    const video = '<video id="md-video" src="https://cdn.example.com/product.mp4" muted="muted" data-start="5" data-duration="10" data-media-start="2"></video>';
+    const composition = validateMotionComposition({ ...spec, markup: spec.markup + video }, input);
+    expect(buildMotionComposition(composition, input)).toContain(video);
+    for (const invalid of [video.replace('data-start="5"', 'data-start="25"'), video.replace('data-media-start="2"', 'data-media-start="-1"'), video.replace('data-duration="10"', 'data-duration="NaN"')]) {
+      expect(() => validateMotionComposition({ ...spec, markup: spec.markup + invalid }, input)).toThrow();
+    }
   });
   it("permite ajustes por prompt com outra duração e entrega a composição inteira como referência", () => {
     const input = normalizeMotionRequest({ ...request, durationSeconds: 15, current: spec });
