@@ -1,7 +1,8 @@
 // Envio de arquivo do aparelho para o bucket do próprio aplicativo, em partes.
 // Rota: /api/media-upload
 //   POST { action: "start", contentType, fileName } → { key, uploadId }
-//   PUT  ?key=…&uploadId=…&part=N  (corpo = pedaço)  → { part, etag }
+//   POST ?action=part&key=…&uploadId=…&part=N (corpo = pedaço) → { part, etag }
+//   PUT continua aceito para versões anteriores do aplicativo.
 //   POST { action: "complete", key, uploadId, parts } → { url, key }
 //   POST { action: "abort", key, uploadId }           → { ok }
 //
@@ -63,16 +64,17 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const bucket = env.PMIA_MEDIA;
   if (!bucket) return json({ error: "Armazenamento de mídia não configurado (bucket R2)", semBucket: true }, 503);
 
-  if (request.method === "PUT") {
+  const requestUrl = new URL(request.url);
+  if (request.method === "PUT" || (request.method === "POST" && requestUrl.searchParams.get("action") === "part")) {
     const url = new URL(request.url);
     const key = url.searchParams.get("key") || "";
     const uploadId = url.searchParams.get("uploadId") || "";
     const part = Number(url.searchParams.get("part"));
     if (!CHAVE_VALIDA.test(key) || !uploadId) return json({ error: "Envio inválido" }, 400);
     if (!Number.isInteger(part) || part < 1 || part > MAX_PARTES) return json({ error: "Parte inválida" }, 400);
-    const corpo = await request.arrayBuffer();
-    if (corpo.byteLength === 0) return json({ error: "Parte vazia" }, 400);
     try {
+      const corpo = await request.arrayBuffer();
+      if (corpo.byteLength === 0) return json({ error: "Parte vazia" }, 400);
       const enviada = await bucket.resumeMultipartUpload(key, uploadId).uploadPart(part, corpo);
       return json({ part: enviada.partNumber, etag: enviada.etag });
     } catch (err) {

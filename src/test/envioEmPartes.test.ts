@@ -31,6 +31,9 @@ function bucketFalso() {
     },
     async complete(parts: { partNumber: number; etag: string }[]) {
       const e = envios.get(uploadId)!;
+      for (const p of parts.slice(0, -1)) {
+        if ((e.partes.get(p.partNumber) ?? 0) < 5 * 1024 * 1024) throw new Error("parte menor que o mínimo do R2");
+      }
       const bytes = parts.reduce((s, p) => s + (e.partes.get(p.partNumber) ?? 0), 0);
       objetos.set(key, { bytes });
       e.pronto = parts.map((p) => p.partNumber);
@@ -59,7 +62,7 @@ function ligar(bucket: ReturnType<typeof bucketFalso> | undefined, falhas: Recor
   const chamar = vi.fn(async (input: string, init: RequestInit = {}) => {
     const url = new URL(input, ORIGEM);
     const part = Number(url.searchParams.get("part"));
-    if (init.method === "PUT" && part) {
+    if ((init.method === "PUT" || url.searchParams.get("action") === "part") && part) {
       tentativasPorParte[part] = (tentativasPorParte[part] ?? 0) + 1;
       if ((falhas[part] ?? 0) >= tentativasPorParte[part]) throw new TypeError("Failed to fetch");
     }
@@ -115,7 +118,7 @@ describe("envio de vídeo em partes", () => {
   it("se a rede não volta, explica o que houve em vez de 'Failed to fetch' e descarta o envio", async () => {
     const bucket = bucketFalso();
     ligar(bucket, { 1: 99 });
-    await expect(enviarEmPartes(video(100), { esperar: semEsperar })).rejects.toThrow(/A conexão caiu ao enviar o vídeo \(parte 1 de 1\)/);
+    await expect(enviarEmPartes(video(100), { esperar: semEsperar })).rejects.toThrow(/Não foi possível enviar a mídia \(parte 1 de 1\)/);
     await vi.waitFor(() => expect(bucket.envios.size).toBe(0));
   });
 
@@ -144,5 +147,87 @@ describe("envio de vídeo em partes", () => {
       env: { PMIA_MEDIA: bucket } as never,
     });
     expect(res.status).toBe(400);
+  });
+
+  it("envia as partes por POST binário e mantém o tamanho mínimo exigido pelo R2", async () => {
+    const bucket = bucketFalso();
+    const { chamar } = ligar(bucket);
+    await enviarEmPartes(video(TAMANHO_DA_PARTE + 123), { esperar: semEsperar });
+    const partes = chamar.mock.calls.filter(([url]) => new URL(url, ORIGEM).searchParams.get("action") === "part");
+    expect(partes).toHaveLength(2);
+    expect(partes.every(([, init]) => init?.method === "POST")).toBe(true);
+    expect(new Headers(partes[0][1]?.headers).get("content-type")).toBe("application/octet-stream");
+  });
+
+  it("aceita PUT de clientes antigos no endpoint", async () => {
+    const bucket = bucketFalso();
+    const envio = await bucket.createMultipartUpload("2026-10-05/abcdefghijkl.mp4");
+    const qs = new URLSearchParams({ key: envio.key, uploadId: envio.uploadId, part: "1" });
+    const res = await onRequest({ request: new Request(`${ORIGEM}/api/media-upload?${qs}`, { method: "PUT", body: "video" }), env: { PMIA_MEDIA: bucket } as never });
+    expect(res.status).toBe(200);
+    expect((await res.json()).etag).toBe("etag-1");
+  });
+
+  it("não repete uma parte recusada por sessão expirada", async () => {
+    const bucket = bucketFalso();
+    const { chamar } = ligar(bucket);
+    const original = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      if (String(input).includes("action=part")) {
+        return new Response(JSON.stringify({ error: "Não autorizado" }), { status: 401 });
+      }
+      return original(input, init);
+    }) as typeof fetch;
+    await expect(enviarEmPartes(video(100), { esperar: semEsperar })).rejects.toThrow("Sua sessão expirou");
+    const falhas = vi.mocked(globalThis.fetch).mock.calls.filter(([input]) => String(input).includes("action=part"));
+    expect(falhas).toHaveLength(1);
+    await vi.waitFor(() => expect(bucket.envios.size).toBe(0));
+    expect(chamar).toHaveBeenCalled();
+  });
+
+  it("interrompe a espera quando o servidor nunca responde", async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    globalThis.fetch = vi.fn((_input, init) => {
+      signal = init?.signal as AbortSignal;
+      return new Promise<Response>(() => {});
+    });
+    try {
+      const resultado = expect(enviarEmPartes(video(100))).rejects.toThrow("não recebeu resposta dentro do prazo");
+      await vi.advanceTimersByTimeAsync(30_000);
+      await resultado;
+      expect(signal?.aborted).toBe(true);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("não confunde servidor temporariamente indisponível com bucket não configurado", async () => {
+    globalThis.fetch = vi.fn(async () => new Response("Serviço indisponível", { status: 503 }));
+    await expect(enviarEmPartes(video(100))).rejects.toThrow("Erro 503 ao iniciar o envio");
+  });
+
+  it("uma parte pendurada é abortada sem repetir mais três esperas de dois minutos", async () => {
+    const bucket = bucketFalso();
+    ligar(bucket);
+    const original = globalThis.fetch;
+    let signal: AbortSignal | undefined;
+    let tentativas = 0;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      if (String(input).includes("action=part")) {
+        tentativas++;
+        signal = init?.signal as AbortSignal;
+        return new Promise<Response>(() => {});
+      }
+      return original(input, init);
+    }) as typeof fetch;
+    vi.useFakeTimers();
+    try {
+      const resultado = expect(enviarEmPartes(video(100))).rejects.toThrow("dentro do prazo");
+      await vi.waitFor(() => expect(tentativas).toBe(1));
+      await vi.advanceTimersByTimeAsync(120_000);
+      await resultado;
+      expect(signal?.aborted).toBe(true);
+      expect(tentativas).toBe(1);
+      await vi.waitFor(() => expect(bucket.envios.size).toBe(0));
+    } finally { vi.useRealTimers(); }
   });
 });
