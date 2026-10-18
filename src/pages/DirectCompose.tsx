@@ -228,9 +228,15 @@ export default function DirectCompose() {
     setProgress("");
     setPublishing(false);
     const failCount = rows.filter((r) => !r.ok).length;
-    if (failCount === 0) toast.success(t("direto.todasOk"));
-    else if (failCount === rows.length) toast.error(t("direto.todasFalharam"));
-    else toast.warning(t("direto.parcial", { quantas: failCount }));
+    const todosAgendados = rows.length > 0 && rows.every((r) => r.detail === "Agendado");
+    if (failCount === 0) {
+      toast.success(scheduleAt
+        ? todosAgendados ? t("direto.todasAgendadas") : t("direto.solicitacaoProcessada")
+        : t("direto.todasOk"));
+    } else if (failCount === rows.length) toast.error(t("direto.todasFalharam"));
+    else toast.warning(scheduleAt
+      ? t("direto.parcialProcessado", { quantas: failCount })
+      : t("direto.parcial", { quantas: failCount }));
   };
 
   return (
