@@ -223,6 +223,17 @@ export async function publishInstagramStories(body: MetaPublishBody): Promise<Re
   return posts.length === 1 ? posts[0] : { stories: posts };
 }
 
+/** Adds calendar months without overflowing at the end of short months. */
+function addUtcMonths(timestampSeconds: number, months: number): number {
+  const date = new Date(timestampSeconds * 1000);
+  const day = date.getUTCDate();
+  date.setUTCDate(1);
+  date.setUTCMonth(date.getUTCMonth() + months);
+  const lastDay = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+  date.setUTCDate(Math.min(day, lastDay));
+  return Math.floor(date.getTime() / 1000);
+}
+
 export async function publishFacebook(body: MetaPublishBody): Promise<Record<string, unknown>> {
   if (body.postType === "story") return publishFacebookStory(body);
 
@@ -239,9 +250,14 @@ export async function publishFacebook(body: MetaPublishBody): Promise<Record<str
   if (scheduledAt) {
     const ts = Math.floor(new Date(scheduledAt).getTime() / 1000);
     const nowTs = Math.floor(Date.now() / 1000);
+    const isScheduledVideo = Boolean(!items && mediaUrl && mediaType === "video");
     if (!Number.isFinite(ts)) throw new Error("A data de agendamento do Facebook é inválida.");
     if (ts < nowTs + 600) throw new Error("Facebook exige agendamento com pelo menos 10 minutos de antecedência.");
-    if (ts > nowTs + 30 * 24 * 60 * 60) throw new Error("Facebook permite agendar posts com no máximo 30 dias de antecedência.");
+    const maxTs = isScheduledVideo ? addUtcMonths(nowTs, 6) : nowTs + 30 * 24 * 60 * 60;
+    if (ts > maxTs) {
+      const limit = isScheduledVideo ? "vídeos com no máximo 6 meses" : "posts com no máximo 30 dias";
+      throw new Error(`Facebook permite agendar ${limit} de antecedência.`);
+    }
     params.published = "false";
     params.scheduled_publish_time = String(ts);
   }
@@ -293,6 +309,7 @@ export async function publishFacebook(body: MetaPublishBody): Promise<Record<str
     params.file_url = mediaUrl;
     if (message) params.description = message;
     delete params.message;
+    if (scheduledAt) params.unpublished_content_type = "SCHEDULED";
     return graphPost(`${pageId}/videos`, params);
   }
   if (mediaUrl) {

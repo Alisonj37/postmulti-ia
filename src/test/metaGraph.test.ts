@@ -63,6 +63,42 @@ describe("publishFacebook — agendamento nativo do Facebook", () => {
     expect(feedCall.body?.get("message")).toBe("legenda do post");
   });
 
+  it("agenda um vídeo pelo endpoint de vídeos da Página com parâmetros nativos do Meta", async () => {
+    const calls = mockGraph([{ match: "/page1/videos", body: { id: "videoScheduled" } }]);
+    const scheduledAt = new Date(Date.now() + 45 * 24 * 60 * 60 * 1000).toISOString();
+
+    const result = await publishFacebook({
+      ...acc,
+      scheduledAt,
+      mediaUrl: "https://x/scheduled.mp4",
+      mediaType: "video",
+    });
+
+    expect(result.id).toBe("videoScheduled");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toContain("/page1/videos");
+    expect(calls[0].body?.get("file_url")).toBe("https://x/scheduled.mp4");
+    expect(calls[0].body?.get("description")).toBe("legenda do post");
+    expect(calls[0].body?.get("published")).toBe("false");
+    expect(calls[0].body?.get("scheduled_publish_time")).toBe(
+      String(Math.floor(new Date(scheduledAt).getTime() / 1000)),
+    );
+    expect(calls[0].body?.get("unpublished_content_type")).toBe("SCHEDULED");
+  });
+
+  it("permite vídeos até seis meses e rejeita datas além da janela da Meta", async () => {
+    mockGraph([]);
+    const beyondSixMonths = new Date(Date.now() + 210 * 24 * 60 * 60 * 1000).toISOString();
+    await expect(
+      publishFacebook({
+        ...acc,
+        scheduledAt: beyondSixMonths,
+        mediaUrl: "https://x/too-late.mp4",
+        mediaType: "video",
+      }),
+    ).rejects.toThrow(/6 meses/);
+  });
+
   it("envia várias fotos temporárias em um único post agendado", async () => {
     const calls = mockGraph([
       { match: "/page1/photos", body: { id: "photoScheduled" } },
