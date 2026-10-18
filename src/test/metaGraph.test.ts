@@ -38,6 +38,62 @@ describe("publishFacebook — uma mídia (comportamento de sempre)", () => {
   });
 });
 
+describe("publishFacebook — agendamento nativo do Facebook", () => {
+  it("cria um post agendado no feed com uma foto temporária anexada", async () => {
+    const calls = mockGraph([
+      { match: "/page1/photos", body: { id: "photoScheduled" } },
+      { match: "/page1/feed", body: { id: "page1_scheduled" } },
+    ]);
+    const scheduledAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const result = await publishFacebook({
+      ...acc,
+      scheduledAt,
+      mediaUrls: [{ url: "https://x/scheduled.png", type: "image" }],
+    });
+
+    expect(result.id).toBe("page1_scheduled");
+    const photoCall = calls.find((c) => c.url.includes("/page1/photos"))!;
+    expect(photoCall.body?.get("published")).toBe("false");
+    expect(photoCall.body?.get("temporary")).toBe("true");
+    const feedCall = calls.find((c) => c.url.includes("/page1/feed"))!;
+    expect(feedCall.body?.get("published")).toBe("false");
+    expect(feedCall.body?.get("scheduled_publish_time")).toBe(String(Math.floor(new Date(scheduledAt).getTime() / 1000)));
+    expect(feedCall.body?.get("unpublished_content_type")).toBe("SCHEDULED");
+    expect(feedCall.body?.get("attached_media[0]")).toBe(JSON.stringify({ media_fbid: "photoScheduled" }));
+    expect(feedCall.body?.get("message")).toBe("legenda do post");
+  });
+
+  it("envia várias fotos temporárias em um único post agendado", async () => {
+    const calls = mockGraph([
+      { match: "/page1/photos", body: { id: "photoScheduled" } },
+      { match: "/page1/feed", body: { id: "page1_scheduled" } },
+    ]);
+    const scheduledAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    await publishFacebook({
+      ...acc,
+      scheduledAt,
+      mediaUrls: [
+        { url: "https://x/a.png", type: "image" },
+        { url: "https://x/b.png", type: "image" },
+      ],
+    });
+    const photoCalls = calls.filter((c) => c.url.includes("/page1/photos"));
+    expect(photoCalls).toHaveLength(2);
+    expect(photoCalls.every((c) => c.body?.get("temporary") === "true")).toBe(true);
+    const feedCall = calls.find((c) => c.url.includes("/page1/feed"))!;
+    expect(feedCall.body?.get("unpublished_content_type")).toBe("SCHEDULED");
+    expect(feedCall.body?.get("attached_media[0]")).toBe(JSON.stringify({ media_fbid: "photoScheduled" }));
+    expect(feedCall.body?.get("attached_media[1]")).toBe(JSON.stringify({ media_fbid: "photoScheduled" }));
+  });
+
+  it("rejeita datas inválidas, com menos de 10 minutos ou além de 30 dias", async () => {
+    mockGraph([]);
+    await expect(publishFacebook({ ...acc, scheduledAt: "data-invalida" })).rejects.toThrow(/data.*inválida/i);
+    await expect(publishFacebook({ ...acc, scheduledAt: new Date(Date.now() + 5 * 60 * 1000).toISOString() })).rejects.toThrow(/10 minutos/);
+    await expect(publishFacebook({ ...acc, scheduledAt: new Date(Date.now() + 31 * 24 * 60 * 60 * 1000).toISOString() })).rejects.toThrow(/30 dias/);
+  });
+});
+
 describe("publishFacebook — várias fotos", () => {
   it("sobe cada foto como não-publicada e anexa no feed", async () => {
     const calls = mockGraph([

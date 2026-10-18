@@ -238,8 +238,10 @@ export async function publishFacebook(body: MetaPublishBody): Promise<Record<str
 
   if (scheduledAt) {
     const ts = Math.floor(new Date(scheduledAt).getTime() / 1000);
-    const minTs = Math.floor(Date.now() / 1000) + 600; // Facebook requires >=10 min ahead
-    if (ts < minTs) throw new Error("Facebook exige agendamento com pelo menos 10 minutos de antecedência.");
+    const nowTs = Math.floor(Date.now() / 1000);
+    if (!Number.isFinite(ts)) throw new Error("A data de agendamento do Facebook é inválida.");
+    if (ts < nowTs + 600) throw new Error("Facebook exige agendamento com pelo menos 10 minutos de antecedência.");
+    if (ts > nowTs + 30 * 24 * 60 * 60) throw new Error("Facebook permite agendar posts com no máximo 30 dias de antecedência.");
     params.published = "false";
     params.scheduled_publish_time = String(ts);
   }
@@ -255,12 +257,35 @@ export async function publishFacebook(body: MetaPublishBody): Promise<Record<str
     }
     const photoIds = await Promise.all(
       items.map(async (m) => {
-        const photo = await graphPost(`${pageId}/photos`, { access_token: pageAccessToken!, url: m.url, published: "false" });
+        const photo = await graphPost(`${pageId}/photos`, {
+          access_token: pageAccessToken!,
+          url: m.url,
+          published: "false",
+          ...(scheduledAt ? { temporary: "true" } : {}),
+        });
+        if (!photo.id) throw new Error("O Facebook não devolveu o ID de uma das fotos do post.");
         return String(photo.id);
       }),
     );
     const feedParams: Record<string, string> = { ...params };
+    if (scheduledAt) feedParams.unpublished_content_type = "SCHEDULED";
     photoIds.forEach((id, i) => { feedParams[`attached_media[${i}]`] = JSON.stringify({ media_fbid: id }); });
+    return graphPost(`${pageId}/feed`, feedParams);
+  }
+
+  if (scheduledAt && mediaUrl && mediaType !== "video") {
+    const photo = await graphPost(`${pageId}/photos`, {
+      access_token: pageAccessToken!,
+      url: mediaUrl,
+      published: "false",
+      temporary: "true",
+    });
+    if (!photo.id) throw new Error("O Facebook não devolveu o ID da foto do post.");
+    const feedParams: Record<string, string> = {
+      ...params,
+      unpublished_content_type: "SCHEDULED",
+      "attached_media[0]": JSON.stringify({ media_fbid: String(photo.id) }),
+    };
     return graphPost(`${pageId}/feed`, feedParams);
   }
 
@@ -276,6 +301,7 @@ export async function publishFacebook(body: MetaPublishBody): Promise<Record<str
     delete params.message;
     return graphPost(`${pageId}/photos`, params);
   }
+  if (scheduledAt) params.unpublished_content_type = "SCHEDULED";
   return graphPost(`${pageId}/feed`, params);
 }
 

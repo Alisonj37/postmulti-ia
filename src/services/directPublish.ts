@@ -141,7 +141,7 @@ export async function publishToDirectTargets(input: DirectPublishInput): Promise
           const label = `${conta.label} (${alvo === "facebook" ? "Facebook" : "Instagram"} · ${formato})`;
           rows.push(
             r.results?.[alvo]
-              ? { label, ok: true, detail: "Publicado" }
+              ? { label, ok: true, detail: input.scheduledAt ? "Agendado" : "Publicado" }
               : { label, ok: false, detail: r.errors?.[alvo] || "Erro desconhecido" },
           );
         }
@@ -192,7 +192,7 @@ export async function publishToDirectTargets(input: DirectPublishInput): Promise
               onProgress?.(`Enviando ao YouTube: ${conta.label} ${passo} — ${Math.round(f * 100)}%`),
             )
           : await publishToYouTube({ ...dados, videoUrl: video!.url });
-        rows.push({ label: conta.label, ok: r.ok, detail: r.ok ? "Publicado" : r.error || "Erro desconhecido" });
+        rows.push({ label: conta.label, ok: r.ok, detail: r.ok ? (input.scheduledAt ? "Agendado" : "Publicado") : r.error || "Erro desconhecido" });
       } catch (e) {
         rows.push({ label: conta.label, ok: false, detail: erro(e) });
       }

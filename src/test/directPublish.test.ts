@@ -61,6 +61,15 @@ describe("publishToDirectTargets", () => {
     expect(publishToYouTube).toHaveBeenCalled();
   });
 
+  it("identifica Facebook e YouTube como agendados quando há uma data futura", async () => {
+    const r = await rodar({
+      selected: ["meta:m1", "youtube:y1"],
+      scheduledAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    });
+    expect(r.every((row) => row.ok)).toBe(true);
+    expect(r.map((row) => row.detail)).toEqual(["Agendado", "Agendado"]);
+  });
+
   it("a linha que falhou carrega o motivo, não só um X", async () => {
     publishToYouTube.mockResolvedValue({ ok: false, error: "cota diária do canal esgotada" });
     const r = await rodar({ selected: ["youtube:y1"] });
