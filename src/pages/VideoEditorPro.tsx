@@ -31,6 +31,8 @@ import {
   Maximize2,
   Layers,
   Sparkle,
+  Compass,
+  Image as ImageIcon,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -42,6 +44,7 @@ import { apiFetch } from "@/lib/apiClient";
 import { invokeEdgeFunction } from "@/services/edgeFunctionDebug";
 import { uploadFile, toDirectUrl } from "@/services/cloudinaryService";
 import { CapCutTimeline } from "@/components/video-editor/CapCutTimeline";
+import { VideoStudioOnboarding } from "@/components/video-editor/VideoStudioOnboarding";
 import { SequencePreview } from "@/components/video-editor/SequencePreview";
 import { OperationInspector } from "@/components/video-editor/OperationInspector";
 import { DelogoRegionPicker } from "@/components/video-editor/DelogoRegionPicker";
@@ -55,6 +58,33 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 
 const ACCEPTED = ".mp4,.mov,.avi,.webm,.mkv";
 const TRIM_EPSILON = 0.05;
+
+const INITIAL_DEMO_CLIPS: ClipItem[] = [
+  {
+    id: "demo-clip-1",
+    url: "/placeholder.svg",
+    type: "image",
+    name: "01. Gancho Viral (Intro)",
+    durationSec: 4,
+    transitionToNext: "fade",
+  },
+  {
+    id: "demo-clip-2",
+    url: "/placeholder.svg",
+    type: "image",
+    name: "02. Demonstração Principal",
+    durationSec: 6.5,
+    transitionToNext: "wipeleft",
+  },
+  {
+    id: "demo-clip-3",
+    url: "/placeholder.svg",
+    type: "image",
+    name: "03. Chamada para Ação (CTA)",
+    durationSec: 3.5,
+    transitionToNext: "cut",
+  },
+];
 
 type AspectRatioMode = "9:16" | "16:9" | "1:1" | "4:5";
 type SidebarToolTab = "media" | "captions" | "silence" | "effects" | "ai";
@@ -85,6 +115,7 @@ export default function VideoEditorPro() {
   const [aspectRatio, setAspectRatio] = useState<AspectRatioMode>("9:16");
   const [showSafeZone, setShowSafeZone] = useState(true);
   const [sidebarTab, setSidebarTab] = useState<SidebarToolTab>("media");
+  const [showInlineGuide, setShowInlineGuide] = useState(false);
 
   const [videoFile, setVideoFile] = useState<File | null>(null);
   const [videoUrl, setVideoUrl] = useState("");
@@ -92,19 +123,19 @@ export default function VideoEditorPro() {
   const [importing, setImporting] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
 
-  const [duration, setDuration] = useState(0);
-  const [nativeSize, setNativeSize] = useState({ width: 0, height: 0 });
+  const [duration, setDuration] = useState(14);
+  const [nativeSize, setNativeSize] = useState({ width: 1080, height: 1920 });
   const [displayedBoxSize, setDisplayedBoxSize] = useState({ width: 0, height: 0 });
   const [currentTime, setCurrentTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [muted, setMuted] = useState(false);
   const [trimStart, setTrimStart] = useState(0);
-  const [trimEnd, setTrimEnd] = useState(0);
+  const [trimEnd, setTrimEnd] = useState(4);
 
-  const [clips, setClips] = useState<ClipItem[]>([]);
-  const [chips, setChips] = useState<OpDraft[]>([]);
+  const [clips, setClips] = useState<ClipItem[]>(INITIAL_DEMO_CLIPS);
+  const [chips, setChips] = useState<OpDraft[]>(() => [newDraft("burn_captions"), newDraft("silence_trim")]);
   const [selectedChipId, setSelectedChipId] = useState<string | null>(null);
-  const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+  const [selectedClipId, setSelectedClipId] = useState<string | null>("demo-clip-1");
   const [description, setDescription] = useState("");
   const [planning, setPlanning] = useState(false);
 
@@ -549,8 +580,22 @@ export default function VideoEditorPro() {
           </button>
         </div>
 
-        {/* Right: Export & Quick Action */}
+        {/* Right: Guide, Demo & Export Action */}
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowInlineGuide((v) => !v)}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              showInlineGuide
+                ? "border-cyan-500/60 bg-cyan-500/15 text-cyan-300"
+                : "border-slate-700 bg-slate-900/90 text-slate-200 hover:border-cyan-500/40 hover:text-cyan-300"
+            }`}
+            title="Abrir Guia Passo a Passo do CapCut Pro"
+          >
+            <Compass className="w-3.5 h-3.5 text-cyan-400" />
+            <span>{showInlineGuide ? "Ocultar Guia" : "Guia Passo a Passo"}</span>
+          </button>
+
           {videoUrl && (
             <Button
               onClick={handleRun}
@@ -565,13 +610,22 @@ export default function VideoEditorPro() {
         </div>
       </header>
 
+      {showInlineGuide && (
+        <div className="p-3 sm:p-4 bg-[#080B12] border-b border-slate-800/80">
+          <VideoStudioOnboarding
+            open={showInlineGuide}
+            onOpenChange={setShowInlineGuide}
+          />
+        </div>
+      )}
+
       {/* ── Main Workspace Body ───────────────────────────────────── */}
       {!videoUrl ? (
         /* Empty State / Welcome Screen */
-        <div className="flex-1 flex items-center justify-center p-6">
-          <div className="max-w-lg w-full bg-[#0F1420] border border-slate-800 rounded-2xl p-8 text-center space-y-6 shadow-2xl">
-            <div className="w-16 h-16 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 flex items-center justify-center mx-auto shadow-inner">
-              <Clapperboard className="w-8 h-8" />
+        <div className="flex-1 flex items-center justify-center p-4 sm:p-6">
+          <div className="max-w-lg w-full bg-[#0F1420] border border-slate-800 rounded-2xl p-6 sm:p-8 text-center space-y-5 shadow-2xl">
+            <div className="w-14 h-14 rounded-2xl bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 flex items-center justify-center mx-auto shadow-inner">
+              <Clapperboard className="w-7 h-7" />
             </div>
 
             <div className="space-y-1.5">
@@ -581,7 +635,7 @@ export default function VideoEditorPro() {
               </p>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
               <Button
                 onClick={() => inputRef.current?.click()}
                 disabled={importing}
@@ -601,6 +655,16 @@ export default function VideoEditorPro() {
                 Da Biblioteca
               </Button>
             </div>
+
+            <Button
+              type="button"
+              onClick={() => setShowInlineGuide((v) => !v)}
+              variant="outline"
+              className="w-full border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 font-semibold gap-2 h-10 text-xs"
+            >
+              <Compass className="w-4 h-4 text-cyan-400" />
+              {showInlineGuide ? "Ocultar Guia Passo a Passo (Tour CapCut)" : "Ver Guia Passo a Passo da Nova Timeline"}
+            </Button>
 
             <input
               ref={inputRef}
@@ -638,7 +702,7 @@ export default function VideoEditorPro() {
               </Button>
             </div>
 
-            <div className="pt-2 flex items-center justify-center gap-4 text-xs text-slate-500">
+            <div className="pt-1 flex flex-wrap items-center justify-center gap-4 text-xs text-slate-500">
               <span className="flex items-center gap-1">
                 <Check className="w-3.5 h-3.5 text-cyan-500" /> Karaokê com IA
               </span>
@@ -1234,38 +1298,38 @@ export default function VideoEditorPro() {
               </div>
             </div>
           )}
-
-          {/* ── CapCut Bottom Deck: Multi-Track Timeline ───────────── */}
-          <div className="bg-[#0A0D15] p-3 shrink-0">
-            <CapCutTimeline
-              clips={clips}
-              onClipsChange={setClips}
-              selectedClipId={selectedClipId}
-              onSelectClip={(id) => {
-                setSelectedClipId(id);
-                if (id) setSelectedChipId(null);
-              }}
-              chips={chips}
-              onChipsChange={setChips}
-              selectedChipId={selectedChipId}
-              onSelectChip={(id) => {
-                setSelectedChipId(id);
-                if (id) setSelectedClipId(null);
-              }}
-              firstClipTrim={{ start: trimStart, end: trimEnd }}
-              onFirstClipTrimChange={(s, e) => {
-                setTrimStart(s);
-                setTrimEnd(e);
-              }}
-              currentTime={currentTime}
-              duration={duration}
-              onSeek={handleSeek}
-              onAddMediaClick={() => inputRef.current?.click()}
-              onAddOperation={(type) => addChip(type)}
-            />
-          </div>
         </div>
       )}
+
+      {/* ── CapCut Bottom Deck: Multi-Track Timeline (Sempre Visível e Interativa) ── */}
+      <div className="bg-[#0A0D15] p-3 border-t border-slate-800/90 shrink-0">
+        <CapCutTimeline
+          clips={clips}
+          onClipsChange={setClips}
+          selectedClipId={selectedClipId}
+          onSelectClip={(id) => {
+            setSelectedClipId(id);
+            if (id) setSelectedChipId(null);
+          }}
+          chips={chips}
+          onChipsChange={setChips}
+          selectedChipId={selectedChipId}
+          onSelectChip={(id) => {
+            setSelectedChipId(id);
+            if (id) setSelectedClipId(null);
+          }}
+          firstClipTrim={{ start: trimStart, end: trimEnd }}
+          onFirstClipTrimChange={(s, e) => {
+            setTrimStart(s);
+            setTrimEnd(e);
+          }}
+          currentTime={currentTime}
+          duration={duration}
+          onSeek={handleSeek}
+          onAddMediaClick={() => inputRef.current?.click()}
+          onAddOperation={(type) => addChip(type)}
+        />
+      </div>
 
       {/* Media Library Picker Modal */}
       <MediaLibraryPicker

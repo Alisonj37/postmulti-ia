@@ -1,8 +1,9 @@
-import { lazy, Suspense } from "react";
-import { Clapperboard, Film, Loader2, MessageSquareText, Sparkles } from "lucide-react";
+import { lazy, Suspense, useState } from "react";
+import { Clapperboard, Compass, Film, Loader2, MessageSquareText, Sparkles } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useIdioma } from "@/contexts/IdiomaContext";
+import { VideoStudioOnboarding } from "@/components/video-editor/VideoStudioOnboarding";
 
 const VideoEditorPro = lazy(() => import("@/pages/VideoEditorPro"));
 const HyperframesStudio = lazy(() => import("@/pages/HyperframesStudio"));
@@ -29,6 +30,13 @@ export default function VideoStudio() {
   const { t } = useIdioma();
   const [searchParams, setSearchParams] = useSearchParams();
   const mode = normalizeMode(searchParams.get("mode"));
+  const [onboardingOpen, setOnboardingOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("pmia_videostudio_onboarding_v1") !== "dismissed";
+    } catch {
+      return true;
+    }
+  });
 
   const changeMode = (next: string) => {
     const params = new URLSearchParams(searchParams);
@@ -37,21 +45,7 @@ export default function VideoStudio() {
   };
 
   /**
-   * Os quatro modos, descritos UMA vez.
-   *
-   * Antes o título de cada modo aparecia duas vezes no arquivo — na aba e no
-   * cabeçalho do conteúdo — e as duas cópias já tinham divergido.
-   *
-   * `largura` existe porque os modos não têm a mesma forma: o HyperFrames é um
-   * estúdio de duas colunas e usa a tela toda, enquanto os outros são
-   * formulários, que ficam ilegíveis esticados.
-   *
-   * `cabecalhoProprio` marca o HyperFrames, que traz o próprio cabeçalho dentro
-   * da coluna de edição; repetir um aqui daria dois títulos na mesma tela.
-   *
-   * `resumo` e `descricao` são textos diferentes porque têm espaço diferente: o
-   * resumo divide uma linha com o ícone dentro da aba e trunca se crescer, e a
-   * descrição ocupa a largura toda embaixo do título da seção.
+   * Os modos do estúdio, descritos UMA vez.
    */
   const MODOS = [
     {
@@ -111,15 +105,32 @@ export default function VideoStudio() {
 
   return (
     <div className="p-4 sm:p-6 space-y-5 max-w-7xl">
-      <div>
-        <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
-          <Film className="w-6 h-6 text-primary" />
-          {t("videoStudio.titulo")}
-        </h1>
-        <p className="text-muted-foreground text-sm">
-          {t("videoStudio.subtitulo")}
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
+            <Film className="w-6 h-6 text-primary" />
+            {t("videoStudio.titulo")}
+          </h1>
+          <p className="text-muted-foreground text-sm">
+            {t("videoStudio.subtitulo")}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setOnboardingOpen((prev) => !prev)}
+          className="px-3.5 py-2 rounded-lg border border-border bg-card hover:bg-accent text-xs font-medium text-foreground transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
+        >
+          <Compass className="w-4 h-4 text-primary" />
+          <span>{onboardingOpen ? "Ocultar Guia Passo a Passo" : "Guia Passo a Passo (Tour CapCut)"}</span>
+        </button>
       </div>
+
+      <VideoStudioOnboarding
+        open={onboardingOpen}
+        onOpenChange={setOnboardingOpen}
+        onSelectStudioMode={(targetMode) => changeMode(targetMode)}
+      />
 
       <Tabs value={mode} onValueChange={changeMode} className="space-y-5">
         <TabsList className="grid h-auto w-full grid-cols-2 gap-2 bg-transparent p-0 sm:grid-cols-3 xl:grid-cols-5">

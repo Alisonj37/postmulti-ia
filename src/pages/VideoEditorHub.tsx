@@ -1,7 +1,8 @@
-import { lazy, Suspense } from "react";
-import { Clapperboard, Loader2, Repeat2 } from "lucide-react";
+import { lazy, Suspense, useState } from "react";
+import { Clapperboard, Compass, Loader2, Repeat2 } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { VideoStudioOnboarding } from "@/components/video-editor/VideoStudioOnboarding";
 
 const VideoEditorPro = lazy(() => import("@/pages/VideoEditorPro"));
 const RemixVideo = lazy(() => import("@/pages/RemixVideo"));
@@ -23,6 +24,7 @@ function ModeFallback() {
 export default function VideoEditorHub() {
   const [searchParams, setSearchParams] = useSearchParams();
   const mode = normalizeMode(searchParams.get("mode"));
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
 
   const changeMode = (next: string) => {
     const params = new URLSearchParams(searchParams);
@@ -32,15 +34,31 @@ export default function VideoEditorHub() {
 
   return (
     <div className="p-4 sm:p-6 space-y-5 max-w-7xl">
-      <div>
-        <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
-          <Clapperboard className="w-6 h-6 text-primary" />
-          Editor de Vídeo
-        </h1>
-        <p className="text-muted-foreground text-sm">
-          Monte, ajuste ou prepare um vídeo existente para uma nova publicação.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
+            <Clapperboard className="w-6 h-6 text-primary" />
+            Editor de Vídeo
+          </h1>
+          <p className="text-muted-foreground text-sm">
+            Monte, ajuste ou prepare um vídeo existente para uma nova publicação.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setOnboardingOpen((prev) => !prev)}
+          className="px-3.5 py-2 rounded-lg border border-cyan-500/40 bg-cyan-500/10 hover:bg-cyan-500/20 text-xs font-semibold text-cyan-300 transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
+        >
+          <Compass className="w-4 h-4 text-cyan-400" />
+          <span>{onboardingOpen ? "Ocultar Guia Passo a Passo" : "Guia Passo a Passo (Tour CapCut)"}</span>
+        </button>
       </div>
+
+      <VideoStudioOnboarding
+        open={onboardingOpen}
+        onOpenChange={setOnboardingOpen}
+      />
 
       <Tabs value={mode} onValueChange={changeMode} className="space-y-5">
         <TabsList className="grid h-auto w-full max-w-2xl grid-cols-2 gap-2 bg-transparent p-0">
