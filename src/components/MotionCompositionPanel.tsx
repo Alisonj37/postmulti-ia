@@ -1,9 +1,18 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import MediaLibraryPicker from "@/components/MediaLibraryPicker";
+import MotionPresetsSidebar from "@/components/MotionPresetsSidebar";
 import { generateMotionComposition, type GeneratedMotion } from "@/services/motionDesignService";
 import { validateMotionPreview } from "@/lib/motionCompositionPreview";
-import { MAX_MOTION_PROMPT, type MotionAsset, type MotionComposition, type MotionCompositionRequest } from "../../cf-shared/motionComposition";
+import { enviarEmPartes, SemArmazenamentoDoApp } from "@/lib/envioEmPartes";
+import { uploadMedia } from "@/services/cloudinaryService";
+import { rememberMedia } from "@/services/mediaLibraryService";
+import {
+  MAX_MOTION_PROMPT,
+  type MotionAsset,
+  type MotionComposition,
+  type MotionCompositionRequest,
+} from "../../cf-shared/motionComposition";
 import { normalizeMotionVisual, type MotionVisualOptions } from "../../cf-shared/motionOptions";
 import { FORMATOS, type AspectRatio } from "../../cf-shared/hyperframes";
 
@@ -16,17 +25,103 @@ export interface MotionPromptDraft {
   durationSeconds?: number;
   visual?: MotionVisualOptions;
 }
-const control = "w-full rounded-md border border-input bg-background px-3 py-2 text-sm";
-const button = "rounded-md border border-input px-3 py-2 text-sm hover:bg-accent disabled:opacity-50";
+
+const control =
+  "w-full rounded-md border border-slate-700/80 bg-[#070A12] px-3 py-2 text-xs text-slate-100 focus:border-cyan-500/60 focus:outline-none";
+const button =
+  "rounded-md border border-slate-700/80 bg-[#0D1322] px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 hover:border-slate-600 disabled:opacity-50 transition-colors";
+
 const examples = [
-  ["Apresentação de app", "App presentation", "Crie uma apresentação de app: linhas brancas onduladas se encontram e revelam a marca; depois mostre uma interface ilustrativa com cards animados. Termine com a chamada para conhecer o aplicativo."],
-  ["Showreel de motion", "Motion showreel", "Crie um showreel de motion: fundo claro, bola laranja seguindo uma trajetória curva, ecos de círculos, formas geométricas que se transformam e tipografia cinética. Use movimentos coordenados e composição minimalista."],
-  ["Lançamento de app", "App launch", "Crie um lançamento de app: mockup de celular com perspectiva, luz verde no fundo escuro, cards da interface surgindo em sequência e textos explicando três benefícios. Termine com a marca e um CTA."],
-  ["Produto em destaque", "Product spotlight", "Crie um anúncio de produto: fundo amarelo e preto, palavras grandes entrando uma por vez, produto em destaque, transições que conectam as cenas e uma chamada final marcante."],
-  ["Minha apresentação", "My introduction", "Crie uma apresentação pessoal: fundo escuro, linha azul que se expande, meu nome aparece com tipografia cinética e cards revelam minhas especialidades. Termine com meu contato."],
+  [
+    "Minha Foto + Apresentação",
+    "My Photo + Intro",
+    "Crie uma apresentação pessoal realista e imponente: na Cena 1 mostre minha foto enviada em moldura elegante com brilho sutil à esquerda e meu nome com tipografia cinética à direita; na Cena 2 troque a posição colocando minha foto em destaque circular no topo e 3 cards de vidro revelando minhas especialidades; termine na Cena 3 com chamada de contato.",
+  ],
+  [
+    "Vídeo Pronto + Motion",
+    "Ready Video + Motion",
+    "Crie uma composição realista combinando meu vídeo pronto enviado com gráficos animados por cima: inicie com o vídeo em destaque e títulos grandes sincronizados; na metade do vídeo desloque o vídeo para um quadro em perspectiva 3D na direita enquanto entram 3 indicadores animados na esquerda; feche com CTA forte.",
+  ],
+  [
+    "Apresentação de app",
+    "App presentation",
+    "Crie uma apresentação de app: linhas brancas onduladas se encontram e revelam a marca; depois mostre uma interface ilustrativa com cards animados. Termine com a chamada para conhecer o aplicativo.",
+  ],
+  [
+    "Lançamento de app",
+    "App launch",
+    "Crie um lançamento de app: mockup de celular com perspectiva, luz verde no fundo escuro, cards da interface surgindo em sequência e textos explicando três benefícios. Termine com a marca e um CTA.",
+  ],
+  [
+    "Produto em destaque",
+    "Product spotlight",
+    "Crie um anúncio de produto realista: apresente a foto/vídeo do produto com sombra profunda e iluminação de estúdio, palavras grandes entrando uma por vez, badges de benefícios flutuando ao redor, transições que trocam o ângulo entre cenas e uma chamada final marcante.",
+  ],
+  [
+    "Showreel de motion",
+    "Motion showreel",
+    "Crie um showreel de motion: fundo claro, bola laranja seguindo uma trajetória curva, ecos de círculos, formas geométricas que se transformam e tipografia cinética. Use movimentos coordenados e composição minimalista.",
+  ],
 ] as const;
 
-export default function MotionCompositionPanel({ input, current, draft, onDraftChange, onApply, onUndo, canUndo, disabled, revision, audioControls }: {
+const directorDirectives = [
+  [
+    "Minha Foto em Destaque + Cards",
+    "My Photo Spotlight + Cards",
+    "Posicione minha foto real em destaque com moldura arredondada, sombra realista e luz de contorno de um lado, enquanto cards de vidro (glassmorphism) entram em sequência do lado oposto com títulos fortes.",
+  ],
+  [
+    "Vídeo Pronto + Gráficos Sobrepostos",
+    "Ready Video + Graphic Overlays",
+    "Use o vídeo enviado rodando em destaque sincronizado e desenhe elementos de motion graphics (badges animados, linhas conectoras e títulos cinéticos) sobrepostos nas zonas seguras sem cobrir o centro.",
+  ],
+  [
+    "Trocar Posições (Inverter Lados)",
+    "Swap Positions (Flip Sides)",
+    "Troque as posições dos elementos principais entre as cenas: o que estava na esquerda passa para a direita (ou topo para base) com transição suave e reequilíbrio visual da tipografia.",
+  ],
+  [
+    "Split Screen (50/50 Dinâmico)",
+    "Dynamic Split Screen",
+    "Divida a composição em Split Screen profissional: metade da tela com a foto/vídeo real em enquadramento cover e a outra metade com tipografia cinética, numeração e barras de destaque.",
+  ],
+  [
+    "Mockup 3D em Perspectiva",
+    "3D Perspective Mockup",
+    "Coloque a foto ou vídeo enviado dentro de um mockup realista em perspectiva 3D (animando rotationY e rotationX suavemente) cercado por selos flutuantes.",
+  ],
+  [
+    "Alternar Mídias por Cena",
+    "Alternate Media per Scene",
+    "Distribua as fotos e vídeos enviados na ordem exata da lista, um para cada cena, alternando a posição (esquerda, centro, direita) a cada mudança de cena.",
+  ],
+] as const;
+
+const assetRolePresets = [
+  "Referência",
+  "Cena 1 - Minha Foto Principal",
+  "Cena 1 - Vídeo Principal",
+  "Cena 2 - Destaque Direita",
+  "Cena 2 - Destaque Esquerda",
+  "Cena 3 - Fechamento / CTA",
+  "Mockup 3D Central",
+  "Vídeo de Fundo (Tela Cheia)",
+  "Split Screen Esquerda",
+  "Split Screen Direita",
+] as const;
+
+export default function MotionCompositionPanel({
+  input,
+  current,
+  draft,
+  onDraftChange,
+  onApply,
+  onUndo,
+  canUndo,
+  disabled,
+  revision,
+  audioControls,
+}: {
   input: Omit<MotionCompositionRequest, "prompt" | "assets" | "current">;
   current: MotionComposition | null;
   draft: MotionPromptDraft;
@@ -40,10 +135,14 @@ export default function MotionCompositionPanel({ input, current, draft, onDraftC
 }) {
   const { idioma } = useIdioma();
   const en = idioma === "en";
-  const label = (pt: string, english: string) => en ? english : pt;
+  const label = (pt: string, english: string) => (en ? english : pt);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [customAssetUrl, setCustomAssetUrl] = useState("");
+  const [customAssetKind, setCustomAssetKind] = useState<"image" | "video">("image");
   const [message, setMessage] = useState("");
   const [library, setLibrary] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const latest = useRef(revision);
   latest.current = revision;
   const running = useRef(false);
@@ -53,73 +152,651 @@ export default function MotionCompositionPanel({ input, current, draft, onDraftC
   const patchVisual = (value: Partial<MotionVisualOptions>) => patch({ visual: { ...visual, ...value } });
   const patch = (value: Partial<MotionPromptDraft>) => onDraftChange({ ...draft, ...value });
 
-  async function generate(refine: boolean) {
-    if (running.current || disabled || !draft.prompt.trim()) return;
-    running.current = true; setBusy(true); setMessage(label("Criando cenas e animações…", "Creating scenes and animations…"));
-    const original = revision;
-    try {
-      const result = await generateMotionComposition({ ...input, aspectRatio, durationSeconds, visual, prompt: draft.prompt, assets: draft.assets, ...(refine && current ? { current } : {}) }, draft.provider, draft.model);
-      if (latest.current !== original) throw new Error(label("O projeto mudou durante a geração. Gere novamente para aplicar ao projeto atual.", "The project changed during generation. Generate again for the current project."));
-      setMessage(label("Validando a animação na prévia…", "Validating the animation in preview…"));
-      await validateMotionPreview(result.html, result.durationSeconds);
-      if (latest.current !== original) throw new Error(label("O projeto mudou durante a validação. Gere novamente.", "The project changed during validation. Generate again."));
-      onApply(result);
-      setMessage(label("Motion aplicado. Confira a prévia e renderize quando estiver pronto.", "Motion applied. Review the preview and render when ready."));
-    } catch (error) { setMessage(error instanceof Error ? error.message : label("Não foi possível criar o motion.", "Could not create the motion.")); }
-    finally { running.current = false; setBusy(false); }
+  function appendDirective(directive: string) {
+    const trimmed = draft.prompt.trim();
+    const nextPrompt = trimmed ? `${trimmed}\n- ${directive}` : directive;
+    patch({ prompt: nextPrompt.slice(0, MAX_MOTION_PROMPT) });
   }
 
-  return <section className="space-y-3 rounded-xl border border-primary/30 bg-primary/5 p-4" aria-label={label("Motion completo por prompt", "Full motion from a prompt")}>
-    <div><h2 className="font-semibold">{label("Motion Designer — criar por prompt", "Motion Designer — create from a prompt")}</h2>
-      <p className="mt-1 text-xs text-muted-foreground">{label("Crie cenas, formas, mockups e animações próprias. Use fotos e vídeos da biblioteca para mostrar seu app ou produto real.", "Create original scenes, shapes, mockups and animations. Use library photos and videos to show your actual app or product.")}</p></div>
-    <fieldset disabled={busy || disabled} className="space-y-3 disabled:opacity-60">
-      <div className="grid grid-cols-2 gap-3">
-        <label className="space-y-1 text-xs"><span>{label("Formato do motion", "Motion format")}</span><select className={control} value={aspectRatio} onChange={(e) => patch({ aspectRatio: e.target.value as AspectRatio })}>{(Object.keys(FORMATOS) as AspectRatio[]).map((ratio) => <option key={ratio} value={ratio}>{ratio}</option>)}</select></label>
-        <label className="space-y-1 text-xs"><span>{label("Duração do motion (s)", "Motion duration (s)")}</span><input className={control} type="number" min={2} max={60} value={durationSeconds} onChange={(e) => patch({ durationSeconds: Math.min(60, Math.max(2, Number(e.target.value) || 10)) })} /></label>
-      </div>
-      <p className="text-xs text-muted-foreground">{label("De 2 a 60 segundos por motion. Até 12 fotos ou vídeos da biblioteca.", "2–60 seconds per motion. Up to 12 library photos or videos.")}</p>
-      <details className="rounded-md border border-input p-3" open>
-        <summary className="cursor-pointer text-sm font-medium">{label("Cores, cenas e movimento", "Colors, scenes and motion")}</summary>
-        <div className="mt-3 space-y-3">
-          <div className="grid grid-cols-2 gap-3">{([
-            ["background", "Fundo", "Background"], ["text", "Texto", "Text"], ["primary", "Cor principal", "Primary color"], ["accent", "Cor de apoio", "Accent color"],
-          ] as const).map(([key, pt, english]) => <label key={key} className="space-y-1 text-xs"><span>{label(pt, english)}</span><input aria-label={label(pt, english)} className="h-9 w-full rounded border border-input" type="color" value={visual[key]} onChange={(e) => patchVisual({ [key]: e.target.value })} /></label>)}</div>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" className={button} onClick={() => patchVisual({ background: "#f8fafc", text: "#0f172a", primary: "#2563eb", accent: "#f97316" })}>{label("Fundo claro", "Light background")}</button>
-            <button type="button" className={button} onClick={() => patchVisual({ background: "#fef3c7", text: "#422006", primary: "#c2410c", accent: "#0f766e" })}>{label("Fundo colorido", "Colorful background")}</button>
+  function moveAsset(index: number, direction: -1 | 1) {
+    const target = index + direction;
+    if (target < 0 || target >= draft.assets.length) return;
+    const next = [...draft.assets];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    patch({ assets: next });
+  }
+
+  function updateAssetName(index: number, name: string) {
+    const next = draft.assets.map((item, i) => (i === index ? { ...item, name: name.slice(0, 100) } : item));
+    patch({ assets: next });
+  }
+
+  function addCustomUrlAsset() {
+    const clean = customAssetUrl.trim();
+    if (!clean.startsWith("https://")) {
+      setMessage(label("Informe uma URL começando com https:// para a foto ou vídeo.", "Enter an https:// URL for the photo or video."));
+      return;
+    }
+    if (draft.assets.length >= 12 || draft.assets.some((a) => a.url === clean)) return;
+    const inferredKind: "image" | "video" = /\.(mp4|webm|mov)(?:$|[?#])/i.test(clean) ? "video" : customAssetKind;
+    patch({
+      assets: [
+        ...draft.assets,
+        {
+          url: clean,
+          kind: inferredKind,
+          name: label(`Referência ${draft.assets.length + 1}`, `Reference ${draft.assets.length + 1}`),
+        },
+      ],
+    });
+    setCustomAssetUrl("");
+    setMessage(label("Mídia adicionada à lista do motion.", "Media added to motion list."));
+  }
+
+  async function handleFileUpload(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files || []);
+    event.target.value = "";
+    if (!files.length || draft.assets.length >= 12) return;
+    setUploading(true);
+    setMessage(label("Enviando sua foto/vídeo…", "Uploading your photo/video…"));
+    try {
+      const nextAssets = [...draft.assets];
+      for (const file of files.slice(0, 12 - nextAssets.length)) {
+        const isVideo = file.type.startsWith("video/") || /\.(mp4|webm|mov)$/i.test(file.name);
+        const kind: "image" | "video" = isVideo ? "video" : "image";
+        let uploadedUrl = "";
+        try {
+          uploadedUrl = await enviarEmPartes(file);
+        } catch (err) {
+          if (err instanceof SemArmazenamentoDoApp) {
+            const cloud = await uploadMedia(file);
+            uploadedUrl = cloud.originalUrl;
+          } else {
+            throw err;
+          }
+        }
+        if (uploadedUrl && !nextAssets.some((a) => a.url === uploadedUrl)) {
+          const cleanFileName = file.name.replace(/\.[^.]+$/, "").slice(0, 60);
+          nextAssets.push({
+            url: uploadedUrl,
+            kind,
+            name: cleanFileName || label(`Referência ${nextAssets.length + 1}`, `Reference ${nextAssets.length + 1}`),
+          });
+          rememberMedia([{ url: uploadedUrl, kind, title: cleanFileName || file.name, source: "upload" }]);
+        }
+      }
+      patch({ assets: nextAssets });
+      setMessage(
+        label(
+          "Foto/vídeo enviado e pronto! Defina a posição abaixo ou clique em Criar motion completo.",
+          "Photo/video uploaded and ready! Set its position below or click Create full motion.",
+        ),
+      );
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : label("Não foi possível enviar o arquivo.", "Could not upload the file."),
+      );
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function generate(refine: boolean) {
+    if (running.current || disabled || !draft.prompt.trim()) return;
+    running.current = true;
+    setBusy(true);
+    setMessage(label("Criando cenas e animações…", "Creating scenes and animations…"));
+    const original = revision;
+    try {
+      const result = await generateMotionComposition(
+        {
+          ...input,
+          aspectRatio,
+          durationSeconds,
+          visual,
+          prompt: draft.prompt,
+          assets: draft.assets,
+          ...(refine && current ? { current } : {}),
+        },
+        draft.provider,
+        draft.model,
+      );
+      if (latest.current !== original)
+        throw new Error(
+          label(
+            "O projeto mudou durante a geração. Gere novamente para aplicar ao projeto atual.",
+            "The project changed during generation. Generate again for the current project.",
+          ),
+        );
+      setMessage(label("Validando a animação na prévia…", "Validating the animation in preview…"));
+      await validateMotionPreview(result.html, result.durationSeconds);
+      if (latest.current !== original)
+        throw new Error(
+          label(
+            "O projeto mudou durante a validação. Gere novamente.",
+            "The project changed during validation. Generate again.",
+          ),
+        );
+      onApply(result);
+      setMessage(
+        label(
+          "Motion aplicado. Confira a prévia e renderize quando estiver pronto.",
+          "Motion applied. Review the preview and render when ready.",
+        ),
+      );
+    } catch (error) {
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : label("Não foi possível criar o motion.", "Could not create the motion."),
+      );
+    } finally {
+      running.current = false;
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section
+      className="space-y-3.5 rounded-xl border border-cyan-500/30 bg-gradient-to-b from-cyan-950/20 via-[#0B101D] to-[#080C16] p-4 shadow-lg"
+      aria-label={label("Motion completo por prompt", "Full motion from a prompt")}
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="flex items-center gap-2">
+            <span className="inline-block h-2 w-2 rounded-full bg-cyan-400" />
+            <h2 className="font-bold text-sm text-slate-100">
+              {label("Motion Designer — criar por prompt", "Motion Designer — create from a prompt")}
+            </h2>
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="space-y-1 text-xs"><span>{label("Quantidade de cenas", "Number of scenes")}</span><input type="number" min={1} max={12} className={control} value={visual.sceneCount} onChange={(e) => patchVisual({ sceneCount: Math.max(1, Math.min(12, Math.round(Number(e.target.value) || 1))) })} /></label>
-            <label className="space-y-1 text-xs"><span>{label("Animar texto", "Animate text")}</span><select className={control} value={visual.textReveal} onChange={(e) => patchVisual({ textReveal: e.target.value as MotionVisualOptions["textReveal"] })}><option value="words">{label("Por palavra", "By word")}</option><option value="letters">{label("Por letra", "By letter")}</option><option value="block">{label("Título inteiro", "Whole title")}</option></select></label>
-          </div>
-          <label className="block space-y-1 text-xs"><span>{label("Estilo visual", "Visual treatment")}</span><select className={control} value={visual.treatment} onChange={(e) => patchVisual({ treatment: e.target.value as MotionVisualOptions["treatment"] })}><option value="realistic">{label("Realista — fotos, vídeos e mockups", "Realistic — photos, videos and mockups")}</option><option value="graphic">{label("Gráfico — formas e tipografia", "Graphic — shapes and typography")}</option></select></label>
-          <p className="text-xs text-muted-foreground">{label("Estas escolhas são usadas ao criar ou ajustar o motion. Adicione suas mídias para mostrar pessoas e produtos reais.", "These settings are used when creating or refining motion. Add your media to show real people and products.")}</p>
+          <p className="mt-1 text-xs text-slate-400">
+            {label(
+              "Monte vídeos realistas com sua própria foto, vídeos prontos, troca de posições, mockups 3D, voz neural e legendas sincronizadas.",
+              "Build realistic videos with your own photo, ready-made videos, position swapping, 3D mockups, neural voice and synced captions.",
+            )}
+          </p>
         </div>
-      </details>
-      <div className="flex flex-wrap gap-2">{examples.map(([pt, english, prompt]) => <button type="button" key={pt} className={button} onClick={() => patch({ prompt })}>{label(pt, english)}</button>)}</div>
-      <label className="block space-y-1 text-sm"><span>{label(current ? "Descreva a criação ou o ajuste desejado" : "Descreva seu vídeo", current ? "Describe your creation or requested change" : "Describe your video")}</span>
-        <textarea className={control} rows={5} maxLength={MAX_MOTION_PROMPT} value={draft.prompt} onChange={(e) => patch({ prompt: e.target.value })} placeholder={label("Anúncio do PostMulti IA. Fundo claro, fotos e vídeos reais, celular em perspectiva, palavras animadas em várias cenas e CTA: conheça o aplicativo.", "PostMulti IA ad. Light background, real photos and videos, a phone in perspective, animated words across several scenes and a final call to action.")} /></label>
-      <div className="grid grid-cols-2 gap-3">
-        <label className="space-y-1 text-xs"><span>{label("Provedor de IA", "AI provider")}</span><select className={control} value={draft.provider} onChange={(e) => patch({ provider: e.target.value as MotionPromptDraft["provider"] })}><option value="openai">OpenAI</option><option value="openrouter">OpenRouter</option></select></label>
-        <label className="space-y-1 text-xs"><span>{label("Modelo (opcional)", "Model (optional)")}</span><input className={control} value={draft.model} maxLength={100} onChange={(e) => patch({ model: e.target.value })} placeholder={label("Padrão da IA", "Default AI model")} /></label>
+        {current && (
+          <span className="shrink-0 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+            {label("Motion ativo", "Active motion")}
+          </span>
+        )}
       </div>
-      <p className="text-xs text-muted-foreground">{label("Usa a chave e os créditos do provedor escolhido. Cada criação ou ajuste faz uma geração de IA. Um modelo informado usa o preço desse modelo; deixe vazio para o padrão econômico.", "Uses your selected provider's key and credits. Each creation or change generates with AI. A specified model uses its own pricing; leave blank for the economical default.")}</p>
-      <button type="button" className={button} disabled={draft.assets.length >= 12} onClick={() => setLibrary(true)}>{label("Adicionar foto ou vídeo da biblioteca", "Add a library photo or video")}</button>
-      <p className="text-xs text-muted-foreground">{label("Os vídeos entram na composição sem o áudio original. Adicione voz e música abaixo.", "Videos are included without their original audio. Add voice and music below.")}</p>
-      {draft.assets.map((asset, index) => <div key={`${asset.url}-${index}`} className="flex items-center gap-2 text-xs"><span className="min-w-0 flex-1 truncate">{asset.name} · {asset.kind}</span><button type="button" className={button} aria-label={label(`Remover ${asset.name}`, `Remove ${asset.name}`)} onClick={() => patch({ assets: draft.assets.filter((_, i) => i !== index) })}>×</button></div>)}
-      <div className="flex flex-wrap gap-2">
-        <button type="button" className={button} disabled={!draft.prompt.trim()} onClick={() => void generate(false)}>{label("Criar motion completo", "Create full motion")}</button>
-        {current && <button type="button" className={button} disabled={!draft.prompt.trim()} onClick={() => void generate(true)}>{label("Ajustar motion atual", "Refine current motion")}</button>}
-        {canUndo && <button type="button" className={button} onClick={onUndo}>{label("Voltar à composição anterior", "Restore previous composition")}</button>}
-      </div>
-    </fieldset>
-    {audioControls}
-    {message && <p role="status" aria-live="polite" className="text-xs text-muted-foreground">{message}</p>}
-    <MediaLibraryPicker open={library && !busy && !disabled} onOpenChange={setLibrary} accept={["image", "video"]} title={label("Referências para o motion", "Motion references")} onPick={(url, kind) => {
-      if (kind !== "image" && kind !== "video") return;
-      if (draft.assets.length >= 12 || draft.assets.some((asset) => asset.url === url)) return;
-      patch({ assets: [...draft.assets, { url, kind, name: label(`Referência ${draft.assets.length + 1}`, `Reference ${draft.assets.length + 1}`) }] });
-      setLibrary(false);
-    }} />
-  </section>;
+
+      <fieldset disabled={busy || uploading || disabled} className="space-y-3.5 disabled:opacity-60">
+        <div className="grid grid-cols-2 gap-3">
+          <label className="space-y-1 text-xs text-slate-300">
+            <span>{label("Formato do motion", "Motion format")}</span>
+            <select
+              className={control}
+              value={aspectRatio}
+              onChange={(e) => patch({ aspectRatio: e.target.value as AspectRatio })}
+            >
+              {(Object.keys(FORMATOS) as AspectRatio[]).map((ratio) => (
+                <option key={ratio} value={ratio}>
+                  {ratio}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="space-y-1 text-xs text-slate-300">
+            <span>{label("Duração do motion (s)", "Motion duration (s)")}</span>
+            <input
+              className={control}
+              type="number"
+              min={2}
+              max={60}
+              value={durationSeconds}
+              onChange={(e) => patch({ durationSeconds: Math.min(60, Math.max(2, Number(e.target.value) || 10)) })}
+            />
+          </label>
+        </div>
+        <p className="text-[11px] text-slate-400">
+          {label(
+            "De 2 a 60 segundos por motion. Combine até 12 fotos suas ou vídeos prontos.",
+            "2–60 seconds per motion. Combine up to 12 of your photos or ready-made videos.",
+          )}
+        </p>
+
+        {/* Seção 1: Fotos Pessoais & Vídeos Prontos com Controle de Posição */}
+        <div className="rounded-xl border border-slate-800/90 bg-[#070A12]/90 p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-bold text-slate-200">
+                {label("1. Suas Fotos e Vídeos Prontos", "1. Your Photos & Ready Videos")}
+              </p>
+              <p className="text-[11px] text-slate-400">
+                {label(
+                  "Envie foto sua ou vídeo pronto e defina a ordem/posição de cada um na cena.",
+                  "Upload your photo or ready video and set the scene order/position for each.",
+                )}
+              </p>
+            </div>
+            <span className="text-[11px] font-mono text-cyan-400 shrink-0">{draft.assets.length}/12</span>
+          </div>
+
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*,video/*"
+            multiple
+            className="hidden"
+            onChange={(e) => void handleFileUpload(e)}
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <button
+              type="button"
+              className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 hover:bg-cyan-500/25 px-3 py-2 text-xs font-semibold text-cyan-200 transition-colors disabled:opacity-40"
+              disabled={draft.assets.length >= 12}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              {uploading
+                ? label("Enviando arquivo…", "Uploading file…")
+                : label("Enviar minha foto ou vídeo", "Upload my photo or video")}
+            </button>
+            <button
+              type="button"
+              className={button}
+              disabled={draft.assets.length >= 12}
+              onClick={() => setLibrary(true)}
+            >
+              {label("Adicionar foto ou vídeo da biblioteca", "Add a library photo or video")}
+            </button>
+          </div>
+
+          <div className="flex gap-1.5">
+            <select
+              aria-label={label("Tipo da URL", "URL media kind")}
+              className="rounded-md border border-slate-700/80 bg-[#0D1322] px-2 py-1.5 text-xs text-slate-200"
+              value={customAssetKind}
+              onChange={(e) => setCustomAssetKind(e.target.value as "image" | "video")}
+            >
+              <option value="image">{label("Foto", "Photo")}</option>
+              <option value="video">{label("Vídeo", "Video")}</option>
+            </select>
+            <input
+              type="url"
+              value={customAssetUrl}
+              onChange={(e) => setCustomAssetUrl(e.target.value)}
+              placeholder={label("Ou cole URL https:// de foto ou vídeo pronto…", "Or paste https:// photo/video URL…")}
+              className={control}
+            />
+            <button
+              type="button"
+              className={button}
+              disabled={!customAssetUrl.trim() || draft.assets.length >= 12}
+              onClick={addCustomUrlAsset}
+            >
+              {label("Incluir", "Add")}
+            </button>
+          </div>
+
+          {draft.assets.length > 0 && (
+            <div className="space-y-2 pt-1">
+              <p className="text-[11px] font-medium text-cyan-300">
+                {label(
+                  "Ordem e Posição na Composição (use ↑ ↓ para trocar posições):",
+                  "Order & Position in Composition (use ↑ ↓ to swap positions):",
+                )}
+              </p>
+              {draft.assets.map((asset, index) => (
+                <div
+                  key={`${asset.url}-${index}`}
+                  className="flex items-center gap-2 rounded-lg border border-slate-800 bg-[#0B111E] p-2 text-xs"
+                >
+                  <div className="h-11 w-11 shrink-0 overflow-hidden rounded border border-slate-700 bg-black flex items-center justify-center">
+                    {asset.kind === "video" ? (
+                      <video src={asset.url} className="h-full w-full object-cover" muted preload="metadata" />
+                    ) : (
+                      <img src={asset.url} alt="" className="h-full w-full object-cover" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-mono font-bold text-cyan-300">
+                        #{index + 1}
+                      </span>
+                      <span className="truncate font-medium text-slate-200">
+                        {asset.name} · {asset.kind}
+                      </span>
+                    </div>
+                    <div className="flex gap-1.5">
+                      <select
+                        aria-label={label(`Posição de ${asset.name}`, `Position for ${asset.name}`)}
+                        className="rounded border border-slate-700 bg-[#070A12] px-1.5 py-1 text-[11px] text-slate-300"
+                        value=""
+                        onChange={(e) => {
+                          if (e.target.value) updateAssetName(index, e.target.value);
+                        }}
+                      >
+                        <option value="">{label("Definir posição/cena…", "Set scene/position…")}</option>
+                        {assetRolePresets.map((role) => (
+                          <option key={role} value={role}>
+                            {role}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="text"
+                        aria-label={label(`Nome ou posição ${index + 1}`, `Name or position ${index + 1}`)}
+                        value={asset.name}
+                        onChange={(e) => updateAssetName(index, e.target.value)}
+                        className="min-w-0 flex-1 rounded border border-slate-700/80 bg-[#070A12] px-2 py-1 text-[11px] text-slate-200"
+                        placeholder={label("Ex.: Cena 1 - Minha Foto na Esquerda", "E.g. Scene 1 - My Photo on Left")}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex flex-col gap-1 shrink-0">
+                    <div className="flex gap-1">
+                      <button
+                        type="button"
+                        className="rounded border border-slate-700 bg-[#0D1322] px-1.5 py-0.5 text-[11px] text-slate-300 hover:bg-slate-800 disabled:opacity-30"
+                        disabled={index === 0}
+                        title={label("Subir posição", "Move up")}
+                        onClick={() => moveAsset(index, -1)}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded border border-slate-700 bg-[#0D1322] px-1.5 py-0.5 text-[11px] text-slate-300 hover:bg-slate-800 disabled:opacity-30"
+                        disabled={index === draft.assets.length - 1}
+                        title={label("Descer posição", "Move down")}
+                        onClick={() => moveAsset(index, 1)}
+                      >
+                        ↓
+                      </button>
+                      <button
+                        type="button"
+                        className="rounded border border-red-500/30 bg-red-500/10 px-2 py-0.5 text-xs font-bold text-red-300 hover:bg-red-500/20"
+                        aria-label={label(`Remover ${asset.name}`, `Remove ${asset.name}`)}
+                        onClick={() => patch({ assets: draft.assets.filter((_, i) => i !== index) })}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <p className="text-[11px] text-slate-400">
+            {label(
+              "Os vídeos entram na composição sem o áudio original. Adicione voz e música abaixo.",
+              "Videos are included without their original audio. Add voice and music below.",
+            )}
+          </p>
+        </div>
+
+        {/* Seção 2: Cores, Cenas e Estilo Visual Realista */}
+        <details className="rounded-xl border border-slate-800/90 bg-[#070A12]/80 p-3" open>
+          <summary className="cursor-pointer text-xs font-bold uppercase tracking-wider text-slate-200">
+            {label("2. Cores, cenas e movimento", "2. Colors, scenes and motion")}
+          </summary>
+          <div className="mt-3 space-y-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {(
+                [
+                  ["background", "Fundo", "Background"],
+                  ["text", "Texto", "Text"],
+                  ["primary", "Cor principal", "Primary color"],
+                  ["accent", "Cor de apoio", "Accent color"],
+                ] as const
+              ).map(([key, pt, english]) => (
+                <label key={key} className="space-y-1 text-xs text-slate-300">
+                  <span>{label(pt, english)}</span>
+                  <input
+                    aria-label={label(pt, english)}
+                    className="h-8 w-full cursor-pointer rounded border border-slate-700 bg-transparent"
+                    type="color"
+                    value={visual[key]}
+                    onChange={(e) => patchVisual({ [key]: e.target.value })}
+                  />
+                </label>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                className={button}
+                onClick={() =>
+                  patchVisual({ background: "#070b14", text: "#f8fafc", primary: "#06b6d4", accent: "#f59e0b" })
+                }
+              >
+                {label("Cinema Escuro", "Dark Cinema")}
+              </button>
+              <button
+                type="button"
+                className={button}
+                onClick={() =>
+                  patchVisual({ background: "#f8fafc", text: "#0f172a", primary: "#2563eb", accent: "#f97316" })
+                }
+              >
+                {label("Fundo claro", "Light background")}
+              </button>
+              <button
+                type="button"
+                className={button}
+                onClick={() =>
+                  patchVisual({ background: "#fef3c7", text: "#422006", primary: "#c2410c", accent: "#0f766e" })
+                }
+              >
+                {label("Fundo colorido", "Colorful background")}
+              </button>
+              <button
+                type="button"
+                className={button}
+                onClick={() =>
+                  patchVisual({ background: "#0c0a09", text: "#fafaf9", primary: "#eab308", accent: "#a855f7" })
+                }
+              >
+                {label("Luxo Dourado", "Gold Luxury")}
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="space-y-1 text-xs text-slate-300">
+                <span>{label("Quantidade de cenas", "Number of scenes")}</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={12}
+                  className={control}
+                  value={visual.sceneCount}
+                  onChange={(e) =>
+                    patchVisual({ sceneCount: Math.max(1, Math.min(12, Math.round(Number(e.target.value) || 1))) })
+                  }
+                />
+              </label>
+              <label className="space-y-1 text-xs text-slate-300">
+                <span>{label("Animar texto", "Animate text")}</span>
+                <select
+                  className={control}
+                  value={visual.textReveal}
+                  onChange={(e) => patchVisual({ textReveal: e.target.value as MotionVisualOptions["textReveal"] })}
+                >
+                  <option value="words">{label("Por palavra", "By word")}</option>
+                  <option value="letters">{label("Por letra", "By letter")}</option>
+                  <option value="block">{label("Título inteiro", "Whole title")}</option>
+                </select>
+              </label>
+            </div>
+            <label className="block space-y-1 text-xs text-slate-300">
+              <span>{label("Estilo visual", "Visual treatment")}</span>
+              <select
+                className={control}
+                value={visual.treatment}
+                onChange={(e) => patchVisual({ treatment: e.target.value as MotionVisualOptions["treatment"] })}
+              >
+                <option value="realistic">
+                  {label("Realista — fotos, vídeos e mockups", "Realistic — photos, videos and mockups")}
+                </option>
+                <option value="graphic">
+                  {label("Gráfico — formas e tipografia", "Graphic — shapes and typography")}
+                </option>
+              </select>
+            </label>
+          </div>
+        </details>
+
+        {/* Seção 3: Diretor de Posição & Layout + Modelos Prontos */}
+        <div className="space-y-2 rounded-xl border border-slate-800/90 bg-[#070A12]/80 p-3">
+          <p className="text-xs font-bold text-slate-200">
+            {label("3. Modelos Prontos & Diretor de Posições", "3. Ready Templates & Position Director")}
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {examples.map(([pt, english, prompt]) => (
+              <button
+                type="button"
+                key={pt}
+                className={button}
+                onClick={() => patch({ prompt })}
+              >
+                {label(pt, english)}
+              </button>
+            ))}
+          </div>
+          <p className="pt-1 text-[11px] font-medium text-cyan-300">
+            {label(
+              "Comandos rápidos de posição e design (clique para adicionar ao seu prompt):",
+              "Quick position & design commands (click to append to your prompt):",
+            )}
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {directorDirectives.map(([pt, english, directive]) => (
+              <button
+                type="button"
+                key={pt}
+                className="rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[11px] font-medium text-cyan-200 hover:bg-cyan-500/20 transition-colors"
+                onClick={() => appendDirective(directive)}
+              >
+                + {label(pt, english)}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Seção 4: Biblioteca Motion Presets (Drag & Drop direto nos elementos) */}
+        <MotionPresetsSidebar
+          current={current}
+          input={input}
+          aspectRatio={aspectRatio}
+          durationSeconds={durationSeconds}
+          visual={visual}
+          assets={draft.assets}
+          prompt={draft.prompt}
+          disabled={busy || uploading || disabled}
+          onApplyPresetResult={(result, feedbackMessage) => {
+            onApply(result);
+            setMessage(feedbackMessage);
+          }}
+        />
+
+        <label className="block space-y-1 text-xs text-slate-200">
+          <span className="font-semibold">
+            {label(
+              current ? "Descreva a criação ou o ajuste de posição desejado" : "Descreva seu vídeo e posições",
+              current ? "Describe your creation or requested position change" : "Describe your video and positions",
+            )}
+          </span>
+          <textarea
+            className={control}
+            rows={5}
+            maxLength={MAX_MOTION_PROMPT}
+            value={draft.prompt}
+            onChange={(e) => patch({ prompt: e.target.value })}
+            placeholder={label(
+              "Ex.: Apresentação profissional com minha foto na esquerda em moldura realista, meu vídeo pronto entrando na Cena 2 em mockup 3D, palavras animadas em destaque e CTA final.",
+              "E.g. Professional presentation with my photo on the left in a realistic frame, my ready video entering in Scene 2 inside a 3D mockup, animated words and final CTA.",
+            )}
+          />
+        </label>
+
+        <div className="grid grid-cols-2 gap-3">
+          <label className="space-y-1 text-xs text-slate-300">
+            <span>{label("Provedor de IA", "AI provider")}</span>
+            <select
+              className={control}
+              value={draft.provider}
+              onChange={(e) => patch({ provider: e.target.value as MotionPromptDraft["provider"] })}
+            >
+              <option value="openai">OpenAI</option>
+              <option value="openrouter">OpenRouter</option>
+            </select>
+          </label>
+          <label className="space-y-1 text-xs text-slate-300">
+            <span>{label("Modelo (opcional)", "Model (optional)")}</span>
+            <input
+              className={control}
+              value={draft.model}
+              maxLength={100}
+              onChange={(e) => patch({ model: e.target.value })}
+              placeholder={label("Padrão da IA", "Default AI model")}
+            />
+          </label>
+        </div>
+
+        <div className="flex flex-wrap gap-2 pt-1">
+          <button
+            type="button"
+            className="flex-1 rounded-lg bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 px-3 py-2.5 text-xs font-bold text-slate-950 shadow-md shadow-cyan-500/15 disabled:opacity-40 transition-all"
+            disabled={!draft.prompt.trim()}
+            onClick={() => void generate(false)}
+          >
+            {label("Criar motion completo", "Create full motion")}
+          </button>
+          {current && (
+            <button
+              type="button"
+              className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 hover:bg-cyan-500/25 px-3 py-2.5 text-xs font-semibold text-cyan-200 disabled:opacity-40 transition-colors"
+              disabled={!draft.prompt.trim()}
+              onClick={() => void generate(true)}
+            >
+              {label("Ajustar motion atual", "Refine current motion")}
+            </button>
+          )}
+          {canUndo && (
+            <button type="button" className={button} onClick={onUndo}>
+              {label("Voltar à composição anterior", "Restore previous composition")}
+            </button>
+          )}
+        </div>
+      </fieldset>
+
+      {audioControls}
+
+      {message && (
+        <p role="status" aria-live="polite" className="text-xs font-medium text-cyan-300">
+          {message}
+        </p>
+      )}
+
+      <MediaLibraryPicker
+        open={library && !busy && !disabled}
+        onOpenChange={setLibrary}
+        accept={["image", "video"]}
+        title={label("Referências para o motion", "Motion references")}
+        onPick={(url, kind) => {
+          if (kind !== "image" && kind !== "video") return;
+          if (draft.assets.length >= 12 || draft.assets.some((asset) => asset.url === url)) return;
+          patch({
+            assets: [
+              ...draft.assets,
+              {
+                url,
+                kind,
+                name: label(`Referência ${draft.assets.length + 1}`, `Reference ${draft.assets.length + 1}`),
+              },
+            ],
+          });
+          setLibrary(false);
+        }}
+      />
+    </section>
+  );
 }
+

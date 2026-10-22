@@ -183,13 +183,28 @@ export function parseMotionComposition(text: string, request: MotionCompositionR
   }
 }
 
+export interface MotionTimedCaption {
+  start: number;
+  end: number;
+  text: string;
+}
+
+export type MotionCaptionStyle = "capcut" | "cinema" | "neon" | "minimal" | "none";
+
 export function motionCompositionPrompt(request: MotionCompositionRequest): string {
   const { width, height } = FORMATOS[request.aspectRatio];
-  return `Você é diretor de motion graphics e designer de interfaces. Crie uma composição ORIGINAL completa para ${width}x${height}, ${request.durationSeconds}s, 30fps.
+  const assetDetails = request.assets.length > 0
+    ? request.assets.map((a, idx) => `#${idx + 1} [${a.kind.toUpperCase()}] nome/função="${a.name}" url="${a.url}"`).join(" | ")
+    : "Nenhuma mídia externa enviada";
+  return `Você é diretor sênior de Motion Graphics Realista e designer de interfaces cinematográficas. Crie uma composição ORIGINAL completa para ${width}x${height}, ${request.durationSeconds}s, 30fps.
 Retorne apenas JSON: {"name":"nome","markup":"HTML/SVG dos elementos","css":"CSS estático","timeline":[{"method":"fromTo","target":"#md-titulo","at":0,"duration":0.7,"ease":"power2.out","from":{"y":80,"opacity":0},"to":{"y":0,"opacity":1}}]}.
 O Studio compila sua timeline em GSAP. Não retorne scripts, documento HTML completo ou funções JavaScript.
 Crie cenas distintas com hierarquia, espaços, detalhes gráficos, tipografia cinética, linhas, formas SVG, transições coordenadas e acabamento profissional. Não se limite a trocar cores de um template.
 Pode desenhar mockups de celular/interface em HTML/SVG, usar perspectiva CSS e animar rotationX/Y, z. Diferencie interfaces ilustrativas das capturas reais fornecidas; não invente fotos, logos ou URLs.
+OBEDIÊNCIA ESTRITA A POSIÇÕES, FOTOS PESSOAIS E VÍDEOS PRONTOS:
+- Obedeça rigorosamente as posições, trocas de lado (esquerda/direita/centro/topo/base), divisões de tela (split-screen) e ordem de cenas pedidas no BRIEFING.
+- Respeite a ordem e o nome/função de cada item em MÍDIAS DISPONÍVEIS (${assetDetails}): se o nome indicar a cena ou posição (ex.: "Cena 1", "Minha Foto", "Fundo", "Mockup", "Esquerda", "Direita"), posicione exatamente conforme indicado.
+- Quando houver fotos reais do usuário ou de produtos, enquadre-as com destaque realista (object-fit:cover, molduras elegantes, bordas arredondadas, sombras profundas box-shadow, badges flutuantes e iluminação coerente).
 Estruture cenas sobrepostas com posição absoluta. A primeira cena deve estar legível em t=0, e a última permanecer visível até o fim. O canvas deve estar completamente preenchido. Textos em português, sem conteúdo cortado e com margem de 7%.
 HTML: tags ${[...tags].join(", ")}. Atributos com valores ENTRE ASPAS, inclusive muted="muted". IDs/classes únicos começam com md-. Todos os elementos precisam estar dentro do canvas; use CSS para tamanho e posição.
 CSS estático, sem animation, transition, @keyframes, importações, fontes externas ou scripts. Fontes locais Arial/Georgia/Courier New. URLs somente das mídias fornecidas. SVG permite gradients, paths, clipPath e referências locais url(#md-id). Feche corretamente os elementos.
@@ -256,7 +271,61 @@ export function motionAudioTracks(request: Pick<MotionCompositionRequest, "narra
   ];
 }
 
-export function updateMotionAudio(html: string, request: Pick<MotionCompositionRequest, "narrationUrl" | "musicUrl" | "durationSeconds">): string {
-  return html.replace(/(<script id="hf-audio-tracks" type="application\/json">)[\s\S]*?(<\/script>)/,
-    (_match, open, close) => open + jsonScript(motionAudioTracks(request)) + close);
+function buildCaptionsOverlay(
+  cues: MotionTimedCaption[],
+  durationSeconds: number,
+  style: MotionCaptionStyle = "capcut",
+): { layerHtml: string; scriptHtml: string } | null {
+  if (!Array.isArray(cues) || cues.length === 0 || style === "none") return null;
+  const validCues = cues
+    .filter((c) => c && typeof c.text === "string" && c.text.trim() && Number.isFinite(c.start) && Number.isFinite(c.end) && c.end > c.start)
+    .slice(0, 120);
+  if (validCues.length === 0) return null;
+
+  const badgeStyles: Record<Exclude<MotionCaptionStyle, "none">, string> = {
+    capcut: "background:rgba(10,14,23,0.88);color:#fde047;border:2px solid rgba(250,204,21,0.55);box-shadow:0 12px 32px rgba(0,0,0,0.65);text-shadow:0 2px 6px rgba(0,0,0,0.9);font-weight:900;letter-spacing:0.01em;",
+    cinema: "background:rgba(0,0,0,0.78);color:#ffffff;border:1px solid rgba(255,255,255,0.18);box-shadow:0 10px 28px rgba(0,0,0,0.55);font-weight:700;letter-spacing:0.02em;",
+    neon: "background:rgba(6,18,32,0.9);color:#38bdf8;border:2px solid rgba(56,189,248,0.6);box-shadow:0 0 26px rgba(56,189,248,0.45);font-weight:800;",
+    minimal: "background:rgba(255,255,255,0.94);color:#0f172a;border:1px solid rgba(15,23,42,0.15);box-shadow:0 10px 25px rgba(0,0,0,0.28);font-weight:800;",
+  };
+  const chosenStyle = badgeStyles[style] || badgeStyles.capcut;
+
+  const itemsHtml = validCues
+    .map((cue, idx) => {
+      const start = Math.max(0, Math.min(durationSeconds - 0.05, Number(cue.start) || 0));
+      const end = Math.max(start + 0.05, Math.min(durationSeconds, Number(cue.end) || durationSeconds));
+      return `<div class="hf-cap-cue" data-idx="${idx}" data-start="${start.toFixed(3)}" data-end="${end.toFixed(3)}" style="position:absolute;left:6%;right:6%;bottom:9%;display:flex;justify-content:center;pointer-events:none;opacity:0;z-index:50"><div style="max-width:92%;padding:14px 26px;border-radius:18px;font-size:38px;line-height:1.22;text-align:center;${chosenStyle}">${escape(cue.text.trim())}</div></div>`;
+    })
+    .join("");
+
+  const layerHtml = `<div id="hf-captions-layer" style="position:absolute;inset:0;pointer-events:none;z-index:50">${itemsHtml}</div>`;
+  const scriptHtml = `<script id="hf-captions-script">(function(){try{var tl=window.__timelines&&window.__timelines.main;if(!tl)return;var cues=document.querySelectorAll('#hf-captions-layer .hf-cap-cue');cues.forEach(function(el){var s=parseFloat(el.getAttribute('data-start')||'0');var e=parseFloat(el.getAttribute('data-end')||'0');var dur=Math.min(0.16,Math.max(0.04,(e-s)*0.3));tl.set(el,{opacity:0,y:16,scale:0.95},0);tl.to(el,{opacity:1,y:0,scale:1,duration:dur,ease:'power2.out'},s);if(e<${durationSeconds}-0.02){tl.set(el,{opacity:0},e);}});tl.pause().seek(0);}catch(_e){}})();</script>`;
+  return { layerHtml, scriptHtml };
 }
+
+export function updateMotionAudio(
+  html: string,
+  request: Pick<MotionCompositionRequest, "narrationUrl" | "musicUrl" | "durationSeconds"> & {
+    timedCaptions?: MotionTimedCaption[];
+    captionStyle?: MotionCaptionStyle;
+  },
+): string {
+  const cleaned = html
+    .replace(/<div id="hf-captions-layer"[\s\S]*?(?=<script id="hf-audio-tracks")/, "")
+    .replace(/<script id="hf-captions-script">[\s\S]*?<\/script>/, "");
+
+  const withAudio = cleaned.replace(
+    /(<script id="hf-audio-tracks" type="application\/json">)[\s\S]*?(<\/script>)/,
+    (_match, open, close) => open + jsonScript(motionAudioTracks(request)) + close,
+  );
+
+  const overlay = request.timedCaptions?.length
+    ? buildCaptionsOverlay(request.timedCaptions, request.durationSeconds, request.captionStyle || "capcut")
+    : null;
+  if (!overlay) return withAudio;
+
+  return withAudio
+    .replace(/(<script id="hf-audio-tracks")/, `${overlay.layerHtml}$1`)
+    .replace(/(<\/body>)/i, `${overlay.scriptHtml}$1`);
+}
+

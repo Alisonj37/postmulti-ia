@@ -14,11 +14,17 @@ import MotionDesignerPanel from "@/components/MotionDesignerPanel";
 import MotionAudioControls from "@/components/MotionAudioControls";
 import { normalizeMotionVisual } from "../../cf-shared/motionOptions";
 import MotionCompositionPanel, { type MotionPromptDraft } from "@/components/MotionCompositionPanel";
-import { MOTION_COMPOSITION_FILE, updateMotionAudio, validateMotionComposition, type MotionComposition } from "../../cf-shared/motionComposition";
+import { MOTION_COMPOSITION_FILE, updateMotionAudio, validateMotionComposition, type MotionComposition, type MotionCaptionStyle } from "../../cf-shared/motionComposition";
 import type { GeneratedMotion } from "@/services/motionDesignService";
 import { normalizeMotionDesign, type MotionDesign } from "../../cf-shared/motionDesign";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import {
+  HYPERFRAMES_QUICK_PRESETS,
+  HyperframesTurboBar,
+  HyperframesStoryboardTimeline,
+  type HyperframesQuickPreset,
+} from "@/components/video-editor/HyperframesQuickToolbar";
 import {
   Film,
   Loader2,
@@ -142,17 +148,17 @@ export default function HyperframesStudio() {
   const [motionDesign, setMotionDesign] = useState<MotionDesign | null>(null);
   const [templateId, setTemplateId] = useState(TEMPLATES[0].id);
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("9:16");
-  const [duracao, setDuracao] = useState(10);
-  const [script, setScript] = useState("");
-  const [scriptTopic, setScriptTopic] = useState("");
+  const [duracao, setDuracao] = useState(15);
+  const [script, setScript] = useState(HYPERFRAMES_QUICK_PRESETS[0].script);
+  const [scriptTopic, setScriptTopic] = useState(HYPERFRAMES_QUICK_PRESETS[0].topic);
   const [scriptProvider, setScriptProvider] = useState<"openai" | "openrouter">("openai");
   const [researchScript, setResearchScript] = useState(true);
   const [generatingScript, setGeneratingScript] = useState(false);
   const [scriptSourceCount, setScriptSourceCount] = useState(0);
-  const [title, setTitle] = useState("");
-  const [subtitle, setSubtitle] = useState("");
+  const [title, setTitle] = useState(HYPERFRAMES_QUICK_PRESETS[0].title);
+  const [subtitle, setSubtitle] = useState(HYPERFRAMES_QUICK_PRESETS[0].subtitle);
   const [brand, setBrand] = useState("PostMulti IA");
-  const [cta, setCta] = useState("");
+  const [cta, setCta] = useState(HYPERFRAMES_QUICK_PRESETS[0].cta);
   const [imageUrl, setImageUrl] = useState("");
   const [mediaType, setMediaType] = useState<MediaType>("image");
   const [mediaFit, setMediaFit] = useState<MediaFit>("cover");
@@ -176,6 +182,7 @@ export default function HyperframesStudio() {
   const [voz, setVoz] = useState("francisca");
   const [narrando, setNarrando] = useState(false);
   const [legendasCronometradas, setLegendasCronometradas] = useState<TimedCaption[]>([]);
+  const [motionCaptionStyle, setMotionCaptionStyle] = useState<MotionCaptionStyle>("capcut");
   const [creditoMusica, setCreditoMusica] = useState("");
   const [buscandoMusica, setBuscandoMusica] = useState(false);
   const [captions, setCaptions] = useState("");
@@ -186,7 +193,7 @@ export default function HyperframesStudio() {
   // já mexiam em `setScenes` continuam iguais — mexer em treze lugares seria a
   // chance de esquecer um, e um caminho de edição fora do histórico é pior que
   // não ter histórico: a pessoa confia no Ctrl+Z e perde trabalho.
-  const historicoDeCenas = useHistorico<StudioScene[]>([]);
+  const historicoDeCenas = useHistorico<StudioScene[]>(HYPERFRAMES_QUICK_PRESETS[0].scenes);
   const scenes = historicoDeCenas.valor;
   const setScenes = historicoDeCenas.definir;
   const [montandoCenas, setMontandoCenas] = useState(false);
@@ -195,8 +202,12 @@ export default function HyperframesStudio() {
   const [modeloVideo, setModeloVideo] = useState(BYTEPLUS_VIDEO_MODELS[0].id);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [audioOpen, setAudioOpen] = useState(false);
-  const [duracaoPorCena, setDuracaoPorCena] = useState(10);
+  const [duracaoPorCena, setDuracaoPorCena] = useState(5);
   const [bibliotecaCenaIndex, setBibliotecaCenaIndex] = useState<number | null>(null);
+  const [activePresetId, setActivePresetId] = useState<string | null>(HYPERFRAMES_QUICK_PRESETS[0].id);
+  const [turboRunning, setTurboRunning] = useState(false);
+  const [turboStepLabel, setTurboStepLabel] = useState("");
+  const [previewStageWidth, setPreviewStageWidth] = useState(340);
 
   const [projectId, setProjectId] = useState<string | null>(null);
   const [projectFiles, setProjectFiles] = useState<Record<string, string>>({});
@@ -219,6 +230,7 @@ export default function HyperframesStudio() {
   const [enviando, setEnviando] = useState(false);
   const [desligado, setDesligado] = useState<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const previewStageRef = useRef<HTMLDivElement>(null);
   const bytePlusCancelRef = useRef(false);
   const bytePlusResumeRef = useRef(new Set<string>());
   const projectEpochRef = useRef(0);
@@ -344,10 +356,16 @@ export default function HyperframesStudio() {
   const sourceHtmlOverLimit = sourceEditing && sourceHtml.length > MAX_SOURCE_HTML_CHARS;
   const podeRenderizar = sourceEditing
     ? Boolean(sourceHtml.trim()) && !sourceHtmlOverLimit && !previewError
-    : Boolean(scenes.length || imageUrl.trim());
+    : Boolean(scenes.length || imageUrl.trim() || script.trim() || title.trim());
   const htmlForPreview = sourceEditing
     ? projectFiles[MOTION_COMPOSITION_FILE]
-      ? updateMotionAudio(sourceHtml, { narrationUrl, musicUrl, durationSeconds: duracao })
+      ? updateMotionAudio(sourceHtml, {
+          narrationUrl,
+          musicUrl,
+          durationSeconds: duracao,
+          timedCaptions: legendasCronometradas,
+          captionStyle: motionCaptionStyle,
+        })
       : sourceHtml
     : composicao;
   const currentMotion = useMemo<MotionComposition | null>(() => {
@@ -395,6 +413,23 @@ export default function HyperframesStudio() {
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, []);
+
+  useEffect(() => {
+    const el = previewStageRef.current;
+    if (!el) return;
+    const measure = () => {
+      const w = el.clientWidth;
+      if (w > 40) setPreviewStageWidth(w);
+    };
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    window.addEventListener("resize", measure);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [aspectRatio]);
 
   useEffect(() => {
     setAssetWarning(null);
@@ -808,6 +843,159 @@ export default function HyperframesStudio() {
       setMontandoCenas(false);
     }
   }, [script, duracao, brand, cta, logoUrl, formato, setScenes, t]);
+
+  const aplicarPresetRapido = useCallback(
+    (preset: HyperframesQuickPreset) => {
+      setJob(null);
+      setSourceEditing(false);
+      setActivePresetId(preset.id);
+      setTemplateId(preset.templateId);
+      setAspectRatio(preset.aspectRatio);
+      setDuracao(preset.durationSeconds);
+      setDuracaoPorCena(preset.sceneDurationSeconds);
+      setLayout(preset.layout);
+      setMotion(preset.motion);
+      setTransition(preset.transition);
+      setClimaMusica(preset.musicMood);
+      setTitle(preset.title);
+      setSubtitle(preset.subtitle);
+      setCta(preset.cta);
+      setScriptTopic(preset.topic);
+      setScript(preset.script);
+      setScenes(preset.scenes.map((scene) => ({ ...scene })));
+      toast.success(`Modelo "${preset.label}" carregado na prévia e na timeline!`);
+    },
+    [setScenes],
+  );
+
+  const gerarVideoCompletoTurbo = useCallback(async () => {
+    const topicOrScript = (scriptTopic.trim() || script.trim() || title.trim()).slice(0, 500);
+    if (!topicOrScript) {
+      toast.error(t("hf.faltaTema"));
+      return;
+    }
+    setTurboRunning(true);
+    setJob(null);
+    setSourceEditing(false);
+    try {
+      let currentScript = script.trim();
+      let currentTitle = title.trim();
+
+      if (scriptTopic.trim() && (!currentScript || activePresetId !== null)) {
+        setTurboStepLabel("1/3 Criando roteiro com IA...");
+        try {
+          const generated = await generateVideoScript({
+            topic: scriptTopic.trim(),
+            durationSeconds: duracao,
+            provider: scriptProvider,
+            research: researchScript,
+          });
+          currentScript = generated.script;
+          currentTitle = generated.title || currentTitle;
+          setScript(currentScript);
+          if (currentTitle) setTitle(currentTitle);
+          setScriptSourceCount(generated.sources.length);
+          setActivePresetId(null);
+        } catch {
+          if (!currentScript) {
+            currentScript = `${scriptTopic.trim()}. Confira os principais destaques e acompanhe nosso perfil para mais conteúdos.`;
+            setScript(currentScript);
+          }
+          if (!currentTitle) {
+            currentTitle = scriptTopic.trim();
+            setTitle(currentTitle);
+          }
+        }
+      }
+
+      const planned = planScriptScenes(currentScript, duracao, {
+        topic: scriptTopic.trim() || currentTitle || currentScript,
+        brand,
+        cta,
+        logoUrl,
+      });
+      if (planned.length > 0) {
+        setScenes(planned);
+        if (!currentTitle && planned[0]?.headline) {
+          currentTitle = planned[0].headline;
+          setTitle(currentTitle);
+        }
+      }
+
+      setTurboStepLabel("2/3 Gerando voz, trilha e cenas...");
+      const [narrationRes, musicRes, assetsRes] = await Promise.allSettled([
+        generateNarration(currentScript, voz, duracao),
+        findFreeMusic(climaMusica, duracao),
+        planned.length > 0
+          ? findFreeSceneAssets(
+              planned.map((s) => s.query),
+              formato,
+              {
+                sceneTexts: planned.map((s) => [s.headline, s.body].filter(Boolean).join(". ")),
+                topic: scriptTopic.trim() || currentScript,
+              },
+            )
+          : Promise.resolve({ assets: [] }),
+      ]);
+
+      if (narrationRes.status === "fulfilled") {
+        const r = narrationRes.value;
+        setNarrationUrl(r.url);
+        setNarrationSeconds(r.seconds);
+        setLegendasCronometradas(r.captions || []);
+        if (r.trimmed && r.textUsed) setScript(r.textUsed);
+      }
+
+      if (musicRes.status === "fulfilled") {
+        const faixa = musicRes.value;
+        setMusicUrl(faixa.url);
+        setCreditoMusica([faixa.title, faixa.creator, faixa.license].filter(Boolean).join(" · "));
+      }
+
+      if (assetsRes.status === "fulfilled" && planned.length > 0) {
+        const ready: StudioScene[] = planned.map((scene, index) => {
+          const asset = assetsRes.value.assets[index];
+          if (!asset) return scene;
+          return {
+            ...scene,
+            mediaUrl: asset.url,
+            mediaType: "image",
+            mediaFit: "cover",
+            credit: [asset.title, asset.creator, asset.license].filter(Boolean).join(" · "),
+            sourcePage: asset.sourcePage,
+            stored: asset.stored,
+          };
+        });
+        setScenes(ready);
+      }
+
+      setTurboStepLabel("3/3 Salvando composição...");
+      await salvarProjeto(true).catch(() => undefined);
+      toast.success("Vídeo completo montado com roteiro, cenas, voz e trilha! Confira na prévia ao vivo.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível concluir a montagem expressa.");
+    } finally {
+      setTurboRunning(false);
+      setTurboStepLabel("");
+    }
+  }, [
+    scriptTopic,
+    script,
+    title,
+    activePresetId,
+    duracao,
+    scriptProvider,
+    researchScript,
+    brand,
+    cta,
+    logoUrl,
+    voz,
+    climaMusica,
+    formato,
+    setScenes,
+    salvarProjeto,
+    t,
+  ]);
 
   /**
    * O roteiro inteiro num vídeo só, sem cenas e sem render final.
@@ -1267,13 +1455,23 @@ export default function HyperframesStudio() {
   }
 
   return (
-    <div className="flex flex-col lg:flex-row h-full">
+    <div className="flex flex-col lg:flex-row h-full bg-[#07090E] text-slate-100 rounded-xl overflow-hidden border border-slate-800/80 shadow-2xl">
       {/* Coluna de edição */}
-      <div className="lg:w-[420px] shrink-0 overflow-y-auto border-b lg:border-b-0 lg:border-r border-border">
+      <div className="lg:w-[460px] xl:w-[490px] shrink-0 overflow-y-auto border-b lg:border-b-0 lg:border-r border-slate-800/90 bg-[#0A0E17]">
         <div className="p-4 sm:p-5 space-y-5">
-          <div className="flex items-center gap-2">
-            <Film className="w-5 h-5 text-primary" />
-            <h1 className="font-bold text-foreground">HyperFrames Studio</h1>
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800/80">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-400 shrink-0">
+                <Film className="w-4 h-4" />
+              </div>
+              <div>
+                <h1 className="font-bold text-slate-100 text-sm sm:text-base leading-tight">HyperFrames Studio Pro</h1>
+                <p className="text-[11px] text-slate-400">Composição multi-cena, locução IA e render em nuvem</p>
+              </div>
+            </div>
+            <span className="text-xs font-mono tabular-nums text-cyan-400">
+              {aspectRatio} · {duracao}s
+            </span>
           </div>
 
           <div className="grid grid-cols-[1fr_auto] gap-2">
@@ -1306,6 +1504,18 @@ export default function HyperframesStudio() {
             </Button>
           </div>
 
+          {/* Barra Expressa: 5 Presets de 1 Toque + Criação Completa em 1 Clique */}
+          <HyperframesTurboBar
+            topic={scriptTopic}
+            onTopicChange={setScriptTopic}
+            turboRunning={turboRunning}
+            turboStepLabel={turboStepLabel}
+            onRunTurbo={() => void gerarVideoCompletoTurbo()}
+            onApplyPreset={aplicarPresetRapido}
+            activePresetId={activePresetId}
+            disabled={loadingProject || enviando || rodando}
+          />
+
           <MotionCompositionPanel
             input={{ aspectRatio, durationSeconds: duracao, style: motionDesign, narrationUrl: narrationUrl || undefined, musicUrl: musicUrl || undefined }}
             current={currentMotion} draft={motionDraft} onDraftChange={setMotionDraft}
@@ -1317,6 +1527,14 @@ export default function HyperframesStudio() {
               onTextChange={setScript} onVoiceChange={setVoz}
               onUrlChange={(url) => { setNarrationUrl(url); setNarrationSeconds(0); }} onMusicChange={setMusicUrl}
               onGenerate={() => void gerarNarracao(motionDraft.durationSeconds || duracao)}
+              timedCaptionsCount={legendasCronometradas.length}
+              captionStyle={motionCaptionStyle}
+              onCaptionStyleChange={setMotionCaptionStyle}
+              musicMood={climaMusica}
+              onMusicMoodChange={setClimaMusica}
+              onFindMusic={() => void buscarTrilha()}
+              findingMusic={buscandoMusica}
+              musicCredit={creditoMusica}
             />}
           />
 
@@ -2165,18 +2383,37 @@ export default function HyperframesStudio() {
         </div>
       </div>
 
-      {/* Coluna do preview */}
-      <div className="flex-1 min-w-0 bg-muted/20 p-4 sm:p-6 overflow-auto">
-        <div className="mx-auto flex max-w-xl items-center justify-between gap-3 pb-4">
+      {/* Coluna do preview & Storyboard Timeline */}
+      <div className="flex-1 min-w-0 bg-[#07090E] p-4 sm:p-6 overflow-auto space-y-5">
+        <div className="mx-auto flex max-w-2xl flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-3.5">
           <div>
-            <p className="text-sm font-semibold text-foreground">{t("hf.previaAoVivo")}</p>
-            <p className="text-xs text-muted-foreground">{t("hf.previaDescricao")}</p>
+            <p className="text-sm font-semibold text-slate-100">{t("hf.previaAoVivo")}</p>
+            <p className="text-xs text-slate-400">{t("hf.previaDescricao")}</p>
           </div>
-          <span className="rounded-full bg-background px-3 py-1 text-xs text-muted-foreground shadow-sm">{aspectRatio} · {sourceEditing ? (previewDuration || duracaoDoHtml(sourceHtml) || duracao) : duracao}s</span>
+          <div className="flex items-center gap-2">
+            {(["9:16", "16:9", "1:1", "4:5"] as AspectRatio[]).map((ratioKey) => (
+              <button
+                key={ratioKey}
+                type="button"
+                onClick={() => setAspectRatio(ratioKey)}
+                disabled={sourceEditing && currentMotion !== null}
+                className={`px-2.5 py-1 rounded-md text-xs font-mono tabular-nums font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  aspectRatio === ratioKey
+                    ? "bg-cyan-500 text-slate-950 font-semibold"
+                    : "bg-[#0F1523] text-slate-400 hover:text-slate-200 border border-slate-800"
+                }`}
+              >
+                {ratioKey}
+              </button>
+            ))}
+            <span className="text-xs font-mono tabular-nums text-slate-400 pl-1">
+              {sourceEditing ? (previewDuration || duracaoDoHtml(sourceHtml) || duracao) : duracao}s
+            </span>
+          </div>
         </div>
         {htmlForPreview.trim() || script.trim() || imageUrl.trim() || scenes.length ? (
           <>
-          <div className="mx-auto flex max-w-xl items-center gap-3 pb-3">
+          <div className="mx-auto flex max-w-2xl items-center gap-2.5 rounded-xl border border-slate-800/90 bg-[#0B101B] px-3 py-2">
             <Button
               type="button"
               variant="outline"
@@ -2189,9 +2426,23 @@ export default function HyperframesStudio() {
                 setPreviewPlaying(nextPlaying);
                 enviarComandoParaPrevia(nextPlaying ? "hyperframes:play" : "hyperframes:pause");
               }}
+              className="h-8 w-8 shrink-0 border-cyan-500/40 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20"
             >
               {previewPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
             </Button>
+            <button
+              type="button"
+              disabled={!previewDuration}
+              onClick={() => {
+                setPreviewTime(0);
+                setPreviewPlaying(false);
+                enviarComandoParaPrevia("hyperframes:seek", 0);
+              }}
+              className="px-2 py-1 rounded border border-slate-800 bg-[#0F1523] text-[11px] font-mono tabular-nums text-slate-300 hover:text-white disabled:opacity-40 shrink-0"
+              title="Voltar ao início (0.0s)"
+            >
+              0.0s
+            </button>
             <input
               type="range"
               min={0}
@@ -2200,7 +2451,7 @@ export default function HyperframesStudio() {
               value={Math.min(previewTime, previewDuration || 0)}
               aria-label={t("hf.previa")}
               disabled={!previewDuration}
-              className="min-w-0 flex-1 accent-primary"
+              className="min-w-0 flex-1 accent-cyan-400"
               onChange={(event) => {
                 const seconds = Number(event.target.value);
                 setPreviewTime(seconds);
@@ -2208,36 +2459,70 @@ export default function HyperframesStudio() {
                 enviarComandoParaPrevia("hyperframes:seek", seconds);
               }}
             />
-            <span className="w-24 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+            <span className="w-24 shrink-0 text-right text-xs font-mono tabular-nums text-cyan-400">
               {formatPreviewTime(previewTime)} / {formatPreviewTime(previewDuration)}
             </span>
           </div>
-          <div className="mx-auto bg-black rounded-xl overflow-hidden shadow-2xl ring-1 ring-black/10" style={{ width: "min(100%, 360px)", aspectRatio: `${formato.width} / ${formato.height}` }}>
+          <div
+            ref={previewStageRef}
+            className="mx-auto bg-black rounded-xl overflow-hidden shadow-2xl border border-slate-800/90"
+            style={{
+              width: aspectRatio === "16:9" ? "min(100%, 560px)" : "min(100%, 360px)",
+              aspectRatio: `${formato.width} / ${formato.height}`,
+            }}
+          >
             <iframe
               ref={iframeRef}
               title={t("hf.previa")}
               srcDoc={buildHyperframesPreview(previewMarkup)}
               sandbox="allow-scripts"
               onLoad={() => {
+                const measured = previewStageRef.current?.clientWidth;
+                if (measured && measured > 40) setPreviewStageWidth(measured);
                 setPreviewDuration(0);
                 setPreviewTime(0);
                 setPreviewPlaying(true);
                 iframeRef.current?.contentWindow?.postMessage({ type: "hyperframes:connect" }, "*");
               }}
               className="border-0 origin-top-left"
-              style={{ width: formato.width, height: formato.height, transform: `scale(${360 / formato.width})` }}
+              style={{
+                width: formato.width,
+                height: formato.height,
+                transform: `scale(${previewStageWidth / formato.width})`,
+              }}
             />
           </div>
           {!previewDuration && (
-            <p className="mx-auto max-w-xl pt-2 text-xs text-muted-foreground">{t("hf.timelineIndisponivel")}</p>
+            <p className="mx-auto max-w-2xl text-center text-xs text-slate-400">{t("hf.timelineIndisponivel")}</p>
           )}
-          {previewError && <p role="alert" className="mx-auto max-w-xl pt-2 text-xs text-destructive">{previewError}</p>}
+          {previewError && <p role="alert" className="mx-auto max-w-2xl text-center text-xs text-destructive">{previewError}</p>}
+
+          {/* Storyboard & Audio Multi-Track Timeline */}
+          <HyperframesStoryboardTimeline
+            scenes={scenes}
+            totalDurationSeconds={sourceEditing ? (previewDuration || duracaoDoHtml(sourceHtml) || duracao) : duracao}
+            currentTimeSeconds={previewTime}
+            narrationUrl={narrationUrl}
+            narrationSeconds={narrationSeconds}
+            timedCaptionsCount={legendasCronometradas.length}
+            musicUrl={musicUrl}
+            musicCredit={creditoMusica}
+            onSeekToSecond={(sec) => {
+              setPreviewTime(sec);
+              setPreviewPlaying(false);
+              enviarComandoParaPrevia("hyperframes:seek", sec);
+            }}
+            onToggleApproveScene={(idx) => {
+              updateScene(idx, { aprovada: !cenaAprovada(scenes[idx]) });
+            }}
+            onOpenAudioSection={() => setAudioOpen(true)}
+          />
           </>
         ) : (
-          <div className="mx-auto flex min-h-[440px] max-w-md flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-background/70 p-8 text-center shadow-sm">
-            <div className="mb-4 rounded-2xl bg-primary/10 p-4 text-primary"><Film className="h-7 w-7" /></div>
-            <h2 className="text-lg font-semibold text-foreground">{t("hf.comecaAqui")}</h2>
-            <p className="mt-2 max-w-xs text-sm text-muted-foreground">{t("hf.comecaAquiDescricao")}</p>
+          <div className="mx-auto flex min-h-[440px] max-w-md flex-col items-center justify-center rounded-2xl border border-dashed border-slate-800 bg-[#0B101B] p-8 text-center shadow-sm">
+            <div className="mb-4 rounded-2xl bg-cyan-500/10 p-4 text-cyan-400"><Film className="h-7 w-7" /></div>
+            <h2 className="text-lg font-semibold text-slate-100">{t("hf.comecaAqui")}</h2>
+            <p className="mt-2 max-w-xs text-sm text-slate-400">{t("hf.comecaAquiDescricao")}</p>
           </div>
         )}
       </div>

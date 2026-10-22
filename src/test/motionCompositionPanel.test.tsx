@@ -79,4 +79,67 @@ describe("motion completo por prompt", () => {
     fireEvent.click(screen.getByText("Voltar à composição anterior"));
     expect(p.onUndo).toHaveBeenCalled();
   });
+
+  it("permite arrastar e soltar animações da biblioteca Motion Presets (Fade-in, Slide-up, Scale-bounce) direto nos elementos", () => {
+    const p = {
+      ...props(),
+      current: {
+        version: 1 as const,
+        name: "Cena Teste",
+        markup: '<div id="md-title">Título Principal</div><div id="md-photo">Foto</div>',
+        css: "",
+        timeline: [{ method: "to" as const, target: "#md-title", at: 0, duration: 1, ease: "none", to: { x: 10 } }],
+      },
+    };
+    render(<MotionCompositionPanel {...p} />);
+    expect(screen.getByLabelText("Motion Presets")).toBeTruthy();
+
+    const slideUpPreset = screen.getByTestId("motion-preset-slide-up");
+    const scaleBouncePreset = screen.getByTestId("motion-preset-scale-bounce");
+    const fadeInPreset = screen.getByTestId("motion-preset-fade-in");
+    expect(fadeInPreset).toBeTruthy();
+    expect(slideUpPreset).toBeTruthy();
+    expect(scaleBouncePreset).toBeTruthy();
+
+    const titleTarget = screen.getByTestId("motion-target-md-title");
+    const photoTarget = screen.getByTestId("motion-target-md-photo");
+
+    fireEvent.dragStart(slideUpPreset);
+    fireEvent.dragOver(titleTarget);
+    fireEvent.drop(titleTarget);
+
+    expect(p.onApply).toHaveBeenCalledTimes(1);
+    const firstResult = vi.mocked(p.onApply).mock.calls[0][0];
+    expect(firstResult.composition.timeline).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          method: "fromTo",
+          target: "#md-title",
+          ease: "power3.out",
+          from: { autoAlpha: 0, y: 56 },
+          to: { autoAlpha: 1, y: 0 },
+        }),
+      ]),
+    );
+    expect(firstResult.html).toContain("#md-title");
+
+    fireEvent.dragStart(scaleBouncePreset);
+    fireEvent.dragOver(photoTarget);
+    fireEvent.drop(photoTarget);
+
+    expect(p.onApply).toHaveBeenCalledTimes(2);
+    const secondResult = vi.mocked(p.onApply).mock.calls[1][0];
+    expect(secondResult.composition.timeline).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          method: "fromTo",
+          target: "#md-photo",
+          ease: "back.out",
+          from: { autoAlpha: 0, scale: 0.65 },
+          to: { autoAlpha: 1, scale: 1 },
+        }),
+      ]),
+    );
+  });
 });
+
