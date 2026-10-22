@@ -1,0 +1,8 @@
+{
+  "name": "PostMulti IA",
+  "description": "Publique em todas as redes sociais com inteligência artificial",
+  "permissions": [],
+  "capabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

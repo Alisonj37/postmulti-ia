@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { BookOpenCheck, Loader2, Save, Sparkles, Trash2, UserRoundCheck } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -47,7 +47,7 @@ export function ContentEditorialAssetsPanel({ sites, onUseTitle, onUseTemplate, 
     if (!siteId && sites[0]?.id) setSiteId(sites[0].id);
   }, [siteId, sites]);
 
-  const load = async () => {
+  const load = useCallback(async () => {
     const response = await apiFetch("/api/content-editorial-assets");
     const data = await dataOf(response);
     setTitles(data.titles || []);
@@ -56,11 +56,11 @@ export function ContentEditorialAssetsPanel({ sites, onUseTitle, onUseTemplate, 
       setAuthor(data.author);
       onAuthorChange(data.author);
     }
-  };
+  }, [onAuthorChange]);
 
   useEffect(() => {
     load().catch(() => undefined);
-  }, []);
+  }, [load]);
 
   const call = async (action: string, body: Record<string, unknown> = {}) => {
     const response = await apiFetch("/api/content-editorial-assets", {

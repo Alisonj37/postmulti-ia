@@ -1,19 +1,20 @@
 import { lazy, Suspense } from "react";
-import { Film, Loader2, MessageSquareText, Sparkles } from "lucide-react";
+import { Clapperboard, Film, Loader2, MessageSquareText, Sparkles } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useIdioma } from "@/contexts/IdiomaContext";
 
+const VideoEditorPro = lazy(() => import("@/pages/VideoEditorPro"));
 const HyperframesStudio = lazy(() => import("@/pages/HyperframesStudio"));
 const KieAiVideoSection = lazy(() => import("@/components/KieAiVideoSection"));
 const KieAiTalkingSection = lazy(() => import("@/components/KieAiTalkingSection"));
 const SeriesStudio = lazy(() => import("@/pages/SeriesStudio"));
 
-type StudioMode = "automatic" | "ai" | "talking" | "series";
+type StudioMode = "editor" | "series" | "automatic" | "ai" | "talking";
 
 function normalizeMode(value: string | null): StudioMode {
-  if (value === "ai" || value === "talking" || value === "series") return value;
-  return "automatic";
+  if (value === "series" || value === "automatic" || value === "ai" || value === "talking") return value;
+  return "editor";
 }
 
 function ModeFallback() {
@@ -54,13 +55,13 @@ export default function VideoStudio() {
    */
   const MODOS = [
     {
-      id: "series" as const,
-      titulo: t("videoStudio.series"),
-      resumo: t("videoStudio.seriesResumo"),
-      descricao: t("videoStudio.seriesDescricao"),
-      Icone: Film,
-      largura: "max-w-5xl",
-      cabecalhoProprio: false,
+      id: "editor" as const,
+      titulo: "Editor CapCut Pro",
+      resumo: "Timeline, cortes e legendas",
+      descricao: "",
+      Icone: Clapperboard,
+      largura: "max-w-none",
+      cabecalhoProprio: true,
     },
     {
       id: "automatic" as const,
@@ -70,6 +71,15 @@ export default function VideoStudio() {
       Icone: Sparkles,
       largura: "max-w-none",
       cabecalhoProprio: true,
+    },
+    {
+      id: "series" as const,
+      titulo: t("videoStudio.series"),
+      resumo: t("videoStudio.seriesResumo"),
+      descricao: t("videoStudio.seriesDescricao"),
+      Icone: Film,
+      largura: "max-w-5xl",
+      cabecalhoProprio: false,
     },
     {
       id: "ai" as const,
@@ -92,6 +102,7 @@ export default function VideoStudio() {
   ];
 
   const conteudo: Record<StudioMode, JSX.Element> = {
+    editor: <VideoEditorPro />,
     series: <SeriesStudio />,
     automatic: <HyperframesStudio />,
     ai: <KieAiVideoSection />,
@@ -111,7 +122,7 @@ export default function VideoStudio() {
       </div>
 
       <Tabs value={mode} onValueChange={changeMode} className="space-y-5">
-        <TabsList className="grid h-auto w-full grid-cols-1 gap-2 bg-transparent p-0 sm:grid-cols-2 xl:grid-cols-4">
+        <TabsList className="grid h-auto w-full grid-cols-2 gap-2 bg-transparent p-0 sm:grid-cols-3 xl:grid-cols-5">
           {MODOS.map(({ id, titulo, resumo, Icone }) => (
             <TabsTrigger
               key={id}

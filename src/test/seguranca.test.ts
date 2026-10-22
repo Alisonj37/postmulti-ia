@@ -84,7 +84,12 @@ describe("nenhuma chave nasce dentro do pacote do navegador", () => {
   });
 
   it("o .env não é versionado", () => {
-    const rastreados = execSync("git ls-files .env", { encoding: "utf-8" }).trim();
+    let rastreados = "";
+    try {
+      rastreados = execSync("git ls-files .env", { encoding: "utf-8", stdio: ["pipe", "pipe", "ignore"] }).trim();
+    } catch {
+      // Em ambientes sem repositório .git (ex: container ou zip extraído), valida apenas o .gitignore
+    }
     expect(rastreados, "o .env voltou a ser versionado").toBe("");
     expect(fonte(".gitignore")).toContain(".env");
   });

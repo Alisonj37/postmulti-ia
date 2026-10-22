@@ -1153,9 +1153,10 @@ export default function HyperframesStudio() {
   // Uma consulta por vez, com erro visível e pausa após falhas consecutivas.
   // setInterval assíncrono poderia empilhar consultas lentas e aplicar uma
   // resposta velha por cima de uma nova.
+  const jobId = job?.jobId;
   useEffect(() => {
-    if (!rodando || !job) return;
-    const id = job.jobId;
+    if (!rodando || !jobId) return;
+    const id = jobId;
     let active = true;
     let failures = 0;
     let timer: number | undefined;
@@ -1198,7 +1199,7 @@ export default function HyperframesStudio() {
       active = false;
       if (timer) window.clearTimeout(timer);
     };
-  }, [rodando, job?.jobId, pollAttempt]);
+  }, [rodando, jobId, pollAttempt]);
 
   const cancelarRenderizacao = useCallback(async () => {
     if (!job || !VIVOS.includes(job.status)) return;
