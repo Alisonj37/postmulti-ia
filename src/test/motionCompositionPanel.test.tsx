@@ -141,5 +141,34 @@ describe("motion completo por prompt", () => {
       ]),
     );
   });
+
+  it("permite apagar completamente e digitar ou escolher a quantidade de cenas e a duração", () => {
+    const p = props();
+    render(<MotionCompositionPanel {...p} />);
+
+    const sceneInput = screen.getByLabelText("Quantidade de cenas") as HTMLInputElement;
+    const durationInput = screen.getByLabelText("Duração do motion (s)") as HTMLInputElement;
+
+    // Apaga completamente a quantidade de cenas e digita 6
+    fireEvent.change(sceneInput, { target: { value: "" } });
+    expect(sceneInput.value).toBe("");
+    fireEvent.change(sceneInput, { target: { value: "6" } });
+    expect(sceneInput.value).toBe("6");
+    expect(p.onDraftChange).toHaveBeenCalledWith(
+      expect.objectContaining({ visual: expect.objectContaining({ sceneCount: 6 }) }),
+    );
+
+    // Apaga completamente a duração, digita "1" (intermediário) e depois "15"
+    fireEvent.change(durationInput, { target: { value: "" } });
+    expect(durationInput.value).toBe("");
+    fireEvent.change(durationInput, { target: { value: "1" } });
+    expect(durationInput.value).toBe("1");
+    fireEvent.change(durationInput, { target: { value: "15" } });
+    expect(durationInput.value).toBe("15");
+    expect(p.onDraftChange).toHaveBeenCalledWith(
+      expect.objectContaining({ durationSeconds: 15 }),
+    );
+  });
 });
+
 

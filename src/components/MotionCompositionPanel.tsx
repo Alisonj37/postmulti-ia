@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode } from "react";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import MediaLibraryPicker from "@/components/MediaLibraryPicker";
 import MotionPresetsSidebar from "@/components/MotionPresetsSidebar";
@@ -27,9 +27,12 @@ export interface MotionPromptDraft {
 }
 
 const control =
-  "w-full rounded-md border border-slate-700/80 bg-[#070A12] px-3 py-2 text-xs text-slate-100 focus:border-cyan-500/60 focus:outline-none";
+  "w-full min-w-0 rounded-md border border-slate-700/80 bg-[#070A12] px-3 py-2 text-xs text-slate-100 focus:border-cyan-500/60 focus:outline-none";
 const button =
   "rounded-md border border-slate-700/80 bg-[#0D1322] px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-800 hover:border-slate-600 disabled:opacity-50 transition-colors";
+
+const DURATION_PRESETS = [5, 10, 15, 20, 30, 45, 60] as const;
+const SCENE_COUNT_PRESETS = [1, 2, 3, 4, 5, 6, 8, 10, 12] as const;
 
 const examples = [
   [
@@ -149,8 +152,31 @@ export default function MotionCompositionPanel({
   const aspectRatio = draft.aspectRatio || input.aspectRatio;
   const durationSeconds = draft.durationSeconds || input.durationSeconds;
   const visual = normalizeMotionVisual(draft.visual);
+  const [durationText, setDurationText] = useState(() => String(durationSeconds));
+  const [sceneCountText, setSceneCountText] = useState(() => String(visual.sceneCount));
+
+  useEffect(() => {
+    setDurationText(String(durationSeconds));
+  }, [durationSeconds]);
+
+  useEffect(() => {
+    setSceneCountText(String(visual.sceneCount));
+  }, [visual.sceneCount]);
+
   const patchVisual = (value: Partial<MotionVisualOptions>) => patch({ visual: { ...visual, ...value } });
   const patch = (value: Partial<MotionPromptDraft>) => onDraftChange({ ...draft, ...value });
+
+  function selectDuration(nextDuration: number) {
+    const clamped = Math.min(60, Math.max(2, Math.round(nextDuration)));
+    setDurationText(String(clamped));
+    patch({ durationSeconds: clamped });
+  }
+
+  function selectSceneCount(nextScenes: number) {
+    const clamped = Math.min(12, Math.max(1, Math.round(nextScenes)));
+    setSceneCountText(String(clamped));
+    patchVisual({ sceneCount: clamped });
+  }
 
   function appendDirective(directive: string) {
     const trimmed = draft.prompt.trim();
@@ -246,6 +272,23 @@ export default function MotionCompositionPanel({
 
   async function generate(refine: boolean) {
     if (running.current || disabled || !draft.prompt.trim()) return;
+    const parsedDur = Math.round(Number(durationText));
+    const effectiveDuration =
+      durationText.trim() !== "" && Number.isFinite(parsedDur)
+        ? Math.min(60, Math.max(2, parsedDur))
+        : durationSeconds;
+    const parsedScenes = Math.round(Number(sceneCountText));
+    const effectiveSceneCount =
+      sceneCountText.trim() !== "" && Number.isFinite(parsedScenes)
+        ? Math.min(12, Math.max(1, parsedScenes))
+        : visual.sceneCount;
+    const effectiveVisual: MotionVisualOptions = {
+      ...visual,
+      sceneCount: effectiveSceneCount,
+    };
+    setDurationText(String(effectiveDuration));
+    setSceneCountText(String(effectiveSceneCount));
+
     running.current = true;
     setBusy(true);
     setMessage(label("Criando cenas e animações…", "Creating scenes and animations…"));
@@ -255,8 +298,8 @@ export default function MotionCompositionPanel({
         {
           ...input,
           aspectRatio,
-          durationSeconds,
-          visual,
+          durationSeconds: effectiveDuration,
+          visual: effectiveVisual,
           prompt: draft.prompt,
           assets: draft.assets,
           ...(refine && current ? { current } : {}),
@@ -301,7 +344,7 @@ export default function MotionCompositionPanel({
 
   return (
     <section
-      className="space-y-3.5 rounded-xl border border-cyan-500/30 bg-gradient-to-b from-cyan-950/20 via-[#0B101D] to-[#080C16] p-4 shadow-lg"
+      className="min-w-0 overflow-hidden space-y-3.5 rounded-xl border border-cyan-500/30 bg-gradient-to-b from-cyan-950/20 via-[#0B101D] to-[#080C16] p-3.5 sm:p-4 shadow-lg"
       aria-label={label("Motion completo por prompt", "Full motion from a prompt")}
     >
       <div className="flex items-start justify-between gap-2">
@@ -326,8 +369,8 @@ export default function MotionCompositionPanel({
         )}
       </div>
 
-      <fieldset disabled={busy || uploading || disabled} className="space-y-3.5 disabled:opacity-60">
-        <div className="grid grid-cols-2 gap-3">
+      <fieldset disabled={busy || uploading || disabled} className="min-w-0 space-y-3.5 disabled:opacity-60">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label className="space-y-1 text-xs text-slate-300">
             <span>{label("Formato do motion", "Motion format")}</span>
             <select
@@ -342,22 +385,84 @@ export default function MotionCompositionPanel({
               ))}
             </select>
           </label>
-          <label className="space-y-1 text-xs text-slate-300">
-            <span>{label("Duração do motion (s)", "Motion duration (s)")}</span>
-            <input
-              className={control}
-              type="number"
-              min={2}
-              max={60}
-              value={durationSeconds}
-              onChange={(e) => patch({ durationSeconds: Math.min(60, Math.max(2, Number(e.target.value) || 10)) })}
-            />
-          </label>
+          <div className="space-y-1.5 text-xs text-slate-300">
+            <label htmlFor="motion-duration-input" className="flex items-center justify-between">
+              <span>{label("Duração do motion (s)", "Motion duration (s)")}</span>
+              <span className="font-mono text-[11px] text-cyan-400">{durationSeconds}s</span>
+            </label>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-label={label("Diminuir duração", "Decrease duration")}
+                disabled={durationSeconds <= 2}
+                onClick={() => selectDuration(durationSeconds - 1)}
+                className="h-8 w-8 shrink-0 rounded-md border border-slate-700/80 bg-[#0D1322] text-sm font-bold text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+              >
+                −
+              </button>
+              <input
+                id="motion-duration-input"
+                aria-label={label("Duração do motion (s)", "Motion duration (s)")}
+                className={`${control} text-center font-mono`}
+                type="number"
+                inputMode="numeric"
+                min={2}
+                max={60}
+                placeholder="2–60"
+                value={durationText}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setDurationText(raw);
+                  if (raw.trim() === "") return;
+                  const parsed = Math.round(Number(raw));
+                  if (Number.isFinite(parsed) && parsed >= 2 && parsed <= 60) {
+                    patch({ durationSeconds: parsed });
+                  }
+                }}
+                onBlur={() => {
+                  const parsed = Math.round(Number(durationText));
+                  const clamped =
+                    durationText.trim() !== "" && Number.isFinite(parsed)
+                      ? Math.min(60, Math.max(2, parsed))
+                      : durationSeconds;
+                  setDurationText(String(clamped));
+                  if (clamped !== durationSeconds) {
+                    patch({ durationSeconds: clamped });
+                  }
+                }}
+              />
+              <button
+                type="button"
+                aria-label={label("Aumentar duração", "Increase duration")}
+                disabled={durationSeconds >= 60}
+                onClick={() => selectDuration(durationSeconds + 1)}
+                className="h-8 w-8 shrink-0 rounded-md border border-slate-700/80 bg-[#0D1322] text-sm font-bold text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+              >
+                +
+              </button>
+            </div>
+            <div className="flex flex-wrap gap-1 pt-0.5">
+              {DURATION_PRESETS.map((sec) => (
+                <button
+                  key={sec}
+                  type="button"
+                  onClick={() => selectDuration(sec)}
+                  className={`rounded px-2 py-0.5 text-[10px] font-mono font-semibold transition-colors ${
+                    durationSeconds === sec
+                      ? "border border-cyan-400/60 bg-cyan-500/20 text-cyan-200"
+                      : "border border-slate-800 bg-[#0D1322] text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {sec}s
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
         <p className="text-[11px] text-slate-400">
           {label(
-            "De 2 a 60 segundos por motion. Combine até 12 fotos suas ou vídeos prontos.",
-            "2–60 seconds per motion. Combine up to 12 of your photos or ready-made videos.",
+            "De 2 a 60 segundos por motion. Digite qualquer valor ou toque em um atalho rápido acima.",
+            "2–60 seconds per motion. Type any value or tap a quick preset above.",
           )}
         </p>
 
@@ -598,20 +703,82 @@ export default function MotionCompositionPanel({
                 {label("Luxo Dourado", "Gold Luxury")}
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="space-y-1 text-xs text-slate-300">
-                <span>{label("Quantidade de cenas", "Number of scenes")}</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={12}
-                  className={control}
-                  value={visual.sceneCount}
-                  onChange={(e) =>
-                    patchVisual({ sceneCount: Math.max(1, Math.min(12, Math.round(Number(e.target.value) || 1))) })
-                  }
-                />
-              </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5 text-xs text-slate-300">
+                <label htmlFor="motion-scene-count-input" className="flex items-center justify-between">
+                  <span>{label("Quantidade de cenas", "Number of scenes")}</span>
+                  <span className="font-mono text-[11px] text-cyan-400">
+                    {visual.sceneCount} {visual.sceneCount === 1 ? label("cena", "scene") : label("cenas", "scenes")}
+                  </span>
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    aria-label={label("Diminuir quantidade de cenas", "Decrease number of scenes")}
+                    disabled={visual.sceneCount <= 1}
+                    onClick={() => selectSceneCount(visual.sceneCount - 1)}
+                    className="h-8 w-8 shrink-0 rounded-md border border-slate-700/80 bg-[#0D1322] text-sm font-bold text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+                  >
+                    −
+                  </button>
+                  <input
+                    id="motion-scene-count-input"
+                    aria-label={label("Quantidade de cenas", "Number of scenes")}
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={12}
+                    placeholder="1–12"
+                    className={`${control} text-center font-mono`}
+                    value={sceneCountText}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setSceneCountText(raw);
+                      if (raw.trim() === "") return;
+                      const parsed = Math.round(Number(raw));
+                      if (Number.isFinite(parsed) && parsed >= 1) {
+                        patchVisual({ sceneCount: Math.max(1, Math.min(12, parsed)) });
+                      }
+                    }}
+                    onBlur={() => {
+                      const parsed = Math.round(Number(sceneCountText));
+                      const clamped =
+                        sceneCountText.trim() !== "" && Number.isFinite(parsed)
+                          ? Math.max(1, Math.min(12, parsed))
+                          : visual.sceneCount;
+                      setSceneCountText(String(clamped));
+                      if (clamped !== visual.sceneCount) {
+                        patchVisual({ sceneCount: clamped });
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    aria-label={label("Aumentar quantidade de cenas", "Increase number of scenes")}
+                    disabled={visual.sceneCount >= 12}
+                    onClick={() => selectSceneCount(visual.sceneCount + 1)}
+                    className="h-8 w-8 shrink-0 rounded-md border border-slate-700/80 bg-[#0D1322] text-sm font-bold text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+                  >
+                    +
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1 pt-0.5">
+                  {SCENE_COUNT_PRESETS.map((count) => (
+                    <button
+                      key={count}
+                      type="button"
+                      onClick={() => selectSceneCount(count)}
+                      className={`rounded px-2 py-0.5 text-[10px] font-mono font-semibold transition-colors ${
+                        visual.sceneCount === count
+                          ? "border border-cyan-400/60 bg-cyan-500/20 text-cyan-200"
+                          : "border border-slate-800 bg-[#0D1322] text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {count}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <label className="space-y-1 text-xs text-slate-300">
                 <span>{label("Animar texto", "Animate text")}</span>
                 <select
@@ -653,7 +820,7 @@ export default function MotionCompositionPanel({
               <button
                 type="button"
                 key={pt}
-                className={button}
+                className={`${button} text-left whitespace-normal break-words`}
                 onClick={() => patch({ prompt })}
               >
                 {label(pt, english)}
@@ -671,7 +838,7 @@ export default function MotionCompositionPanel({
               <button
                 type="button"
                 key={pt}
-                className="rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[11px] font-medium text-cyan-200 hover:bg-cyan-500/20 transition-colors"
+                className="rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-left whitespace-normal break-words text-[11px] font-medium text-cyan-200 hover:bg-cyan-500/20 transition-colors"
                 onClick={() => appendDirective(directive)}
               >
                 + {label(pt, english)}

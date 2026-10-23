@@ -149,6 +149,10 @@ export default function HyperframesStudio() {
   const [templateId, setTemplateId] = useState(TEMPLATES[0].id);
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("9:16");
   const [duracao, setDuracao] = useState(15);
+  const [duracaoTexto, setDuracaoTexto] = useState("15");
+  useEffect(() => {
+    setDuracaoTexto(String(duracao));
+  }, [duracao]);
   const [script, setScript] = useState(HYPERFRAMES_QUICK_PRESETS[0].script);
   const [scriptTopic, setScriptTopic] = useState(HYPERFRAMES_QUICK_PRESETS[0].topic);
   const [scriptProvider, setScriptProvider] = useState<"openai" | "openrouter">("openai");
@@ -1623,7 +1627,32 @@ export default function HyperframesStudio() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="hf-dur">{t("hf.duracao")}</Label>
-              <Input id="hf-dur" type="number" min={2} max={60} value={duracao} onChange={(e) => setDuracao(Math.min(60, Math.max(2, Number(e.target.value) || 10)))} />
+              <Input
+                id="hf-dur"
+                type="number"
+                inputMode="numeric"
+                min={2}
+                max={60}
+                value={duracaoTexto}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  setDuracaoTexto(raw);
+                  if (raw.trim() === "") return;
+                  const parsed = Math.round(Number(raw));
+                  if (Number.isFinite(parsed) && parsed >= 2 && parsed <= 60) {
+                    setDuracao(parsed);
+                  }
+                }}
+                onBlur={() => {
+                  const parsed = Math.round(Number(duracaoTexto));
+                  const clamped =
+                    duracaoTexto.trim() !== "" && Number.isFinite(parsed)
+                      ? Math.min(60, Math.max(2, parsed))
+                      : duracao;
+                  setDuracao(clamped);
+                  setDuracaoTexto(String(clamped));
+                }}
+              />
               <p className="text-xs text-muted-foreground">{t("hf.segundos")}</p>
             </div>
           </div>

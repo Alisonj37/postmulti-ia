@@ -311,7 +311,9 @@ export default function MotionPresetsSidebar({
   const [draggingPresetId, setDraggingPresetId] = useState<string | null>(null);
   const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
   const [startTime, setStartTime] = useState<number>(0);
+  const [startTimeText, setStartTimeText] = useState<string>("0");
   const [customDuration, setCustomDuration] = useState<number>(0.85);
+  const [customDurationText, setCustomDurationText] = useState<string>("0.85");
   const [categoryFilter, setCategoryFilter] = useState<"all" | "entrance" | "emphasis" | "exit">("all");
 
   const baseComposition = current ?? createStarterMotionComposition({ assets, visual, prompt });
@@ -431,6 +433,7 @@ export default function MotionPresetsSidebar({
     setDraggingPresetId(preset.id);
     setSelectedPresetId(preset.id);
     setCustomDuration(preset.defaultDuration);
+    setCustomDurationText(String(preset.defaultDuration));
     if (event.dataTransfer) {
       event.dataTransfer.effectAllowed = "copy";
       event.dataTransfer.setData("application/x-motion-preset", preset.id);
@@ -507,7 +510,7 @@ export default function MotionPresetsSidebar({
       </div>
 
       {/* Controles de Tempo (Início e Duração do Preset) */}
-      <div className="grid grid-cols-2 gap-2.5 rounded-lg border border-slate-800/80 bg-[#0B101D] p-2.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-lg border border-slate-800/80 bg-[#0B101D] p-2.5">
         <label className="space-y-1 text-[11px] text-slate-300">
           <span className="flex items-center justify-between">
             <span>{label("Início da animação (s)", "Animation start (s)")}</span>
@@ -515,12 +518,30 @@ export default function MotionPresetsSidebar({
           </span>
           <input
             type="number"
+            inputMode="decimal"
             min={0}
             max={Math.max(0, durationSeconds - 0.25)}
             step={0.1}
-            value={startTime}
+            value={startTimeText}
             disabled={Boolean(disabled)}
-            onChange={(e) => setStartTime(Math.max(0, Number(e.target.value) || 0))}
+            onChange={(e) => {
+              const raw = e.target.value;
+              setStartTimeText(raw);
+              if (raw.trim() === "") return;
+              const parsed = Number(raw);
+              if (Number.isFinite(parsed) && parsed >= 0) {
+                setStartTime(Math.max(0, parsed));
+              }
+            }}
+            onBlur={() => {
+              const parsed = Number(startTimeText);
+              const clamped =
+                startTimeText.trim() !== "" && Number.isFinite(parsed)
+                  ? Math.max(0, Math.min(Math.max(0, durationSeconds - 0.25), parsed))
+                  : startTime;
+              setStartTime(clamped);
+              setStartTimeText(String(clamped));
+            }}
             className="w-full rounded border border-slate-700/80 bg-[#070A12] px-2 py-1 text-xs font-mono text-slate-100 focus:border-cyan-500/60 focus:outline-none"
           />
         </label>
@@ -531,12 +552,30 @@ export default function MotionPresetsSidebar({
           </span>
           <input
             type="number"
+            inputMode="decimal"
             min={0.2}
             max={10}
             step={0.05}
-            value={customDuration}
+            value={customDurationText}
             disabled={Boolean(disabled)}
-            onChange={(e) => setCustomDuration(Math.max(0.2, Math.min(10, Number(e.target.value) || 0.8)))}
+            onChange={(e) => {
+              const raw = e.target.value;
+              setCustomDurationText(raw);
+              if (raw.trim() === "") return;
+              const parsed = Number(raw);
+              if (Number.isFinite(parsed) && parsed >= 0.2 && parsed <= 10) {
+                setCustomDuration(parsed);
+              }
+            }}
+            onBlur={() => {
+              const parsed = Number(customDurationText);
+              const clamped =
+                customDurationText.trim() !== "" && Number.isFinite(parsed)
+                  ? Math.max(0.2, Math.min(10, parsed))
+                  : customDuration;
+              setCustomDuration(clamped);
+              setCustomDurationText(String(clamped));
+            }}
             className="w-full rounded border border-slate-700/80 bg-[#070A12] px-2 py-1 text-xs font-mono text-slate-100 focus:border-cyan-500/60 focus:outline-none"
           />
         </label>
@@ -565,6 +604,7 @@ export default function MotionPresetsSidebar({
                   onClick={() => {
                     setSelectedPresetId(preset.id);
                     setCustomDuration(preset.defaultDuration);
+                    setCustomDurationText(String(preset.defaultDuration));
                   }}
                   className={`group cursor-grab active:cursor-grabbing rounded-lg border p-2 transition-all select-none ${
                     isDragging
