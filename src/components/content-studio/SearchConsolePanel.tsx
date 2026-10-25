@@ -85,7 +85,11 @@ export function SearchConsolePanel() {
     try {
       const data = await call<{ accounts: ConnectedProperty[] }>("/api/search-console", { action: "list" });
       setProperties(data.accounts);
-      setSiteUrl((current) => current || data.accounts[0]?.siteUrl || "");
+      setSiteUrl((current) =>
+        data.accounts.some((account) => account.siteUrl === current)
+          ? current
+          : data.accounts[0]?.siteUrl || "",
+      );
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Falha ao listar propriedades.");
     }
@@ -172,7 +176,6 @@ export function SearchConsolePanel() {
       await call("/api/search-console", { action: "disconnect", id });
       toast.success("Propriedade desconectada.");
       setPerformance(null);
-      setSiteUrl("");
       await loadProperties();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Falha ao desconectar.");

@@ -18,6 +18,28 @@
 // reading ZERNIO_API_KEY from a Cloudflare environment variable.
 
 import { recordHistory } from "../cf-shared/historyStore";
+import { recordServerActivity } from "../cf-shared/activityLog";
+import {
+  HERMES_CATEGORIES,
+  buildHermesConfigYaml,
+  buildHermesOpenApiSpec,
+  buildHermesSkillMarkdown,
+  categorizeMcpTool,
+  filterHermesTools,
+  formatHermesToolResponseXml,
+  mapToolToActivityCategory,
+  normalizeHermesToolName,
+  parseHermesToolCallPayload,
+  toHermesXmlToolsPrompt,
+  toOpenAiFunctionTools,
+  type HermesToolCategory,
+} from "../cf-shared/hermesAgent";
+import {
+  isToolAllowedByHermesKey,
+  requiredScopeForTool,
+  verifyHermesScopedKey,
+  type HermesScope,
+} from "../cf-shared/hermesWebhooks";
 import { bloquearSeNaoLiberado } from "../cf-shared/bloqueio";
 import { comLimiteDoPlano } from "../cf-shared/travaDeLimite";
 import { avaliarLimiteDeIa, avaliarLimiteDePosts, consumoDaFerramenta, lerUso, redesDaFerramenta, somarIa, somarPost } from "../cf-shared/limitesDoPlano";
@@ -267,6 +289,12 @@ export interface Env extends AcessoEnv {
    * Ausente é o dono ou o modo sem contas — os dois sem plano e sem teto.
    */
   PMIA_ACCOUNT_PLAN?: string;
+  /** Escopos restritos da chave de API do Agente Hermes (hermes:read, hermes:write, hermes:delete). */
+  HERMES_KEY_SCOPES?: HermesScope[];
+  /** Categorias liberadas na chave de API do Agente Hermes. */
+  HERMES_KEY_CATEGORIES?: HermesToolCategory[];
+  /** Verdadeiro quando a chamada veio do Agente Hermes (/hermes-agent, x-hermes-token ou chave pmia_hermes_). */
+  IS_HERMES_CALLER?: boolean;
   /** "true" reabre o `?token=` na URL — desligado por padrão, ver authorizeMcp. */
   MCP_ALLOW_URL_TOKEN?: string;
   ZERNIO_API_KEY?: string;
@@ -319,7 +347,7 @@ const corsHeaders: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS, DELETE",
   "Access-Control-Allow-Headers":
-    "authorization, content-type, mcp-session-id, mcp-protocol-version",
+    "authorization, content-type, mcp-session-id, mcp-protocol-version, x-api-key, x-hermes-token, x-consumer-api-key",
   "Access-Control-Expose-Headers": "mcp-session-id, mcp-protocol-version, www-authenticate",
 };
 
@@ -4989,15 +5017,34 @@ async function toolGenerateViralScript(env: Env, args: Record<string, unknown>) 
  * Sem plano (o dono, ou a instalação sem contas) recebe tudo — ver o comentário
  * em `callTool`.
  */
-export function ferramentasDoPlano(plano: string | undefined): typeof TOOLS {
-  if (!plano) return TOOLS;
+export function ferramentasDoPlano(
+  plano: string | undefined,
+  scopes?: HermesScope[],
+  categories?: HermesToolCategory[],
+): typeof TOOLS {
   return TOOLS.filter((t) => {
-    const trancavel = recursoDaFerramenta(t.name);
-    return !trancavel || podeUsar(plano, trancavel);
+    if (plano) {
+      const trancavel = recursoDaFerramenta(t.name);
+      if (trancavel && !podeUsar(plano, trancavel)) return false;
+    }
+    if (scopes && !isToolAllowedByHermesKey(t.name, scopes, categories).allowed) {
+      return false;
+    }
+    return true;
   });
 }
 
-export async function callTool(env: Env, name: string, args: Record<string, unknown>, origin: string): Promise<unknown> {
+export async function callTool(env: Env, rawName: string, args: Record<string, unknown>, origin: string): Promise<unknown> {
+  const name = normalizeHermesToolName(rawName);
+  if (env.HERMES_KEY_SCOPES) {
+    const check = isToolAllowedByHermesKey(name, env.HERMES_KEY_SCOPES, env.HERMES_KEY_CATEGORIES);
+    if (!check.allowed) {
+      const needed = requiredScopeForTool(name);
+      throw new Error(
+        check.reason || `Chave restrita do Agente Hermes sem permissão para '${name}'. Escopo necessário: '${needed}'.`,
+      );
+    }
+  }
   // AS DUAS TRAVAS LEEM O MESMO SINAL.
   //
   // `PMIA_ACCOUNT_PLAN` ausente é o dono ou o modo sem contas — nos dois, sem
@@ -5019,13 +5066,45 @@ export async function callTool(env: Env, name: string, args: Record<string, unkn
     throw new Error(recadoDeRecursoTrancado(trancavel));
   }
 
+  const isHermes = Boolean(env.IS_HERMES_CALLER || rawName !== name);
+  const runAndLog = async () => {
+    try {
+      const out = await executarFerramenta(env, name, args, origin);
+      if (!name.startsWith("list_") && !name.startsWith("get_")) {
+        void recordServerActivity(env.PMIA_KV, {
+          category: mapToolToActivityCategory(name),
+          action: isHermes ? `hermes_${name}` : `agent_${name}`,
+          title: isHermes ? `Agente Hermes executou: ${name}` : `Agente executou: ${name}`,
+          detail: JSON.stringify(args).slice(0, 140),
+          status: "success",
+          actor: isHermes ? "hermes" : "mcp",
+          platform: isHermes ? "Agente Hermes" : "MCP / Hermes",
+        });
+      }
+      return out;
+    } catch (err) {
+      if (!name.startsWith("list_") && !name.startsWith("get_")) {
+        void recordServerActivity(env.PMIA_KV, {
+          category: mapToolToActivityCategory(name),
+          action: isHermes ? `hermes_${name}_failed` : `agent_${name}_failed`,
+          title: isHermes ? `Falha no Agente Hermes: ${name}` : `Falha no Agente: ${name}`,
+          detail: err instanceof Error ? err.message : "Erro na execução da ferramenta",
+          status: "error",
+          actor: isHermes ? "hermes" : "mcp",
+          platform: isHermes ? "Agente Hermes" : "MCP / Hermes",
+        });
+      }
+      throw err;
+    }
+  };
+
   const recurso = consumoDaFerramenta(name);
-  if (!recurso || semConta) return executarFerramenta(env, name, args, origin);
+  if (!recurso || semConta) return runAndLog();
 
   if (recurso === "ia") {
     const veredicto = avaliarLimiteDeIa(env.PMIA_ACCOUNT_PLAN, await lerUso(env.PMIA_KV));
     if (!veredicto.permitido) throw new Error(veredicto.texto || "Limite do plano atingido.");
-    const saida = await executarFerramenta(env, name, args, origin);
+    const saida = await runAndLog();
     await somarIa(env.PMIA_KV);
     return saida;
   }
@@ -5040,7 +5119,7 @@ export async function callTool(env: Env, name: string, args: Record<string, unkn
     if (!veredicto.permitido) throw new Error(veredicto.texto || "Limite do plano atingido.");
   }
 
-  const saida = await executarFerramenta(env, name, args, origin);
+  const saida = await runAndLog();
   for (const rede of redes) await somarPost(env.PMIA_KV, rede);
   return saida;
 }
@@ -5364,7 +5443,11 @@ async function handleRpc(env: Env, message: JsonRpcRequest, origin: string): Pro
       // A lista já sai filtrada pelo plano. Mostrar uma ferramenta trancada
       // faria o assistente tentar, tomar erro, e provavelmente tentar de novo
       // de outro jeito — em vez de simplesmente não a oferecer.
-      return jsonResponse(rpcResult(id, { tools: ferramentasDoPlano(env.PMIA_ACCOUNT_PLAN) }));
+      return jsonResponse(
+        rpcResult(id, {
+          tools: ferramentasDoPlano(env.PMIA_ACCOUNT_PLAN, env.HERMES_KEY_SCOPES, env.HERMES_KEY_CATEGORIES),
+        }),
+      );
     case "tools/call": {
       const params = (message.params ?? {}) as Record<string, unknown>;
       const name = String(params.name ?? "");
@@ -5396,15 +5479,22 @@ interface QuemChamaOMcp {
   plano?: string;
   /** Motivo em português quando a conta existe mas não pode usar. */
   recusa?: string;
+  hermesScopes?: HermesScope[];
+  hermesCategories?: HermesToolCategory[];
+  isHermes?: boolean;
 }
 
-// Accept either the static token or a valid OAuth access token.
+// Accept either the static token, header API keys (Hermes Agent), or a valid OAuth access token.
 async function authorizeMcp(request: Request, env: Env): Promise<QuemChamaOMcp> {
   const expected = env.MCP_ACCESS_TOKEN;
-  if (!expected) return { autorizado: false };
   const url = new URL(request.url);
   const header = request.headers.get("authorization") || "";
   const bearer = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
+  const headerKey =
+    (request.headers.get("x-hermes-token") ||
+      request.headers.get("x-api-key") ||
+      request.headers.get("x-consumer-api-key") ||
+      "").trim();
 
   // TOKEN NA URL: DESLIGADO POR PADRÃO.
   //
@@ -5418,12 +5508,56 @@ async function authorizeMcp(request: Request, env: Env): Promise<QuemChamaOMcp> 
   // Quem realmente precisar do formato antigo liga MCP_ALLOW_URL_TOKEN=true e
   // aceita o risco por escolha, em vez de por padrão.
   const urlToken = env.MCP_ALLOW_URL_TOKEN === "true" ? url.searchParams.get("token") || "" : "";
-  const token = bearer || urlToken;
+  const token = bearer || headerKey || urlToken;
   if (!token) return { autorizado: false };
+
+  const isHermesCaller =
+    url.pathname === "/hermes-agent" ||
+    url.pathname.startsWith("/hermes-agent/") ||
+    Boolean(request.headers.get("x-hermes-token"));
+
   // O TOKEN MESTRE DECLARA A FAIXA EM VEZ DE OMITI-LA. Ele é do dono e
   // enxerga o KV inteiro; deixar o campo vazio fazia a trava de volume tratá-lo
   // como conta gratuita, que é o oposto do que ele é.
-  if (timingSafeEqual(token, expected)) return { autorizado: true, plano: "agency" };
+  if (expected && timingSafeEqual(token, expected)) {
+    return { autorizado: true, plano: "agency", isHermes: isHermesCaller };
+  }
+
+  // CHAVE RESTRITA DO AGENTE HERMES (pmia_hermes_... com escopos hermes:read / hermes:write / hermes:delete)
+  if (token.startsWith("pmia_hermes_") && env.PMIA_KV) {
+    const verified = await verifyHermesScopedKey(env.PMIA_KV, token);
+    if (!verified) {
+      return { autorizado: false, recusa: "Chave restrita do Agente Hermes inválida ou revogada." };
+    }
+    if (verified.contaId !== "owner" && contasHabilitadas(env)) {
+      const conta = await lerConta(env.PMIA_KV, verified.contaId);
+      if (!conta) return { autorizado: false };
+      const veredito = avaliarConta(conta);
+      if (!veredito.liberado) return { autorizado: false, recusa: veredito.texto };
+      const plano = planoEfetivo({
+        conta: { plano: conta.plano },
+        dono: ehDono(conta, env),
+        donoConfigurado: Boolean((env.PMIA_DONO_EMAIL || "").trim()),
+      });
+      return {
+        autorizado: true,
+        contaId: verified.contaId,
+        plano,
+        hermesScopes: verified.scopes,
+        hermesCategories: verified.allowedCategories,
+        isHermes: true,
+      };
+    }
+    return {
+      autorizado: true,
+      plano: "agency",
+      hermesScopes: verified.scopes,
+      hermesCategories: verified.allowedCategories,
+      isHermes: true,
+    };
+  }
+
+  if (!expected) return { autorizado: false };
 
   // TOKEN DE CLIENTE. Sem isto, um cliente com token de MCP trabalharia sobre
   // os dados de todos: a mesma biblioteca, as mesmas contas conectadas, as
@@ -5446,18 +5580,52 @@ async function authorizeMcp(request: Request, env: Env): Promise<QuemChamaOMcp> 
         dono: ehDono(conta, env),
         donoConfigurado: Boolean((env.PMIA_DONO_EMAIL || "").trim()),
       });
-      return { autorizado: true, contaId, plano };
+      return { autorizado: true, contaId, plano, isHermes: isHermesCaller };
     }
   }
 
   const payload = await verifyPayload(expected, token);
   // Mesmo caso do token mestre: é o OAuth do dono, não a conta de um cliente.
-  return { autorizado: !!payload && payload.typ === "at", plano: "agency" };
+  return { autorizado: !!payload && payload.typ === "at", plano: "agency", isHermes: isHermesCaller };
+}
+
+async function scopeEnvForCaller(env: Env, quem: QuemChamaOMcp): Promise<Env> {
+  let scoped: Env = {
+    ...env,
+    PMIA_ACCOUNT_PLAN: quem.plano,
+    HERMES_KEY_SCOPES: quem.hermesScopes,
+    HERMES_KEY_CATEGORIES: quem.hermesCategories,
+    IS_HERMES_CALLER: quem.isHermes,
+  };
+  if (quem.contaId) {
+    const doCliente = kvDaConta(env.PMIA_KV, quem.contaId);
+    scoped = {
+      ...scoped,
+      PMIA_KV: doCliente,
+      PMIA_ACCOUNT_SCOPE: quem.contaId,
+      PMIA_ACCOUNT_PLAN: quem.plano,
+      ZERNIO_API_KEY: await chaveGuardada(doCliente, "zernio"),
+    };
+  }
+  return scoped;
 }
 
 async function handleMcp(request: Request, env: Env): Promise<Response> {
   if (request.method === "DELETE") return new Response(null, { status: 200, headers: corsHeaders });
   if (request.method === "GET") {
+    const accept = request.headers.get("accept") || "";
+    if (accept.includes("text/event-stream")) {
+      const url = new URL(request.url);
+      const sseBody = `event: endpoint\ndata: ${url.pathname}\n\n`;
+      return new Response(sseBody, {
+        status: 200,
+        headers: {
+          ...corsHeaders,
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache",
+        },
+      });
+    }
     return jsonResponse(rpcError(null, -32000, "Use POST para mensagens JSON-RPC do MCP"), 405);
   }
   if (request.method !== "POST") {
@@ -5469,7 +5637,10 @@ async function handleMcp(request: Request, env: Env): Promise<Response> {
     "WWW-Authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
   };
 
-  if (!env.MCP_ACCESS_TOKEN) {
+  const rawAuthToken =
+    (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim() ||
+    (request.headers.get("x-hermes-token") || request.headers.get("x-api-key") || "").trim();
+  if (!env.MCP_ACCESS_TOKEN && !rawAuthToken.startsWith("pmia_hermes_")) {
     return jsonResponse(
       rpcError(null, -32000, "Servidor MCP sem token configurado. Defina MCP_ACCESS_TOKEN no Cloudflare."),
       503
@@ -5480,22 +5651,7 @@ async function handleMcp(request: Request, env: Env): Promise<Response> {
     return jsonResponse(rpcError(null, -32000, quem.recusa || "Não autorizado"), 401, challenge);
   }
 
-  // O ESCOPO ENTRA UMA VEZ, AQUI. As 84 ferramentas leem tudo através de
-  // env.PMIA_KV — chaves de API, contas conectadas, biblioteca, projetos de
-  // vídeo. Trocando o KV neste ponto, todas passam a enxergar só a conta de
-  // quem chamou, sem que nenhuma delas precise saber que contas existem.
-  // O PLANO ENTRA SEMPRE, o escopo só quando há conta. Antes o plano só era
-  // gravado dentro deste `if`, então quem chamava sem conta chegava em
-  // `callTool` sem campo nenhum — e caía na faixa padrão.
-  env = { ...env, PMIA_ACCOUNT_PLAN: quem.plano };
-  if (quem.contaId) {
-    const doCliente = kvDaConta(env.PMIA_KV, quem.contaId);
-    // A CHAVE DO ZERNIO TAMBÉM É TROCADA. Ela mora em variável de ambiente e é
-    // do dono: sem isto, a ferramenta list_accounts do cliente devolveria as
-    // contas conectadas do dono — um vazamento que o KV escopado não pega,
-    // porque não passa pelo KV.
-    env = { ...env, PMIA_KV: doCliente, PMIA_ACCOUNT_SCOPE: quem.contaId, PMIA_ACCOUNT_PLAN: quem.plano, ZERNIO_API_KEY: await chaveGuardada(doCliente, "zernio") };
-  }
+  env = await scopeEnvForCaller(env, quem);
 
   let message: JsonRpcRequest | JsonRpcRequest[];
   try {
@@ -5519,6 +5675,220 @@ async function handleMcp(request: Request, env: Env): Promise<Response> {
     const msg = e instanceof Error ? e.message : "Erro interno";
     return jsonResponse(rpcError(message.id ?? null, -32603, msg), 500);
   }
+}
+
+// ==================================================================
+// Gateway do Agente Hermes (/hermes-agent, /hermes-agent/tools, /hermes-agent/call, etc.)
+// ==================================================================
+
+async function handleHermesGateway(request: Request, env: Env, path: string): Promise<Response> {
+  const url = new URL(request.url);
+  const origin = url.origin;
+
+  // Rotas de manifesto e configuração pública de descoberta (SKILL.md, config.yaml, openapi.json)
+  if (request.method === "GET" && path === "/hermes-agent/config.yaml") {
+    const yaml = buildHermesConfigYaml(origin, "SEU_TOKEN_MCP_OU_HERMES");
+    return new Response(yaml, {
+      status: 200,
+      headers: {
+        ...corsHeaders,
+        "Content-Type": "text/yaml; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="config.yaml"',
+      },
+    });
+  }
+
+  if (request.method === "GET" && path === "/hermes-agent/skill.md") {
+    const md = buildHermesSkillMarkdown(origin, TOOLS, "SEU_TOKEN_MCP_OU_HERMES");
+    return new Response(md, {
+      status: 200,
+      headers: {
+        ...corsHeaders,
+        "Content-Type": "text/markdown; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="SKILL.md"',
+      },
+    });
+  }
+
+  if (request.method === "GET" && path === "/hermes-agent/openapi.json") {
+    return jsonResponse(buildHermesOpenApiSpec(origin, TOOLS));
+  }
+
+  // SSE endpoint handshake para clientes MCP/Hermes que abrem stream GET em /hermes-agent
+  if (
+    request.method === "GET" &&
+    (path === "/hermes-agent" || path === "/hermes-agent/sse") &&
+    (request.headers.get("accept") || "").includes("text/event-stream")
+  ) {
+    const sseBody = `event: endpoint\ndata: /hermes-agent\n\n`;
+    return new Response(sseBody, {
+      status: 200,
+      headers: {
+        ...corsHeaders,
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache",
+      },
+    });
+  }
+
+  // Exige o mesmo token seguro do MCP ou chave restrita pmia_hermes_...
+  const rawAuthToken =
+    (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim() ||
+    (request.headers.get("x-hermes-token") || request.headers.get("x-api-key") || "").trim();
+  if (!env.MCP_ACCESS_TOKEN && !rawAuthToken.startsWith("pmia_hermes_")) {
+    return jsonResponse(
+      { error: "Servidor sem token configurado. Defina MCP_ACCESS_TOKEN no Cloudflare." },
+      503,
+    );
+  }
+
+  const challenge = {
+    "WWW-Authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`,
+  };
+  const quem = await authorizeMcp(request, env);
+  if (!quem.autorizado) {
+    return jsonResponse({ error: quem.recusa || "Não autorizado" }, 401, challenge);
+  }
+
+  const scopedEnv = await scopeEnvForCaller(env, quem);
+  const availableTools = ferramentasDoPlano(
+    scopedEnv.PMIA_ACCOUNT_PLAN,
+    scopedEnv.HERMES_KEY_SCOPES,
+    scopedEnv.HERMES_KEY_CATEGORIES,
+  );
+
+  // GET /hermes-agent ou GET /hermes-agent/tools -> catálogo completo ou filtrado
+  if (request.method === "GET" && (path === "/hermes-agent" || path === "/hermes-agent/tools")) {
+    const category = url.searchParams.get("category");
+    const query = url.searchParams.get("q");
+    const format = (url.searchParams.get("format") || "mcp").toLowerCase();
+    const filtered = filterHermesTools(availableTools, { category, query });
+
+    const countsByCategory: Record<string, number> = {};
+    for (const c of HERMES_CATEGORIES) countsByCategory[c.id] = 0;
+    for (const t of availableTools) {
+      const cat = categorizeMcpTool(t.name);
+      countsByCategory[cat] = (countsByCategory[cat] || 0) + 1;
+    }
+
+    if (format === "hermes_xml") {
+      return jsonResponse({
+        agent: "hermes",
+        server: SERVER_INFO,
+        totalTools: availableTools.length,
+        matchedTools: filtered.length,
+        categories: HERMES_CATEGORIES,
+        countsByCategory,
+        systemPromptXml: toHermesXmlToolsPrompt(filtered),
+        tools: toOpenAiFunctionTools(filtered),
+      });
+    }
+
+    if (format === "openai") {
+      return jsonResponse({
+        agent: "hermes",
+        server: SERVER_INFO,
+        totalTools: availableTools.length,
+        matchedTools: filtered.length,
+        categories: HERMES_CATEGORIES,
+        countsByCategory,
+        tools: toOpenAiFunctionTools(filtered),
+      });
+    }
+
+    return jsonResponse({
+      agent: "hermes",
+      server: SERVER_INFO,
+      protocolVersions: SUPPORTED_PROTOCOL_VERSIONS,
+      totalTools: availableTools.length,
+      matchedTools: filtered.length,
+      categories: HERMES_CATEGORIES,
+      countsByCategory,
+      endpoints: {
+        mcp: `${origin}/hermes-agent`,
+        tools: `${origin}/hermes-agent/tools`,
+        call: `${origin}/hermes-agent/call`,
+        skillMd: `${origin}/hermes-agent/skill.md`,
+        configYaml: `${origin}/hermes-agent/config.yaml`,
+        openApi: `${origin}/hermes-agent/openapi.json`,
+      },
+      tools: filtered,
+    });
+  }
+
+  // POST /hermes-agent ou POST /hermes-agent/call
+  if (request.method === "POST" && (path === "/hermes-agent" || path === "/hermes-agent/call")) {
+    const rawText = await request.text();
+    let parsedJson: unknown = null;
+    try {
+      parsedJson = JSON.parse(rawText);
+    } catch {
+      parsedJson = null;
+    }
+
+    // 1. Se for JSON-RPC 2.0 (cliente MCP nativo do Hermes Agent), processa via handleRpc
+    if (
+      parsedJson &&
+      typeof parsedJson === "object" &&
+      ((Array.isArray(parsedJson) && parsedJson[0]?.jsonrpc === "2.0") ||
+        (parsedJson as Record<string, unknown>).jsonrpc === "2.0")
+    ) {
+      if (Array.isArray(parsedJson)) {
+        const responses: unknown[] = [];
+        for (const m of parsedJson as JsonRpcRequest[]) {
+          const res = await handleRpc(scopedEnv, m, origin);
+          if (res.status !== 202) responses.push(await res.json());
+        }
+        return responses.length > 0
+          ? jsonResponse(responses)
+          : new Response(null, { status: 202, headers: corsHeaders });
+      }
+      return await handleRpc(scopedEnv, parsedJson as JsonRpcRequest, origin);
+    }
+
+    // 2. Caso contrário, interpreta chamada REST / OpenAI tool_calls / Hermes XML <tool_call>
+    const calls = parseHermesToolCallPayload(parsedJson ?? rawText);
+    if (calls.length === 0) {
+      return jsonResponse(
+        {
+          error:
+            'Nenhuma chamada de ferramenta encontrada. Envie JSON {"name": "...", "arguments": {...}}, OpenAI tool_calls, JSON-RPC 2.0 ou XML <tool_call>.',
+        },
+        400,
+      );
+    }
+
+    const results = [];
+    for (const c of calls) {
+      try {
+        const output = await callTool(scopedEnv, c.name, c.arguments, origin);
+        results.push({
+          id: c.id,
+          name: c.name,
+          ok: true,
+          result: output,
+          toolResponseXml: formatHermesToolResponseXml(c.name, output),
+        });
+      } catch (e) {
+        const errMsg = e instanceof Error ? e.message : "Erro desconhecido";
+        results.push({
+          id: c.id,
+          name: c.name,
+          ok: false,
+          error: errMsg,
+          toolResponseXml: formatHermesToolResponseXml(c.name, { error: errMsg }),
+        });
+      }
+    }
+
+    if (results.length === 1) {
+      const single = results[0];
+      return jsonResponse(single, single.ok ? 200 : 400);
+    }
+    return jsonResponse({ ok: results.every((r) => r.ok), results });
+  }
+
+  return jsonResponse({ error: "Rota ou método não suportado no gateway Hermes" }, 405);
 }
 
 // ==================================================================
@@ -5784,6 +6154,8 @@ export const onRequest = async (context: Ctx): Promise<Response> => {
 
   const isApi =
     path === "/mcp-server" ||
+    path === "/hermes-agent" ||
+    path.startsWith("/hermes-agent/") ||
     path.startsWith("/oauth/") ||
     path.startsWith("/.well-known/oauth-");
 
@@ -5809,6 +6181,9 @@ export const onRequest = async (context: Ctx): Promise<Response> => {
 
   try {
     if (path === "/mcp-server") return await handleMcp(request, env);
+    if (path === "/hermes-agent" || path.startsWith("/hermes-agent/")) {
+      return await handleHermesGateway(request, env, path);
+    }
 
     if (path === "/.well-known/oauth-protected-resource" || path.startsWith("/.well-known/oauth-protected-resource/")) {
       return oauthProtectedResource(origin);

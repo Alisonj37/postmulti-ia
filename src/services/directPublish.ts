@@ -18,6 +18,7 @@
 import { publishToMeta, type MetaAccount } from "@/services/metaService";
 import { enviarVideoAoYouTube, publishToYouTube, type YouTubeAccount } from "@/services/youtubeService";
 import { publishToLinkedIn, type LinkedInAccount } from "@/services/linkedinService";
+import { logUserActivity } from "@/services/activityLogService";
 
 export type DirectPlatform = "meta" | "youtube" | "linkedin";
 
@@ -212,6 +213,20 @@ export async function publishToDirectTargets(input: DirectPublishInput): Promise
     } catch (e) {
       rows.push({ label: conta.label, ok: false, detail: erro(e) });
     }
+  }
+
+  for (const row of rows) {
+    logUserActivity({
+      category: "post_creation",
+      action: row.ok ? (input.scheduledAt ? "post_scheduled" : "post_published") : "post_failed",
+      title: row.ok
+        ? `Publicação direta (${row.detail}): ${row.label}`
+        : `Falha na publicação direta: ${row.label}`,
+      detail: `${(message || input.title || "").trim().slice(0, 110)}${row.ok ? "" : ` · ${row.detail}`}`,
+      status: row.ok ? "success" : "error",
+      actor: "user",
+      platform: row.label,
+    });
   }
 
   return rows;

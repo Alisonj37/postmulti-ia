@@ -6,6 +6,7 @@ import { zernioProxy } from "../../cf-shared/zernio";
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { chaveZernio, FALTA_ZERNIO } from "../../cf-shared/chavesDaConta";
 import { triggerAutomations } from "../../cf-shared/automations";
+import { recordServerActivity } from "../../cf-shared/activityLog";
 import { filterAccountsByProfile, loadAssignments, resolveProfileId } from "../../cf-shared/profiles";
 import type { KVNamespace } from "../../cf-shared/kvStore";
 
@@ -97,9 +98,21 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       try {
         const parsed = JSON.parse(body) as PostRequestBody;
         const platforms = parsed.platforms || [];
+        const platNames = platforms.map((p) => p.platform).filter(Boolean);
+        await recordServerActivity(kv, {
+          category: "post_creation",
+          action: parsed.scheduledFor ? "post_scheduled" : "post_published",
+          title: parsed.scheduledFor
+            ? `Post agendado (${platNames.join(", ") || "redes conectadas"})`
+            : `Post publicado (${platNames.join(", ") || "redes conectadas"})`,
+          detail: (parsed.content || "").slice(0, 120) || "Publicação enviada via Zernio",
+          status: "success",
+          actor: "user",
+          platform: platNames.join(", ") || "Zernio",
+        });
         await triggerAutomations(kv, zernio, parsed.scheduledFor ? "post_scheduled" : "post_published", {
           content: parsed.content || "",
-          platforms: platforms.map((p) => p.platform),
+          platforms: platNames,
           sourceAccountIds: platforms.map((p) => p.accountId),
           mediaUrls: (parsed.mediaItems || []).map((m) => m.url),
           scheduledFor: parsed.scheduledFor,

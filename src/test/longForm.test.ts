@@ -222,17 +222,63 @@ describe("countWords", () => {
 
 
 describe("comparativo no artigo longo", () => {
-  it("a pauta do comparativo pede o bloco COMPARATIVO", () => {
+  it("a pauta do comparativo pede o bloco COMPARATIVO e inclui os dados dos produtos e a regra de pesquisa", () => {
     // Mesma armadilha do review: sem isto, comparativo de tamanho padrão (o
     // default) sairia sem tabela, porque só o caminho "curto" passa pelo
     // buildContentPrompt.
     const p = buildOutlinePrompt(
-      { ...BRIEF, mode: "comparativo", topic: "melhor fone", products: [{ name: "Fone A" }, { name: "Fone B" }] },
+      {
+        ...BRIEF,
+        mode: "comparativo",
+        topic: "melhor fone",
+        experience: "research",
+        products: [
+          { name: "Fone A", notes: "Bateria 30h, ANC híbrido" },
+          { name: "Fone B", notes: "Bateria 20h, mais leve" },
+        ],
+      },
       2500,
       6,
     );
-    expect(p).toContain("Fone A");
+    expect(p).toContain("Fone A: Bateria 30h, ANC híbrido");
+    expect(p).toContain("ANÁLISE POR PESQUISA");
     expect(p).toContain("COMPARATIVO:");
+  });
+
+  it("buildOutlinePrompt inclui especificações e notas do produto no modo review", () => {
+    const p = buildOutlinePrompt(
+      {
+        ...BRIEF,
+        mode: "review",
+        topic: "Fone Pro",
+        experience: "research",
+        product: { name: "Fone Pro", specs: { Bateria: "40h" }, notes: "Driver de 40mm" },
+      },
+      2500,
+      6,
+    );
+    expect(p).toContain("Bateria: 40h");
+    expect(p).toContain("Driver de 40mm");
+    expect(p).toContain("ANÁLISE POR PESQUISA");
+  });
+
+  it("buildSectionPrompt recebe os produtos comparados e proíbe fingir teste pessoal no modo comparativo por pesquisa", () => {
+    const plan = parseOutline(PAUTA, 400);
+    const p = buildSectionPrompt(
+      {
+        ...BRIEF,
+        mode: "comparativo",
+        experience: "research",
+        products: [
+          { name: "Fone A", notes: "ANC híbrido" },
+          { name: "Fone B", notes: "Custo-benefício" },
+        ],
+      },
+      plan,
+      0,
+    );
+    expect(p).toContain("Fone A: ANC híbrido");
+    expect(p).toContain("eu testei");
   });
 
   it("a pauta devolve o veredito de cada produto", () => {

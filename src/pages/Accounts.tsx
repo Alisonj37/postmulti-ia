@@ -4,6 +4,7 @@ import { Check, Plus, ExternalLink, Loader2, RefreshCw, AlertCircle, Users } fro
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { fetchAccounts, type ZernioAccount } from "@/services/lateService";
+import { logUserActivity } from "@/services/activityLogService";
 import { toast } from "sonner";
 import PlatformIcon from "@/components/PlatformIcon";
 import EmptyState from "@/components/EmptyState";
@@ -106,10 +107,29 @@ export default function Accounts() {
         throw new Error(t("contas.erro.semUrl"));
       }
 
+      logUserActivity({
+        category: "account_connection",
+        action: "oauth_connect_started",
+        title: `Conexão OAuth iniciada: ${platformLabel(platform)}`,
+        detail: `Fluxo de autorização aberto para ${platformLabel(platform)}`,
+        status: "success",
+        actor: "user",
+        platform: platformLabel(platform),
+      });
+
       window.open(authUrl, "_blank");
       setShowConnectModal(false);
       toast.success(t("contas.toast.abrindo", { rede: platform }));
     } catch (err) {
+      logUserActivity({
+        category: "account_connection",
+        action: "oauth_connect_failed",
+        title: `Falha ao iniciar conexão: ${platformLabel(platform)}`,
+        detail: err instanceof Error ? err.message : "Erro ao gerar link OAuth",
+        status: "error",
+        actor: "user",
+        platform: platformLabel(platform),
+      });
       toast.error(err instanceof Error ? err.message : t("contas.erro.conectar"));
     } finally {
       setConnecting(null);

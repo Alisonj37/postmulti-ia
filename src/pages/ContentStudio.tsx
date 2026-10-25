@@ -25,7 +25,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { toast } from "sonner";
 import ModelSelector, { getStoredModel } from "@/components/ModelSelector";
-import { generateRaw } from "@/services/aiService";
+import {
+  generatePrioritizedStudioText,
+  getActivePrioritizationPolicy,
+  previewStudioPrioritization,
+  subscribeToContentStudioMetrics,
+} from "@/services/contentStudioMetricsService";
 import { extractFromUrl } from "@/services/scrapingService";
 import { fetchSites, saveSite, deleteSite, testSite, publishToWordPress, type WordPressSite } from "@/services/wordpressService";
 import { getApiKey, setApiKeyLocal } from "@/services/apiKeyService";
@@ -34,6 +39,7 @@ import {
   buildContentPrompt,
   findFirsthandClaims,
   parseGeneratedContent,
+  sanitizePreviewHtml,
   slugify,
   type ContentMode,
   type ExperienceType,
@@ -198,6 +204,63 @@ export default function ContentStudio() {
   const comparadosLimpos = useMemo(
     () => [...new Set(comparedNames.map((n) => n.trim()).filter(Boolean))],
     [comparedNames],
+  );
+
+  const [prioritizationPolicy, setPrioritizationPolicy] = useState(() =>
+    getActivePrioritizationPolicy(),
+  );
+
+  useEffect(() => {
+    return subscribeToContentStudioMetrics(() => {
+      setPrioritizationPolicy(getActivePrioritizationPolicy());
+    });
+  }, []);
+
+  const currentBrief = useMemo(
+    () => ({
+      mode,
+      topic: topic.trim() || (mode === "review" ? "Review de produto" : "Artigo editorial"),
+      keyword: keyword.trim() || undefined,
+      audience: audience.trim() || undefined,
+      experience,
+      sourceMaterial:
+        [
+          sourceMaterial.trim(),
+          templateInstructions(editorialTemplate, keyword.trim() || topic.trim()),
+        ]
+          .filter(Boolean)
+          .join("\n\n") || undefined,
+      siteName: sites.find((s) => s.id === siteId)?.label,
+      product:
+        mode === "review"
+          ? {
+              name: topic.trim(),
+              notes: productNotes.trim() || undefined,
+              marketplace: productUrl ? detectMarketplace(productUrl) : undefined,
+              productUrl: productUrl.trim() || undefined,
+            }
+          : undefined,
+      products: mode === "comparativo" ? comparadosLimpos.map((name) => ({ name })) : undefined,
+    }),
+    [
+      mode,
+      topic,
+      keyword,
+      audience,
+      experience,
+      sourceMaterial,
+      editorialTemplate,
+      sites,
+      siteId,
+      productNotes,
+      productUrl,
+      comparadosLimpos,
+    ],
+  );
+
+  const prioritizationPreview = useMemo(
+    () => previewStudioPrioritization(currentBrief, modelId, prioritizationPolicy),
+    [currentBrief, modelId, prioritizationPolicy],
   );
 
   const loadSites = useCallback(async () => {
@@ -418,20 +481,45 @@ export default function ContentStudio() {
             : undefined,
         products: mode === "comparativo" ? comparadosLimpos.map((name) => ({ name })) : undefined,
       };
-      const prompt = buildContentPrompt(brief);
+      const seoAeoEnabled = prioritizationPreview.intent.seoAeoEnabled;
+      const fullPromptBaseline = buildContentPrompt(brief, { seoAeoEnabled: true });
+      const prompt = buildContentPrompt(brief, {
+        prioritizeByIntent: true,
+        seoAeoEnabled,
+      });
 
       let parsed;
       if (length === "curto") {
-        parsed = parseGeneratedContent((await generateRaw(prompt, modelId, maxTokensForWords(LENGTH_TARGETS[length]))).content);
+        const res = await generatePrioritizedStudioText({
+          brief,
+          stage: "article",
+          prompt,
+          fullPromptLengthEstimate: fullPromptBaseline.length,
+          requestedModel: modelId,
+          baseMaxTokens: maxTokensForWords(LENGTH_TARGETS[length]),
+        });
+        parsed = parseGeneratedContent(res.content);
       } else {
         // Pauta primeiro, seções depois: uma chamada só para 3.000 palavras é
         // cortada no meio e as últimas seções repetem as primeiras.
         const budget = planSectionBudget(LENGTH_TARGETS[length]);
         setProgress(t("cs.montandoPauta"));
-        const plan = parseOutline(
-          (await generateRaw(buildOutlinePrompt(brief, LENGTH_TARGETS[length], budget.count), modelId, OUTLINE_MAX_TOKENS)).content,
-          budget.wordsEach,
-        );
+        const fullOutlineBaseline = buildOutlinePrompt(brief, LENGTH_TARGETS[length], budget.count, {
+          seoAeoEnabled: true,
+        });
+        const outlinePrompt = buildOutlinePrompt(brief, LENGTH_TARGETS[length], budget.count, {
+          prioritizeByIntent: true,
+          seoAeoEnabled,
+        });
+        const outlineRes = await generatePrioritizedStudioText({
+          brief,
+          stage: "outline",
+          prompt: outlinePrompt,
+          fullPromptLengthEstimate: fullOutlineBaseline.length,
+          requestedModel: modelId,
+          baseMaxTokens: OUTLINE_MAX_TOKENS,
+        });
+        const plan = parseOutline(outlineRes.content, budget.wordsEach);
 
         // Em paralelo, algumas de cada vez. O contador conta o que TERMINOU,
         // não o que começou: com várias no ar ao mesmo tempo, "escrevendo a
@@ -441,9 +529,22 @@ export default function ContentStudio() {
         const partes = await writeSections(
           plan,
           async (i) => {
-            const html = cleanSectionHtml(
-              (await generateRaw(buildSectionPrompt(brief, plan, i), modelId, maxTokensForWords(plan.sections[i].targetWords))).content,
-            );
+            const fullSectionBaseline = buildSectionPrompt(brief, plan, i, {
+              seoAeoEnabled: true,
+            });
+            const sectionPrompt = buildSectionPrompt(brief, plan, i, {
+              prioritizeByIntent: true,
+              seoAeoEnabled,
+            });
+            const secRes = await generatePrioritizedStudioText({
+              brief,
+              stage: "section",
+              prompt: sectionPrompt,
+              fullPromptLengthEstimate: fullSectionBaseline.length,
+              requestedModel: modelId,
+              baseMaxTokens: maxTokensForWords(plan.sections[i].targetWords),
+            });
+            const html = cleanSectionHtml(secRes.content);
             setProgress(t("cs.secoesProntas", { prontas: ++prontas, total: plan.sections.length }));
             return html;
           },
@@ -467,13 +568,17 @@ export default function ContentStudio() {
           imagePrompt: plan.imagePrompt,
           imageAlt: plan.imageAlt,
           review: plan.review,
+          comparison: plan.comparison,
         };
       }
       setContent(parsed);
       setProgress("");
 
       // A trava do §5.4: análise por pesquisa não pode dizer que testou.
-      const found = findFirsthandClaims(`${parsed.bodyHtml} ${parsed.quickAnswer}`, experience);
+      const found =
+        mode === "review" || mode === "comparativo"
+          ? findFirsthandClaims(`${parsed.bodyHtml} ${parsed.quickAnswer}`, experience)
+          : [];
       setClaims(found);
       if (found.length > 0) {
         toast.warning(t("cs.avisoTestePessoal", { trechos: found.join(", ") }), { duration: 14000 });
@@ -546,12 +651,14 @@ export default function ContentStudio() {
    */
   const handleGenerateCover = async () => {
     if (!content) return;
+    const hasVisualPrompt = Boolean(content.imagePrompt?.trim());
     const prompt = content.imagePrompt || content.title;
     setGeneratingCover(true);
     try {
       const apiKeys = await fetchApiKeysForEdge();
       const { data, error } = await invokeEdgeFunction<GenerateImageResponse>("generate-image", {
         prompt,
+        rawPrompt: hasVisualPrompt,
         quantity: 1,
         aspectRatio: "16:9",
         engine: "workers-ai",
@@ -559,7 +666,7 @@ export default function ContentStudio() {
       });
       if (error) throw new Error(edgeErrorMessage(error, t("cs.erroGerarCapa")));
       if (data?.error) throw new Error(data.error);
-      const url = data?.imageUrls?.[0];
+      const url = data?.imageUrls?.[0] || data?.imageUrl;
       if (!url) throw new Error(t("cs.geracaoSemImagem"));
       setFeaturedImageUrl(url);
       toast.success(t("cs.capaGerada"));
@@ -710,7 +817,13 @@ export default function ContentStudio() {
         ctaUrl: affiliate?.url,
         ctaProblem: affiliate?.problem,
       });
-      const { content: raw } = await generateRaw(prompt, modelId);
+      const { content: raw } = await generatePrioritizedStudioText({
+        brief: currentBrief,
+        stage: "social",
+        prompt,
+        requestedModel: modelId,
+        baseMaxTokens: 900,
+      });
       navigate("/publicar-direto", { state: { scrapedContent: trimToChannel(raw, socialChannel) } });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("cs.erroGerarPost"), { duration: 12000 });
@@ -1245,6 +1358,43 @@ export default function ContentStudio() {
           </div>
         </div>
 
+        {/* Faixa de Priorização de Modelos e SEO/AEO por Intenção */}
+        <div className="rounded-lg border border-border/80 bg-accent/15 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="space-y-0.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`font-semibold ${
+                  prioritizationPreview.intent.seoAeoEnabled
+                    ? "text-emerald-400"
+                    : "text-amber-300"
+                }`}
+              >
+                {prioritizationPreview.intent.seoAeoEnabled
+                  ? "Alta Intenção — SEO/AEO + GEO Priorizados"
+                  : "Baixa Intenção — Economia de Tokens Ativa"}
+              </span>
+              <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
+                · Score {prioritizationPreview.intent.score}/100 · Cache{" "}
+                {prioritizationPolicy.cacheEnabled ? "ON" : "OFF"}
+              </span>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              {length === "curto"
+                ? `Modelo roteado: ${prioritizationPreview.articleDecision.actualModel} (${prioritizationPreview.articleDecision.reason})`
+                : `Pauta: ${prioritizationPreview.outlineDecision.actualModel} · Seções H2: ${prioritizationPreview.sectionDecision.actualModel}`}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => navigate("/settings")}
+            className="h-7 text-[11px] shrink-0"
+          >
+            Painel de Créditos &amp; Cache
+          </Button>
+        </div>
+
         {/* Material de pesquisa vale para os dois modos: é onde entra a
             transcrição do vídeo, e um review também pode nascer de um vídeo. */}
         <div>
@@ -1441,8 +1591,9 @@ export default function ContentStudio() {
           <div
             className="rounded-lg border border-border p-4 max-h-[420px] overflow-auto bg-background/40 text-sm prose-invert"
             // O HTML aqui é o mesmo que vai para o site: mostrar renderizado é
-            // a única forma de revisar o que será publicado de fato.
-            dangerouslySetInnerHTML={{ __html: finalHtml }}
+            // a única forma de revisar o que será publicado de fato, mas na
+            // pré-visualização bloqueamos scripts e eventos inline (XSS).
+            dangerouslySetInnerHTML={{ __html: sanitizePreviewHtml(finalHtml) }}
           />
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">

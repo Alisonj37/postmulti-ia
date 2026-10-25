@@ -64,7 +64,7 @@ export function runPreflight(input: PreflightInput): PreflightIssue[] {
   }
 
   const claims = findFirsthandClaims(input.html, input.experience ?? "research");
-  if (input.mode === "review" && claims.length > 0) {
+  if ((input.mode === "review" || input.mode === "comparativo") && claims.length > 0) {
     issues.push({
       level: "block",
       message: `O texto afirma teste pessoal (${claims.join(", ")}) mas o modo é análise por pesquisa. Corrija ou troque para "Produto testado por mim".`,

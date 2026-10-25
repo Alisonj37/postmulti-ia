@@ -25,11 +25,14 @@ import {
   REVIEW_STRUCTURE_FORMAT,
   parseComparison,
   parseReviewStructure,
+  sanitizeArticleBodyHtml,
+  type BuildPromptOptions,
   type ComparedItem,
   type ContentBrief,
   type FaqItem,
   type ReviewStructure,
 } from "./contentStudio";
+import { classifyContentIntent } from "./contentStudioPrioritization";
 
 export type ArticleLength = "curto" | "padrao" | "longo" | "completo";
 
@@ -174,9 +177,25 @@ const OUTLINE_RULES = `Regras da pauta:
 - Nada de seção genérica de encerramento tipo "Conclusão" ou "Considerações finais" — a última seção também tem que responder a alguma coisa.
 - O campo ANGULO de cada seção diz o que ela tem que entregar, para nenhuma repetir a outra.`;
 
-export function buildOutlinePrompt(brief: ContentBrief, targetWords: number, sectionCount: number): string {
+const LEAN_OUTLINE_RULES = `Regras da pauta (modo econômico para baixa intenção):
+- Cada seção responde a um ponto específico do tema sem repetir outra seção.
+- Ordem direta: contexto principal, desdobramento factual e aplicação prática.
+- Sem seção genérica de "Conclusão".`;
+
+export function buildOutlinePrompt(
+  brief: ContentBrief,
+  targetWords: number,
+  sectionCount: number,
+  options?: BuildPromptOptions,
+): string {
   const isReview = brief.mode === "review";
   const isComparison = brief.mode === "comparativo";
+  const seoAeoEnabled =
+    typeof options?.seoAeoEnabled === "boolean"
+      ? options.seoAeoEnabled
+      : options?.prioritizeByIntent
+        ? classifyContentIntent(brief, "high_intent_only").seoAeoEnabled
+        : true;
   const compared = (brief.products || []).filter((p) => p.name?.trim());
   const parts: string[] = [
     isReview
@@ -190,13 +209,41 @@ export function buildOutlinePrompt(brief: ContentBrief, targetWords: number, sec
   if (brief.keyword) parts.push(`Palavra-chave principal: "${brief.keyword}".`);
   if (brief.audience) parts.push(`Público-alvo: ${brief.audience}.`);
   if (brief.siteName) parts.push(`Será publicado no site ${brief.siteName}.`);
-  if (brief.sourceMaterial) {
+  if (isReview && brief.product) {
+    const p = brief.product;
+    const specs =
+      p.specs && Object.keys(p.specs).length > 0
+        ? Object.entries(p.specs)
+            .map(([k, v]) => `- ${k}: ${v}`)
+            .join("\n")
+        : "";
     parts.push(
-      `Material de pesquisa — a pauta tem que caber NESTE material, sem inventar assunto que ele não cobre:\n${brief.sourceMaterial.slice(0, 12000)}`,
+      ["Informações verificadas do produto — baseie notas, prós, contras e veredito apenas nestes fatos:", `Nome: ${p.name}`, specs, p.notes || ""]
+        .filter(Boolean)
+        .join("\n"),
+    );
+  }
+  if (isComparison && compared.some((p) => p.notes?.trim())) {
+    parts.push(
+      [
+        "Informações verificadas dos produtos comparados — use na tabela e na escolha rápida:",
+        ...compared.map((p) => `- ${p.name}${p.notes ? `: ${p.notes}` : ""}`),
+      ].join("\n"),
+    );
+  }
+  if ((isReview || isComparison) && brief.experience !== "hands_on") {
+    parts.push(
+      'Este texto é ANÁLISE POR PESQUISA. É proibido dar a entender uso pessoal ("eu testei", "nos meus testes", "usei por X dias") na resposta rápida, pontos-chave, prós, contras ou veredito.',
+    );
+  }
+  if (brief.sourceMaterial) {
+    const maxSource = seoAeoEnabled ? 12000 : 4500;
+    parts.push(
+      `Material de pesquisa — a pauta tem que caber NESTE material, sem inventar assunto que ele não cobre:\n${brief.sourceMaterial.slice(0, maxSource)}`,
     );
   }
 
-  parts.push(OUTLINE_RULES);
+  parts.push(seoAeoEnabled ? OUTLINE_RULES : LEAN_OUTLINE_RULES);
   parts.push(`Responda EXATAMENTE neste formato, sem comentário antes ou depois:
 
 TITULO: <título do artigo, até 70 caracteres>
@@ -281,6 +328,7 @@ export function parseOutline(raw: string, wordsEach: number): ArticlePlan {
     throw new Error("A pauta veio sem seções. Gere de novo — sem elas não dá para escrever o artigo por partes.");
   }
 
+  const comparison = parseComparison(text);
   return {
     title,
     metaTitle: (pick(text, "META_TITLE") || title).slice(0, 60),
@@ -299,7 +347,7 @@ export function parseOutline(raw: string, wordsEach: number): ArticlePlan {
     sections,
     faq: parseFaqBlock(text),
     review: parseReviewStructure(text),
-    comparison: parseComparison(text).length > 0 ? parseComparison(text) : undefined,
+    comparison: comparison.length > 0 ? comparison : undefined,
   };
 }
 
@@ -316,8 +364,25 @@ const SECTION_RULES = `Regras desta seção:
 - Não repita o que as outras seções vão cobrir, e não escreva introdução geral do assunto: isso já está no começo do artigo.
 - Responda SOMENTE com o HTML desta seção, sem comentário antes ou depois e sem cercar em bloco de código.`;
 
-export function buildSectionPrompt(brief: ContentBrief, plan: ArticlePlan, index: number): string {
+const LEAN_SECTION_RULES = `Regras desta seção (modo econômico):
+- Comece pelo <h2> com o título dado e responda direto ao ângulo na primeira frase.
+- Use <p>, <ul>, <li> e <strong>. Não use <h1>.
+- NUNCA invente dados, preços ou URLs fora do material fornecido.
+- Responda SOMENTE com o HTML desta seção.`;
+
+export function buildSectionPrompt(
+  brief: ContentBrief,
+  plan: ArticlePlan,
+  index: number,
+  options?: BuildPromptOptions,
+): string {
   const section = plan.sections[index];
+  const seoAeoEnabled =
+    typeof options?.seoAeoEnabled === "boolean"
+      ? options.seoAeoEnabled
+      : options?.prioritizeByIntent
+        ? classifyContentIntent(brief, "high_intent_only").seoAeoEnabled
+        : true;
   const outras = plan.sections
     .map((s, i) => `${i + 1}. ${s.heading}${i === index ? "  ← ESTA" : ""}`)
     .join("\n");
@@ -346,26 +411,31 @@ export function buildSectionPrompt(brief: ContentBrief, plan: ArticlePlan, index
         .join("\n"),
     );
   }
-
-  if (brief.sourceMaterial) {
-    // Menos material por seção do que na pauta, de propósito: este trecho é
-    // reenviado em TODAS as chamadas de seção, então 10.000 caracteres viravam
-    // 90.000 num artigo de 9 seções — o mesmo texto pago nove vezes. A pauta
-    // (que a seção recebe inteira acima) já carrega o que foi decidido a
-    // partir do material; aqui basta a base factual para não inventar dado.
+  const compared = (brief.products || []).filter((p) => p.name?.trim());
+  if (brief.mode === "comparativo" && compared.length >= 2) {
     parts.push(
-      `Material de pesquisa (reescreva com suas palavras, nunca copie):\n${brief.sourceMaterial.slice(0, SECTION_SOURCE_CHARS)}`,
+      [
+        "Produtos comparados neste artigo — atenha-se aos dados verificados:",
+        ...compared.map((p) => `- ${p.name}${p.notes ? `: ${p.notes}` : ""}`),
+      ].join("\n"),
     );
   }
 
-  if (brief.mode === "review" && brief.experience !== "hands_on") {
+  if (brief.sourceMaterial) {
+    const maxChars = seoAeoEnabled ? SECTION_SOURCE_CHARS : 2000;
+    parts.push(
+      `Material de pesquisa (reescreva com suas palavras, nunca copie):\n${brief.sourceMaterial.slice(0, maxChars)}`,
+    );
+  }
+
+  if ((brief.mode === "review" || brief.mode === "comparativo") && brief.experience !== "hands_on") {
     parts.push(
       'Este texto é ANÁLISE POR PESQUISA. É proibido dar a entender uso pessoal ("eu testei", "nos meus testes", "usei por X dias"). Escreva "segundo as especificações", "usuários relatam".',
     );
   }
 
   parts.push("Português do Brasil. Parágrafos de 2 a 4 linhas.");
-  parts.push(SECTION_RULES);
+  parts.push(seoAeoEnabled ? SECTION_RULES : LEAN_SECTION_RULES);
   return parts.filter(Boolean).join("\n\n");
 }
 
@@ -381,7 +451,7 @@ export function cleanSectionHtml(raw: string): string {
   // Preâmbulo antes da primeira tag ("Aqui está a seção:").
   const primeiraTag = html.search(/<(h2|h3|p|ul|ol|table|div)\b/i);
   if (primeiraTag > 0 && primeiraTag < 200) html = html.slice(primeiraTag);
-  return html.trim();
+  return sanitizeArticleBodyHtml(html.trim());
 }
 
 export function countWords(html: string): number {

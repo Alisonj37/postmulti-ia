@@ -233,19 +233,23 @@ add_action(
 // outra option — inclusive as de plugin ainda não previstas — é liberada.
 $postmulti_blocked_options = array(
 	'siteurl', 'home', 'blogname', 'blogdescription', 'admin_email',
-	'users_can_register', 'default_role', 'template', 'stylesheet',
+	'new_admin_email', 'adminhash', 'users_can_register', 'default_role',
+	'user_roles', 'wp_user_roles', 'template', 'stylesheet',
 	'current_theme', 'stylesheet_root', 'template_root', 'active_plugins',
-	'db_version', 'db_upgraded', 'initial_db_version', 'permalink_structure',
-	'rewrite_rules', 'cron', 'uninstall_plugins', 'allowedthemes',
-	'recently_activated', 'WPLANG', 'timezone_string', 'sidebars_widgets',
+	'active_sitewide_plugins', 'db_version', 'db_upgraded', 'initial_db_version',
+	'permalink_structure', 'rewrite_rules', 'cron', 'uninstall_plugins',
+	'allowedthemes', 'recently_activated', 'wplang', 'timezone_string',
+	'sidebars_widgets', 'upload_path', 'upload_url_path', 'fileupload_url',
+	'mailserver_url', 'mailserver_login', 'mailserver_pass', 'mailserver_port',
+	'illegal_names', 'registration', 'html_type',
 	'auth_key', 'auth_salt', 'logged_in_key', 'logged_in_salt',
 	'nonce_key', 'nonce_salt', 'secret_key',
 );
 
 function postmulti_option_is_blocked( $name ) {
 	global $postmulti_blocked_options;
-	$name = strtolower( (string) $name );
-	if ( in_array( $name, $postmulti_blocked_options, true ) ) {
+	$name = strtolower( trim( (string) $name ) );
+	if ( $name === '' || in_array( $name, $postmulti_blocked_options, true ) ) {
 		return true;
 	}
 	// Options internas do WP (transients, caches) começam com "_" — não são
@@ -253,8 +257,19 @@ function postmulti_option_is_blocked( $name ) {
 	if ( strpos( $name, '_' ) === 0 ) {
 		return true;
 	}
-	if ( strpos( $name, 'secret' ) !== false || strpos( $name, 'salt' ) !== false ) {
+	// Papéis de usuário do WP levam o prefixo da tabela (<prefix>user_roles):
+	// alterar essa option daria escalonamento de privilégio imediato.
+	if ( substr( $name, -11 ) === '_user_roles' ) {
 		return true;
+	}
+	$sensitive_fragments = array(
+		'secret', 'salt', 'private_key', 'api_key', 'access_token',
+		'refresh_token', 'client_secret', 'password', 'passwd',
+	);
+	foreach ( $sensitive_fragments as $frag ) {
+		if ( strpos( $name, $frag ) !== false ) {
+			return true;
+		}
 	}
 	return false;
 }
@@ -344,8 +359,8 @@ add_action(
 const POSTMULTI_THEME_FILE_EXTENSIONS = array( 'php', 'css', 'js', 'txt' );
 
 function postmulti_theme_file_path( $relative ) {
-	$relative = ltrim( (string) $relative, '/' );
-	if ( $relative === '' || validate_file( $relative ) !== 0 ) {
+	$relative = ltrim( str_replace( '\\', '/', (string) $relative ), '/' );
+	if ( $relative === '' || strpos( $relative, "\0" ) !== false || strpos( $relative, '..' ) !== false || validate_file( $relative ) !== 0 ) {
 		return new WP_Error( 'postmulti_invalid_path', 'Caminho de arquivo inválido.', array( 'status' => 400 ) );
 	}
 	$ext = strtolower( pathinfo( $relative, PATHINFO_EXTENSION ) );
@@ -356,8 +371,23 @@ function postmulti_theme_file_path( $relative ) {
 			array( 'status' => 400 )
 		);
 	}
-	$theme = wp_get_theme();
-	$full  = $theme->get_stylesheet_directory() . '/' . $relative;
+	$theme      = wp_get_theme();
+	$theme_root = realpath( $theme->get_stylesheet_directory() );
+	if ( ! $theme_root ) {
+		return new WP_Error( 'postmulti_theme_error', 'Diretório do tema ativo não encontrado.', array( 'status' => 500 ) );
+	}
+	$full = $theme_root . '/' . $relative;
+	if ( is_link( $full ) ) {
+		return new WP_Error( 'postmulti_invalid_path', 'Links simbólicos não são permitidos.', array( 'status' => 400 ) );
+	}
+	$real_full = realpath( $full );
+	if ( $real_full !== false && strpos( $real_full, $theme_root . DIRECTORY_SEPARATOR ) !== 0 ) {
+		return new WP_Error( 'postmulti_invalid_path', 'Caminho fora do diretório do tema ativo.', array( 'status' => 400 ) );
+	}
+	$real_parent = realpath( dirname( $full ) );
+	if ( $real_parent !== false && $real_parent !== $theme_root && strpos( $real_parent, $theme_root . DIRECTORY_SEPARATOR ) !== 0 ) {
+		return new WP_Error( 'postmulti_invalid_path', 'Diretório fora do tema ativo.', array( 'status' => 400 ) );
+	}
 	return array( $relative, $full );
 }
 

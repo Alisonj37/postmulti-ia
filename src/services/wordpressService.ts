@@ -3,6 +3,7 @@
 // do próprio usuário.
 
 import { apiFetch } from "@/lib/apiClient";
+import { logUserActivity } from "@/services/activityLogService";
 import type { WordPressSite, WpPostStatus } from "../../cf-shared/wordpress";
 
 export type { WordPressSite, WpPostStatus } from "../../cf-shared/wordpress";
@@ -24,6 +25,17 @@ export async function saveSite(
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data?.error || `Erro ${res.status}`);
+  logUserActivity({
+    category: "account_connection",
+    action: site.id ? "wp_site_updated" : "wp_site_connected",
+    title: site.id
+      ? `Site WordPress atualizado: ${data.site?.label || site.label || site.url || "Site"}`
+      : `Site WordPress conectado: ${data.site?.label || site.label || site.url || "Site"}`,
+    detail: `URL: ${data.site?.url || site.url || ""} · Usuário: ${data.site?.username || site.username || "configurado"}`,
+    status: data.warning ? "warning" : "success",
+    actor: "user",
+    platform: "WordPress",
+  });
   return { site: data.site, warning: data.warning };
 }
 
@@ -34,6 +46,15 @@ export async function deleteSite(id: string): Promise<void> {
     body: JSON.stringify({ id }),
   });
   if (!res.ok) throw new Error(`Erro ao remover o site: ${res.status}`);
+  logUserActivity({
+    category: "account_connection",
+    action: "wp_site_removed",
+    title: "Site WordPress desconectado",
+    detail: `ID do site removido: ${id}`,
+    status: "warning",
+    actor: "user",
+    platform: "WordPress",
+  });
 }
 
 /** Testa as credenciais de um site já salvo, sem alterá-lo. */
@@ -89,6 +110,31 @@ export async function publishToWordPress(params: WpPublishParams): Promise<WpPub
     body: JSON.stringify(params),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.error || `Erro ${res.status}`);
+  if (!res.ok) {
+    logUserActivity({
+      category: "post_creation",
+      action: "wp_article_failed",
+      title: `Falha ao enviar artigo ao WordPress: ${params.title.slice(0, 60)}`,
+      detail: data?.error || `HTTP ${res.status}`,
+      status: "error",
+      actor: "user",
+      platform: "WordPress",
+    });
+    throw new Error(data?.error || `Erro ${res.status}`);
+  }
+  logUserActivity({
+    category: "post_creation",
+    action: params.status === "future" ? "wp_article_scheduled" : "wp_article_published",
+    title:
+      params.status === "draft"
+        ? `Rascunho enviado ao WordPress: ${params.title.slice(0, 65)}`
+        : params.status === "future"
+          ? `Artigo agendado no WordPress: ${params.title.slice(0, 65)}`
+          : `Artigo publicado no WordPress: ${params.title.slice(0, 65)}`,
+    detail: `${data.url || `Site ID: ${params.siteId}`}${params.focusKeyword ? ` · Keyword: ${params.focusKeyword}` : ""}`,
+    status: data.warnings?.length ? "warning" : "success",
+    actor: "user",
+    platform: "WordPress",
+  });
   return data;
 }

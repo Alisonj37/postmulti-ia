@@ -8,6 +8,7 @@
 // reliably even without a browser tab open.
 
 import { apiFetch } from "@/lib/apiClient";
+import { logUserActivity } from "@/services/activityLogService";
 
 export type AutomationTrigger = "post_published" | "post_scheduled" | "instagram_post_detected";
 export type AutomationAction = "webhook" | "repost";
@@ -46,6 +47,15 @@ export async function addAutomation(input: {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
+  logUserActivity({
+    category: "automation_trigger",
+    action: "automation_created",
+    title: `Automação criada: ${input.name}`,
+    detail: `Gatilho: ${input.trigger} · Ação: ${input.action === "repost" ? "Repost automático" : "Webhook"}`,
+    status: "success",
+    actor: "user",
+    platform: input.action === "repost" ? "Repost" : "Webhook",
+  });
   return data.automation;
 }
 
@@ -57,6 +67,18 @@ export async function setAutomationActive(id: string, active: boolean): Promise<
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
+  const target = (data.automations as Automation[] | undefined)?.find((a) => a.id === id);
+  logUserActivity({
+    category: "automation_trigger",
+    action: active ? "automation_resumed" : "automation_paused",
+    title: active
+      ? `Automação ativada: ${target?.name || id}`
+      : `Automação pausada: ${target?.name || id}`,
+    detail: `Status atualizado para ${active ? "Ativa" : "Pausada"}`,
+    status: active ? "success" : "warning",
+    actor: "user",
+    platform: target?.action === "repost" ? "Repost" : "Webhook",
+  });
   return data.automations;
 }
 
@@ -70,4 +92,13 @@ export async function deleteAutomation(id: string): Promise<void> {
     const data = await res.json().catch(() => ({}));
     throw new Error(data.error || `Erro ${res.status}`);
   }
+  logUserActivity({
+    category: "automation_trigger",
+    action: "automation_deleted",
+    title: "Automação removida",
+    detail: `Regra de automação (${id}) excluída`,
+    status: "warning",
+    actor: "user",
+    platform: "Automações",
+  });
 }

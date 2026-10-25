@@ -50,15 +50,15 @@ async function chat(url: string, key: string, model: string, system: string, use
   const res = await fetch(url, {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...extraHeaders },
-    // 1500, not 300: reasoning tokens come out of the same budget, and a
-    // prompt that runs out mid-thought returns empty — which silently
-    // degraded every generated image to the raw post text as its prompt.
+    // Com reasoningEffort: "low", o modelo não desperdiça milhares de tokens
+    // em raciocínio oculto para escrever um prompt visual de 40-70 palavras.
     body: JSON.stringify(
       chatCompletionBody(vendor, {
         model,
         messages: [{ role: "system", content: system }, { role: "user", content: user }],
-        maxTokens: 1500,
+        maxTokens: 500,
         temperature: 0.7,
+        reasoningEffort: "low",
       })
     ),
   });
@@ -181,7 +181,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
           : generateImage(imagePrompt, aspectRatio, keys);
       })
     );
-    return json(count === 1 ? { imageUrl: imageUrls[0] } : { imageUrls });
+    return json(count === 1 ? { imageUrl: imageUrls[0], imageUrls } : { imageUrls });
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : "Erro desconhecido" }, 500);
   }

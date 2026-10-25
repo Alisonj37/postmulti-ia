@@ -16,6 +16,7 @@
 //    não oferece o recurso, e o erro também sai como credencial inválida.
 
 import { fetchWithTimeout, MEDIA_TIMEOUT_MS } from "./timeout";
+import { publicHttpUrl } from "./mediaStore";
 export interface WordPressSite {
   id: string;
   label: string;
@@ -56,7 +57,7 @@ export interface WpPostResult {
 }
 
 /**
- * Endereço do site, sempre em HTTPS.
+ * Endereço do site, sempre em HTTPS e validado contra IPs privados/internos (SSRF).
  *
  * Forçar o esquema não é preferência — é o que faz a autenticação funcionar.
  * Quem cadastra "http://meusite.com.br" cai numa armadilha silenciosa: o site
@@ -65,16 +66,22 @@ export interface WpPostResult {
  * `rest_not_logged_in` ("Você não está logado neste momento"), que parece erro
  * de senha e não é. Batendo direto em https, não há redirecionamento e o
  * cabeçalho chega inteiro.
- *
- * Não há caso legítimo de http aqui: o WordPress desativa Application Password
- * fora de HTTPS, então um site que só atende http não funcionaria de qualquer
- * forma — e aí o erro que aparece é o de verdade, não este disfarçado.
  */
 export function normalizeSiteUrl(raw: string): string {
-  const value = raw.trim().replace(/\/+$/, "");
-  if (/^https:\/\//i.test(value)) return value;
-  if (/^http:\/\//i.test(value)) return value.replace(/^http:\/\//i, "https://");
-  return `https://${value}`;
+  const value = String(raw || "").trim().replace(/\/+$/, "");
+  let candidate: string;
+  if (/^https:\/\//i.test(value)) candidate = value;
+  else if (/^http:\/\//i.test(value)) candidate = value.replace(/^http:\/\//i, "https://");
+  else if (/^[a-z][a-z0-9+.-]*:/i.test(value)) {
+    throw new Error("Apenas endereços HTTP/HTTPS públicos são aceitos para o WordPress.");
+  } else {
+    candidate = `https://${value}`;
+  }
+  const safe = publicHttpUrl(candidate);
+  if (!safe || safe.protocol !== "https:") {
+    throw new Error("Endereço do site WordPress inválido ou aponta para rede privada/interna bloqueada.");
+  }
+  return candidate;
 }
 
 /** Junta o endereço do site com o caminho da REST API, sem barra dobrada. */
@@ -217,11 +224,18 @@ const MEDIA_MAX_BYTES = 25 * 1024 * 1024;
 
 /** Sobe uma imagem para a biblioteca do site e devolve o id, para virar destacada. */
 export async function uploadFeaturedImage(site: WordPressSite, imageUrl: string, filename: string): Promise<number> {
+  const safeImageUrl = publicHttpUrl(imageUrl);
+  if (!safeImageUrl) {
+    throw new Error("URL da imagem de capa inválida ou bloqueada por apontar para rede interna.");
+  }
   let imgRes: Response;
   try {
-    imgRes = await fetchWithTimeout(imageUrl, {}, MEDIA_TIMEOUT_MS);
+    imgRes = await fetchWithTimeout(safeImageUrl.toString(), { redirect: "manual" }, MEDIA_TIMEOUT_MS);
   } catch (e) {
     throw new Error(`Não consegui baixar a imagem de capa: ${e instanceof Error ? e.message : "erro"}`);
+  }
+  if (imgRes.status >= 300 && imgRes.status < 400) {
+    throw new Error("Redirecionamento não permitido ao baixar a imagem de capa.");
   }
   if (!imgRes.ok) throw new Error(`Não consegui baixar a imagem de capa: ${imgRes.status}`);
 

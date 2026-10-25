@@ -1,5 +1,6 @@
 import { apiFetch } from "@/lib/apiClient";
 import { enviarEmPartes, SemArmazenamentoDoApp } from "@/lib/envioEmPartes";
+import { logUserActivity } from "@/services/activityLogService";
 
 // Backend now runs on Cloudflare (same origin), not Supabase.
 const API_BASE = "/api";
@@ -207,15 +208,41 @@ export async function createPost(params: CreatePostParams) {
 
   const res = await lateProxy("posts", "POST", body);
 
+  const platformNames = Array.from(new Set(platformEntries.map((p) => p.platform))).join(", ");
+  const contentPreview = content.trim().slice(0, 100) || `Post (${postType || "feed"})`;
+
   if (!res.ok) {
     const text = await res.text();
     console.error(`[Zernio ERROR] createPost | Status: ${res.status} | Body: ${text}`);
+    logUserActivity({
+      category: "post_creation",
+      action: "post_failed",
+      title: `Falha ao criar post (${platformNames || "Zernio"})`,
+      detail: `${contentPreview} · Status ${res.status}`,
+      status: "error",
+      actor: "user",
+      platform: platformNames || "Zernio",
+    });
     const { toast } = await import("sonner");
     toast.error(`🔴 Zernio "posts" falhou\nStatus: ${res.status}\n${text}`, { duration: 12000 });
     throw new Error(`Erro ao criar post: ${res.status} – ${text}`);
   }
 
-  return res.json();
+  const data = await res.json();
+  logUserActivity({
+    category: "post_creation",
+    action: scheduledAt ? "post_scheduled" : "post_published",
+    title: scheduledAt
+      ? `Post agendado em ${platformNames}`
+      : `Post publicado em ${platformNames}`,
+    detail: scheduledAt
+      ? `${contentPreview} · Agendado para ${scheduledAt}`
+      : contentPreview,
+    status: "success",
+    actor: "user",
+    platform: platformNames || "Zernio",
+  });
+  return data;
 }
 
 export function isLateConfigured(): boolean {
@@ -279,6 +306,15 @@ export async function publishInstagramCarousel(params: PublishCarouselParams) {
     if (!res.ok) {
       const text = await res.text();
       console.error(`[EdgeFn ERROR] instagram-carousel | Status: ${res.status} | Body: ${text}`);
+      logUserActivity({
+        category: "post_creation",
+        action: "carousel_failed",
+        title: `Falha ao publicar carrossel no Instagram (${imageUrls.length} slides)`,
+        detail: `${(caption || "").slice(0, 90)} · Status ${res.status}`,
+        status: "error",
+        actor: "user",
+        platform: "Instagram",
+      });
       const { toast } = await import("sonner");
       toast.error(`🔴 EdgeFn "instagram-carousel" falhou\nStatus: ${res.status}\n${text}`, { duration: 12000 });
       throw new Error(`Erro no carrossel: ${res.status} – ${text}`);
@@ -299,6 +335,16 @@ export async function publishInstagramCarousel(params: PublishCarouselParams) {
       totalSteps,
       label: "Publicando carrossel...",
       detail: "Etapa 3/3 — Publicando no Instagram",
+    });
+
+    logUserActivity({
+      category: "post_creation",
+      action: "carousel_published",
+      title: `Carrossel publicado no Instagram (${imageUrls.length} slides)`,
+      detail: (caption || "").trim().slice(0, 120) || `Conta: ${accountId}`,
+      status: "success",
+      actor: "user",
+      platform: "Instagram",
     });
 
     return data;

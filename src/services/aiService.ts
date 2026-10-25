@@ -89,7 +89,38 @@ const PLATFORM_HINTS: Record<string, string> = {
  * provedor e modelo, e a credencial é resolvida no KV da própria conta. A
  * chave nunca mais passa pelo navegador — que é justamente o ponto.
  */
-async function callModel(modelId: string, provider: Provider, prompt: string, maxTokens: number): Promise<string> {
+export interface GenerateRawOptions {
+  cacheKey?: string;
+  cacheTtlSeconds?: number;
+  bypassCache?: boolean;
+  studioMeta?: {
+    stage: "outline" | "section" | "article" | "social";
+    mode: "article" | "review" | "comparativo";
+    topic: string;
+    intent: "high" | "low";
+    seoAeoApplied: boolean;
+    requestedModel: string;
+    modelTier: "free" | "economy" | "standard" | "premium";
+    fullPromptLengthEstimate?: number;
+  };
+}
+
+export interface GenerateRawResult {
+  content: string;
+  model_used: string;
+  model_id: string;
+  fromCache: boolean;
+  latencyMs: number;
+}
+
+async function callModel(
+  modelId: string,
+  provider: Provider,
+  prompt: string,
+  maxTokens: number,
+  options?: GenerateRawOptions,
+): Promise<{ content: string; fromCache: boolean; latencyMs: number }> {
+  const startedAt = Date.now();
   const res = await apiFetch("/api/ai-generate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -97,42 +128,46 @@ async function callModel(modelId: string, provider: Provider, prompt: string, ma
       provider,
       model: modelId,
       prompt,
-      // Dimensionado por quem chama, com o mesmo teto do servidor. O 4096
-      // fixo para TUDO era o desperdício: num modelo de raciocínio a folga
-      // não sobra, vira raciocínio invisível cobrado como saída.
       maxTokens,
       temperature: 0.8,
+      ...(options?.cacheKey ? { cacheKey: options.cacheKey } : {}),
+      ...(options?.cacheTtlSeconds ? { cacheTtlSeconds: options.cacheTtlSeconds } : {}),
+      ...(options?.bypassCache ? { bypassCache: true } : {}),
+      ...(options?.studioMeta ? { studioMeta: options.studioMeta } : {}),
     }),
   });
 
-  const dados = (await res.json().catch(() => ({}))) as { content?: string; error?: string };
+  const dados = (await res.json().catch(() => ({}))) as {
+    content?: string;
+    error?: string;
+    fromCache?: boolean;
+    latencyMs?: number;
+  };
   if (!res.ok) {
-    // O erro vem do servidor já com provedor, modelo e o motivo do provedor —
-    // um id de modelo inexistente, uma chave vencida e falta de crédito
-    // chegam todos como um não-2xx genérico se a gente não repassar o corpo.
     throw new Error(dados.error || `[${provider}/${modelId}] HTTP ${res.status}`);
   }
-  return (dados.content || "").trim();
+  const fromCache =
+    dados.fromCache === true || res.headers.get("X-PMIA-Cache") === "HIT";
+  const latencyMs =
+    typeof dados.latencyMs === "number" && dados.latencyMs > 0
+      ? dados.latencyMs
+      : Math.max(5, Date.now() - startedAt);
+  return {
+    content: (dados.content || "").trim(),
+    fromCache,
+    latencyMs,
+  };
 }
 
 async function generateFromPrompt(
   fullPrompt: string,
   modelId: string,
-  // O artigo do Content Studio sai em HTML: passar essa saída por
-  // stripMarkdown não estragaria as tags, mas transformaria "- item" dentro de
-  // um <li> em "• item" e comeria asteriscos legítimos. Quem gera HTML pede
-  // para receber o texto como veio.
   transform: (text: string) => string = stripMarkdown,
-  /** Orçamento de saída. Padrão dimensionado para um post; artigo pede o seu. */
   maxTokens: number = DEFAULT_MAX_TOKENS,
-): Promise<{ content: string; model_used: string }> {
+  options?: GenerateRawOptions,
+): Promise<GenerateRawResult> {
   const model = AI_MODELS.find((m) => m.id === modelId) ?? AI_MODELS[0];
 
-  // Every attempt's reason is kept. "Verifique suas API Keys" used to be the
-  // only thing the user saw, which is a guess: the same generic message came
-  // out for a missing key, a model id the provider doesn't know, and an
-  // account with no credit. Those need completely different fixes, so the
-  // real reasons are reported instead of hidden in the console.
   const failures: string[] = [];
   const record = (id: string, err: unknown) => {
     const msg = err instanceof Error ? err.message : String(err);
@@ -142,8 +177,14 @@ async function generateFromPrompt(
 
   // Try requested model first
   try {
-    const content = await callModel(model.id, model.provider, fullPrompt, maxTokens);
-    return { content: transform(content), model_used: model.label };
+    const res = await callModel(model.id, model.provider, fullPrompt, maxTokens, options);
+    return {
+      content: transform(res.content),
+      model_used: model.label,
+      model_id: model.id,
+      fromCache: res.fromCache,
+      latencyMs: res.latencyMs,
+    };
   } catch (err) {
     record(model.id, err);
   }
@@ -154,8 +195,14 @@ async function generateFromPrompt(
     const fb = AI_MODELS.find((m) => m.id === fallbackId);
     if (!fb) continue;
     try {
-      const content = await callModel(fb.id, fb.provider, fullPrompt, maxTokens);
-      return { content: transform(content), model_used: `${fb.label} (fallback)` };
+      const res = await callModel(fb.id, fb.provider, fullPrompt, maxTokens, options);
+      return {
+        content: transform(res.content),
+        model_used: `${fb.label} (fallback)`,
+        model_id: fb.id,
+        fromCache: res.fromCache,
+        latencyMs: res.latencyMs,
+      };
     } catch (err) {
       record(fb.id, err);
     }
@@ -191,8 +238,9 @@ export async function generateRaw(
   modelId: string,
   /** Orçamento de saída. O Content Studio passa o tamanho da seção que pediu. */
   maxTokens?: number,
-): Promise<{ content: string; model_used: string }> {
-  return generateFromPrompt(prompt, modelId, (t) => t.trim(), maxTokens);
+  options?: GenerateRawOptions,
+): Promise<GenerateRawResult> {
+  return generateFromPrompt(prompt, modelId, (t) => t.trim(), maxTokens, options);
 }
 
 const GEO_SEO_INSTRUCTIONS = `You are an expert content strategist who writes social media posts optimized simultaneously for:

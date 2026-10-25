@@ -15,7 +15,14 @@ const MAX_ATTEMPTS = 6;
 const WINDOW_SECONDS = 10 * 60; // 10 minutes
 
 export function clientIp(request: Request): string {
-  return request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "unknown";
+  const cfIp = request.headers.get("CF-Connecting-IP")?.trim();
+  if (cfIp) return cfIp;
+  const xff = request.headers.get("X-Forwarded-For");
+  if (xff) {
+    const first = xff.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  return "unknown";
 }
 
 export async function isRateLimited(kv: KVNamespace | undefined, key: string): Promise<boolean> {

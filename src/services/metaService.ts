@@ -3,6 +3,7 @@
 // /api/meta-accounts and /api/meta-publish, using a client's own Page Access
 // Token instead of the Zernio API.
 import { apiFetch } from "@/lib/apiClient";
+import { logUserActivity } from "@/services/activityLogService";
 
 export interface MetaAccount {
   id: string;
@@ -33,6 +34,17 @@ export async function saveMetaAccount(account: Partial<MetaAccount>): Promise<Me
     throw new Error(err.error || `Erro ${res.status}`);
   }
   const data = await res.json();
+  logUserActivity({
+    category: "account_connection",
+    action: account.id ? "meta_account_updated" : "meta_account_connected",
+    title: account.id
+      ? `Conta Meta atualizada: ${data.account?.label || account.label || "Página"}`
+      : `Conta Meta conectada: ${data.account?.label || account.label || "Página"}`,
+    detail: `Page ID: ${data.account?.pageId || account.pageId || "configurado"}${data.account?.igUserId ? ` · IG ID: ${data.account.igUserId}` : ""}`,
+    status: "success",
+    actor: "user",
+    platform: "Meta Business",
+  });
   return data.account;
 }
 
@@ -43,6 +55,15 @@ export async function deleteMetaAccount(id: string): Promise<void> {
     body: JSON.stringify({ id }),
   });
   if (!res.ok) throw new Error(`Erro ao remover conta: ${res.status}`);
+  logUserActivity({
+    category: "account_connection",
+    action: "meta_account_removed",
+    title: "Conta Meta desconectada",
+    detail: `Conta Meta (${id}) removida`,
+    status: "warning",
+    actor: "user",
+    platform: "Meta Business",
+  });
 }
 
 // ── Login com Facebook — conectar Página/Instagram clicando, sem colar token.
@@ -73,11 +94,21 @@ export function exchangeMetaCode(code: string, redirectUri: string): Promise<{ s
   return metaOAuth("exchange", { code, redirectUri });
 }
 
-export function saveMetaSelectedPages(
+export async function saveMetaSelectedPages(
   sessionKey: string,
   selections: { pageId: string; label?: string }[],
 ): Promise<{ ok: boolean; saved: number; accounts: MetaAccount[]; missing: string[] }> {
-  return metaOAuth("save", { sessionKey, selections });
+  const res = await metaOAuth<{ ok: boolean; saved: number; accounts: MetaAccount[]; missing: string[] }>("save", { sessionKey, selections });
+  logUserActivity({
+    category: "account_connection",
+    action: "meta_oauth_connected",
+    title: `${res.saved || selections.length} página(s) Meta conectada(s) via OAuth`,
+    detail: selections.map((s) => s.label || s.pageId).join(", "),
+    status: "success",
+    actor: "user",
+    platform: "Meta OAuth",
+  });
+  return res;
 }
 
 /** Formato do post, igual nos dois provedores (Meta direta e Zernio) e no MCP. */

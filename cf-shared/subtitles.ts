@@ -12,6 +12,8 @@
 // Cloudinary's on-demand .mp3 derivative satisfies both no matter what the
 // original video was), then transcribe it.
 
+import { fetchPublic, publicHttpUrl } from "./mediaStore";
+
 const CLOUDINARY_API = "https://api.cloudinary.com/v1_1";
 const CLOUDINARY_CDN = "https://res.cloudinary.com";
 
@@ -42,8 +44,9 @@ export function toDirectUrl(url: string): string {
 }
 
 export async function uploadVideoToCloudinary(cloud: string, preset: string, videoUrl: string): Promise<string> {
+  const safeVideoUrl = publicHttpUrl(toDirectUrl(videoUrl)).toString();
   const form = new FormData();
-  form.append("file", toDirectUrl(videoUrl));
+  form.append("file", safeVideoUrl);
   form.append("upload_preset", preset);
   const res = await fetch(`${CLOUDINARY_API}/${cloud}/video/upload`, { method: "POST", body: form });
   const data = (await res.json()) as { public_id?: string; error?: { message?: string } };
@@ -63,7 +66,7 @@ export async function transcribeAudio(
   openaiKey: string,
   audioUrl: string
 ): Promise<{ segments: SubtitleSegment[]; words: WordTimestamp[]; language: string; text: string }> {
-  const upstream = await fetch(audioUrl);
+  const upstream = await fetchPublic(audioUrl);
   if (!upstream.ok) {
     throw new Error(`Não foi possível extrair o áudio do vídeo para transcrever (${upstream.status}).`);
   }

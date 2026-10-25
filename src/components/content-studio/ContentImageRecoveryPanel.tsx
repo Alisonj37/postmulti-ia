@@ -55,6 +55,7 @@ export function ContentImageRecoveryPanel({ sites }: { sites: WordPressSite[] })
         : "Imagem editorial profissional, horizontal 16:9, sem texto, para ilustrar uma seção do artigo: " + report.post.title + ". Evite logotipos e marcas registradas.";
       const { data, error } = await invokeEdgeFunction<GenerateImageResponse>("generate-image", {
         prompt,
+        rawPrompt: true,
         quantity: 1,
         aspectRatio: "16:9",
         engine: "workers-ai",

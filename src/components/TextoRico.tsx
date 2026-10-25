@@ -40,18 +40,32 @@ export function TextoRico({ texto }: { texto: string }) {
         }
         const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(pedaco);
         if (link) {
-          const [, rotulo, destino] = link;
-          // Rota interna vai de <Link> para não recarregar a página inteira;
-          // endereço externo é <a> normal.
-          return destino.startsWith("/") ? (
-            <Link key={i} to={destino} className="text-[var(--accent-primary)] hover:underline">
-              {rotulo}
-            </Link>
-          ) : (
-            <a key={i} href={destino} className="text-[var(--accent-primary)] hover:underline">
-              {rotulo}
-            </a>
-          );
+          const [, rotulo, destinoBruto] = link;
+          const destino = destinoBruto.trim();
+          // Rota interna vai de <Link> para não recarregar a página inteira
+          // (bloqueando URLs relativas a protocolo como "//evil.com" ou "/\evil.com");
+          // endereço externo só aceita https://, http:// ou mailto:.
+          if (destino.startsWith("/") && !destino.startsWith("//") && !destino.startsWith("/\\")) {
+            return (
+              <Link key={i} to={destino} className="text-[var(--accent-primary)] hover:underline">
+                {rotulo}
+              </Link>
+            );
+          }
+          if (/^(?:https?:\/\/|mailto:)/i.test(destino)) {
+            return (
+              <a
+                key={i}
+                href={destino}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[var(--accent-primary)] hover:underline"
+              >
+                {rotulo}
+              </a>
+            );
+          }
+          return <Fragment key={i}>{rotulo}</Fragment>;
         }
         return <Fragment key={i}>{pedaco}</Fragment>;
       })}

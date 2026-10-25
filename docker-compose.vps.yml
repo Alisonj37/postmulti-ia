@@ -1,0 +1,57 @@
+# PostMulti IA + Agente Hermes 24/7 — Stack Completa para VPS (Sem Cloudflare)
+# Como iniciar na VPS:
+#   docker compose -f docker-compose.vps.yml up -d --build
+
+services:
+  postmulti-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: postmulti-ia-vps
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - VPS_DATA_DIR=/data
+      - APP_PASSWORD=${APP_PASSWORD:-troque_sua_senha_de_acesso}
+      - MCP_ACCESS_TOKEN=${MCP_ACCESS_TOKEN:-pmia_token_mestre_vps}
+      - ZERNIO_API_KEY=${ZERNIO_API_KEY:-}
+      - CRON_SECRET=${CRON_SECRET:-cron_vps_segredo_interno}
+      - VPS_CRON_INTERVAL_SECONDS=60
+    volumes:
+      - postmulti_vps_data:/data
+
+  hermes-agent-24x7:
+    image: node:22-bookworm-slim
+    container_name: postmulti-hermes-24x7
+    restart: unless-stopped
+    depends_on:
+      - postmulti-app
+    environment:
+      - POSTMULTI_MCP_URL=http://postmulti-app:3000/hermes-agent
+      - POSTMULTI_HERMES_TOKEN=${POSTMULTI_HERMES_TOKEN:-pmia_token_mestre_vps}
+      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
+    volumes:
+      - hermes_home:/root/.hermes
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        mkdir -p /root/.hermes/skills/postmulti-ia
+        cat << EOF > /root/.hermes/config.yaml
+        mcp_servers:
+          postmulti:
+            url: "http://postmulti-app:3000/hermes-agent"
+            headers:
+              Authorization: "Bearer $${POSTMULTI_HERMES_TOKEN:-pmia_token_mestre_vps}"
+              X-Hermes-Token: "$${POSTMULTI_HERMES_TOKEN:-pmia_token_mestre_vps}"
+            timeout: 180
+        EOF
+        echo "[Hermes 24/7] Conectado ao PostMulti IA em http://postmulti-app:3000/hermes-agent"
+        tail -f /dev/null
+
+volumes:
+  postmulti_vps_data:
+  hermes_home:

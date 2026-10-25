@@ -13,6 +13,7 @@
 
 import { chaveOpenaiDoPedido } from "../../cf-shared/chavesDaConta";
 import { type AcessoEnv } from "../../cf-shared/acesso";
+import { fetchPublic } from "../../cf-shared/mediaStore";
 import { requireSession } from "../../cf-shared/session";
 
 interface Env extends AcessoEnv {
@@ -58,7 +59,12 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const form = new FormData();
 
     if (audioUrl) {
-      const upstream = await fetch(audioUrl);
+      let upstream: Response;
+      try {
+        upstream = await fetchPublic(String(audioUrl));
+      } catch (e) {
+        return json({ error: e instanceof Error ? e.message : "URL de áudio inválida ou bloqueada" }, 400);
+      }
       if (!upstream.ok) return json({ error: `Não foi possível baixar o áudio para transcrever (${upstream.status})` }, 502);
       const buf = await upstream.arrayBuffer();
       if (buf.byteLength > 25 * 1024 * 1024) {

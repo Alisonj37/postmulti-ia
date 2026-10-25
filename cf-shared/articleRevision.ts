@@ -32,16 +32,28 @@ export function sanitizeArticleHtml(raw: string): string {
   let html = String(raw || "").trim().replace(/^```(?:html)?\s*/i, "").replace(/```\s*$/i, "").trim();
   html = html
     .replace(/<script\b[\s\S]*?<\/script>/gi, "")
+    .replace(/<script\b[^>]*\/?>/gi, "")
     .replace(/<style\b[\s\S]*?<\/style>/gi, "")
-    .replace(/<(?:object|embed|form|input|button|textarea)\b[\s\S]*?<\/(?:object|embed|form|button|textarea)>/gi, "")
-    .replace(/<(?:object|embed|form|input|button|textarea)\b[^>]*\/?\s*>/gi, "")
-    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/\s+(href|src)\s*=\s*(["'])\s*(?:javascript:|data:text\/html)[\s\S]*?\2/gi, "");
+    .replace(/<style\b[^>]*\/?>/gi, "")
+    .replace(/<svg\b[\s\S]*?<\/svg>/gi, "")
+    .replace(/<svg\b[^>]*\/?>/gi, "")
+    .replace(/<math\b[\s\S]*?<\/math>/gi, "")
+    .replace(/<math\b[^>]*\/?>/gi, "")
+    .replace(/<(?:object|embed|applet|base|meta|link|form|input|button|textarea|select)\b[\s\S]*?<\/(?:object|embed|applet|base|meta|link|form|button|textarea|select)>/gi, "")
+    .replace(/<(?:object|embed|applet|base|meta|link|form|input|button|textarea|select)\b[^>]*\/?\s*>/gi, "")
+    .replace(/(?:[\s/]+)on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/(?:[\s/]+)srcdoc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(
+      /(?:[\s/]+)(href|src|xlink:href|action|formaction)\s*=\s*(?:"[\s\x00-\x20]*(?:javascript|vbscript|data)\s*:[^"]*"|'[\s\x00-\x20]*(?:javascript|vbscript|data)\s*:[^']*'|[\s\x00-\x20]*(?:javascript|vbscript|data)\s*:[^\s>]*)/gi,
+      "",
+    );
 
   html = html.replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, (iframe) => {
     const src = /\bsrc\s*=\s*["']([^"']+)["']/i.exec(iframe)?.[1] || "";
     return /^https:\/\/(?:www\.)?(?:youtube\.com|youtube-nocookie\.com)\/embed\/[A-Za-z0-9_-]{11}(?:[?&][^"'<>]*)?$/i.test(src)
-      ? iframe.replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+      ? iframe
+          .replace(/(?:[\s/]+)on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+          .replace(/(?:[\s/]+)srcdoc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
       : "";
   });
   return html.trim();

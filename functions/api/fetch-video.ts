@@ -6,6 +6,7 @@
 // platforms' terms).
 
 import { requireSession } from "../../cf-shared/session";
+import { fetchPublic, publicHttpUrl } from "../../cf-shared/mediaStore";
 
 interface Env {
   APP_PASSWORD?: string;
@@ -35,17 +36,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   let parsed: URL;
   try {
-    parsed = new URL(target);
-  } catch {
-    return jsonError("URL inválida");
-  }
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return jsonError("Apenas links http(s) são aceitos");
+    parsed = publicHttpUrl(target);
+  } catch (e) {
+    return jsonError(e instanceof Error ? e.message : "URL não permitida");
   }
   const host = parsed.hostname.toLowerCase();
-  if (host === "localhost" || host.startsWith("127.") || host.startsWith("10.") || host.startsWith("192.168.") || host.startsWith("169.254.")) {
-    return jsonError("URL não permitida");
-  }
   if (SOCIAL_HOSTS.some((h) => host === h || host.endsWith("." + h))) {
     return jsonError(
       "Links de páginas do Instagram/TikTok/YouTube/etc. não podem ser baixados diretamente. Cole o link direto do arquivo de vídeo (.mp4), ou use um serviço de download.",
@@ -55,9 +50,13 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   let upstream: Response;
   try {
-    upstream = await fetch(parsed.toString(), { headers: { "User-Agent": "Mozilla/5.0 PostMultiIA" } });
+    upstream = await fetchPublic(parsed.toString(), 4, { "User-Agent": "Mozilla/5.0 PostMultiIA" });
   } catch (e) {
-    return jsonError(`Não foi possível acessar o link: ${e instanceof Error ? e.message : "erro"}`, 502);
+    const msg = e instanceof Error ? e.message : "erro";
+    if (/rede privada|protocol|HTTPS ou HTTP|inválida/i.test(msg)) {
+      return jsonError(msg, 400);
+    }
+    return jsonError(`Não foi possível acessar o link: ${msg}`, 502);
   }
   if (!upstream.ok) return jsonError(`O link retornou ${upstream.status}`, 502);
 

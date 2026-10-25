@@ -18,6 +18,10 @@ import { useIdioma } from "@/contexts/IdiomaContext";
 import type { ChaveDeTexto } from "@/lib/i18n";
 import { apiFetch } from "@/lib/apiClient";
 import MeuWhatsapp from "@/components/MeuWhatsapp";
+import { ContentStudioControlPanel } from "@/components/ContentStudioControlPanel";
+import { ActivityLogPanel } from "@/components/ActivityLogPanel";
+import { HermesAgentPanel } from "@/components/HermesAgentPanel";
+import { logUserActivity } from "@/services/activityLogService";
 import { podeTestar } from "../../cf-shared/testarChave";
 
 // Rótulo e descrição são CHAVES de tradução. O `label` cru continua existindo
@@ -374,6 +378,15 @@ export default function Settings() {
       setValidation((prev) => ({ ...prev, [id]: result }));
 
       if (!result.valid) {
+        logUserActivity({
+          category: "account_connection",
+          action: "api_key_validation_failed",
+          title: `Validação recusada: ${cfg.label}`,
+          detail: result.message,
+          status: "error",
+          actor: "user",
+          platform: cfg.label,
+        });
         toast.error(`❌ ${result.message}`);
         setSaving((prev) => ({ ...prev, [id]: false }));
         return;
@@ -384,8 +397,26 @@ export default function Settings() {
         await syncApiKeysFromServer();
         setSavedKeys(getAllApiKeys());
         setInputValues((prev) => ({ ...prev, [id]: "" }));
+        logUserActivity({
+          category: "account_connection",
+          action: "api_key_saved",
+          title: `Credencial configurada: ${cfg.label}`,
+          detail: `${result.message} · Sincronizada no cofre do servidor`,
+          status: "success",
+          actor: "user",
+          platform: cfg.label,
+        });
         toast.success(`✅ ${result.message} — Chave salva com sucesso`);
       } else {
+        logUserActivity({
+          category: "account_connection",
+          action: "api_key_sync_failed",
+          title: `Falha ao sincronizar chave: ${cfg.label}`,
+          detail: "Não foi possível gravar a chave no servidor",
+          status: "warning",
+          actor: "user",
+          platform: cfg.label,
+        });
         toast.error(
           `⚠️ ${cfg.label} não foi salva no servidor. Verifique sua conexão e tente novamente.`,
           { duration: 14000 },
@@ -423,6 +454,15 @@ export default function Settings() {
                 ? t(ehMeta ? "apis.testeSemChaveMeta" : "apis.testeSemChave")
                 : t("apis.testeForaDoAr");
       setTeste((prev) => ({ ...prev, [cfg.id]: { ok: r.motivo === "ok", texto } }));
+      logUserActivity({
+        category: "account_connection",
+        action: "api_key_tested",
+        title: `Teste de conexão: ${cfg.label}`,
+        detail: texto,
+        status: r.motivo === "ok" ? "success" : "warning",
+        actor: "user",
+        platform: cfg.label,
+      });
     } catch {
       setTeste((prev) => ({ ...prev, [cfg.id]: { ok: false, texto: t("apis.testeFalhou") } }));
     } finally {
@@ -442,6 +482,15 @@ export default function Settings() {
         });
         setInputValues((prev) => ({ ...prev, [id]: "" }));
         setValidation((prev) => ({ ...prev, [id]: null }));
+        logUserActivity({
+          category: "account_connection",
+          action: "api_key_removed",
+          title: `Credencial removida: ${cfg.label}`,
+          detail: `Chave ${cfg.apiKeyName} desconectada do cofre do servidor`,
+          status: "warning",
+          actor: "user",
+          platform: cfg.label,
+        });
         toast.success(`Chave ${cfg.label} removida`);
       } else {
         toast.error(`⚠️ ${cfg.label} não foi removida do servidor. Tente novamente.`, { duration: 14000 });
@@ -485,13 +534,17 @@ export default function Settings() {
   }
 
   return (
-    <div className="p-6 space-y-6 max-w-3xl">
+    <div className="p-6 space-y-6 max-w-5xl">
       <div>
         <h1 className="text-2xl font-bold text-foreground">{t("apis.titulo")}</h1>
         <p className="text-muted-foreground text-sm">
           {t("apis.subtitulo")}
         </p>
       </div>
+
+      <ContentStudioControlPanel />
+
+      <ActivityLogPanel />
 
       <MeuWhatsapp />
 
@@ -637,13 +690,15 @@ export default function Settings() {
         })}
       </div>
 
+      <HermesAgentPanel activeToken={mcpToken} />
+
       <div className="glass rounded-xl p-5 space-y-4">
         <div className="flex items-center gap-3">
           <Plug className="w-6 h-6 text-primary" />
           <div>
-            <h3 className="font-semibold text-foreground">Integração MCP — conectar IAs</h3>
+            <h3 className="font-semibold text-foreground">Integração MCP &amp; Agente Hermes — conectar IAs</h3>
             <p className="text-xs text-muted-foreground">
-              Permita que Claude Code, Claude.ai, ChatGPT/Codex e outras IAs criem, agendem e publiquem posts sem abrir o app
+              Permita que o Agente Hermes, Claude Code, Claude.ai, ChatGPT/Codex e outras IAs criem, agendem e publiquem posts sem abrir o app
             </p>
           </div>
         </div>

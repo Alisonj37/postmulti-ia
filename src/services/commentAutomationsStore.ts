@@ -6,6 +6,7 @@
 // open.
 
 import { apiFetch } from "@/lib/apiClient";
+import { logUserActivity } from "@/services/activityLogService";
 
 export type CommentMatchType = "contains" | "exact";
 
@@ -47,6 +48,15 @@ export async function addCommentRule(input: {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
+  logUserActivity({
+    category: "automation_trigger",
+    action: "comment_rule_created",
+    title: `Regra Comentário → DM criada: ${input.name}`,
+    detail: `Palavras-chave: ${input.keywords.join(", ")} · Atraso: ${input.delayMinutes} min`,
+    status: "success",
+    actor: "user",
+    platform: "Instagram DM",
+  });
   return data.rule;
 }
 
@@ -58,6 +68,18 @@ export async function setCommentRuleActive(id: string, active: boolean): Promise
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
+  const target = (data.rules as CommentRule[] | undefined)?.find((r) => r.id === id);
+  logUserActivity({
+    category: "automation_trigger",
+    action: active ? "comment_rule_resumed" : "comment_rule_paused",
+    title: active
+      ? `Regra Comentário → DM ativada: ${target?.name || id}`
+      : `Regra Comentário → DM pausada: ${target?.name || id}`,
+    detail: `Status atualizado para ${active ? "Ativa" : "Pausada"}`,
+    status: active ? "success" : "warning",
+    actor: "user",
+    platform: "Instagram DM",
+  });
   return data.rules;
 }
 
@@ -71,4 +93,13 @@ export async function deleteCommentRule(id: string): Promise<void> {
     const data = await res.json().catch(() => ({}));
     throw new Error(data.error || `Erro ${res.status}`);
   }
+  logUserActivity({
+    category: "automation_trigger",
+    action: "comment_rule_deleted",
+    title: "Regra Comentário → DM removida",
+    detail: `Regra (${id}) excluída`,
+    status: "warning",
+    actor: "user",
+    platform: "Instagram DM",
+  });
 }

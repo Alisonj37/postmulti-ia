@@ -49,6 +49,12 @@ export const onRequest = async (context: {
   // cópia — então o cache pode ser longo e imutável.
   headers.set("Cache-Control", "public, max-age=31536000, immutable");
   headers.set("Access-Control-Allow-Origin", "*");
+  // Impede execução de scripts em SVGs ou HTML disfarçados servidos no mesmo domínio.
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set(
+    "Content-Security-Policy",
+    "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox",
+  );
   if (!headers.has("Content-Type")) headers.set("Content-Type", "application/octet-stream");
   // O tamanho vai sempre, inclusive no HEAD. É por ele que a publicação no
   // YouTube decide se o vídeo cabe no caminho pelo servidor (até ~95 MB) ou

@@ -111,7 +111,8 @@ export async function comLimiteDoPlano(
   if (!veredicto.permitido) return respostaDeLimite(recurso, veredicto);
 
   const resposta = await seguir();
-  if (resposta.ok) await somarIa(kv);
+  const veioDoCache = resposta.headers.get("X-PMIA-Cache") === "HIT";
+  if (resposta.ok && !veioDoCache) await somarIa(kv);
   return resposta;
 }
 

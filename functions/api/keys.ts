@@ -51,10 +51,34 @@ const CLIENT_READABLE = new Set([
   "byteplus_image_model", "byteplus_video_model",
 ]);
 
+const FORBIDDEN_KEY_NAMES = new Set(["__proto__", "constructor", "prototype"]);
+
+function isSafeKeyName(name: string): boolean {
+  return Boolean(name) && !FORBIDDEN_KEY_NAMES.has(name) && /^[a-zA-Z0-9_.-]{1,64}$/.test(name);
+}
+
+/**
+ * Impede que marcadores de presença do navegador ("__configured_on_server__")
+ * ou máscaras visuais ("••••••••abcd") sobrescrevam a chave real no KV por acidente.
+ */
+function isMaskedPlaceholder(value: string): boolean {
+  const v = value.trim();
+  if (!v) return false;
+  if (v === "__configured_on_server__") return true;
+  if (v.includes("••••")) return true;
+  return false;
+}
+
 function publicState(keys: Record<string, string>) {
   return {
-    configured: Object.fromEntries(Object.entries(keys).map(([name, value]) => [name, Boolean(value)])),
-    values: Object.fromEntries(Object.entries(keys).filter(([name]) => CLIENT_READABLE.has(name))),
+    configured: Object.fromEntries(
+      Object.entries(keys)
+        .filter(([name]) => isSafeKeyName(name))
+        .map(([name, value]) => [name, Boolean(value)]),
+    ),
+    values: Object.fromEntries(
+      Object.entries(keys).filter(([name]) => isSafeKeyName(name) && CLIENT_READABLE.has(name)),
+    ),
   };
 }
 
@@ -83,14 +107,26 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     if (request.method === "POST") {
       const body = await request.json();
       const map = await readAll(kv);
-      if (body.keys && typeof body.keys === "object") {
-        // Full replace
-        await kv!.put(KV_KEY, JSON.stringify(body.keys));
-        return json({ ok: true, kvConfigured, ...publicState(body.keys as Record<string, string>) });
+      if (body.keys && typeof body.keys === "object" && !Array.isArray(body.keys)) {
+        const sanitized: Record<string, string> = Object.create(null);
+        for (const [rawKey, rawVal] of Object.entries(body.keys as Record<string, unknown>)) {
+          const k = String(rawKey || "").trim();
+          if (!isSafeKeyName(k) || typeof rawVal !== "string") continue;
+          if (isMaskedPlaceholder(rawVal)) {
+            if (map[k]) sanitized[k] = map[k];
+            continue;
+          }
+          sanitized[k] = rawVal;
+        }
+        await kv!.put(KV_KEY, JSON.stringify(sanitized));
+        return json({ ok: true, kvConfigured, ...publicState(sanitized) });
       }
       const name = String(body.name || "").trim();
       const value = String(body.value || "");
-      if (!name) return json({ error: "name é obrigatório" }, 400);
+      if (!isSafeKeyName(name)) return json({ error: "name inválido ou obrigatório" }, 400);
+      if (isMaskedPlaceholder(value)) {
+        return json({ error: "Valor mascarado ou marcador de presença não pode substituir a chave real" }, 400);
+      }
       map[name] = value;
       await kv!.put(KV_KEY, JSON.stringify(map));
       return json({ ok: true, kvConfigured, ...publicState(map) });
@@ -100,7 +136,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       const body = await request.json();
       const name = String(body.name || "").trim();
       const map = await readAll(kv);
-      if (name) delete map[name];
+      if (isSafeKeyName(name)) delete map[name];
       await kv!.put(KV_KEY, JSON.stringify(map));
       return json({ ok: true, kvConfigured, ...publicState(map) });
     }

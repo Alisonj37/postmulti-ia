@@ -51,10 +51,15 @@ export function publicHttpUrl(value: string): URL {
  * alcançado localhost/metadata. Cada salto é validado ANTES da próxima
  * requisição, bloqueando esse contorno de SSRF.
  */
-async function fetchPublic(sourceUrl: string, maxRedirects = 4): Promise<Response> {
+export async function fetchPublic(
+  sourceUrl: string,
+  maxRedirects = 4,
+  headers?: Record<string, string>,
+): Promise<Response> {
   let current = publicHttpUrl(sourceUrl);
+  const init: RequestInit = headers ? { redirect: "manual", headers } : { redirect: "manual" };
   for (let hop = 0; hop <= maxRedirects; hop += 1) {
-    const response = await fetch(current.toString(), { redirect: "manual" });
+    const response = await fetch(current.toString(), init);
     if (![301, 302, 303, 307, 308].includes(response.status)) return response;
     if (hop === maxRedirects) throw new Error("A origem redirecionou vezes demais.");
     const location = response.headers.get("location");

@@ -82,6 +82,12 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   try {
     if (body.action === "start") {
+      if (!clientId || !clientSecret) {
+        return json(
+          { error: "A integração com o Google Search Console não está configurada nesta instalação — faltam GOOGLE_OAUTH_CLIENT_ID e GOOGLE_OAUTH_CLIENT_SECRET no Cloudflare." },
+          503,
+        );
+      }
       const state = crypto.randomUUID();
       return json({ url: buildSearchConsoleAuthUrl({ clientId, redirectUri: String(body.redirectUri || ""), state }), state });
     }

@@ -45,6 +45,7 @@ export function ContentArticleMediaPanel({ content, onBodyHtmlChange }: Props) {
       for (const heading of headings) {
         const { data, error } = await invokeEdgeFunction<GenerateImageResponse>("generate-image", {
           prompt: bodyImagePrompt(content.title, heading),
+          rawPrompt: true,
           quantity: 1,
           aspectRatio: "16:9",
           engine: "workers-ai",
@@ -52,7 +53,7 @@ export function ContentArticleMediaPanel({ content, onBodyHtmlChange }: Props) {
         });
         if (error) throw new Error(edgeErrorMessage(error, "Falha ao gerar imagem interna."));
         if (data?.error) throw new Error(data.error);
-        const url = data?.imageUrls?.[0];
+        const url = data?.imageUrls?.[0] || data?.imageUrl;
         if (!url) throw new Error("O gerador não devolveu a URL da imagem.");
         images.push({ heading, url, alt: heading + " — " + content.title });
       }

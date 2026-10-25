@@ -14,7 +14,9 @@
 import { readList, writeList, type KVNamespace } from "./kvStore";
 import { listAccounts, createPostRaw } from "./zernio";
 import { logStatusEvent } from "./statusStore";
+import { recordServerActivity } from "./activityLog";
 import { rememberOwnPost } from "./ownPostsMemory";
+import { publicHttpUrl } from "./mediaStore";
 
 export type AutomationTrigger = "post_published" | "post_scheduled" | "instagram_post_detected";
 export type AutomationAction = "webhook" | "repost";
@@ -65,8 +67,12 @@ export interface NewAutomationInput {
 
 /** Shared create logic — used by both the app's /api/automations endpoint and the MCP create_automation tool, so the two stay in sync. */
 export async function createAutomation(kv: KVNamespace, input: NewAutomationInput): Promise<Automation> {
-  if (input.action === "webhook" && !input.webhookUrl) {
-    throw new Error("webhookUrl é obrigatório para action = webhook");
+  let safeWebhookUrl: string | undefined;
+  if (input.action === "webhook") {
+    if (!input.webhookUrl) {
+      throw new Error("webhookUrl é obrigatório para action = webhook");
+    }
+    safeWebhookUrl = publicHttpUrl(input.webhookUrl).toString();
   }
   if (input.action === "repost" && (!input.repostAccountIds || input.repostAccountIds.length === 0)) {
     throw new Error("repostAccountIds é obrigatório para action = repost");
@@ -78,27 +84,59 @@ export async function createAutomation(kv: KVNamespace, input: NewAutomationInpu
     name: input.name,
     trigger: input.trigger,
     action: input.action,
-    webhookUrl: input.action === "webhook" ? input.webhookUrl : undefined,
+    webhookUrl: input.action === "webhook" ? safeWebhookUrl : undefined,
     repostAccountIds: input.action === "repost" ? input.repostAccountIds : undefined,
     is_active: input.is_active ?? true,
     runs: 0,
     last_run: null,
   };
   await saveAutomations(kv, [...list, item]);
+  await recordServerActivity(kv, {
+    category: "automation_trigger",
+    action: "automation_created",
+    title: `Automação criada: ${item.name}`,
+    detail: `Gatilho: ${item.trigger} · Ação: ${item.action}`,
+    status: "success",
+    actor: "user",
+    platform: item.action === "repost" ? "Repost" : "Webhook",
+  });
   return item;
 }
 
 export async function setAutomationActive(kv: KVNamespace, id: string, active: boolean): Promise<Automation[]> {
   const list = await loadAutomations(kv);
+  const target = list.find((a) => a.id === id);
   const updated = list.map((a) => (a.id === id ? { ...a, is_active: active } : a));
   await saveAutomations(kv, updated);
+  if (target) {
+    await recordServerActivity(kv, {
+      category: "automation_trigger",
+      action: active ? "automation_enabled" : "automation_paused",
+      title: `Automação ${active ? "ativada" : "pausada"}: ${target.name}`,
+      detail: `Gatilho: ${target.trigger} · Ação: ${target.action}`,
+      status: "success",
+      actor: "user",
+      platform: target.action === "repost" ? "Repost" : "Webhook",
+    });
+  }
   return updated;
 }
 
 export async function deleteAutomation(kv: KVNamespace, id: string): Promise<Automation[]> {
   const list = await loadAutomations(kv);
+  const target = list.find((a) => a.id === id);
   const updated = list.filter((a) => a.id !== id);
   await saveAutomations(kv, updated);
+  if (target) {
+    await recordServerActivity(kv, {
+      category: "automation_trigger",
+      action: "automation_deleted",
+      title: `Automação removida: ${target.name}`,
+      detail: `Gatilho: ${target.trigger}`,
+      status: "success",
+      actor: "user",
+    });
+  }
   return updated;
 }
 
@@ -113,23 +151,53 @@ async function recordRun(kv: KVNamespace, id: string): Promise<void> {
 async function runWebhook(kv: KVNamespace, automation: Automation, payload: AutomationEventPayload): Promise<void> {
   if (!automation.webhookUrl) return;
   try {
-    const res = await fetch(automation.webhookUrl, {
+    const safeTarget = publicHttpUrl(automation.webhookUrl).toString();
+    const res = await fetch(safeTarget, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+      redirect: "manual",
     });
     if (res.ok) {
       await recordRun(kv, automation.id);
+      await recordServerActivity(kv, {
+        category: "automation_trigger",
+        action: "webhook_dispatched",
+        title: `Gatilho de automação disparado: ${automation.name}`,
+        detail: `Evento ${payload.event} enviado via Webhook (${payload.platforms.join(", ") || "multi-rede"})`,
+        status: "success",
+        actor: "automation",
+        platform: "Webhook",
+      });
     } else {
       await logStatusEvent(kv, "warning", "Automações", `Webhook "${automation.name}" respondeu ${res.status}`);
+      await recordServerActivity(kv, {
+        category: "automation_trigger",
+        action: "webhook_failed",
+        title: `Falha no Webhook da automação: ${automation.name}`,
+        detail: `Servidor externo respondeu HTTP ${res.status} para o evento ${payload.event}`,
+        status: "warning",
+        actor: "automation",
+        platform: "Webhook",
+      });
     }
   } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
     await logStatusEvent(
       kv,
       "error",
       "Automações",
-      `Webhook "${automation.name}" falhou: ${err instanceof Error ? err.message : String(err)}`
+      `Webhook "${automation.name}" falhou: ${msg}`
     );
+    await recordServerActivity(kv, {
+      category: "automation_trigger",
+      action: "webhook_error",
+      title: `Erro ao disparar automação: ${automation.name}`,
+      detail: msg,
+      status: "error",
+      actor: "automation",
+      platform: "Webhook",
+    });
   }
 }
 

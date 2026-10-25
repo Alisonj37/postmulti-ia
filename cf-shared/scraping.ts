@@ -4,6 +4,7 @@
 // _middleware.ts (keys read from the server-side KV store).
 
 import { fetchWithTimeout, MEDIA_TIMEOUT_MS } from "./timeout";
+import { publicHttpUrl } from "./mediaStore";
 export interface ScrapeKeys {
   jina?: string;
   tavily?: string;
@@ -178,15 +179,20 @@ async function searchExa(query: string, key: string, topic: SearchTopic): Promis
 // ---- Dispatch ----
 
 export async function extractUrl(provider: Provider, url: string, keys: ScrapeKeys): Promise<ScrapeResult> {
+  const safeUrl = publicHttpUrl(url);
+  if (!safeUrl) {
+    throw new Error("URL inválida ou bloqueada: informe um endereço HTTP/HTTPS público.");
+  }
+  const targetUrl = safeUrl.toString();
   switch (provider) {
     case "jina":
-      return extractJina(url, keys.jina);
+      return extractJina(targetUrl, keys.jina);
     case "firecrawl":
-      return extractFirecrawl(url, requireKey(keys, "firecrawl", "Firecrawl"));
+      return extractFirecrawl(targetUrl, requireKey(keys, "firecrawl", "Firecrawl"));
     case "tavily":
-      return extractTavily(url, requireKey(keys, "tavily", "Tavily"));
+      return extractTavily(targetUrl, requireKey(keys, "tavily", "Tavily"));
     case "exa":
-      return extractExa(url, requireKey(keys, "exa", "Exa"));
+      return extractExa(targetUrl, requireKey(keys, "exa", "Exa"));
   }
 }
 

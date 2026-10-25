@@ -293,12 +293,24 @@ export async function autenticar(kv: KVComLista | undefined, email: string, senh
   return iguaisEmTempoConstante(tentativa, conta.senhaHash) ? conta : null;
 }
 
-export async function trocarSenha(kv: KVComLista, conta: Conta, novaSenha: string): Promise<ResultadoDeCadastro> {
+export async function trocarSenha(
+  kv: KVComLista,
+  conta: Conta,
+  novaSenha: string,
+  opcoes?: { senhaTrocadaEm?: number },
+): Promise<ResultadoDeCadastro> {
   if (String(novaSenha || "").length < TAMANHO_MINIMO_DA_SENHA) {
     return { ok: false, erro: `A senha precisa de pelo menos ${TAMANHO_MINIMO_DA_SENHA} caracteres.` };
   }
   const sal = b64(crypto.getRandomValues(new Uint8Array(16)));
-  const atualizada: Conta = { ...conta, senhaSal: sal, senhaHash: await derivar(novaSenha, sal) };
+  const atualizada: Conta = {
+    ...conta,
+    senhaSal: sal,
+    senhaHash: await derivar(novaSenha, sal),
+    ...(typeof opcoes?.senhaTrocadaEm === "number"
+      ? { senhaTrocadaEm: Math.max(conta.senhaTrocadaEm ?? 0, opcoes.senhaTrocadaEm) }
+      : {}),
+  };
   await salvarConta(kv, atualizada);
   return { ok: true, conta: atualizada };
 }

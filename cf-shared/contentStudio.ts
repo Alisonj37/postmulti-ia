@@ -35,6 +35,8 @@ import {
 } from "./reviewBlocks";
 
 /** "comparativo" avalia VÁRIOS produtos lado a lado, com uma CTA por item. */
+import { classifyContentIntent } from "./contentStudioPrioritization";
+
 export type ContentMode = "review" | "article" | "comparativo";
 /** Como o autor conhece o produto. Muda o que o texto tem direito de afirmar. */
 export type ExperienceType = "research" | "hands_on";
@@ -264,18 +266,61 @@ R: <resposta de 2 a 4 linhas>
 P: <pergunta>
 R: <resposta>`;
 
-export function buildContentPrompt(brief: ContentBrief): string {
+const LEAN_EDITORIAL_RULES = `Modo editorial enxuto (economia de tokens para conteúdo informacional rápido):
+- Escreva em Português do Brasil, direto ao ponto, com parágrafos curtos de 2 a 4 linhas.
+- Mantenha a palavra-chave principal no título e na abertura com naturalidade.
+- Dispense blocos longos de perguntas secundárias ou tabelas complexas se o tema for informativo simples.
+- NUNCA invente dados, números ou URLs que não estejam no material fornecido.`;
+
+const LEAN_OUTPUT_FORMAT = `Responda EXATAMENTE neste formato, sem comentário antes ou depois:
+
+TITULO: <título do artigo, até 70 caracteres>
+META_TITLE: <até 60 caracteres>
+META_DESCRIPTION: <até 155 caracteres>
+PALAVRA_CHAVE: <a palavra-chave principal, 2 a 5 palavras>
+SLUG: <slug-em-minusculas-com-hifens>
+TAGS: <de 3 a 5 tags separadas por vírgula>
+RESPOSTA_RAPIDA: <1 a 2 frases curtas resumindo o assunto>
+IMAGEM_PROMPT: <descrição visual da capa em inglês, sem texto e sem rosto de pessoa real>
+IMAGEM_ALT: <texto alternativo da capa em português, até 125 caracteres>
+CORPO_HTML:
+<o artigo em HTML, direto e objetivo>`;
+
+export interface BuildPromptOptions {
+  /**
+   * Quando verdadeiro, aplica a pilha completa de SEO/AEO/GEO apenas se
+   * `seoAeoEnabled` for verdadeiro (alta intenção). Em conteúdos de baixa
+   * intenção, usa prompt enxuto e recorte menor de pesquisa para economizar tokens.
+   */
+  prioritizeByIntent?: boolean;
+  seoAeoEnabled?: boolean;
+}
+
+export function buildContentPrompt(brief: ContentBrief, options?: BuildPromptOptions): string {
   const parts: string[] = [];
   const isReview = brief.mode === "review";
   const isComparison = brief.mode === "comparativo";
   const compared = isComparison ? (brief.products || []).filter((p) => p.name?.trim()) : [];
+  const seoAeoEnabled =
+    typeof options?.seoAeoEnabled === "boolean"
+      ? options.seoAeoEnabled
+      : options?.prioritizeByIntent
+        ? classifyContentIntent(brief, "high_intent_only").seoAeoEnabled
+        : true;
+  const useLeanMode =
+    Boolean(options?.prioritizeByIntent) &&
+    !seoAeoEnabled &&
+    !isReview &&
+    !isComparison;
 
   parts.push(
     isReview
       ? `Escreva um artigo de review completo sobre o produto: "${brief.topic}".`
       : isComparison
         ? `Escreva um comparativo entre estes produtos: ${compared.map((p) => `"${p.name}"`).join(", ")}. O tema do artigo é: "${brief.topic}".`
-        : `Escreva um artigo completo e útil sobre: "${brief.topic}".`,
+        : useLeanMode
+          ? `Escreva um artigo informativo direto e enxuto sobre: "${brief.topic}".`
+          : `Escreva um artigo completo e útil sobre: "${brief.topic}".`,
   );
 
   if (isComparison && compared.length > 0) {
@@ -322,10 +367,11 @@ export function buildContentPrompt(brief: ContentBrief): string {
   }
 
   if (brief.sourceMaterial) {
-    parts.push(`Material de pesquisa (reescreva com suas palavras, nunca copie):\n${brief.sourceMaterial.slice(0, 9000)}`);
+    const maxSourceChars = useLeanMode ? 3500 : 9000;
+    parts.push(`Material de pesquisa (reescreva com suas palavras, nunca copie):\n${brief.sourceMaterial.slice(0, maxSourceChars)}`);
   }
 
-  parts.push(OPTIMIZATION_RULES);
+  parts.push(useLeanMode ? LEAN_EDITORIAL_RULES : OPTIMIZATION_RULES);
   parts.push(ARTICLE_STRUCTURE);
   parts.push(isReview ? REVIEW_SECTIONS : isComparison ? COMPARISON_SECTIONS : ARTICLE_SECTIONS);
   if (isReview || isComparison) parts.push(REVIEW_VOICE);
@@ -333,7 +379,7 @@ export function buildContentPrompt(brief: ContentBrief): string {
   // O comparativo também é conteúdo monetizado escrito por pesquisa: a mesma
   // proibição de fingir teste pessoal vale, senão o texto mente igual.
   if (isReview || isComparison) parts.push(brief.experience === "hands_on" ? HANDS_ON_RULES : RESEARCH_RULES);
-  parts.push(OUTPUT_FORMAT);
+  parts.push(useLeanMode ? LEAN_OUTPUT_FORMAT : OUTPUT_FORMAT);
   if (isReview) parts.push(REVIEW_STRUCTURE_FORMAT);
   if (isComparison) parts.push(COMPARISON_FORMAT);
 
@@ -514,6 +560,70 @@ export function parseComparison(text: string): ComparedItem[] {
   return items;
 }
 
+/**
+ * Remove tags ativas (<script>, <iframe>, <svg>, <math>, <style>, <object>,
+ * <embed>, <meta>, <base>), atributos de eventos inline (onload=, /onerror=,
+ * onclick=...), srcdoc e protocolos executáveis (javascript:, vbscript:, data:)
+ * do HTML vindo do modelo de IA (que pode ter recebido material raspado de
+ * páginas externas).
+ */
+export function sanitizeArticleBodyHtml(html: string): string {
+  if (!html) return "";
+  return html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+    .replace(/<script\b[^>]*\/?>/gi, "")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
+    .replace(/<style\b[^>]*\/?>/gi, "")
+    .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, "")
+    .replace(/<svg\b[^>]*\/?>/gi, "")
+    .replace(/<math\b[^>]*>[\s\S]*?<\/math>/gi, "")
+    .replace(/<math\b[^>]*\/?>/gi, "")
+    .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, "")
+    .replace(/<iframe\b[^>]*\/?>/gi, "")
+    .replace(/<(?:object|embed|applet|base|meta|link|form|textarea|select)\b[^>]*>[\s\S]*?<\/(?:object|embed|applet|base|meta|link|form|textarea|select)>/gi, "")
+    .replace(/<(?:object|embed|applet|base|meta|link|form|input|button|textarea|select)\b[^>]*\/?>/gi, "")
+    .replace(/(?:[\s/]+)on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/(?:[\s/]+)srcdoc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(
+      /(?:[\s/]+)(href|src|xlink:href|action|formaction)\s*=\s*(?:"[\s\x00-\x20]*(?:javascript|vbscript|data)\s*:[^"]*"|'[\s\x00-\x20]*(?:javascript|vbscript|data)\s*:[^']*'|[\s\x00-\x20]*(?:javascript|vbscript|data)\s*:[^\s>]*)/gi,
+      ' $1="#"',
+    );
+}
+
+/**
+ * Higieniza o HTML final apenas para a pré-visualização dentro do navegador do
+ * próprio painel (removendo <script> de rastreamento/JSON-LD e mantendo apenas
+ * iframes de embed seguro do YouTube sem srcdoc/on*), sem alterar o HTML exportado ao WordPress.
+ */
+export function sanitizePreviewHtml(html: string): string {
+  if (!html) return "";
+  return html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, "")
+    .replace(/<script\b[^>]*\/?>/gi, "")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, "")
+    .replace(/<style\b[^>]*\/?>/gi, "")
+    .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, "")
+    .replace(/<svg\b[^>]*\/?>/gi, "")
+    .replace(/<math\b[^>]*>[\s\S]*?<\/math>/gi, "")
+    .replace(/<math\b[^>]*\/?>/gi, "")
+    .replace(/<iframe\b([^>]*)>[\s\S]*?<\/iframe>/gi, (full, attrs: string) => {
+      if (/\bsrc\s*=\s*["']https:\/\/(?:www\.)?youtube(?:-nocookie)?\.com\/embed\/[A-Za-z0-9_-]{6,}/i.test(attrs)) {
+        return full
+          .replace(/(?:[\s/]+)on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+          .replace(/(?:[\s/]+)srcdoc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
+      }
+      return "";
+    })
+    .replace(/<(?:object|embed|applet|base|meta|link|form|textarea|select)\b[^>]*>[\s\S]*?<\/(?:object|embed|applet|base|meta|link|form|textarea|select)>/gi, "")
+    .replace(/<(?:object|embed|applet|base|meta|link|form|input|button|textarea|select)\b[^>]*\/?>/gi, "")
+    .replace(/(?:[\s/]+)on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/(?:[\s/]+)srcdoc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(
+      /(?:[\s/]+)(href|src|xlink:href|action|formaction)\s*=\s*(?:"[\s\x00-\x20]*(?:javascript|vbscript|data)\s*:[^"]*"|'[\s\x00-\x20]*(?:javascript|vbscript|data)\s*:[^']*'|[\s\x00-\x20]*(?:javascript|vbscript|data)\s*:[^\s>]*)/gi,
+      ' $1="#"',
+    );
+}
+
 export function parseGeneratedContent(raw: string): GeneratedContent {
   const text = (raw || "").replace(/\r\n/g, "\n").trim();
   if (!text) throw new Error("A IA não devolveu nada. Tente de novo ou troque o modelo em Configurações.");
@@ -527,7 +637,7 @@ export function parseGeneratedContent(raw: string): GeneratedContent {
   // multilinha o "$" casa no fim de QUALQUER linha, então a captura preguiçosa
   // parava no primeiro parágrafo e o artigo saía com uma linha só.
   const afterBodyLabel = text.split(/^\s*CORPO_HTML\s*:?\s*$/im)[1] ?? "";
-  const bodyHtml = afterBodyLabel.split(/^\s*FAQ\s*:?\s*$/im)[0].trim();
+  const bodyHtml = sanitizeArticleBodyHtml(afterBodyLabel.split(/^\s*FAQ\s*:?\s*$/im)[0].trim());
   const faqBlock = text.split(/^\s*FAQ\s*:?\s*$/im)[1] ?? "";
 
   const metaTitle = (pick(text, "META_TITLE") || title).slice(0, META_TITLE_MAX);
@@ -708,7 +818,7 @@ export function assembleArticleHtml(content: GeneratedContent, options: Assemble
     if (scoreBlock) blocks.push(scoreBlock);
   }
 
-  blocks.push(content.bodyHtml);
+  blocks.push(sanitizeArticleBodyHtml(content.bodyHtml));
 
   // Prós/contras, público e dica vêm depois do corpo e antes da CTA: o leitor
   // já tem o contexto para julgar, e é exatamente o ponto em que ele decide.

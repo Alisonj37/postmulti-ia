@@ -64,6 +64,64 @@ function looksLikeHtml(contentType: string | null, buf: Uint8Array): boolean {
   return head.startsWith("<!doctype html") || head.startsWith("<html");
 }
 
+function isPrivateOrReservedHost(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host || !host.includes(".")) {
+    if (host === "localhost" || !host.includes(":")) return true;
+  }
+  if (
+    host === "localhost" ||
+    host === "0.0.0.0" ||
+    host === "::1" ||
+    host === "::" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal")
+  ) {
+    return true;
+  }
+  if (
+    host.startsWith("fe80:") ||
+    host.startsWith("fc") ||
+    host.startsWith("fd") ||
+    host.startsWith("::ffff:127.") ||
+    host.startsWith("::ffff:10.") ||
+    host.startsWith("::ffff:192.168.") ||
+    host.startsWith("::ffff:169.254.")
+  ) {
+    return true;
+  }
+  const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4) {
+    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+    if (a === 0 || a === 10 || a === 127 || a === 169 && b === 254) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a >= 224) return true;
+  }
+  return false;
+}
+
+export function assertSafeRemoteUrl(rawUrl: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`URL inválida para download: ${rawUrl}`);
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error(`Protocolo não permitido (${parsed.protocol}) em ${rawUrl}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error("URL com credenciais embutidas não é permitida.");
+  }
+  if (isPrivateOrReservedHost(parsed.hostname)) {
+    throw new Error(`Download bloqueado por apontar para endereço privado ou interno: ${parsed.hostname}`);
+  }
+  return parsed.toString();
+}
+
 /**
  * Downloads a URL into a Uint8Array, following Google Drive's large-file
  * confirmation flow when the first response turns out to be the "can't
@@ -72,21 +130,34 @@ function looksLikeHtml(contentType: string | null, buf: Uint8Array): boolean {
  * then retries with those attached.
  */
 export async function fetchFileBuffer(rawUrl: string): Promise<{ buffer: Uint8Array; contentType: string | null }> {
-  let url = toDirectDownloadUrl(rawUrl);
+  let url = assertSafeRemoteUrl(toDirectDownloadUrl(rawUrl));
   let cookie: string | undefined;
 
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    assertSafeRemoteUrl(url);
     let res: Response;
     try {
-      res = await fetch(url, { headers: cookie ? { cookie } : undefined, signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
+      res = await fetch(url, {
+        headers: cookie ? { cookie } : undefined,
+        redirect: "manual",
+        signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+      });
     } catch (e) {
       const timedOut = e instanceof Error && e.name === "TimeoutError";
       throw new Error(timedOut ? `Download travou (sem resposta em ${DOWNLOAD_TIMEOUT_MS / 1000}s): ${url}` : `Falha ao baixar ${url}: ${e instanceof Error ? e.message : e}`);
     }
-    if (!res.ok) throw new Error(`Falha ao baixar ${url}: ${res.status}`);
 
     const setCookie = res.headers.get("set-cookie");
     if (setCookie) cookie = [cookie, setCookie.split(";")[0]].filter(Boolean).join("; ");
+
+    if (res.status >= 300 && res.status < 400) {
+      const location = res.headers.get("location");
+      if (!location) throw new Error(`Redirecionamento sem cabeçalho Location em ${url}`);
+      url = assertSafeRemoteUrl(new URL(location, url).toString());
+      continue;
+    }
+
+    if (!res.ok) throw new Error(`Falha ao baixar ${url}: ${res.status}`);
 
     const contentType = res.headers.get("content-type");
     let buffer: Uint8Array;
@@ -105,11 +176,11 @@ export async function fetchFileBuffer(rawUrl: string): Promise<{ buffer: Uint8Ar
     const formAction = extractFormAction(html);
     const token = extractConfirmToken(html);
     if (formAction) {
-      url = formAction;
+      url = assertSafeRemoteUrl(formAction);
     } else if (token) {
       const next = new URL(url);
       next.searchParams.set("confirm", token);
-      url = next.toString();
+      url = assertSafeRemoteUrl(next.toString());
     } else {
       throw new Error(
         "O Google Drive retornou uma página de confirmação em vez do arquivo. Verifique se o link está com o compartilhamento \"qualquer pessoa com o link\" e tente novamente."
