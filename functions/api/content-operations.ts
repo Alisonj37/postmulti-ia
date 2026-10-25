@@ -20,6 +20,13 @@ import {
   normalizeSiteUrl,
   type WordPressSite,
 } from "../../cf-shared/wordpress";
+import {
+  buildWordPressWxrXml,
+  exportFullWordPressSiteClone,
+  restoreFullWordPressSiteClone,
+  type RestoreSiteCloneOptions,
+  type WordPressSiteCloneBundle,
+} from "../../cf-shared/wordpressSiteClone";
 
 type Env = AcessoEnv;
 const SITES_KEY = "wordpress_sites";
@@ -143,6 +150,30 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
         warnings: checks.filter((item) => item.status === "warn"),
         checkedAt: new Date().toISOString(),
       });
+    }
+
+    if (action === "wp_full_clone_export") {
+      const siteId = String(body.siteId || "");
+      const site = sites.find((item) => item.id === siteId);
+      if (!site) return json({ error: "Site WordPress de origem não encontrado nesta conta." }, 404);
+      const bundle = await exportFullWordPressSiteClone(site);
+      const wxrXml = buildWordPressWxrXml(bundle);
+      return json({ bundle, wxrXml });
+    }
+
+    if (action === "wp_full_clone_restore") {
+      const targetSiteId = String(body.targetSiteId || "");
+      const targetSite = sites.find((item) => item.id === targetSiteId);
+      if (!targetSite) return json({ error: "Site WordPress de destino não encontrado nesta conta." }, 404);
+      const bundle = body.bundle as WordPressSiteCloneBundle | undefined;
+      if (!bundle || bundle.schemaVersion !== "postmulti-wp-clone/v1") {
+        return json({ error: "Arquivo de clone WordPress inválido ou corrompido." }, 400);
+      }
+      const options = (body.options && typeof body.options === "object")
+        ? (body.options as RestoreSiteCloneOptions)
+        : {};
+      const result = await restoreFullWordPressSiteClone(targetSite, bundle, options);
+      return json({ result });
     }
 
     if (action === "backup_create") {
