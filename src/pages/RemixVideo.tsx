@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { Repeat2, Upload, Loader2, Wand2, Send, Clock, Check, FlipHorizontal2, ZoomIn, Gauge, Palette, Subtitles } from "lucide-react";
+import { Repeat2, Upload, Loader2, Wand2, Send, Clock, Check, FlipHorizontal2, ZoomIn, Gauge, Palette, Subtitles, Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -147,6 +147,34 @@ export default function RemixVideo() {
       return next;
     });
 
+  const handleDownloadRemix = async () => {
+    if (!remixedUrl) return;
+    toast.loading("Iniciando download do vídeo...", { id: "download-remix" });
+    try {
+      const res = await fetch(remixedUrl);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "video-remixado.mp4";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast.success("Download concluído!", { id: "download-remix" });
+    } catch {
+      const a = document.createElement("a");
+      a.href = remixedUrl;
+      a.target = "_blank";
+      a.rel = "noreferrer";
+      a.download = "video-remixado.mp4";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      toast.success("Download iniciado!", { id: "download-remix" });
+    }
+  };
+
   const handlePublish = async () => {
     if (!remixedUrl) {
       toast.error("Remixe o vídeo primeiro");
@@ -271,7 +299,15 @@ export default function RemixVideo() {
               <p className="text-sm">Remixe um vídeo para ver aqui</p>
             </div>
           ) : (
-            <video src={remixedUrl} controls className="w-full rounded-lg border border-border bg-black" />
+            <div className="space-y-3">
+              <video src={remixedUrl} controls className="w-full rounded-lg border border-border bg-black" />
+              <Button
+                onClick={() => void handleDownloadRemix()}
+                className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold gap-2"
+              >
+                <Download className="w-4 h-4 text-slate-950" /> Baixar Vídeo (MP4)
+              </Button>
+            </div>
           )}
 
           <div className="border-t pt-4 space-y-3" style={{ borderColor: "var(--border-subtle)" }}>

@@ -331,8 +331,8 @@ export async function exportFullWordPressSiteClone(
       fetchImpl
     ).catch(() => ({} as Record<string, { name: string; description: string; menu: number }>)),
     wpJson<WpSidebar[]>(site, "sidebars", {}, fetchImpl).catch(() => [] as WpSidebar[]),
-    fetchPaginatedWpContent(site, "posts", 5, fetchImpl),
-    fetchPaginatedWpContent(site, "pages", 3, fetchImpl),
+    fetchPaginatedWpContent(site, "posts", 50, fetchImpl),
+    fetchPaginatedWpContent(site, "pages", 20, fetchImpl),
   ]);
 
   const menuLocationsRes: WpMenuLocation[] = Array.isArray(menuLocationsRaw)
@@ -1081,7 +1081,7 @@ export async function restoreFullWordPressSiteClone(
 
   // 4. Restaurar Páginas
   if (options.restorePages !== false && bundle.pages.length > 0) {
-    const existingPagesRaw = await fetchPaginatedWpContent(targetSite, "pages", 2, fetchImpl).catch(() => []);
+    const existingPagesRaw = await fetchPaginatedWpContent(targetSite, "pages", 20, fetchImpl).catch(() => []);
     const existingPageBySlug = new Map<string, number>();
     for (const ep of existingPagesRaw) {
       if (typeof ep.slug === "string" && typeof ep.id === "number") {
@@ -1134,7 +1134,7 @@ export async function restoreFullWordPressSiteClone(
 
   // 5. Restaurar Posts (com categorias, tags e metadados de SEO Rank Math / Yoast)
   if (options.restorePosts !== false && bundle.posts.length > 0) {
-    const existingPostsRaw = await fetchPaginatedWpContent(targetSite, "posts", 3, fetchImpl).catch(() => []);
+    const existingPostsRaw = await fetchPaginatedWpContent(targetSite, "posts", 50, fetchImpl).catch(() => []);
     const existingPostBySlug = new Map<string, number>();
     for (const ep of existingPostsRaw) {
       if (typeof ep.slug === "string" && typeof ep.id === "number") {

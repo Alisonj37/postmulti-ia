@@ -397,7 +397,9 @@ export default function VideoEditorPro() {
         const data = await res.json();
         if (data.status === "done" && data.videoUrl) {
           setResultUrl(data.videoUrl);
-          toast.success("Edição finalizada com sucesso! 🚀");
+          setSelectedClipId(null);
+          setSelectedChipId(null);
+          toast.success("Vídeo renderizado com sucesso! Botão de download liberado. 🚀");
           return;
         }
         if (data.status === "error") {
@@ -417,14 +419,47 @@ export default function VideoEditorPro() {
     toast.error("Tempo limite de 10 minutos atingido no processamento.", { duration: 14000 });
   };
 
+  const handleDownloadResult = async () => {
+    if (!resultUrl) return;
+    toast.loading("Iniciando download do vídeo...", { id: "download-video" });
+    try {
+      const res = await fetch(resultUrl);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const safeProject = projectName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "video-final";
+      a.download = `${safeProject}.mp4`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      toast.success("Download do vídeo concluído com sucesso!", { id: "download-video" });
+    } catch {
+      const a = document.createElement("a");
+      a.href = resultUrl;
+      a.target = "_blank";
+      a.rel = "noreferrer";
+      a.download = "video-final.mp4";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      toast.success("Download iniciado!", { id: "download-video" });
+    }
+  };
+
   const handleRun = async () => {
-    if (!videoUrl) {
-      toast.error("Importe um vídeo primeiro.");
+    const effectiveVideoUrl = videoUrl || (clips.find((c) => c.type === "video")?.url ?? "");
+    if (!effectiveVideoUrl) {
+      toast.error("Importe ao menos um vídeo para começar.");
       return;
     }
     if (clips.length > 0 && clips[0].type !== "video") {
       toast.error("O primeiro clipe precisa ser um vídeo.");
       return;
+    }
+    if (!videoUrl && effectiveVideoUrl) {
+      setVideoUrl(effectiveVideoUrl);
     }
     const trimmed = trimStart > TRIM_EPSILON || trimEnd < duration - TRIM_EPSILON;
     const joinOps = buildClipJoinOperations(clips);
@@ -435,14 +470,14 @@ export default function VideoEditorPro() {
     setRunning(true);
     setResultUrl(null);
     setProgress(0);
-    setStep("Iniciando renderização FFmpeg...");
+    setStep(clips.length > 1 ? `Iniciando união de ${clips.length} clipes com FFmpeg...` : "Iniciando renderização FFmpeg...");
     try {
       const operations: Record<string, unknown>[] = [];
       if (trimmed) operations.push({ type: "trim", start: trimStart, end: trimEnd });
       operations.push(...joinOps);
       operations.push(...buildOperationsPayload(chips));
 
-      const { data, error } = await invokeEdgeFunction<{ jobId?: string; error?: string }>("video-edit-run", { videoUrl, operations });
+      const { data, error } = await invokeEdgeFunction<{ jobId?: string; error?: string }>("video-edit-run", { videoUrl: effectiveVideoUrl, operations });
       if (error || !data?.jobId) throw new Error(data?.error || "Não consegui iniciar o job de edição");
       await pollStatus(data.jobId);
     } catch (err) {
@@ -596,15 +631,26 @@ export default function VideoEditorPro() {
             <span>{showInlineGuide ? "Ocultar Guia" : "Guia Passo a Passo"}</span>
           </button>
 
-          {videoUrl && (
+          {resultUrl && (
             <Button
-              onClick={handleRun}
+              onClick={() => void handleDownloadResult()}
+              size="sm"
+              className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold px-4 shadow-lg shadow-emerald-500/30 border-0 gap-1.5 animate-pulse"
+            >
+              <Download className="w-4 h-4 text-slate-950" />
+              <span>Baixar Vídeo (MP4)</span>
+            </Button>
+          )}
+
+          {(videoUrl || clips.length > 0) && (
+            <Button
+              onClick={() => void handleRun()}
               disabled={running}
               size="sm"
               className="bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-semibold px-4 shadow-lg shadow-cyan-500/25 border-0 gap-1.5"
             >
               {running ? <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-950" /> : <Wand2 className="w-3.5 h-3.5 text-slate-950" />}
-              {running ? "Exportando..." : "Exportar Vídeo"}
+              {running ? "Renderizando..." : clips.length > 1 ? "Juntar Clipes & Exportar" : "Exportar Vídeo"}
             </Button>
           )}
         </div>
@@ -801,6 +847,46 @@ export default function VideoEditorPro() {
                       </Button>
                     </div>
 
+                    {resultUrl && (
+                      <div className="p-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 space-y-2">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-semibold text-emerald-300 flex items-center gap-1.5">
+                            <Check className="w-4 h-4 text-emerald-400" /> Vídeo Unido Pronto!
+                          </span>
+                          <span className="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">MP4</span>
+                        </div>
+                        <Button
+                          onClick={() => void handleDownloadResult()}
+                          size="sm"
+                          className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold gap-1.5 h-8 text-xs shadow-md shadow-emerald-500/20"
+                        >
+                          <Download className="w-3.5 h-3.5" /> Baixar Vídeo Unido (MP4)
+                        </Button>
+                      </div>
+                    )}
+
+                    {clips.length >= 2 && !resultUrl && (
+                      <div className="p-3 rounded-xl border border-cyan-500/30 bg-cyan-500/10 space-y-2">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-semibold text-cyan-300 flex items-center gap-1.5">
+                            <Film className="w-3.5 h-3.5" /> {clips.length} clipes na fila de união
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400">
+                          Todos os clipes abaixo serão emendados em sequência com as transições configuradas.
+                        </p>
+                        <Button
+                          onClick={() => void handleRun()}
+                          disabled={running}
+                          size="sm"
+                          className="w-full bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 font-semibold gap-1.5 h-8 text-xs shadow-md shadow-cyan-500/20"
+                        >
+                          {running ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Wand2 className="w-3.5 h-3.5" />}
+                          {running ? "Juntando clipes..." : "Juntar Clipes & Gerar Vídeo"}
+                        </Button>
+                      </div>
+                    )}
+
                     <ClipStrip clips={clips} onChange={setClips} />
                   </div>
                 )}
@@ -935,6 +1021,38 @@ export default function VideoEditorPro() {
 
             {/* 2. Center Monitor: Preview Canvas & Safe Zones (6 cols on desktop) */}
             <div className="lg:col-span-6 bg-[#07090E] flex flex-col min-h-0 relative">
+              {resultUrl && (
+                <div className="mx-4 mt-3 p-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-300 shadow-lg shrink-0 z-10">
+                  <div className="flex items-center gap-2.5">
+                    <div className="w-8 h-8 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+                      <Check className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <p className="font-semibold text-emerald-200 text-sm">Vídeo renderizado com sucesso!</p>
+                      <p className="text-[11px] text-emerald-400/90">
+                        {clips.length > 1 ? `Todos os ${clips.length} clipes foram unidos em um único arquivo MP4 pronto para download.` : "Seu vídeo editado está pronto para salvar ou publicar."}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      onClick={() => void handleDownloadResult()}
+                      size="sm"
+                      className="bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold gap-1.5 h-9 px-4 shadow"
+                    >
+                      <Download className="w-4 h-4" /> Baixar Vídeo MP4
+                    </Button>
+                    <a
+                      href={resultUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-3 py-2 rounded-lg border border-emerald-500/40 bg-emerald-950/40 text-emerald-300 hover:bg-emerald-500/20 text-xs font-medium"
+                    >
+                      Abrir link
+                    </a>
+                  </div>
+                </div>
+              )}
               <div className="flex-1 flex items-center justify-center p-4 relative overflow-hidden">
                 {/* The Player Container matching the selected Aspect Ratio */}
                 <div
@@ -1102,6 +1220,41 @@ export default function VideoEditorPro() {
               </div>
 
               <div className="flex-1 p-4 overflow-y-auto space-y-4">
+                {/* Card de Vídeo Pronto e Download SEMPRE visível quando resultUrl existir */}
+                {resultUrl && (
+                  <div className="p-3.5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+                        <Check className="w-4 h-4 text-emerald-400" /> Vídeo Pronto para Baixar
+                      </span>
+                      <span className="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
+                        MP4
+                      </span>
+                    </div>
+
+                    <video src={resultUrl} controls className="w-full rounded-lg border border-emerald-500/30 bg-black max-h-40" />
+
+                    <div className="flex flex-col gap-2">
+                      <Button
+                        onClick={() => void handleDownloadResult()}
+                        size="sm"
+                        className="w-full bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold gap-1.5 h-10 text-xs shadow-md shadow-emerald-500/25"
+                      >
+                        <Download className="w-4 h-4 text-slate-950" /> Baixar Vídeo MP4 Agora
+                      </Button>
+                      <a
+                        href={resultUrl}
+                        download={`${projectName.toLowerCase().replace(/[^a-z0-9]+/g, "-") || "video-editado"}.mp4`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="w-full py-1.5 rounded-lg border border-slate-700 bg-slate-900 text-center text-xs text-slate-300 hover:text-white hover:border-slate-600 transition-colors"
+                      >
+                        Abrir link direto do arquivo
+                      </a>
+                    </div>
+                  </div>
+                )}
+
                 {selectedChip ? (
                   <OperationInspector draft={selectedChip} onChange={(patch) => updateChip(selectedChip.id, patch)} />
                 ) : selectedClip ? (
@@ -1187,26 +1340,7 @@ export default function VideoEditorPro() {
                   </div>
                 ) : (
                   <div className="space-y-4">
-                    {/* Rendered result video preview if ready */}
-                    {resultUrl ? (
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-semibold text-emerald-400 flex items-center gap-1">
-                            <Check className="w-3.5 h-3.5" /> Vídeo Pronto
-                          </span>
-                          <a
-                            href={resultUrl}
-                            download="video-editado.mp4"
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-xs text-cyan-400 hover:underline flex items-center gap-1"
-                          >
-                            <Download className="w-3 h-3" /> Baixar
-                          </a>
-                        </div>
-                        <video src={resultUrl} controls className="w-full rounded-lg border border-slate-800 bg-black max-h-48" />
-                      </div>
-                    ) : (
+                    {!resultUrl && (
                       <div className="p-4 rounded-xl border border-dashed border-slate-800 text-center space-y-2">
                         <Clapperboard className="w-8 h-8 text-slate-600 mx-auto" />
                         <p className="text-xs text-slate-400">
