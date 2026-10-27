@@ -124,6 +124,8 @@ export default function MotionCompositionPanel({
   disabled,
   revision,
   audioControls,
+  onRenderVideo,
+  renderingVideo,
 }: {
   input: Omit<MotionCompositionRequest, "prompt" | "assets" | "current">;
   current: MotionComposition | null;
@@ -135,6 +137,8 @@ export default function MotionCompositionPanel({
   disabled: boolean;
   revision: string;
   audioControls?: ReactNode;
+  onRenderVideo?: () => void;
+  renderingVideo?: boolean;
 }) {
   const { idioma } = useIdioma();
   const en = idioma === "en";
@@ -352,7 +356,7 @@ export default function MotionCompositionPanel({
           <div className="flex items-center gap-2">
             <span className="inline-block h-2 w-2 rounded-full bg-cyan-400" />
             <h2 className="font-bold text-sm text-slate-100">
-              {label("Motion Designer — criar por prompt", "Motion Designer — create from a prompt")}
+              {label("Motion Designer Graphic — criar por prompt", "Motion Designer Graphic — create from a prompt")}
             </h2>
           </div>
           <p className="mt-1 text-xs text-slate-400">
@@ -459,12 +463,6 @@ export default function MotionCompositionPanel({
             </div>
           </div>
         </div>
-        <p className="text-[11px] text-slate-400">
-          {label(
-            "De 2 a 60 segundos por motion. Digite qualquer valor ou toque em um atalho rápido acima.",
-            "2–60 seconds per motion. Type any value or tap a quick preset above.",
-          )}
-        </p>
 
         {/* Seção 1: Fotos Pessoais & Vídeos Prontos com Controle de Posição */}
         <div className="rounded-xl border border-slate-800/90 bg-[#070A12]/90 p-3 space-y-2.5">
@@ -629,19 +627,15 @@ export default function MotionCompositionPanel({
               ))}
             </div>
           )}
-
-          <p className="text-[11px] text-slate-400">
-            {label(
-              "Os vídeos entram na composição sem o áudio original. Adicione voz e música abaixo.",
-              "Videos are included without their original audio. Add voice and music below.",
-            )}
-          </p>
         </div>
 
         {/* Seção 2: Cores, Cenas e Estilo Visual Realista */}
-        <details className="rounded-xl border border-slate-800/90 bg-[#070A12]/80 p-3" open>
-          <summary className="cursor-pointer text-xs font-bold uppercase tracking-wider text-slate-200">
-            {label("2. Cores, cenas e movimento", "2. Colors, scenes and motion")}
+        <details className="rounded-xl border border-slate-800/90 bg-[#070A12]/80 p-3">
+          <summary className="cursor-pointer text-xs font-bold uppercase tracking-wider text-slate-200 flex items-center justify-between">
+            <span>{label("2. Cores, cenas e movimento", "2. Colors, scenes and motion")}</span>
+            <span className="font-mono text-[10px] text-cyan-400">
+              {visual.sceneCount} {visual.sceneCount === 1 ? label("cena", "scene") : label("cenas", "scenes")}
+            </span>
           </summary>
           <div className="mt-3 space-y-3">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
@@ -811,57 +805,66 @@ export default function MotionCompositionPanel({
         </details>
 
         {/* Seção 3: Diretor de Posição & Layout + Modelos Prontos */}
-        <div className="space-y-2 rounded-xl border border-slate-800/90 bg-[#070A12]/80 p-3">
-          <p className="text-xs font-bold text-slate-200">
+        <details className="rounded-xl border border-slate-800/90 bg-[#070A12]/80 p-3">
+          <summary className="cursor-pointer text-xs font-bold text-slate-200">
             {label("3. Modelos Prontos & Diretor de Posições", "3. Ready Templates & Position Director")}
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            {examples.map(([pt, english, prompt]) => (
-              <button
-                type="button"
-                key={pt}
-                className={`${button} text-left whitespace-normal break-words`}
-                onClick={() => patch({ prompt })}
-              >
-                {label(pt, english)}
-              </button>
-            ))}
+          </summary>
+          <div className="mt-3 space-y-2">
+            <div className="flex flex-wrap gap-1.5">
+              {examples.map(([pt, english, prompt]) => (
+                <button
+                  type="button"
+                  key={pt}
+                  className={`${button} text-left whitespace-normal break-words`}
+                  onClick={() => patch({ prompt })}
+                >
+                  {label(pt, english)}
+                </button>
+              ))}
+            </div>
+            <p className="pt-1 text-[11px] font-medium text-cyan-300">
+              {label(
+                "Comandos rápidos de posição e design (clique para adicionar ao seu prompt):",
+                "Quick position & design commands (click to append to your prompt):",
+              )}
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {directorDirectives.map(([pt, english, directive]) => (
+                <button
+                  type="button"
+                  key={pt}
+                  className="rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-left whitespace-normal break-words text-[11px] font-medium text-cyan-200 hover:bg-cyan-500/20 transition-colors"
+                  onClick={() => appendDirective(directive)}
+                >
+                  + {label(pt, english)}
+                </button>
+              ))}
+            </div>
           </div>
-          <p className="pt-1 text-[11px] font-medium text-cyan-300">
-            {label(
-              "Comandos rápidos de posição e design (clique para adicionar ao seu prompt):",
-              "Quick position & design commands (click to append to your prompt):",
-            )}
-          </p>
-          <div className="flex flex-wrap gap-1.5">
-            {directorDirectives.map(([pt, english, directive]) => (
-              <button
-                type="button"
-                key={pt}
-                className="rounded-md border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-left whitespace-normal break-words text-[11px] font-medium text-cyan-200 hover:bg-cyan-500/20 transition-colors"
-                onClick={() => appendDirective(directive)}
-              >
-                + {label(pt, english)}
-              </button>
-            ))}
-          </div>
-        </div>
+        </details>
 
         {/* Seção 4: Biblioteca Motion Presets (Drag & Drop direto nos elementos) */}
-        <MotionPresetsSidebar
-          current={current}
-          input={input}
-          aspectRatio={aspectRatio}
-          durationSeconds={durationSeconds}
-          visual={visual}
-          assets={draft.assets}
-          prompt={draft.prompt}
-          disabled={busy || uploading || disabled}
-          onApplyPresetResult={(result, feedbackMessage) => {
-            onApply(result);
-            setMessage(feedbackMessage);
-          }}
-        />
+        <details className="rounded-xl border border-slate-800/90 bg-[#070A12]/80 p-3">
+          <summary className="cursor-pointer text-xs font-bold text-slate-200">
+            {label("4. Biblioteca de Efeitos Motion Presets", "4. Motion Presets Library")}
+          </summary>
+          <div className="mt-3">
+            <MotionPresetsSidebar
+              current={current}
+              input={input}
+              aspectRatio={aspectRatio}
+              durationSeconds={durationSeconds}
+              visual={visual}
+              assets={draft.assets}
+              prompt={draft.prompt}
+              disabled={busy || uploading || disabled}
+              onApplyPresetResult={(result, feedbackMessage) => {
+                onApply(result);
+                setMessage(feedbackMessage);
+              }}
+            />
+          </div>
+        </details>
 
         <label className="block space-y-1 text-xs text-slate-200">
           <span className="font-semibold">
@@ -872,7 +875,7 @@ export default function MotionCompositionPanel({
           </span>
           <textarea
             className={control}
-            rows={5}
+            rows={4}
             maxLength={MAX_MOTION_PROMPT}
             value={draft.prompt}
             onChange={(e) => patch({ prompt: e.target.value })}
@@ -932,6 +935,19 @@ export default function MotionCompositionPanel({
             </button>
           )}
         </div>
+
+        {current && onRenderVideo && (
+          <button
+            type="button"
+            disabled={renderingVideo}
+            onClick={onRenderVideo}
+            className="w-full rounded-lg border border-emerald-500/50 bg-emerald-500/20 hover:bg-emerald-500/30 px-3 py-2.5 text-xs font-bold text-emerald-200 shadow-sm transition-colors disabled:opacity-40"
+          >
+            {renderingVideo
+              ? label("Renderizando vídeo Motion (MP4)…", "Rendering Motion video (MP4)…")
+              : label("Renderizar e Baixar Vídeo Motion (MP4)", "Render & Download Motion Video (MP4)")}
+          </button>
+        )}
       </fieldset>
 
       {audioControls}

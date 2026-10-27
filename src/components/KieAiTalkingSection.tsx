@@ -20,6 +20,7 @@ import { apiFetch } from "@/lib/apiClient";
 import { uploadMedia } from "@/services/lateService";
 import { dataUrlToBlob } from "@/lib/dataUrl";
 import VideoActions from "@/components/VideoActions";
+import { rememberMedia } from "@/services/mediaLibraryService";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import type { ChaveDeTexto } from "@/lib/i18n";
 
@@ -97,15 +98,15 @@ export default function KieAiTalkingSection() {
     if (resumingRef.current) return;
     resumingRef.current = true;
     void listKieGenerations().then(async (jobs) => {
-      const previous = jobs.find((job) => job.kind === "talking" && job.status === "completed" && job.url);
-      if (previous?.url) setResultUrl(previous.url);
       const pending = jobs.find((job) => job.kind === "talking" && ["queued", "processing"].includes(job.status));
       if (!pending) return;
       setActiveJob(pending);
       setGenerating(true);
       try {
         const url = await resumeKieGeneration(pending, setActiveJob);
+        rememberMedia([{ url, kind: "video", title: pending.prompt?.slice(0, 80) || "Talking Object", source: "kie-talking" }]);
         setResultUrl(url);
+        setPrompt("");
         toast.success(t("estudio.retomadaConcluida"));
       } catch (err) {
         setError(err instanceof Error ? err.message : t("estudio.falando.erroRetomar"));
@@ -196,6 +197,10 @@ export default function KieAiTalkingSection() {
         { imageUrl: imgSrc, audioUrl: audSrc, prompt: prompt.trim() || undefined },
         setActiveJob,
       );
+      rememberMedia([{ url, kind: "video", title: (prompt.trim() || objectDesc.trim() || speechText.trim() || "Talking Object").slice(0, 80), source: "kie-talking" }]);
+      setPrompt("");
+      setSpeechText("");
+      setObjectDesc("");
       setResultUrl(url);
       toast.success(t("estudio.falando.pronto"));
     } catch (err) {
@@ -455,10 +460,20 @@ export default function KieAiTalkingSection() {
       {/* Result */}
       {resultUrl && (
         <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-emerald-400 font-medium">Salvo automaticamente na Biblioteca</span>
+            <button
+              type="button"
+              onClick={() => setResultUrl(null)}
+              className="text-xs text-muted-foreground hover:text-foreground underline"
+            >
+              Limpar da tela
+            </button>
+          </div>
           <div className="aspect-square rounded-lg overflow-hidden border border-border bg-black">
             <video src={resultUrl} controls className="w-full h-full object-contain" />
           </div>
-          <VideoActions videoUrl={resultUrl} />
+          <VideoActions videoUrl={resultUrl} onDone={() => setResultUrl(null)} />
         </div>
       )}
     </div>

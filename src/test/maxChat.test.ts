@@ -1,8 +1,11 @@
 import { describe, it, expect } from "vitest";
 import {
   MAX_CONVERSATIONS,
+  MAX_GEMS,
+  buildMaxBrainSystemPrompt,
   closeDanglingToolCalls,
   conversationKey,
+  getMaxGem,
   newConversation,
   recoverIfStale,
   STALE_MS,
@@ -261,3 +264,37 @@ describe("estado 'parado'", () => {
     expect(summarize(c).status).toBe("stopped");
   });
 });
+
+describe("MAX Brain 4D & Gems", () => {
+  it("disponibiliza 5 Gems especializados com missões prontas", () => {
+    expect(MAX_GEMS).toHaveLength(5);
+    const ids = MAX_GEMS.map((g) => g.id);
+    expect(ids).toEqual(["brain", "researcher", "planner", "reviewer", "creative"]);
+    for (const gem of MAX_GEMS) {
+      expect(gem.starterPrompts.length).toBeGreaterThanOrEqual(3);
+      expect(gem.capabilities.length).toBeGreaterThanOrEqual(4);
+    }
+  });
+
+  it("getMaxGem retorna o Gem correto ou cai no brain por padrão", () => {
+    expect(getMaxGem("planner").name).toContain("Planejador");
+    expect(getMaxGem("invalid_id").id).toBe("brain");
+    expect(getMaxGem(undefined).id).toBe("brain");
+  });
+
+  it("buildMaxBrainSystemPrompt injeta os 4 pilares cognitivos (Pesquisar, Pensar, Planejar, Revisar)", () => {
+    const autoPrompt = buildMaxBrainSystemPrompt("BASE_PROMPT", "brain", "auto");
+    expect(autoPrompt).toContain("BASE_PROMPT");
+    expect(autoPrompt).toContain("Max Brain 4D");
+    expect(autoPrompt).toContain("PESQUISAR → PENSAR → PLANEJAR → REVISAR");
+    expect(autoPrompt).toContain("Pesquisa & Fatos");
+    expect(autoPrompt).toContain("Raciocínio & Diagnóstico");
+    expect(autoPrompt).toContain("Plano & Entrega Pronta");
+    expect(autoPrompt).toContain("Revisão de Qualidade");
+
+    const researchPrompt = buildMaxBrainSystemPrompt("BASE_PROMPT", "researcher", "research");
+    expect(researchPrompt).toContain("Gem Pesquisador Pro");
+    expect(researchPrompt).toContain("PESQUISA PROFUNDA");
+  });
+});
+

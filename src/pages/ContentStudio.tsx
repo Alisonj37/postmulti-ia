@@ -900,13 +900,73 @@ export default function ContentStudio() {
     }
   };
 
+  const [subAbaCriar, setSubAbaCriar] = useState<"redacao" | "auxiliares" | "midia_artigo">("redacao");
+  const [subAbaMassa, setSubAbaMassa] = useState<"automacao" | "lote">("automacao");
+  const [subAbaSeo, setSubAbaSeo] = useState<"estrategia" | "tecnico" | "gsc">("estrategia");
+  const [subAbaMidia, setSubAbaMidia] = useState<"central" | "recuperacao">("central");
+  const [subAbaOperacoes, setSubAbaOperacoes] = useState<"clone_ops" | "sites_wp" | "estatisticas">("clone_ops");
+
   return (
-    <div className="p-4 sm:p-6 space-y-5 max-w-5xl">
+    <div className="p-4 sm:p-6 space-y-5 max-w-6xl mx-auto">
       <CabecalhoDaPagina
         titulo="Content Studio"
         subtitulo={t("cs.subtitulo")}
         Icone={Store}
       />
+
+      {/* Faixa de Resumo Profissional do Estúdio */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <button
+          type="button"
+          onClick={() => {
+            setAba("operacoes");
+            setSubAbaOperacoes("sites_wp");
+            setSitesOpen(true);
+          }}
+          className="flex items-center justify-between rounded-xl border border-border/80 bg-card/60 px-4 py-3 text-left hover:border-primary/50 transition"
+        >
+          <div className="min-w-0">
+            <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">WordPress Conectados</span>
+            <span className="text-sm font-semibold text-foreground truncate">
+              {t("cs.sitesWordpress", { quantos: sites.length })}
+            </span>
+          </div>
+          <Globe className="w-4 h-4 text-primary shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setAba("criar");
+            setSubAbaCriar("redacao");
+            setMode("review");
+            setCatalogOpen(true);
+          }}
+          className="flex items-center justify-between rounded-xl border border-border/80 bg-card/60 px-4 py-3 text-left hover:border-primary/50 transition"
+        >
+          <div className="min-w-0">
+            <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">Catálogo Monetizado</span>
+            <span className="text-sm font-semibold text-foreground truncate">
+              {t("cs.meusLinks", { quantos: catalog.length })}
+            </span>
+          </div>
+          <Link2 className="w-4 h-4 text-primary shrink-0" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate("/settings")}
+          className="flex items-center justify-between rounded-xl border border-border/80 bg-card/60 px-4 py-3 text-left hover:border-primary/50 transition"
+        >
+          <div className="min-w-0">
+            <span className="block text-[10px] uppercase tracking-wider text-muted-foreground">Motor Editorial &amp; Cache</span>
+            <span className="text-sm font-semibold text-emerald-400 truncate">
+              Score {prioritizationPreview.intent.score}/100 · Cache {prioritizationPolicy.cacheEnabled ? "ON" : "OFF"}
+            </span>
+          </div>
+          <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
+        </button>
+      </div>
 
       <Tabs value={aba} onValueChange={setAba} className="space-y-5">
         <TabsList className="grid h-auto w-full grid-cols-2 gap-2 bg-transparent p-0 lg:grid-cols-6">
@@ -925,816 +985,1028 @@ export default function ContentStudio() {
           ))}
         </TabsList>
 
-        <TabsContent value="massa" className="mt-0 space-y-5">
-          <ContentAutomationPanel sites={sites} />
-          <ContentBatchPanel sites={sites} />
+        <TabsContent value="massa" className="mt-0 space-y-4">
+          <div className="flex flex-wrap gap-2 rounded-xl border border-border bg-card/60 p-2">
+            <button
+              type="button"
+              onClick={() => setSubAbaMassa("automacao")}
+              className={`flex-1 min-w-[180px] rounded-lg px-3.5 py-2 text-xs font-semibold transition text-left ${
+                subAbaMassa === "automacao"
+                  ? "bg-primary/15 text-foreground border border-primary/50"
+                  : "text-muted-foreground hover:text-foreground border border-transparent"
+              }`}
+            >
+              ⚡ Automação Contínua (Piloto Automático)
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubAbaMassa("lote")}
+              className={`flex-1 min-w-[180px] rounded-lg px-3.5 py-2 text-xs font-semibold transition text-left ${
+                subAbaMassa === "lote"
+                  ? "bg-primary/15 text-foreground border border-primary/50"
+                  : "text-muted-foreground hover:text-foreground border border-transparent"
+              }`}
+            >
+              📚 Produção em Lote (Fila de Títulos)
+            </button>
+          </div>
+
+          {subAbaMassa === "automacao" ? (
+            <ContentAutomationPanel sites={sites} />
+          ) : (
+            <ContentBatchPanel sites={sites} />
+          )}
         </TabsContent>
 
-        <TabsContent value="seo" className="mt-0 space-y-5">
-          <ContentStrategyPanel sites={sites} modelId={modelId} />
-          <ContentTechnicalSeoPanel sites={sites} />
-          <SearchConsolePanel />
+        <TabsContent value="seo" className="mt-0 space-y-4">
+          <div className="flex flex-wrap gap-2 rounded-xl border border-border bg-card/60 p-2">
+            <button
+              type="button"
+              onClick={() => setSubAbaSeo("estrategia")}
+              className={`flex-1 min-w-[160px] rounded-lg px-3.5 py-2 text-xs font-semibold transition text-left ${
+                subAbaSeo === "estrategia"
+                  ? "bg-primary/15 text-foreground border border-primary/50"
+                  : "text-muted-foreground hover:text-foreground border border-transparent"
+              }`}
+            >
+              🧭 Estratégia &amp; Pauta IA
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubAbaSeo("tecnico")}
+              className={`flex-1 min-w-[160px] rounded-lg px-3.5 py-2 text-xs font-semibold transition text-left ${
+                subAbaSeo === "tecnico"
+                  ? "bg-primary/15 text-foreground border border-primary/50"
+                  : "text-muted-foreground hover:text-foreground border border-transparent"
+              }`}
+            >
+              🛠️ Auditoria &amp; SEO Técnico
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubAbaSeo("gsc")}
+              className={`flex-1 min-w-[160px] rounded-lg px-3.5 py-2 text-xs font-semibold transition text-left ${
+                subAbaSeo === "gsc"
+                  ? "bg-primary/15 text-foreground border border-primary/50"
+                  : "text-muted-foreground hover:text-foreground border border-transparent"
+              }`}
+            >
+              📈 Google Search Console
+            </button>
+          </div>
+
+          {subAbaSeo === "estrategia" && <ContentStrategyPanel sites={sites} modelId={modelId} />}
+          {subAbaSeo === "tecnico" && <ContentTechnicalSeoPanel sites={sites} />}
+          {subAbaSeo === "gsc" && <SearchConsolePanel />}
         </TabsContent>
 
-        <TabsContent value="midia" className="mt-0 space-y-5">
-          <ContentMediaCenterPanel sites={sites} modelId={modelId} />
-          <ContentImageRecoveryPanel sites={sites} />
+        <TabsContent value="midia" className="mt-0 space-y-4">
+          <div className="flex flex-wrap gap-2 rounded-xl border border-border bg-card/60 p-2">
+            <button
+              type="button"
+              onClick={() => setSubAbaMidia("central")}
+              className={`flex-1 min-w-[180px] rounded-lg px-3.5 py-2 text-xs font-semibold transition text-left ${
+                subAbaMidia === "central"
+                  ? "bg-primary/15 text-foreground border border-primary/50"
+                  : "text-muted-foreground hover:text-foreground border border-transparent"
+              }`}
+            >
+              🎨 Central de Mídia &amp; Web Stories
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubAbaMidia("recuperacao")}
+              className={`flex-1 min-w-[180px] rounded-lg px-3.5 py-2 text-xs font-semibold transition text-left ${
+                subAbaMidia === "recuperacao"
+                  ? "bg-primary/15 text-foreground border border-primary/50"
+                  : "text-muted-foreground hover:text-foreground border border-transparent"
+              }`}
+            >
+              🩹 Recuperação de Imagens nos Posts
+            </button>
+          </div>
+
+          {subAbaMidia === "central" ? (
+            <ContentMediaCenterPanel sites={sites} modelId={modelId} />
+          ) : (
+            <ContentImageRecoveryPanel sites={sites} />
+          )}
         </TabsContent>
 
         <TabsContent value="artigos" className="mt-0 space-y-5">
           <ArtigosPublicadosPanel />
         </TabsContent>
 
-        <TabsContent value="operacoes" className="mt-0 space-y-5">
-          <ContentOperationsPanel sites={sites} />
-
-      {/* ── Sites WordPress */}
-      <Collapsible open={sitesOpen} onOpenChange={setSitesOpen}>
-        <CollapsibleTrigger asChild>
-          <Button variant="outline" size="sm" className="gap-2 text-xs">
-            <Globe className="w-4 h-4 text-primary" />
-            {t("cs.sitesWordpress", { quantos: sites.length })}
-            <ChevronDown className={`w-4 h-4 transition-transform ${sitesOpen ? "rotate-180" : ""}`} />
-          </Button>
-        </CollapsibleTrigger>
-        <CollapsibleContent className="mt-2">
-          <div className="glass rounded-xl p-4 space-y-3">
-            {sites.map((s) => (
-              <div key={s.id} className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-border">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-foreground truncate">{s.label}</p>
-                  <p className="text-[11px] text-muted-foreground truncate">{s.baseUrl} · {s.username}</p>
-                </div>
-                <div className="flex gap-1 shrink-0">
-                  <Button size="sm" variant="outline" disabled={testingSite} onClick={() => handleTestSite(s.id)}>
-                    {testingSite ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={async () => {
-                      await deleteSite(s.id);
-                      toast.success(t("cs.siteRemovido"));
-                      loadSites();
-                    }}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </Button>
-                </div>
-              </div>
-            ))}
-
-            {showSiteForm ? (
-              <div className="rounded-lg border border-border p-3 space-y-2">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  <div>
-                    <Label className="text-xs">{t("cs.nome")}</Label>
-                    <Input value={siteForm.label} onChange={(e) => setSiteForm({ ...siteForm, label: e.target.value })} placeholder={t("cs.exemploBlog")} className="text-sm bg-accent/20 border-border" />
-                  </div>
-                  <div>
-                    <Label className="text-xs">{t("cs.endereco")}</Label>
-                    <Input value={siteForm.baseUrl} onChange={(e) => setSiteForm({ ...siteForm, baseUrl: e.target.value })} placeholder="https://meusite.com.br" className="text-sm bg-accent/20 border-border" />
-                  </div>
-                  <div>
-                    <Label className="text-xs">{t("cs.usuarioWp")}</Label>
-                    <Input value={siteForm.username} onChange={(e) => setSiteForm({ ...siteForm, username: e.target.value })} placeholder="admin" className="text-sm bg-accent/20 border-border" />
-                  </div>
-                  <div>
-                    <Label className="text-xs">{t("cs.senhaApp")}</Label>
-                    <Input type="password" value={siteForm.appPassword} onChange={(e) => setSiteForm({ ...siteForm, appPassword: e.target.value })} placeholder="abcd EFGH ijkl MNOP" className="text-sm bg-accent/20 border-border" />
-                  </div>
-                </div>
-                <p className="text-[11px] text-muted-foreground flex gap-1.5">
-                  <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-blue-400" />
-                  <Destacado texto={t("cs.ajudaSenhaApp")} />
-                </p>
-                <div className="flex gap-2">
-                  <Button size="sm" onClick={handleSaveSite} disabled={savingSite} className="gap-2">
-                    {savingSite ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                    {t("cs.salvarSite")}
-                  </Button>
-                  <Button size="sm" variant="outline" onClick={() => { setShowSiteForm(false); setSiteForm(emptySite); }}>
-                    {t("comum.cancelar")}
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <Button size="sm" variant="outline" className="gap-1" onClick={() => setShowSiteForm(true)}>
-                <Plus className="w-4 h-4" /> {t("cs.adicionarSite")}
-              </Button>
-            )}
+        <TabsContent value="operacoes" className="mt-0 space-y-4">
+          <div className="flex flex-wrap gap-2 rounded-xl border border-border bg-card/60 p-2">
+            <button
+              type="button"
+              onClick={() => setSubAbaOperacoes("clone_ops")}
+              className={`flex-1 min-w-[170px] rounded-lg px-3.5 py-2 text-xs font-semibold transition text-left ${
+                subAbaOperacoes === "clone_ops"
+                  ? "bg-primary/15 text-foreground border border-primary/50"
+                  : "text-muted-foreground hover:text-foreground border border-transparent"
+              }`}
+            >
+              🛡️ Backup, Clone &amp; Operações WP
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSubAbaOperacoes("sites_wp");
+                setSitesOpen(true);
+                setConfigOpen(true);
+              }}
+              className={`flex-1 min-w-[170px] rounded-lg px-3.5 py-2 text-xs font-semibold transition text-left ${
+                subAbaOperacoes === "sites_wp"
+                  ? "bg-primary/15 text-foreground border border-primary/50"
+                  : "text-muted-foreground hover:text-foreground border border-transparent"
+              }`}
+            >
+              🌐 Sites WordPress &amp; Afiliados ({sites.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSubAbaOperacoes("estatisticas");
+                setStatsOpen(true);
+                loadStats();
+              }}
+              className={`flex-1 min-w-[170px] rounded-lg px-3.5 py-2 text-xs font-semibold transition text-left ${
+                subAbaOperacoes === "estatisticas"
+                  ? "bg-primary/15 text-foreground border border-primary/50"
+                  : "text-muted-foreground hover:text-foreground border border-transparent"
+              }`}
+            >
+              📊 Desempenho &amp; Cliques nos Links
+            </button>
           </div>
-        </CollapsibleContent>
-      </Collapsible>
 
-      {/* ── Configuração de afiliado */}
-      <Collapsible open={configOpen} onOpenChange={setConfigOpen}>
-        <CollapsibleTrigger asChild>
-          <Button variant="outline" size="sm" className="gap-2 text-xs">
-            <Link2 className="w-4 h-4 text-primary" />
-            {t("cs.configAfiliado")}
-            <ChevronDown className={`w-4 h-4 transition-transform ${configOpen ? "rotate-180" : ""}`} />
-          </Button>
-        </CollapsibleTrigger>
-        <CollapsibleContent className="mt-2">
-          <div className="glass rounded-xl p-4 space-y-3">
-            <div>
-              <Label className="text-xs">{t("cs.tagAmazon")}</Label>
-              <Input value={amazonTag} onChange={(e) => setAmazonTag(e.target.value)} placeholder="seusite-20" className="text-sm bg-accent/20 border-border" />
-            </div>
-            <div>
-              <Label className="text-xs">{t("cs.textoDivulgacao")}</Label>
-              <Textarea
-                value={disclosure}
-                onChange={(e) => setDisclosure(e.target.value)}
-                placeholder={DEFAULT_DISCLOSURE}
-                className="min-h-[70px] text-sm bg-accent/20 border-border"
-              />
-              <p className="text-[11px] text-muted-foreground mt-1">
-                {t("cs.ajudaDivulgacao")}
-              </p>
-            </div>
-            <div className="rounded-lg border border-border/60 p-2.5">
-              <p className="text-xs font-medium text-foreground mb-1">{t("cs.mercadoLivre")}</p>
-              <p className="text-[11px] text-muted-foreground">
-                <Destacado texto={t("cs.ajudaMercadoLivre")} />
-              </p>
-            </div>
-            <Button size="sm" onClick={saveConfig} disabled={savingConfig} className="gap-2">
-              {savingConfig ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-              {t("cs.salvarConfig")}
-            </Button>
-          </div>
-        </CollapsibleContent>
-      </Collapsible>
+          {subAbaOperacoes === "clone_ops" && <ContentOperationsPanel sites={sites} />}
 
-      {/* ── Desempenho dos links */}
-      <Collapsible
-        open={statsOpen}
-        onOpenChange={(open) => {
-          setStatsOpen(open);
-          if (open) loadStats();
-        }}
-      >
-        <CollapsibleTrigger asChild>
-          <Button variant="outline" size="sm" className="gap-2 text-xs">
-            <BarChart3 className="w-4 h-4 text-primary" />
-            {t("cs.desempenhoLinks")}
-            <ChevronDown className={`w-4 h-4 transition-transform ${statsOpen ? "rotate-180" : ""}`} />
-          </Button>
-        </CollapsibleTrigger>
-        <CollapsibleContent className="mt-2">
-          <div className="glass rounded-xl p-4 space-y-3">
-            {!stats ? (
-              <p className="text-xs text-muted-foreground">{t("comum.carregando")}</p>
-            ) : stats.summary.totalClicks === 0 ? (
-              <p className="text-xs text-muted-foreground">
-                {t("cs.semCliquesAinda")}
-              </p>
-            ) : (
-              <>
-                <div className="flex flex-wrap gap-4">
-                  <div>
-                    <p className="text-2xl font-bold text-foreground">{stats.summary.totalClicks}</p>
-                    <p className="text-[11px] text-muted-foreground">{t("cs.cliquesTotal")}</p>
-                  </div>
-                  <div>
-                    <p className="text-2xl font-bold text-foreground">{stats.summary.clicksLast30Days}</p>
-                    <p className="text-[11px] text-muted-foreground">{t("cs.ultimos30")}</p>
-                  </div>
-                  <div>
-                    <p className="text-2xl font-bold text-foreground">{stats.totalPublicados}</p>
-                    <p className="text-[11px] text-muted-foreground">{t("cs.artigosPublicados")}</p>
-                  </div>
-                </div>
+          {subAbaOperacoes === "sites_wp" && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+              {/* ── Sites WordPress */}
+              <Collapsible open={sitesOpen} onOpenChange={setSitesOpen} className="space-y-2">
+                <CollapsibleTrigger asChild>
+                  <Button variant="outline" size="sm" className="w-full justify-between gap-2 text-xs h-9">
+                    <span className="flex items-center gap-2">
+                      <Globe className="w-4 h-4 text-primary" />
+                      {t("cs.sitesWordpress", { quantos: sites.length })}
+                    </span>
+                    <ChevronDown className={`w-4 h-4 transition-transform ${sitesOpen ? "rotate-180" : ""}`} />
+                  </Button>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <div className="glass rounded-xl p-4 space-y-3">
+                    {sites.map((s) => (
+                      <div key={s.id} className="flex items-center justify-between gap-2 p-2.5 rounded-lg border border-border">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-foreground truncate">{s.label}</p>
+                          <p className="text-[11px] text-muted-foreground truncate">{s.baseUrl} · {s.username}</p>
+                        </div>
+                        <div className="flex gap-1 shrink-0">
+                          <Button size="sm" variant="outline" disabled={testingSite} onClick={() => handleTestSite(s.id)}>
+                            {testingSite ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={async () => {
+                              await deleteSite(s.id);
+                              toast.success(t("cs.siteRemovido"));
+                              loadSites();
+                            }}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
 
-                {stats.summary.byProduct.length > 0 && (
-                  <div>
-                    <p className="text-xs font-medium text-foreground mb-1">{t("cs.produtosMaisClique")}</p>
-                    {stats.summary.byProduct.slice(0, 5).map((p) => (
-                      <p key={`${p.marketplace}:${p.productId}`} className="text-[11px] text-muted-foreground">
-                        {p.productId} {p.marketplace ? `· ${p.marketplace}` : ""} — {p.clicks}
+                    {showSiteForm ? (
+                      <div className="rounded-lg border border-border p-3 space-y-2">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                          <div>
+                            <Label className="text-xs">{t("cs.nome")}</Label>
+                            <Input value={siteForm.label} onChange={(e) => setSiteForm({ ...siteForm, label: e.target.value })} placeholder={t("cs.exemploBlog")} className="text-sm bg-accent/20 border-border" />
+                          </div>
+                          <div>
+                            <Label className="text-xs">{t("cs.endereco")}</Label>
+                            <Input value={siteForm.baseUrl} onChange={(e) => setSiteForm({ ...siteForm, baseUrl: e.target.value })} placeholder="https://meusite.com.br" className="text-sm bg-accent/20 border-border" />
+                          </div>
+                          <div>
+                            <Label className="text-xs">{t("cs.usuarioWp")}</Label>
+                            <Input value={siteForm.username} onChange={(e) => setSiteForm({ ...siteForm, username: e.target.value })} placeholder="admin" className="text-sm bg-accent/20 border-border" />
+                          </div>
+                          <div>
+                            <Label className="text-xs">{t("cs.senhaApp")}</Label>
+                            <Input type="password" value={siteForm.appPassword} onChange={(e) => setSiteForm({ ...siteForm, appPassword: e.target.value })} placeholder="abcd EFGH ijkl MNOP" className="text-sm bg-accent/20 border-border" />
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground flex gap-1.5">
+                          <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-blue-400" />
+                          <Destacado texto={t("cs.ajudaSenhaApp")} />
+                        </p>
+                        <div className="flex gap-2">
+                          <Button size="sm" onClick={handleSaveSite} disabled={savingSite} className="gap-2">
+                            {savingSite ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                            {t("cs.salvarSite")}
+                          </Button>
+                          <Button size="sm" variant="outline" onClick={() => { setShowSiteForm(false); setSiteForm(emptySite); }}>
+                            {t("comum.cancelar")}
+                          </Button>
+                        </div>
+                      </div>
+                    ) : (
+                      <Button size="sm" variant="outline" className="gap-1" onClick={() => setShowSiteForm(true)}>
+                        <Plus className="w-4 h-4" /> {t("cs.adicionarSite")}
+                      </Button>
+                    )}
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
+
+              {/* ── Configuração de afiliado */}
+              <Collapsible open={configOpen} onOpenChange={setConfigOpen} className="space-y-2">
+                <CollapsibleTrigger asChild>
+                  <Button variant="outline" size="sm" className="w-full justify-between gap-2 text-xs h-9">
+                    <span className="flex items-center gap-2">
+                      <Link2 className="w-4 h-4 text-primary" />
+                      {t("cs.configAfiliado")}
+                    </span>
+                    <ChevronDown className={`w-4 h-4 transition-transform ${configOpen ? "rotate-180" : ""}`} />
+                  </Button>
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <div className="glass rounded-xl p-4 space-y-3">
+                    <div>
+                      <Label className="text-xs">{t("cs.tagAmazon")}</Label>
+                      <Input value={amazonTag} onChange={(e) => setAmazonTag(e.target.value)} placeholder="seusite-20" className="text-sm bg-accent/20 border-border" />
+                    </div>
+                    <div>
+                      <Label className="text-xs">{t("cs.textoDivulgacao")}</Label>
+                      <Textarea
+                        value={disclosure}
+                        onChange={(e) => setDisclosure(e.target.value)}
+                        placeholder={DEFAULT_DISCLOSURE}
+                        className="min-h-[70px] text-sm bg-accent/20 border-border"
+                      />
+                      <p className="text-[11px] text-muted-foreground mt-1">
+                        {t("cs.ajudaDivulgacao")}
                       </p>
-                    ))}
+                    </div>
+                    <div className="rounded-lg border border-border/60 p-2.5">
+                      <p className="text-xs font-medium text-foreground mb-1">{t("cs.mercadoLivre")}</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        <Destacado texto={t("cs.ajudaMercadoLivre")} />
+                      </p>
+                    </div>
+                    <Button size="sm" onClick={saveConfig} disabled={savingConfig} className="gap-2">
+                      {savingConfig ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                      {t("cs.salvarConfig")}
+                    </Button>
                   </div>
-                )}
+                </CollapsibleContent>
+              </Collapsible>
+            </div>
+          )}
 
-                {stats.summary.byArticle.length > 0 && (
-                  <div>
-                    <p className="text-xs font-medium text-foreground mb-1">{t("cs.artigosMaisClique")}</p>
-                    {stats.summary.byArticle.slice(0, 5).map((a) => (
-                      <p key={`${a.siteId}:${a.slug}`} className="text-[11px] text-muted-foreground">/{a.slug} — {a.clicks}</p>
-                    ))}
-                  </div>
-                )}
-              </>
-            )}
+          {subAbaOperacoes === "estatisticas" && (
+            <Collapsible
+              open={statsOpen}
+              onOpenChange={(open) => {
+                setStatsOpen(open);
+                if (open) loadStats();
+              }}
+            >
+              <CollapsibleTrigger asChild>
+                <Button variant="outline" size="sm" className="gap-2 text-xs">
+                  <BarChart3 className="w-4 h-4 text-primary" />
+                  {t("cs.desempenhoLinks")}
+                  <ChevronDown className={`w-4 h-4 transition-transform ${statsOpen ? "rotate-180" : ""}`} />
+                </Button>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="mt-2">
+                <div className="glass rounded-xl p-4 space-y-3">
+                  {!stats ? (
+                    <p className="text-xs text-muted-foreground">{t("comum.carregando")}</p>
+                  ) : stats.summary.totalClicks === 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      {t("cs.semCliquesAinda")}
+                    </p>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap gap-4">
+                        <div>
+                          <p className="text-2xl font-bold text-foreground">{stats.summary.totalClicks}</p>
+                          <p className="text-[11px] text-muted-foreground">{t("cs.cliquesTotal")}</p>
+                        </div>
+                        <div>
+                          <p className="text-2xl font-bold text-foreground">{stats.summary.clicksLast30Days}</p>
+                          <p className="text-[11px] text-muted-foreground">{t("cs.ultimos30")}</p>
+                        </div>
+                        <div>
+                          <p className="text-2xl font-bold text-foreground">{stats.totalPublicados}</p>
+                          <p className="text-[11px] text-muted-foreground">{t("cs.artigosPublicados")}</p>
+                        </div>
+                      </div>
 
-            {stats && stats.semCliques.length > 0 && (
-              <div>
-                <p className="text-xs font-medium text-amber-400 mb-1">{t("cs.publicadosSemClique")}</p>
-                {/* É a métrica mais acionável do painel: com visita e zero
-                    clique, o problema é a CTA ou a escolha do produto. */}
-                {stats.semCliques.slice(0, 5).map((a) => (
-                  <p key={a.slug} className="text-[11px] text-muted-foreground">{a.title || a.slug}</p>
-                ))}
-                <p className="text-[11px] text-muted-foreground mt-1">
-                  {t("cs.dicaSemClique")}
-                </p>
-              </div>
-            )}
-          </div>
-        </CollapsibleContent>
-      </Collapsible>
+                      {stats.summary.byProduct.length > 0 && (
+                        <div>
+                          <p className="text-xs font-medium text-foreground mb-1">{t("cs.produtosMaisClique")}</p>
+                          {stats.summary.byProduct.slice(0, 5).map((p) => (
+                            <p key={`${p.marketplace}:${p.productId}`} className="text-[11px] text-muted-foreground">
+                              {p.productId} {p.marketplace ? `· ${p.marketplace}` : ""} — {p.clicks}
+                            </p>
+                          ))}
+                        </div>
+                      )}
+
+                      {stats.summary.byArticle.length > 0 && (
+                        <div>
+                          <p className="text-xs font-medium text-foreground mb-1">{t("cs.artigosMaisClique")}</p>
+                          {stats.summary.byArticle.slice(0, 5).map((a) => (
+                            <p key={`${a.siteId}:${a.slug}`} className="text-[11px] text-muted-foreground">/{a.slug} — {a.clicks}</p>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+
+                  {stats && stats.semCliques.length > 0 && (
+                    <div>
+                      <p className="text-xs font-medium text-amber-400 mb-1">{t("cs.publicadosSemClique")}</p>
+                      {stats.semCliques.slice(0, 5).map((a) => (
+                        <p key={a.slug} className="text-[11px] text-muted-foreground">{a.title || a.slug}</p>
+                      ))}
+                      <p className="text-[11px] text-muted-foreground mt-1">
+                        {t("cs.dicaSemClique")}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </CollapsibleContent>
+            </Collapsible>
+          )}
         </TabsContent>
 
-        <TabsContent value="criar" className="mt-0 space-y-5">
-
-      {/* ── Briefing */}
-      <div className="glass rounded-xl p-5 space-y-4">
-        <div className="flex flex-wrap gap-2">
-          {(["review", "comparativo", "article"] as ContentMode[]).map((m) => (
+        <TabsContent value="criar" className="mt-0 space-y-4">
+          {/* Sub-navegação limpa dentro de Criar Artigo */}
+          <div className="flex flex-wrap gap-2 rounded-xl border border-border bg-card/60 p-2">
             <button
-              key={m}
-              onClick={() => setMode(m)}
-              className={`px-3 py-1.5 rounded-lg border text-xs transition ${mode === m ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground"}`}
+              type="button"
+              onClick={() => setSubAbaCriar("redacao")}
+              className={`flex-1 min-w-[170px] rounded-lg px-3.5 py-2 text-xs font-semibold transition text-left ${
+                subAbaCriar === "redacao"
+                  ? "bg-primary/15 text-foreground border border-primary/50"
+                  : "text-muted-foreground hover:text-foreground border border-transparent"
+              }`}
             >
-              {m === "review" ? t("cs.modoReview") : m === "comparativo" ? t("cs.modoComparativo") : t("cs.modoArtigo")}
+              ✍️ 1. Briefing, Redação &amp; Publicação
             </button>
-          ))}
-        </div>
+            <button
+              type="button"
+              onClick={() => setSubAbaCriar("auxiliares")}
+              className={`flex-1 min-w-[170px] rounded-lg px-3.5 py-2 text-xs font-semibold transition text-left ${
+                subAbaCriar === "auxiliares"
+                  ? "bg-primary/15 text-foreground border border-primary/50"
+                  : "text-muted-foreground hover:text-foreground border border-transparent"
+              }`}
+            >
+              🧰 2. Pautas, Templates &amp; YouTube para Artigo
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubAbaCriar("midia_artigo")}
+              className={`flex-1 min-w-[170px] rounded-lg px-3.5 py-2 text-xs font-semibold transition text-left ${
+                subAbaCriar === "midia_artigo"
+                  ? "bg-primary/15 text-foreground border border-primary/50"
+                  : "text-muted-foreground hover:text-foreground border border-transparent"
+              }`}
+            >
+              🖼️ 3. Imagens &amp; Mídia Interna do Artigo
+            </button>
+          </div>
 
-        {mode === "review" && (
-          <>
-            {/* O catálogo vem PRIMEIRO: é o caminho em que não se abre loja
-                nenhuma. A busca por palavra fica abaixo, para o produto que
-                ainda não foi cadastrado. */}
-            <div className="rounded-lg border border-border p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <Label className="text-xs">{t("cs.meusLinks", { quantos: catalog.length })}</Label>
-                <Button variant="ghost" size="sm" className="text-xs h-7" onClick={() => setCatalogOpen((v) => !v)}>
-                  {catalogOpen ? t("cs.fechar") : t("cs.gerenciar")}
-                </Button>
-              </div>
+          {subAbaCriar === "redacao" && (
+            <div className="space-y-5">
+              {/* ── Briefing */}
+              <div className="glass rounded-xl p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    {(["review", "comparativo", "article"] as ContentMode[]).map((m) => (
+                      <button
+                        key={m}
+                        onClick={() => setMode(m)}
+                        className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition ${mode === m ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground"}`}
+                      >
+                        {m === "review" ? t("cs.modoReview") : m === "comparativo" ? t("cs.modoComparativo") : t("cs.modoArtigo")}
+                      </button>
+                    ))}
+                  </div>
+                  {content && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-xs"
+                      onClick={() => {
+                        setContent(null);
+                        setResult(null);
+                        setTopic("");
+                        setKeyword("");
+                        setSourceMaterial("");
+                      }}
+                    >
+                      Limpar &amp; Novo Artigo
+                    </Button>
+                  )}
+                </div>
 
-              {catalogHit ? (
-                <div className="flex items-center gap-2 rounded-lg border border-primary/40 bg-primary/5 p-2">
-                  <p className="text-xs text-foreground flex-1 min-w-0 truncate">
-                    {t("cs.acheiNoCatalogo")} <strong>{catalogHit.name}</strong>
-                    {catalogHit.marketplace === "mercadolivre" && !catalogHit.affiliateUrl ? t("cs.semLinkAfiliado") : ""}
-                  </p>
-                  <Button size="sm" className="h-7 text-xs shrink-0" onClick={() => usarDoCatalogo(catalogHit)}>
-                    {t("cs.usarEsteLink")}
+                {mode === "review" && (
+                  <>
+                    {/* O catálogo vem PRIMEIRO: é o caminho em que não se abre loja
+                        nenhuma. A busca por palavra fica abaixo, para o produto que
+                        ainda não foi cadastrado. */}
+                    <div className="rounded-lg border border-border p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <Label className="text-xs">{t("cs.meusLinks", { quantos: catalog.length })}</Label>
+                        <Button variant="ghost" size="sm" className="text-xs h-7" onClick={() => setCatalogOpen((v) => !v)}>
+                          {catalogOpen ? t("cs.fechar") : t("cs.gerenciar")}
+                        </Button>
+                      </div>
+
+                      {catalogHit ? (
+                        <div className="flex items-center gap-2 rounded-lg border border-primary/40 bg-primary/5 p-2">
+                          <p className="text-xs text-foreground flex-1 min-w-0 truncate">
+                            {t("cs.acheiNoCatalogo")} <strong>{catalogHit.name}</strong>
+                            {catalogHit.marketplace === "mercadolivre" && !catalogHit.affiliateUrl ? t("cs.semLinkAfiliado") : ""}
+                          </p>
+                          <Button size="sm" className="h-7 text-xs shrink-0" onClick={() => usarDoCatalogo(catalogHit)}>
+                            {t("cs.usarEsteLink")}
+                          </Button>
+                        </div>
+                      ) : topic.trim() && catalog.length > 0 ? (
+                        <p className="text-[11px] text-muted-foreground">
+                          {ambiguousMatches(catalog, topic).length > 0
+                            ? t("cs.ambiguo", { termo: topic, opcoes: ambiguousMatches(catalog, topic).map((c) => c.name).join(", ") })
+                            : t("cs.foraDoCatalogo", { termo: topic })}
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-muted-foreground">
+                          {t("cs.cadastreUmaVez")}
+                        </p>
+                      )}
+
+                      {catalogOpen && (
+                        <div className="pt-2 border-t" style={{ borderColor: "var(--border-subtle)" }}>
+                          <AffiliateLinksPanel onChanged={setCatalog} />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                      <div>
+                        <Label className="text-xs">{t("cs.pesquisarProduto")}</Label>
+                        <div className="flex gap-2">
+                          <Input
+                            value={productQuery}
+                            onChange={(e) => setProductQuery(e.target.value)}
+                            onKeyDown={(e) => e.key === "Enter" && handleSearchProducts()}
+                            placeholder={t("cs.exemploBusca")}
+                            className="text-sm bg-accent/20 border-border"
+                          />
+                          <Button onClick={handleSearchProducts} disabled={searching} variant="outline" className="gap-2 shrink-0">
+                            {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+                            {t("cs.buscar")}
+                          </Button>
+                        </div>
+                      </div>
+
+                      <div>
+                        <Label className="text-xs">{t("cs.ouColeLink")}</Label>
+                        <div className="flex gap-2">
+                          <Input value={productUrl} onChange={(e) => setProductUrl(e.target.value)} placeholder="https://www.amazon.com.br/dp/..." className="text-sm bg-accent/20 border-border" />
+                          <Button onClick={handleReadProduct} disabled={reading} variant="outline" className="gap-2 shrink-0">
+                            {reading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ScanSearch className="w-4 h-4" />}
+                            {t("cs.lerPagina")}
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {candidates.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-72 overflow-auto">
+                        {candidates.map((c) => (
+                          <button
+                            key={c.externalId}
+                            onClick={() => handlePickCandidate(c)}
+                            className="flex gap-2 p-2 rounded-lg border border-border hover:border-primary text-left transition"
+                          >
+                            {c.imageUrl && <img src={c.imageUrl} alt="" className="w-12 h-12 object-contain shrink-0" />}
+                            <div className="min-w-0">
+                              <p className="text-xs text-foreground line-clamp-2">{c.title}</p>
+                              <p className="text-[10px] text-muted-foreground">
+                                {c.brand ? `${c.brand} · ` : ""}
+                                {c.priceLabel || t("cs.semPreco")}
+                                {c.rating ? ` · ${c.rating}★` : ""}
+                              </p>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                      <div>
+                        <Label className="text-xs">{t("cs.linkAfiliadoMl")}</Label>
+                        <Input value={mlAffiliateUrl} onChange={(e) => setMlAffiliateUrl(e.target.value)} placeholder="https://mercadolivre.com/sec/..." className="text-sm bg-accent/20 border-border" />
+                        <p className="text-[11px] text-muted-foreground mt-1">
+                          <Destacado texto={t("cs.ajudaLinkMl")} />
+                        </p>
+                      </div>
+
+                      <div>
+                        <Label className="text-xs mb-1 block">{t("cs.tipoAnalise")}</Label>
+                        <Select value={experience} onValueChange={(v) => setExperience(v as ExperienceType)}>
+                          <SelectTrigger className="bg-accent/20 border-border"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="research">{t("cs.analisePesquisa")}</SelectItem>
+                            <SelectItem value="hands_on">{t("cs.analiseTestado")}</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <p className="text-[11px] text-muted-foreground mt-1">
+                          {t("cs.ajudaTipoAnalise")}
+                        </p>
+                      </div>
+                    </div>
+
+                    {affiliate?.problem && (
+                      <div className="rounded-lg border border-amber-500/30 p-3 flex gap-2">
+                        <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                        <p className="text-xs text-amber-300">{affiliate.problem}</p>
+                      </div>
+                    )}
+
+                    <div>
+                      <Label className="text-xs">{t("cs.infoProduto")}</Label>
+                      <Textarea value={productNotes} onChange={(e) => setProductNotes(e.target.value)} placeholder={t("cs.infoProdutoPlaceholder")} className="min-h-[90px] text-sm bg-accent/20 border-border" />
+                    </div>
+                  </>
+                )}
+
+                {mode === "comparativo" && (
+                  <div className="rounded-lg border border-border p-3 space-y-2">
+                    <Label className="text-xs">{t("cs.produtosComparar")}</Label>
+                    <p className="text-[11px] text-muted-foreground">
+                      {t("cs.ajudaComparativo")}
+                    </p>
+                    {comparedNames.map((nome, i) => (
+                      <div key={i} className="flex gap-2">
+                        <Input
+                          value={nome}
+                          onChange={(e) =>
+                            setComparedNames((prev) => prev.map((n, j) => (j === i ? e.target.value : n)))
+                          }
+                          placeholder={t("cs.produtoN", { n: i + 1 })}
+                          className="text-sm bg-accent/20 border-border"
+                        />
+                        {comparedNames.length > 2 && (
+                          <button
+                            onClick={() => setComparedNames((prev) => prev.filter((_, j) => j !== i))}
+                            className="p-2 rounded text-muted-foreground hover:text-destructive shrink-0"
+                            title={t("comum.remover")}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                    {comparedNames.length < 6 && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="gap-1.5 text-xs"
+                        onClick={() => setComparedNames((prev) => [...prev, ""])}
+                      >
+                        <Plus className="w-3.5 h-3.5" /> {t("cs.adicionarProduto")}
+                      </Button>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <Label className="text-xs">
+                      {mode === "review" ? t("cs.nomeProduto") : mode === "comparativo" ? t("cs.temaComparacao") : t("cs.temaArtigo")}
+                    </Label>
+                    <Input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder={mode === "review" ? t("cs.exemploProduto") : mode === "comparativo" ? t("cs.exemploComparacao") : t("cs.exemploArtigo")} className="text-sm bg-accent/20 border-border" />
+                  </div>
+                  <div>
+                    <Label className="text-xs">{t("cs.palavraChave")}</Label>
+                    <Input value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder={t("cs.exemploPalavraChave")} className="text-sm bg-accent/20 border-border" />
+                  </div>
+                  <div>
+                    <Label className="text-xs">{t("cs.publicoAlvo")}</Label>
+                    <Input value={audience} onChange={(e) => setAudience(e.target.value)} placeholder={t("cs.exemploPublico")} className="text-sm bg-accent/20 border-border" />
+                  </div>
+                  <div>
+                    <Label className="text-xs mb-1 block">{t("cs.modeloIa")}</Label>
+                    <ModelSelector value={modelId} onChange={setModelId} />
+                  </div>
+                </div>
+
+                {/* Faixa de Priorização de Modelos e SEO/AEO por Intenção */}
+                <div className="rounded-lg border border-border/80 bg-accent/15 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="space-y-0.5 text-xs">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`font-semibold ${
+                          prioritizationPreview.intent.seoAeoEnabled
+                            ? "text-emerald-400"
+                            : "text-amber-300"
+                        }`}
+                      >
+                        {prioritizationPreview.intent.seoAeoEnabled
+                          ? "Alta Intenção — SEO/AEO + GEO Priorizados"
+                          : "Baixa Intenção — Economia de Tokens Ativa"}
+                      </span>
+                      <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
+                        · Score {prioritizationPreview.intent.score}/100 · Cache{" "}
+                        {prioritizationPolicy.cacheEnabled ? "ON" : "OFF"}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      {length === "curto"
+                        ? `Modelo roteado: ${prioritizationPreview.articleDecision.actualModel} (${prioritizationPreview.articleDecision.reason})`
+                        : `Pauta: ${prioritizationPreview.outlineDecision.actualModel} · Seções H2: ${prioritizationPreview.sectionDecision.actualModel}`}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => navigate("/settings")}
+                    className="h-7 text-[11px] shrink-0"
+                  >
+                    Painel de Créditos &amp; Cache
                   </Button>
                 </div>
-              ) : topic.trim() && catalog.length > 0 ? (
-                <p className="text-[11px] text-muted-foreground">
-                  {ambiguousMatches(catalog, topic).length > 0
-                    ? t("cs.ambiguo", { termo: topic, opcoes: ambiguousMatches(catalog, topic).map((c) => c.name).join(", ") })
-                    : t("cs.foraDoCatalogo", { termo: topic })}
-                </p>
-              ) : (
-                <p className="text-[11px] text-muted-foreground">
-                  {t("cs.cadastreUmaVez")}
-                </p>
-              )}
 
-              {catalogOpen && (
-                <div className="pt-2 border-t" style={{ borderColor: "var(--border-subtle)" }}>
-                  <AffiliateLinksPanel onChanged={setCatalog} />
+                <div>
+                  <Label className="text-xs">{t("cs.materialPesquisa")}</Label>
+                  <Textarea value={sourceMaterial} onChange={(e) => setSourceMaterial(e.target.value)} placeholder={t("cs.materialPlaceholder")} className="min-h-[85px] text-sm bg-accent/20 border-border" />
                 </div>
-              )}
-            </div>
 
-            <div>
-              <Label className="text-xs">{t("cs.pesquisarProduto")}</Label>
-              <div className="flex gap-2">
-                <Input
-                  value={productQuery}
-                  onChange={(e) => setProductQuery(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && handleSearchProducts()}
-                  placeholder={t("cs.exemploBusca")}
-                  className="text-sm bg-accent/20 border-border"
-                />
-                <Button onClick={handleSearchProducts} disabled={searching} variant="outline" className="gap-2 shrink-0">
-                  {searching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-                  {t("cs.buscar")}
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 items-start">
+                  <div className="rounded-lg border border-border/60 p-3 space-y-1.5">
+                    <Label className="text-xs block">{t("cs.tamanhoArtigo")}</Label>
+                    <Select value={length} onValueChange={(v) => setLength(v as ArticleLength)}>
+                      <SelectTrigger className="bg-accent/20 border-border"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {(Object.keys(TAMANHOS) as ArticleLength[]).map((k) => (
+                          <SelectItem key={k} value={k}>{t(TAMANHOS[k])}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-[11px] text-muted-foreground">
+                      {length === "curto" ? t("cs.ajudaCurto") : t("cs.ajudaLongo")}
+                    </p>
+                  </div>
+
+                  <div className="rounded-lg border border-border/60 p-3 space-y-2">
+                    <Label className="text-xs flex items-center gap-1.5">
+                      <Video className="w-3.5 h-3.5 text-primary" />
+                      {t("cs.videoNoArtigo")}
+                    </Label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {([
+                        ["auto", "cs.gerarAutomaticoNovo"],
+                        ["link", "cs.colarLinkVideo"],
+                        ["later", "cs.gerarDepois"],
+                        ["none", "cs.semVideo"],
+                      ] as const).map(([value, label]) => (
+                        <button
+                          key={value}
+                          onClick={() => setVideoMode(value)}
+                          className={`px-2.5 py-1 rounded-lg border text-xs transition ${videoMode === value ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground"}`}
+                        >
+                          {t(label)}
+                        </button>
+                      ))}
+                    </div>
+
+                    {videoMode === "auto" && (
+                      <div className="space-y-2">
+                        <p className="text-[11px] text-muted-foreground">{t("cs.videoAutoAjuda")}</p>
+                        {videoUrl ? (
+                          <div className="space-y-2">
+                            <p className="text-[11px] text-emerald-400">{t("cs.videoAutoPronto")}</p>
+                            <video src={videoUrl} controls className="h-36 rounded-lg border border-border" />
+                            <Button variant="outline" size="sm" className="gap-2 text-xs" onClick={handleGerarVideo} disabled={gerandoVideo}>
+                              {gerandoVideo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Video className="w-3.5 h-3.5" />}
+                              {gerandoVideo ? t("cs.gerandoVideo") : t("cs.trocarVideo")}
+                            </Button>
+                          </div>
+                        ) : (
+                          <Button variant="outline" size="sm" className="gap-2 text-xs" onClick={handleGerarVideo} disabled={gerandoVideo}>
+                            {gerandoVideo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Video className="w-3.5 h-3.5" />}
+                            {gerandoVideo ? t("cs.gerandoVideo") : t("cs.gerarVideoAgora")}
+                          </Button>
+                        )}
+                      </div>
+                    )}
+
+                    {videoMode === "link" && (
+                      <div>
+                        <Input
+                          value={videoUrl}
+                          onChange={(e) => setVideoUrl(e.target.value)}
+                          placeholder={t("cs.videoPlaceholder")}
+                          className="text-sm bg-accent/20 border-border"
+                        />
+                        {videoUrl.trim() && !videoEmbed && <p className="text-[11px] text-amber-400 mt-1">{VIDEO_URL_HELP}</p>}
+                        {videoEmbed && (
+                          <p className="text-[11px] text-emerald-400 mt-1">
+                            {t("cs.videoReconhecido", { provedor: videoEmbed.provider === "file" ? t("cs.arquivo") : videoEmbed.provider })}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {videoMode === "later" && (
+                      <p className="text-[11px] text-muted-foreground">
+                        {t("cs.videoDepois")}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <Button onClick={handleGenerate} disabled={generating} className="w-full gap-2">
+                  {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                  {generating ? t("cs.escrevendo") : t("cs.gerarArtigo")}
                 </Button>
               </div>
-            </div>
 
-            {candidates.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-72 overflow-auto">
-                {candidates.map((c) => (
-                  <button
-                    key={c.externalId}
-                    onClick={() => handlePickCandidate(c)}
-                    className="flex gap-2 p-2 rounded-lg border border-border hover:border-primary text-left transition"
-                  >
-                    {c.imageUrl && <img src={c.imageUrl} alt="" className="w-12 h-12 object-contain shrink-0" />}
-                    <div className="min-w-0">
-                      <p className="text-xs text-foreground line-clamp-2">{c.title}</p>
-                      <p className="text-[10px] text-muted-foreground">
-                        {c.brand ? `${c.brand} · ` : ""}
-                        {/* Preço aparece só para escolher — não entra no artigo. */}
-                        {c.priceLabel || t("cs.semPreco")}
-                        {c.rating ? ` · ${c.rating}★` : ""}
+              {/* ── Prévia e publicação */}
+              {content && (
+                <div className="glass rounded-xl p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-lg font-semibold text-foreground">{t("cs.previa")}</h3>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="text-xs h-8"
+                      onClick={() => setSubAbaCriar("midia_artigo")}
+                    >
+                      Gerenciar Imagens do Artigo →
+                    </Button>
+                  </div>
+
+                  {claims.length > 0 && (
+                    <div className="rounded-lg border border-red-500/40 p-3 flex gap-2">
+                      <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                      <p className="text-xs text-red-300">
+                        {t("cs.blocoTestePessoal", { trechos: claims.join(", ") })}
                       </p>
                     </div>
-                  </button>
-                ))}
-              </div>
-            )}
+                  )}
 
-            <div>
-              <Label className="text-xs">{t("cs.ouColeLink")}</Label>
-              <div className="flex gap-2">
-                <Input value={productUrl} onChange={(e) => setProductUrl(e.target.value)} placeholder="https://www.amazon.com.br/dp/..." className="text-sm bg-accent/20 border-border" />
-                <Button onClick={handleReadProduct} disabled={reading} variant="outline" className="gap-2 shrink-0">
-                  {reading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ScanSearch className="w-4 h-4" />}
-                  {t("cs.lerPagina")}
-                </Button>
-              </div>
-            </div>
+                  {qualityReport && (
+                    <div className="rounded-lg border border-border p-3 space-y-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-medium text-foreground">Qualidade GEO / AEO</p>
+                          <p className="text-[11px] text-muted-foreground">
+                            Validação determinística do HTML que será enviado ao WordPress.
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <p className={`text-2xl font-bold ${qualityReport.status === "blocked" ? "text-red-400" : qualityReport.status === "review" ? "text-amber-400" : "text-emerald-400"}`}>
+                            {qualityReport.score}/100
+                          </p>
+                          <p className="text-[10px] uppercase text-muted-foreground">
+                            {qualityReport.status === "blocked" ? "bloqueado" : qualityReport.status === "review" ? "revisar" : "pronto"}
+                          </p>
+                        </div>
+                      </div>
 
-            {/* Sempre visível, e não só quando um link do ML é detectado: quem
-                procura onde pôr o "ID do Mercado Livre" não acha um campo que
-                aparece condicionalmente — e sai achando que a integração não
-                existe. */}
-            <div>
-              <Label className="text-xs">{t("cs.linkAfiliadoMl")}</Label>
-              <Input value={mlAffiliateUrl} onChange={(e) => setMlAffiliateUrl(e.target.value)} placeholder="https://mercadolivre.com/sec/..." className="text-sm bg-accent/20 border-border" />
-              <p className="text-[11px] text-muted-foreground mt-1">
-                <Destacado texto={t("cs.ajudaLinkMl")} />
-              </p>
-            </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                        <span className="rounded bg-accent/30 px-2 py-1">{qualityReport.metrics.words} palavras</span>
+                        <span className="rounded bg-accent/30 px-2 py-1">{qualityReport.metrics.h2} H2 · {qualityReport.metrics.h3} H3</span>
+                        <span className="rounded bg-accent/30 px-2 py-1">{qualityReport.metrics.faq} FAQ · {qualityReport.metrics.tables} tabela(s)</span>
+                        <span className="rounded bg-accent/30 px-2 py-1">{qualityReport.metrics.hasSchema ? "Schema encontrado" : "Schema ausente"}</span>
+                      </div>
 
-            {affiliate?.problem && (
-              <div className="rounded-lg border border-amber-500/30 p-3 flex gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                <p className="text-xs text-amber-300">{affiliate.problem}</p>
-              </div>
-            )}
+                      <div className="space-y-1.5">
+                        {qualityReport.checks.filter((check) => check.level !== "pass").map((check) => (
+                          <div key={check.id} className={`rounded border p-2 flex gap-2 ${check.level === "block" ? "border-red-500/40" : "border-amber-500/30"}`}>
+                            <ShieldAlert className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${check.level === "block" ? "text-red-400" : "text-amber-400"}`} />
+                            <div className="text-[11px]">
+                              <p className={check.level === "block" ? "text-red-300" : "text-amber-300"}>{check.label}: {check.detail}</p>
+                              {check.recommendation && <p className="text-muted-foreground mt-0.5">{check.recommendation}</p>}
+                            </div>
+                          </div>
+                        ))}
+                        {qualityReport.checks.every((check) => check.level === "pass") && (
+                          <p className="text-[11px] text-emerald-400">Todos os critérios essenciais passaram.</p>
+                        )}
+                      </div>
+                    </div>
+                  )}
 
-            <div>
-              <Label className="text-xs mb-1 block">{t("cs.tipoAnalise")}</Label>
-              <Select value={experience} onValueChange={(v) => setExperience(v as ExperienceType)}>
-                <SelectTrigger className="bg-accent/20 border-border"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="research">{t("cs.analisePesquisa")}</SelectItem>
-                  <SelectItem value="hands_on">{t("cs.analiseTestado")}</SelectItem>
-                </SelectContent>
-              </Select>
-              <p className="text-[11px] text-muted-foreground mt-1">
-                {t("cs.ajudaTipoAnalise")}
-              </p>
-            </div>
+                  <div className="space-y-1 text-xs">
+                    <p className="text-foreground font-semibold text-sm">{content.title}</p>
+                    <p className="text-muted-foreground">{t("cs.tituloSeo", { valor: content.metaTitle || t("cs.vazio") })}</p>
+                    <p className="text-muted-foreground">{t("cs.meta", { valor: content.metaDescription || t("cs.vazio") })}</p>
+                    <p className="text-muted-foreground">{t("cs.palavraChaveValor", { valor: content.focusKeyword || t("cs.vazio") })}</p>
+                    <p className="text-muted-foreground">{t("cs.slug", { valor: content.slug })}</p>
+                    {content.tags.length > 0 && <p className="text-muted-foreground">{t("cs.tagsValor", { valor: content.tags.join(", ") })}</p>}
+                  </div>
 
-            <div>
-              <Label className="text-xs">{t("cs.infoProduto")}</Label>
-              <Textarea value={productNotes} onChange={(e) => setProductNotes(e.target.value)} placeholder={t("cs.infoProdutoPlaceholder")} className="min-h-[100px] text-sm bg-accent/20 border-border" />
-            </div>
-          </>
-        )}
+                  <div className="rounded-lg border border-border p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div>
+                        <p className="text-sm font-medium text-foreground">{t("cs.imagemDestacada")}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {featuredImageUrl ? t("cs.vaiComoCapa") : t("cs.semCapa")}
+                        </p>
+                      </div>
+                      <Button variant="outline" size="sm" onClick={handleGenerateCover} disabled={generatingCover} className="gap-1.5">
+                        {generatingCover ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImageIcon className="w-3.5 h-3.5" />}
+                        {featuredImageUrl ? t("cs.gerarOutra") : t("cs.gerarCapa")}
+                      </Button>
+                    </div>
+                    <Input
+                      value={featuredImageUrl}
+                      onChange={(e) => setFeaturedImageUrl(e.target.value)}
+                      placeholder={t("cs.ouColeImagem")}
+                      className="bg-accent/20 border-border text-xs"
+                    />
+                    {featuredImageUrl && (
+                      <img
+                        src={featuredImageUrl}
+                        alt={content.imageAlt || content.title}
+                        className="w-full max-h-52 object-cover rounded-md border border-border"
+                      />
+                    )}
+                  </div>
 
-        {mode === "comparativo" && (
-          <div className="rounded-lg border border-border p-3 space-y-2">
-            <Label className="text-xs">{t("cs.produtosComparar")}</Label>
-            <p className="text-[11px] text-muted-foreground">
-              {t("cs.ajudaComparativo")}
-            </p>
-            {comparedNames.map((nome, i) => (
-              <div key={i} className="flex gap-2">
-                <Input
-                  value={nome}
-                  onChange={(e) =>
-                    setComparedNames((prev) => prev.map((n, j) => (j === i ? e.target.value : n)))
-                  }
-                  placeholder={t("cs.produtoN", { n: i + 1 })}
-                  className="text-sm bg-accent/20 border-border"
-                />
-                {comparedNames.length > 2 && (
-                  <button
-                    onClick={() => setComparedNames((prev) => prev.filter((_, j) => j !== i))}
-                    className="p-2 rounded text-muted-foreground hover:text-destructive shrink-0"
-                    title={t("comum.remover")}
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                )}
-              </div>
-            ))}
-            {comparedNames.length < 6 && (
-              <Button
-                variant="outline"
-                size="sm"
-                className="gap-1.5 text-xs"
-                onClick={() => setComparedNames((prev) => [...prev, ""])}
-              >
-                <Plus className="w-3.5 h-3.5" /> {t("cs.adicionarProduto")}
-              </Button>
-            )}
-          </div>
-        )}
+                  <div
+                    className="rounded-lg border border-border p-4 max-h-[420px] overflow-auto bg-background/40 text-sm prose-invert"
+                    dangerouslySetInnerHTML={{ __html: sanitizePreviewHtml(finalHtml) }}
+                  />
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div>
-            <Label className="text-xs">
-              {mode === "review" ? t("cs.nomeProduto") : mode === "comparativo" ? t("cs.temaComparacao") : t("cs.temaArtigo")}
-            </Label>
-            <Input value={topic} onChange={(e) => setTopic(e.target.value)} placeholder={mode === "review" ? t("cs.exemploProduto") : mode === "comparativo" ? t("cs.exemploComparacao") : t("cs.exemploArtigo")} className="text-sm bg-accent/20 border-border" />
-          </div>
-          <div>
-            <Label className="text-xs">{t("cs.palavraChave")}</Label>
-            <Input value={keyword} onChange={(e) => setKeyword(e.target.value)} placeholder={t("cs.exemploPalavraChave")} className="text-sm bg-accent/20 border-border" />
-          </div>
-          <div>
-            <Label className="text-xs">{t("cs.publicoAlvo")}</Label>
-            <Input value={audience} onChange={(e) => setAudience(e.target.value)} placeholder={t("cs.exemploPublico")} className="text-sm bg-accent/20 border-border" />
-          </div>
-          <div>
-            <Label className="text-xs mb-1 block">{t("cs.modeloIa")}</Label>
-            <ModelSelector value={modelId} onChange={setModelId} />
-          </div>
-        </div>
-
-        {/* Faixa de Priorização de Modelos e SEO/AEO por Intenção */}
-        <div className="rounded-lg border border-border/80 bg-accent/15 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="space-y-0.5 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className={`font-semibold ${
-                  prioritizationPreview.intent.seoAeoEnabled
-                    ? "text-emerald-400"
-                    : "text-amber-300"
-                }`}
-              >
-                {prioritizationPreview.intent.seoAeoEnabled
-                  ? "Alta Intenção — SEO/AEO + GEO Priorizados"
-                  : "Baixa Intenção — Economia de Tokens Ativa"}
-              </span>
-              <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
-                · Score {prioritizationPreview.intent.score}/100 · Cache{" "}
-                {prioritizationPolicy.cacheEnabled ? "ON" : "OFF"}
-              </span>
-            </div>
-            <p className="text-[11px] text-muted-foreground">
-              {length === "curto"
-                ? `Modelo roteado: ${prioritizationPreview.articleDecision.actualModel} (${prioritizationPreview.articleDecision.reason})`
-                : `Pauta: ${prioritizationPreview.outlineDecision.actualModel} · Seções H2: ${prioritizationPreview.sectionDecision.actualModel}`}
-            </p>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => navigate("/settings")}
-            className="h-7 text-[11px] shrink-0"
-          >
-            Painel de Créditos &amp; Cache
-          </Button>
-        </div>
-
-        {/* Material de pesquisa vale para os dois modos: é onde entra a
-            transcrição do vídeo, e um review também pode nascer de um vídeo. */}
-        <div>
-          <div>
-            <Label className="text-xs">{t("cs.materialPesquisa")}</Label>
-            <Textarea value={sourceMaterial} onChange={(e) => setSourceMaterial(e.target.value)} placeholder={t("cs.materialPlaceholder")} className="min-h-[90px] text-sm bg-accent/20 border-border" />
-          </div>
-        </div>
-
-        <div>
-          <Label className="text-xs mb-1 block">{t("cs.tamanhoArtigo")}</Label>
-          <Select value={length} onValueChange={(v) => setLength(v as ArticleLength)}>
-            <SelectTrigger className="bg-accent/20 border-border max-w-xs"><SelectValue /></SelectTrigger>
-            <SelectContent>
-              {(Object.keys(TAMANHOS) as ArticleLength[]).map((k) => (
-                <SelectItem key={k} value={k}>{t(TAMANHOS[k])}</SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <p className="text-xs text-muted-foreground mt-1">
-            {length === "curto" ? t("cs.ajudaCurto") : t("cs.ajudaLongo")}
-          </p>
-        </div>
-
-        <div className="rounded-lg border border-border/60 p-3 space-y-2">
-          <Label className="text-xs flex items-center gap-1.5">
-            <Video className="w-3.5 h-3.5 text-primary" />
-            {t("cs.videoNoArtigo")}
-          </Label>
-          <div className="flex flex-wrap gap-2">
-            {([
-              ["auto", "cs.gerarAutomaticoNovo"],
-              ["link", "cs.colarLinkVideo"],
-              ["later", "cs.gerarDepois"],
-              ["none", "cs.semVideo"],
-            ] as const).map(([value, label]) => (
-              <button
-                key={value}
-                onClick={() => setVideoMode(value)}
-                className={`px-3 py-1.5 rounded-lg border text-xs transition ${videoMode === value ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground"}`}
-              >
-                {t(label)}
-              </button>
-            ))}
-          </div>
-
-          {videoMode === "auto" && (
-            <div className="space-y-2">
-              <p className="text-[11px] text-muted-foreground">{t("cs.videoAutoAjuda")}</p>
-              {videoUrl ? (
-                <div className="space-y-2">
-                  <p className="text-[11px] text-emerald-400">{t("cs.videoAutoPronto")}</p>
-                  <video src={videoUrl} controls className="h-40 rounded-lg border border-border" />
-                  <Button variant="outline" size="sm" className="gap-2 text-xs" onClick={handleGerarVideo} disabled={gerandoVideo}>
-                    {gerandoVideo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Video className="w-3.5 h-3.5" />}
-                    {gerandoVideo ? t("cs.gerandoVideo") : t("cs.trocarVideo")}
-                  </Button>
-                </div>
-              ) : (
-                <Button variant="outline" size="sm" className="gap-2 text-xs" onClick={handleGerarVideo} disabled={gerandoVideo}>
-                  {gerandoVideo ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Video className="w-3.5 h-3.5" />}
-                  {gerandoVideo ? t("cs.gerandoVideo") : t("cs.gerarVideoAgora")}
-                </Button>
-              )}
-            </div>
-          )}
-
-          {videoMode === "link" && (
-            <div>
-              <Input
-                value={videoUrl}
-                onChange={(e) => setVideoUrl(e.target.value)}
-                placeholder={t("cs.videoPlaceholder")}
-                className="text-sm bg-accent/20 border-border"
-              />
-              {videoUrl.trim() && !videoEmbed && <p className="text-[11px] text-amber-400 mt-1">{VIDEO_URL_HELP}</p>}
-              {videoEmbed && (
-                <p className="text-[11px] text-emerald-400 mt-1">
-                  {t("cs.videoReconhecido", { provedor: videoEmbed.provider === "file" ? t("cs.arquivo") : videoEmbed.provider })}
-                </p>
-              )}
-            </div>
-          )}
-
-          {videoMode === "later" && (
-            <p className="text-[11px] text-muted-foreground">
-              {t("cs.videoDepois")}
-            </p>
-          )}
-        </div>
-
-        <Button onClick={handleGenerate} disabled={generating} className="w-full gap-2">
-          {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-          {generating ? t("cs.escrevendo") : t("cs.gerarArtigo")}
-        </Button>
-      </div>
-
-      {/* ── Prévia e publicação */}
-      {content && (
-        <div className="glass rounded-xl p-5 space-y-4">
-          <h3 className="text-lg font-semibold text-foreground">{t("cs.previa")}</h3>
-
-          {claims.length > 0 && (
-            <div className="rounded-lg border border-red-500/40 p-3 flex gap-2">
-              <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-              <p className="text-xs text-red-300">
-                {t("cs.blocoTestePessoal", { trechos: claims.join(", ") })}
-              </p>
-            </div>
-          )}
-
-          {qualityReport && (
-            <div className="rounded-lg border border-border p-3 space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-sm font-medium text-foreground">Qualidade GEO / AEO</p>
-                  <p className="text-[11px] text-muted-foreground">
-                    Validação determinística do HTML que será enviado ao WordPress.
-                  </p>
-                </div>
-                <div className="text-right shrink-0">
-                  <p className={`text-2xl font-bold ${qualityReport.status === "blocked" ? "text-red-400" : qualityReport.status === "review" ? "text-amber-400" : "text-emerald-400"}`}>
-                    {qualityReport.score}/100
-                  </p>
-                  <p className="text-[10px] uppercase text-muted-foreground">
-                    {qualityReport.status === "blocked" ? "bloqueado" : qualityReport.status === "review" ? "revisar" : "pronto"}
-                  </p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
-                <span className="rounded bg-accent/30 px-2 py-1">{qualityReport.metrics.words} palavras</span>
-                <span className="rounded bg-accent/30 px-2 py-1">{qualityReport.metrics.h2} H2 · {qualityReport.metrics.h3} H3</span>
-                <span className="rounded bg-accent/30 px-2 py-1">{qualityReport.metrics.faq} FAQ · {qualityReport.metrics.tables} tabela(s)</span>
-                <span className="rounded bg-accent/30 px-2 py-1">{qualityReport.metrics.hasSchema ? "Schema encontrado" : "Schema ausente"}</span>
-              </div>
-
-              <div className="space-y-1.5">
-                {qualityReport.checks.filter((check) => check.level !== "pass").map((check) => (
-                  <div key={check.id} className={`rounded border p-2 flex gap-2 ${check.level === "block" ? "border-red-500/40" : "border-amber-500/30"}`}>
-                    <ShieldAlert className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${check.level === "block" ? "text-red-400" : "text-amber-400"}`} />
-                    <div className="text-[11px]">
-                      <p className={check.level === "block" ? "text-red-300" : "text-amber-300"}>{check.label}: {check.detail}</p>
-                      {check.recommendation && <p className="text-muted-foreground mt-0.5">{check.recommendation}</p>}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                    <div>
+                      <Label className="text-xs mb-1 block">{t("cs.siteDestino")}</Label>
+                      <Select value={siteId} onValueChange={setSiteId}>
+                        <SelectTrigger className="bg-accent/20 border-border"><SelectValue placeholder={t("cs.escolhaSite")} /></SelectTrigger>
+                        <SelectContent>
+                          {sites.map((s) => <SelectItem key={s.id} value={s.id}>{s.label}</SelectItem>)}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div>
+                      <Label className="text-xs">{t("cs.categorias")}</Label>
+                      <Input value={categories} onChange={(e) => setCategories(e.target.value)} placeholder={t("cs.exemploCategorias")} className="text-sm bg-accent/20 border-border" />
+                    </div>
+                    <div>
+                      <Label className="text-xs mb-1 block">{t("cs.comoPublicar")}</Label>
+                      <Select value={publishStatus} onValueChange={(v) => setPublishStatus(v as "draft" | "publish" | "future")}>
+                        <SelectTrigger className="bg-accent/20 border-border"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="draft">{t("cs.rascunho")}</SelectItem>
+                          <SelectItem value="publish">{t("cs.publicarAgora")}</SelectItem>
+                          <SelectItem value="future">{t("cs.agendar")}</SelectItem>
+                        </SelectContent>
+                      </Select>
                     </div>
                   </div>
-                ))}
-                {qualityReport.checks.every((check) => check.level === "pass") && (
-                  <p className="text-[11px] text-emerald-400">Todos os critérios essenciais passaram.</p>
-                )}
-              </div>
-            </div>
-          )}
 
-          <div className="space-y-1 text-xs">
-            <p className="text-foreground font-semibold text-sm">{content.title}</p>
-            <p className="text-muted-foreground">{t("cs.tituloSeo", { valor: content.metaTitle || t("cs.vazio") })}</p>
-            <p className="text-muted-foreground">{t("cs.meta", { valor: content.metaDescription || t("cs.vazio") })}</p>
-            <p className="text-muted-foreground">{t("cs.palavraChaveValor", { valor: content.focusKeyword || t("cs.vazio") })}</p>
-            <p className="text-muted-foreground">{t("cs.slug", { valor: content.slug })}</p>
-            {content.tags.length > 0 && <p className="text-muted-foreground">{t("cs.tagsValor", { valor: content.tags.join(", ") })}</p>}
-          </div>
+                  {publishStatus === "future" && (
+                    <div>
+                      <Label className="text-xs mb-1 block">{t("cs.dataHoraPublicacao")}</Label>
+                      <Input
+                        type="datetime-local"
+                        value={scheduledAt}
+                        onChange={(e) => setScheduledAt(e.target.value)}
+                        className="text-sm bg-accent/20 border-border max-w-xs"
+                      />
+                      {scheduledAt && new Date(scheduledAt).getTime() < Date.now() + 60_000 && (
+                        <p className="text-xs text-red-300 mt-1">
+                          {t("cs.horarioJaPassou")}
+                        </p>
+                      )}
+                    </div>
+                  )}
 
-          {/* Capa: sem ela o post sai com um retângulo cinza no Discover, no
-              compartilhamento e na home do site. */}
-          <div className="rounded-lg border border-border p-3 space-y-2">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div>
-                <p className="text-sm font-medium text-foreground">{t("cs.imagemDestacada")}</p>
-                <p className="text-xs text-muted-foreground">
-                  {featuredImageUrl ? t("cs.vaiComoCapa") : t("cs.semCapa")}
-                </p>
-              </div>
-              <Button variant="outline" size="sm" onClick={handleGenerateCover} disabled={generatingCover} className="gap-1.5">
-                {generatingCover ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImageIcon className="w-3.5 h-3.5" />}
-                {featuredImageUrl ? t("cs.gerarOutra") : t("cs.gerarCapa")}
-              </Button>
-            </div>
-            <Input
-              value={featuredImageUrl}
-              onChange={(e) => setFeaturedImageUrl(e.target.value)}
-              placeholder={t("cs.ouColeImagem")}
-              className="bg-accent/20 border-border text-xs"
-            />
-            {featuredImageUrl && (
-              <img
-                src={featuredImageUrl}
-                alt={content.imageAlt || content.title}
-                className="w-full max-h-52 object-cover rounded-md border border-border"
-              />
-            )}
-          </div>
+                  {preflight.length > 0 && (
+                    <div className="space-y-1.5">
+                      {preflight.map((issue, i) => (
+                        <div
+                          key={i}
+                          className={`rounded-lg border p-2.5 flex gap-2 ${issue.level === "block" ? "border-red-500/40" : "border-amber-500/30"}`}
+                        >
+                          <ShieldAlert className={`w-4 h-4 shrink-0 mt-0.5 ${issue.level === "block" ? "text-red-400" : "text-amber-400"}`} />
+                          <p className={`text-xs ${issue.level === "block" ? "text-red-300" : "text-amber-300"}`}>
+                            {issue.level === "block" ? t("cs.bloqueio") : t("cs.aviso")}
+                            {issue.message}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
-          <div
-            className="rounded-lg border border-border p-4 max-h-[420px] overflow-auto bg-background/40 text-sm prose-invert"
-            // O HTML aqui é o mesmo que vai para o site: mostrar renderizado é
-            // a única forma de revisar o que será publicado de fato, mas na
-            // pré-visualização bloqueamos scripts e eventos inline (XSS).
-            dangerouslySetInnerHTML={{ __html: sanitizePreviewHtml(finalHtml) }}
-          />
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <select
+                      value={socialChannel}
+                      onChange={(e) => setSocialChannel(e.target.value as SocialChannel)}
+                      className="text-xs rounded-md px-2 py-2 bg-accent/20 border border-border text-foreground"
+                    >
+                      {(["instagram", "facebook", "linkedin", "youtube", "tiktok", "x", "pinterest"] as SocialChannel[]).map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                    <Button onClick={handleSocialPost} disabled={socialBusy} variant="outline" className="gap-2 flex-1">
+                      {socialBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Share2 className="w-4 h-4" />}
+                      {t("cs.gerarPostRede")}
+                    </Button>
+                  </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div>
-              <Label className="text-xs mb-1 block">{t("cs.siteDestino")}</Label>
-              <Select value={siteId} onValueChange={setSiteId}>
-                <SelectTrigger className="bg-accent/20 border-border"><SelectValue placeholder={t("cs.escolhaSite")} /></SelectTrigger>
-                <SelectContent>
-                  {sites.map((s) => <SelectItem key={s.id} value={s.id}>{s.label}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <Label className="text-xs">{t("cs.categorias")}</Label>
-              <Input value={categories} onChange={(e) => setCategories(e.target.value)} placeholder={t("cs.exemploCategorias")} className="text-sm bg-accent/20 border-border" />
-            </div>
-            <div>
-              <Label className="text-xs mb-1 block">{t("cs.comoPublicar")}</Label>
-              <Select value={publishStatus} onValueChange={(v) => setPublishStatus(v as "draft" | "publish" | "future")}>
-                <SelectTrigger className="bg-accent/20 border-border"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="draft">{t("cs.rascunho")}</SelectItem>
-                  <SelectItem value="publish">{t("cs.publicarAgora")}</SelectItem>
-                  <SelectItem value="future">{t("cs.agendar")}</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
+                  <Button onClick={handlePublish} disabled={publishing || sites.length === 0 || blocked} className="w-full gap-2">
+                    {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                    {publishStatus === "draft"
+                      ? t("cs.enviarRascunho")
+                      : publishStatus === "future"
+                        ? t("cs.agendarNoSite")
+                        : t("cs.publicarNoSite")}
+                  </Button>
 
-          {publishStatus === "future" && (
-            <div>
-              <Label className="text-xs mb-1 block">{t("cs.dataHoraPublicacao")}</Label>
-              <Input
-                type="datetime-local"
-                value={scheduledAt}
-                onChange={(e) => setScheduledAt(e.target.value)}
-                className="text-sm bg-accent/20 border-border max-w-xs"
-              />
-              {/* O WordPress publica na hora quando a data já passou — melhor
-                  dizer isso aqui do que a pessoa descobrir com o post no ar. */}
-              {scheduledAt && new Date(scheduledAt).getTime() < Date.now() + 60_000 && (
-                <p className="text-xs text-red-300 mt-1">
-                  {t("cs.horarioJaPassou")}
-                </p>
+                  {sites.length === 0 && (
+                    <p className="text-[11px] text-muted-foreground text-center">
+                      {t("cs.cadastreSite")}
+                    </p>
+                  )}
+
+                  {result && (
+                    <div className="rounded-lg border border-emerald-500/30 p-3">
+                      <p className="text-xs text-emerald-400">
+                        {result.status === "draft" ? t("cs.rascunhoCriado") : t("cs.publicado")} —{" "}
+                        <a href={result.url} target="_blank" rel="noreferrer" className="underline">
+                          {t("cs.abrirNoSite")}
+                        </a>
+                      </p>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}
 
-          {preflight.length > 0 && (
-            <div className="space-y-1.5">
-              {preflight.map((issue, i) => (
-                <div
-                  key={i}
-                  className={`rounded-lg border p-2.5 flex gap-2 ${issue.level === "block" ? "border-red-500/40" : "border-amber-500/30"}`}
-                >
-                  <ShieldAlert className={`w-4 h-4 shrink-0 mt-0.5 ${issue.level === "block" ? "text-red-400" : "text-amber-400"}`} />
-                  <p className={`text-xs ${issue.level === "block" ? "text-red-300" : "text-amber-300"}`}>
-                    {issue.level === "block" ? t("cs.bloqueio") : t("cs.aviso")}
-                    {issue.message}
-                  </p>
-                </div>
-              ))}
+          {subAbaCriar === "auxiliares" && (
+            <div className="space-y-5">
+              <ContentEditorialAssetsPanel
+                sites={sites}
+                onUseTitle={(item) => {
+                  setMode("article");
+                  setTopic(item.title);
+                  setKeyword(item.keyword || item.title);
+                  setContent(null);
+                  setSubAbaCriar("redacao");
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+                onUseTemplate={(tpl) => {
+                  setEditorialTemplate(tpl);
+                  setSubAbaCriar("redacao");
+                }}
+                onAuthorChange={setEditorialAuthor}
+              />
+              <ContentAdvancedAuthoringPanel
+                sites={sites}
+                modelId={modelId}
+                onUseYouTubeSource={({ title, sourceMaterial: importedSource, videoUrl: importedVideo }) => {
+                  setMode("article");
+                  setTopic(title);
+                  setSourceMaterial(importedSource);
+                  setVideoMode("link");
+                  setVideoUrl(importedVideo);
+                  setContent(null);
+                  setSubAbaCriar("redacao");
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+              />
             </div>
           )}
 
-          <div className="flex flex-col sm:flex-row gap-2">
-            <select
-              value={socialChannel}
-              onChange={(e) => setSocialChannel(e.target.value as SocialChannel)}
-              className="text-xs rounded-md px-2 py-2 bg-accent/20 border border-border text-foreground"
-            >
-              {(["instagram", "facebook", "linkedin", "youtube", "tiktok", "x", "pinterest"] as SocialChannel[]).map((c) => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
-            <Button onClick={handleSocialPost} disabled={socialBusy} variant="outline" className="gap-2 flex-1">
-              {socialBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Share2 className="w-4 h-4" />}
-              {t("cs.gerarPostRede")}
-            </Button>
-          </div>
-
-          <Button onClick={handlePublish} disabled={publishing || sites.length === 0 || blocked} className="w-full gap-2">
-            {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-            {publishStatus === "draft"
-              ? t("cs.enviarRascunho")
-              : publishStatus === "future"
-                ? t("cs.agendarNoSite")
-                : t("cs.publicarNoSite")}
-          </Button>
-
-          {sites.length === 0 && (
-            <p className="text-[11px] text-muted-foreground text-center">
-              {t("cs.cadastreSite")}
-            </p>
+          {subAbaCriar === "midia_artigo" && (
+            <ContentArticleMediaPanel
+              content={content}
+              onBodyHtmlChange={(bodyHtml) => setContent((current) => current ? { ...current, bodyHtml } : current)}
+            />
           )}
-
-          {result && (
-            <div className="rounded-lg border border-emerald-500/30 p-3">
-              <p className="text-xs text-emerald-400">
-                {result.status === "draft" ? t("cs.rascunhoCriado") : t("cs.publicado")} —{" "}
-                <a href={result.url} target="_blank" rel="noreferrer" className="underline">
-                  {t("cs.abrirNoSite")}
-                </a>
-              </p>
-            </div>
-          )}
-        </div>
-      )}
-
-          <ContentArticleMediaPanel
-            content={content}
-            onBodyHtmlChange={(bodyHtml) => setContent((current) => current ? { ...current, bodyHtml } : current)}
-          />
-
-          {/* Auxiliares do briefing: alimentam o formulário acima, então vêm
-              depois dele — quem chega quer o campo de gerar, não o banco de pautas. */}
-          <ContentEditorialAssetsPanel
-            sites={sites}
-            onUseTitle={(item) => {
-              setMode("article");
-              setTopic(item.title);
-              setKeyword(item.keyword || item.title);
-              setContent(null);
-              window.scrollTo({ top: 0, behavior: "smooth" });
-            }}
-            onUseTemplate={setEditorialTemplate}
-            onAuthorChange={setEditorialAuthor}
-          />
-          <ContentAdvancedAuthoringPanel
-            sites={sites}
-            modelId={modelId}
-            onUseYouTubeSource={({ title, sourceMaterial: importedSource, videoUrl: importedVideo }) => {
-              setMode("article");
-              setTopic(title);
-              setSourceMaterial(importedSource);
-              setVideoMode("link");
-              setVideoUrl(importedVideo);
-              setContent(null);
-              window.scrollTo({ top: 0, behavior: "smooth" });
-            }}
-          />
         </TabsContent>
       </Tabs>
     </div>

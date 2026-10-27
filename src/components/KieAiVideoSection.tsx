@@ -17,6 +17,7 @@ import {
   type KieGenerationJob,
 } from "@/services/kieai";
 import VideoActions from "@/components/VideoActions";
+import { rememberMedia } from "@/services/mediaLibraryService";
 import { ReferenceImages } from "@/components/ReferenceImages";
 import { VEO_MAX_REFERENCE_IMAGES } from "../../cf-shared/kieai";
 import { Link, useSearchParams } from "react-router-dom";
@@ -58,15 +59,15 @@ export default function KieAiVideoSection() {
     void listKieGenerations().then(async (jobs) => {
       const videos = jobs.filter((job) => job.kind === "video");
       setHistory(videos);
-      const completed = videos.find((job) => job.status === "completed" && job.url);
-      if (completed?.url) setResultUrl(completed.url);
       const pending = videos.find((job) => ["queued", "processing"].includes(job.status));
       if (!pending) return;
       setActiveJob(pending);
       setGenerating(true);
       try {
         const url = await resumeKieGeneration(pending, setActiveJob);
+        rememberMedia([{ url, kind: "video", title: pending.prompt?.slice(0, 80) || "Cena IA", source: "kie-video" }]);
         setResultUrl(url);
+        setPrompt("");
         setHistory((await listKieGenerations()).filter((job) => job.kind === "video"));
         toast.success(t("estudio.retomadaConcluida"));
       } catch (err) {
@@ -94,6 +95,7 @@ export default function KieAiVideoSection() {
       toast.error(t("estudio.cena.faltaPrompt"));
       return;
     }
+    const usedPrompt = prompt.trim();
     setGenerating(true);
     setResultUrl(null);
     setError(null);
@@ -101,12 +103,15 @@ export default function KieAiVideoSection() {
     try {
       // The server waits for the whole generation and returns the final URL.
       const url = await generateAIVideo({
-        prompt: prompt.trim(),
+        prompt: usedPrompt,
         model,
         aspectRatio,
         duration,
         imageUrls: imageUrls.length > 0 ? imageUrls : undefined,
       }, setActiveJob);
+      rememberMedia([{ url, kind: "video", title: usedPrompt.slice(0, 80) || "Cena IA", source: "kie-video" }]);
+      setPrompt("");
+      setImageUrls([]);
       setResultUrl(url);
       setHistory((await listKieGenerations()).filter((job) => job.kind === "video"));
       toast.success(t("estudio.cena.pronto"));
@@ -286,13 +291,22 @@ export default function KieAiVideoSection() {
       {/* Result */}
       {resultUrl && (
         <div className="glass rounded-xl p-5 space-y-3">
-          <h3 className="font-semibold text-foreground">{t("estudio.resultado")}</h3>
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="font-semibold text-foreground">{t("estudio.resultado")}</h3>
+            <button
+              type="button"
+              onClick={() => setResultUrl(null)}
+              className="text-xs text-muted-foreground hover:text-foreground underline"
+            >
+              Limpar da tela
+            </button>
+          </div>
           <div className={`rounded-lg overflow-hidden border border-border bg-black ${
             aspectRatio === "9:16" ? "aspect-[9/16] max-h-[500px]" : aspectRatio === "16:9" ? "aspect-video" : "aspect-video"
           }`}>
             <video src={resultUrl} controls className="w-full h-full object-contain" />
           </div>
-          <VideoActions videoUrl={resultUrl} />
+          <VideoActions videoUrl={resultUrl} onDone={() => setResultUrl(null)} />
         </div>
       )}
 

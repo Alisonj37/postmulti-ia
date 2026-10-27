@@ -33,6 +33,7 @@ import { resolveServerModel } from "../../cf-shared/aiModels";
 import { toChatTools, handoffFor } from "../../cf-shared/maxTools";
 import {
   MAX_INDEX_KEY,
+  buildMaxBrainSystemPrompt,
   closeDanglingToolCalls,
   conversationKey,
   newConversation,
@@ -42,8 +43,10 @@ import {
   toApiMessages,
   trimMessages,
   upsertSummary,
+  type MaxCognitiveMode,
   type MaxConversation,
   type MaxConversationSummary,
+  type MaxGemId,
   type MaxMessage,
   type MaxToolCall,
 } from "../../cf-shared/maxChat";
@@ -218,10 +221,13 @@ async function askModel(
   apiKey: string,
   model: string,
   messages: MaxMessage[],
+  gemId?: MaxGemId,
+  cognitiveMode?: MaxCognitiveMode,
 ): Promise<{ content: string; toolCalls: MaxToolCall[] }> {
+  const systemPrompt = buildMaxBrainSystemPrompt(SYSTEM_PROMPT, gemId || "brain", cognitiveMode || "auto");
   const corpo = {
-    messages: [{ role: "system", content: SYSTEM_PROMPT }, ...toApiMessages(messages)],
-    maxTokens: 3000,
+    messages: [{ role: "system", content: systemPrompt }, ...toApiMessages(messages)],
+    maxTokens: 4000,
   };
 
   // "none" e não "low": nesta rota a OpenAI recusa com 400 qualquer raciocínio
@@ -314,7 +320,13 @@ async function runAgent(
         break;
       }
 
-      const { content, toolCalls } = await askModel(apiKey, modelo.model, conversation.messages);
+      const { content, toolCalls } = await askModel(
+        apiKey,
+        modelo.model,
+        conversation.messages,
+        conversation.gemId,
+        conversation.cognitiveMode,
+      );
 
       conversation.messages.push({
         role: "assistant",
@@ -443,6 +455,8 @@ export const onRequest = async (context: {
     conversationId?: string;
     message?: string;
     action?: string;
+    gemId?: MaxGemId;
+    cognitiveMode?: MaxCognitiveMode;
   };
 
   // ── Parar a tarefa em andamento.
@@ -478,6 +492,8 @@ export const onRequest = async (context: {
     return json({ error: "Esta conversa já está trabalhando. Espere terminar ou abra uma nova.", conversation }, 409);
   }
 
+  if (body.gemId) conversation.gemId = body.gemId;
+  if (body.cognitiveMode) conversation.cognitiveMode = body.cognitiveMode;
   if (conversation.messages.length === 0) conversation.title = titleFrom(texto);
 
   // Uma tarefa anterior pode ter morrido no meio de uma chamada de ferramenta.

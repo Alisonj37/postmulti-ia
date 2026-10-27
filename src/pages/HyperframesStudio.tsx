@@ -16,6 +16,7 @@ import { normalizeMotionVisual } from "../../cf-shared/motionOptions";
 import MotionCompositionPanel, { type MotionPromptDraft } from "@/components/MotionCompositionPanel";
 import { MOTION_COMPOSITION_FILE, updateMotionAudio, validateMotionComposition, type MotionComposition, type MotionCaptionStyle } from "../../cf-shared/motionComposition";
 import type { GeneratedMotion } from "@/services/motionDesignService";
+import { rememberMedia } from "@/services/mediaLibraryService";
 import { normalizeMotionDesign, type MotionDesign } from "../../cf-shared/motionDesign";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -233,6 +234,8 @@ export default function HyperframesStudio() {
   const [videoUnicoUrl, setVideoUnicoUrl] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   const [desligado, setDesligado] = useState<string | null>(null);
+  const [painelAtivo, setPainelAtivo] = useState<"motion" | "roteiro">("motion");
+  const completedHandledRef = useRef<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const previewStageRef = useRef<HTMLDivElement>(null);
   const bytePlusCancelRef = useRef(false);
@@ -387,6 +390,32 @@ export default function HyperframesStudio() {
     setAspectRatio(result.aspectRatio);
     setDuracao(result.durationSeconds);
     setPreviewError(null);
+    if (narrationSeconds > result.durationSeconds + 0.05) {
+      setNarrationSeconds(0);
+    }
+    const headings = Array.from(result.composition.markup.matchAll(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/gi))
+      .map((m) => m[1].replace(/<[^>]+>/g, "").trim())
+      .filter(Boolean);
+    const totalScenes = Math.max(1, headings.length || motionDraft.visual?.sceneCount || 3);
+    const syncedScenes: StudioScene[] = Array.from({ length: totalScenes }, (_, idx) => {
+      const asset = motionDraft.assets.length > 0 ? motionDraft.assets[idx % motionDraft.assets.length] : undefined;
+      const headline = headings[idx] || `${result.composition.name} — Cena ${idx + 1}`;
+      return {
+        headline,
+        body: `Motion Graphics · Cena ${idx + 1}`,
+        query: headline,
+        mediaUrl: asset?.url || "",
+        mediaType: asset?.kind || "image",
+        mediaFit: "cover",
+        layout: "media-fullscreen",
+        motion: "zoomIn",
+        aprovada: true,
+        stored: true,
+      };
+    });
+    setScenes(syncedScenes);
+    setMotionDraft((prev) => ({ ...prev, prompt: "" }));
+    toast.success("Motion Designer Graphic gerado! Confira na prévia ao vivo ou clique em Renderizar Vídeo.");
   };
   const undoGeneratedMotion = () => {
     if (!previousMotion) return;
@@ -638,10 +667,16 @@ export default function HyperframesStudio() {
         setProjects(saved);
         let recovery: { projectId?: string; jobId?: string } = {};
         try { recovery = JSON.parse(localStorage.getItem(RECOVERY_KEY) || "{}"); } catch { /* vazio */ }
-        if (recovery.projectId && saved.some((item) => item.id === recovery.projectId)) void carregarProjeto(recovery.projectId);
         const candidate = recovery.jobId ? await getRenderStatus(recovery.jobId).catch(() => null) : null;
-        if (candidate?.job) setJob(candidate.job);
-        else if (jobs[0]) setJob(jobs[0]);
+        const activeJob = candidate?.job && VIVOS.includes(candidate.job.status)
+          ? candidate.job
+          : jobs.find((j) => VIVOS.includes(j.status)) || null;
+        if (activeJob) {
+          setJob(activeJob);
+          if (recovery.projectId && saved.some((item) => item.id === recovery.projectId)) {
+            void carregarProjeto(recovery.projectId);
+          }
+        }
       } catch (error) {
         if (error instanceof ModuloDesligado) setDesligado(error.comoLigar);
       }
@@ -1060,6 +1095,9 @@ export default function HyperframesStudio() {
 
       if (bytePlusCancelRef.current) return;
       if (job.status === "completed" && job.url) {
+        rememberMedia([{ url: job.url, kind: "video", title: title || "Vídeo Seedance", source: "hyperframes" }]);
+        setScript("");
+        setScriptTopic("");
         setVideoUnicoUrl(job.url);
         toast.success(t("hf.videoProntoBiblioteca"));
       } else if (job.status === "failed") {
@@ -1329,7 +1367,10 @@ export default function HyperframesStudio() {
       const saved = JSON.parse(raw) as { jobId?: string };
       if (!saved.jobId) return;
       void getRenderStatus(saved.jobId)
-        .then(({ job: recovered }) => setJob(recovered))
+        .then(({ job: recovered }) => {
+          if (recovered && VIVOS.includes(recovered.status)) setJob(recovered);
+          else sessionStorage.removeItem(RECOVERY_KEY);
+        })
         .catch(() => sessionStorage.removeItem(RECOVERY_KEY));
     } catch {
       sessionStorage.removeItem(RECOVERY_KEY);
@@ -1341,6 +1382,16 @@ export default function HyperframesStudio() {
     if (VIVOS.includes(job.status)) sessionStorage.setItem(RECOVERY_KEY, JSON.stringify({ jobId: job.jobId }));
     else sessionStorage.removeItem(RECOVERY_KEY);
   }, [job]);
+
+  useEffect(() => {
+    if (!job || job.status !== "completed" || !job.outputUrl) return;
+    if (completedHandledRef.current === job.jobId) return;
+    completedHandledRef.current = job.jobId;
+    rememberMedia([{ url: job.outputUrl, kind: "video", title: title || "Vídeo HyperFrames", source: "hyperframes" }]);
+    setMotionDraft((prev) => ({ ...prev, prompt: "" }));
+    setScript("");
+    setScriptTopic("");
+  }, [job, title]);
 
   // Uma consulta por vez, com erro visível e pausa após falhas consecutivas.
   // setInterval assíncrono poderia empilhar consultas lentas e aplicar uma
@@ -1508,58 +1559,90 @@ export default function HyperframesStudio() {
             </Button>
           </div>
 
-          {/* Barra Expressa: 5 Presets de 1 Toque + Criação Completa em 1 Clique */}
-          <HyperframesTurboBar
-            topic={scriptTopic}
-            onTopicChange={setScriptTopic}
-            turboRunning={turboRunning}
-            turboStepLabel={turboStepLabel}
-            onRunTurbo={() => void gerarVideoCompletoTurbo()}
-            onApplyPreset={aplicarPresetRapido}
-            activePresetId={activePresetId}
-            disabled={loadingProject || enviando || rodando}
-          />
+          {/* Seletor organizado de modo de criação */}
+          <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-800 bg-[#070A12] p-1">
+            <button
+              type="button"
+              onClick={() => setPainelAtivo("motion")}
+              className={`rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
+                painelAtivo === "motion"
+                  ? "bg-gradient-to-r from-cyan-500 to-blue-600 text-slate-950 shadow-sm"
+                  : "text-slate-300 hover:text-white hover:bg-slate-800/60"
+              }`}
+            >
+              Motion Designer Graphic
+            </button>
+            <button
+              type="button"
+              onClick={() => setPainelAtivo("roteiro")}
+              className={`rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
+                painelAtivo === "roteiro"
+                  ? "bg-gradient-to-r from-cyan-500 to-blue-600 text-slate-950 shadow-sm"
+                  : "text-slate-300 hover:text-white hover:bg-slate-800/60"
+              }`}
+            >
+              Roteiro & Cenas IA
+            </button>
+          </div>
 
-          <MotionCompositionPanel
-            input={{ aspectRatio, durationSeconds: duracao, style: motionDesign, narrationUrl: narrationUrl || undefined, musicUrl: musicUrl || undefined }}
-            current={currentMotion} draft={motionDraft} onDraftChange={setMotionDraft}
-            onApply={applyGeneratedMotion} onUndo={undoGeneratedMotion} canUndo={previousMotion !== null}
-            disabled={loadingProject || enviando || rodando || narrando} revision={motionRevision}
-            audioControls={(!sourceEditing || Boolean(projectFiles[MOTION_COMPOSITION_FILE])) && <MotionAudioControls
-              text={script} voice={voz} url={narrationUrl} musicUrl={musicUrl} seconds={narrationSeconds}
-              duration={motionDraft.durationSeconds || duracao} busy={narrando} disabled={loadingProject || enviando || rodando}
-              onTextChange={setScript} onVoiceChange={setVoz}
-              onUrlChange={(url) => { setNarrationUrl(url); setNarrationSeconds(0); }} onMusicChange={setMusicUrl}
-              onGenerate={() => void gerarNarracao(motionDraft.durationSeconds || duracao)}
-              timedCaptionsCount={legendasCronometradas.length}
-              captionStyle={motionCaptionStyle}
-              onCaptionStyleChange={setMotionCaptionStyle}
-              musicMood={climaMusica}
-              onMusicMoodChange={setClimaMusica}
-              onFindMusic={() => void buscarTrilha()}
-              findingMusic={buscandoMusica}
-              musicCredit={creditoMusica}
-            />}
-          />
+          <div className={painelAtivo === "motion" ? "space-y-4" : "hidden"}>
+            <MotionCompositionPanel
+              input={{ aspectRatio, durationSeconds: duracao, style: motionDesign, narrationUrl: narrationUrl || undefined, musicUrl: musicUrl || undefined }}
+              current={currentMotion} draft={motionDraft} onDraftChange={setMotionDraft}
+              onApply={applyGeneratedMotion} onUndo={undoGeneratedMotion} canUndo={previousMotion !== null}
+              disabled={loadingProject || enviando || rodando || narrando} revision={motionRevision}
+              onRenderVideo={() => void renderizar("high")}
+              renderingVideo={enviando || rodando}
+              audioControls={(!sourceEditing || Boolean(projectFiles[MOTION_COMPOSITION_FILE])) && <MotionAudioControls
+                text={script} voice={voz} url={narrationUrl} musicUrl={musicUrl} seconds={narrationSeconds}
+                duration={motionDraft.durationSeconds || duracao} busy={narrando} disabled={loadingProject || enviando || rodando}
+                onTextChange={setScript} onVoiceChange={setVoz}
+                onUrlChange={(url) => { setNarrationUrl(url); setNarrationSeconds(0); }} onMusicChange={setMusicUrl}
+                onGenerate={() => void gerarNarracao(motionDraft.durationSeconds || duracao)}
+                timedCaptionsCount={legendasCronometradas.length}
+                captionStyle={motionCaptionStyle}
+                onCaptionStyleChange={setMotionCaptionStyle}
+                musicMood={climaMusica}
+                onMusicMoodChange={setClimaMusica}
+                onFindMusic={() => void buscarTrilha()}
+                findingMusic={buscandoMusica}
+                musicCredit={creditoMusica}
+              />}
+            />
 
-          <Button
-            type="button"
-            variant="outline"
-            className="w-full"
-            onClick={() => {
-              if (sourceEditing) {
-                if (window.confirm(t("hf.descartarHtml"))) {
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="w-full text-xs"
+              onClick={() => {
+                if (sourceEditing) {
                   setSourceEditing(false); setPreviousMotion(null);
                   setProjectFiles((files) => { const next = { ...files }; delete next[MOTION_COMPOSITION_FILE]; return next; });
+                  toast.info(t("hf.descartarHtml"));
+                } else {
+                  setSourceHtml(composicao);
+                  setSourceEditing(true);
                 }
-              } else {
-                setSourceHtml(composicao);
-                setSourceEditing(true);
-              }
-            }}
-          >
-            {sourceEditing ? t("hf.editorVisual") : t("hf.editarHtml")}
-          </Button>
+              }}
+            >
+              {sourceEditing ? t("hf.editorVisual") : t("hf.editarHtml")}
+            </Button>
+          </div>
+
+          <div className={painelAtivo === "roteiro" ? "space-y-4" : "hidden"}>
+            {/* Barra Expressa: 5 Presets de 1 Toque + Criação Completa em 1 Clique */}
+            <HyperframesTurboBar
+              topic={scriptTopic}
+              onTopicChange={setScriptTopic}
+              turboRunning={turboRunning}
+              turboStepLabel={turboStepLabel}
+              onRunTurbo={() => void gerarVideoCompletoTurbo()}
+              onApplyPreset={aplicarPresetRapido}
+              activePresetId={activePresetId}
+              disabled={loadingProject || enviando || rodando}
+            />
+          </div>
 
           {sourceEditing ? (
             <div className="space-y-3">
@@ -1611,7 +1694,7 @@ export default function HyperframesStudio() {
               </details>
             </div>
           ) : (
-            <>
+            <div className={painelAtivo === "roteiro" ? "space-y-4" : "hidden"}>
           <div className="grid grid-cols-[1fr_108px] gap-3">
             <div className="space-y-2">
               <Label>{t("series.formato")}</Label>
@@ -1792,9 +1875,31 @@ export default function HyperframesStudio() {
                 {videoUnicoUrl && (
                   <div className="rounded-lg border border-border p-2 space-y-2">
                     <video src={videoUnicoUrl} controls playsInline className="w-full rounded-md" />
-                    <p className="text-[11px] text-muted-foreground">
-                      {t("hf.guardadoBiblioteca")}
-                    </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] text-muted-foreground">
+                        {t("hf.guardadoBiblioteca")}
+                      </p>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="gap-1.5 text-xs"
+                        onClick={() => {
+                          const a = document.createElement("a");
+                          a.href = videoUnicoUrl;
+                          a.download = `video-seedance-${Date.now()}.mp4`;
+                          a.target = "_blank";
+                          a.rel = "noopener noreferrer";
+                          document.body.appendChild(a);
+                          a.click();
+                          a.remove();
+                          setVideoUnicoUrl(null);
+                        }}
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        {t("hf.baixar")}
+                      </Button>
+                    </div>
                   </div>
                 )}
                 {gerandoBytePlus && (
@@ -2350,7 +2455,7 @@ export default function HyperframesStudio() {
             )}
           </div>
 
-          </>
+          </div>
           )}
 
           {/* Rascunho e final são trabalhos diferentes de propósito: durante a
@@ -2408,7 +2513,7 @@ export default function HyperframesStudio() {
             </div>
           )}
           <AvisoServidorDeRender />
-          {job && <EstadoDoRender job={job} titulo={title} />}
+          {job && <EstadoDoRender job={job} titulo={title} onDismiss={() => setJob(null)} />}
         </div>
       </div>
 
@@ -2559,21 +2664,59 @@ export default function HyperframesStudio() {
   );
 }
 
-function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
+function EstadoDoRender({ job, titulo, onDismiss }: { job: RenderJob; titulo: string; onDismiss?: () => void }) {
   const { t } = useIdioma();
   const navigate = useNavigate();
 
   if (job.status === "completed") {
+    const handleDownloadAndClear = async () => {
+      const targetUrl = job.downloadUrl || job.outputUrl;
+      if (!targetUrl) return;
+      const filename = job.downloadName || `${titulo || "video-hyperframes"}.mp4`;
+      try {
+        const res = await fetch(targetUrl);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        const objectUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = objectUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+      } catch {
+        const a = document.createElement("a");
+        a.href = targetUrl;
+        a.download = filename;
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+      toast.success("Vídeo baixado e guardado na Biblioteca!");
+      onDismiss?.();
+    };
+
     return (
       <div className="glass rounded-lg p-4 space-y-3">
-        <div className="flex items-center gap-2 text-green-400 text-sm font-medium">
-          <CheckCircle2 className="w-4 h-4" />
-          {t("hf.videoPronto")}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-green-400 text-sm font-medium">
+            <CheckCircle2 className="w-4 h-4" />
+            {t("hf.videoPronto")}
+          </div>
+          {onDismiss && (
+            <button
+              type="button"
+              onClick={onDismiss}
+              className="text-xs text-muted-foreground hover:text-foreground underline"
+            >
+              Limpar da tela
+            </button>
+          )}
         </div>
 
-        {/* O vídeo já está no bucket e já entrou na biblioteca quando esta tela
-            perguntou pelo estado. Dizer isso importa: sem a confirmação, o
-            usuário baixaria o arquivo por não saber que ele foi guardado. */}
         <div className="flex items-start gap-2 text-xs text-muted-foreground">
           <Images className="w-3.5 h-3.5 shrink-0 mt-0.5" />
           <span>{t("hf.salvoNaBiblioteca")} <strong>HyperFrames</strong>.</span>
@@ -2603,29 +2746,27 @@ function EstadoDoRender({ job, titulo }: { job: RenderJob; titulo: string }) {
           <>
             <video src={job.outputUrl} poster={job.coverUrl} controls className="w-full rounded" />
 
-            {/* Publicar leva o vídeo POR URL, sem baixar e reenviar: ele já
-                está hospedado, e a tela de publicar sabe receber assim. */}
             <Button
               className="w-full gap-2"
-              onClick={() =>
+              onClick={() => {
+                const url = job.outputUrl;
+                onDismiss?.();
                 navigate("/publicar-direto", {
                   state: {
-                    incomingMedia: [{ url: job.outputUrl, type: "video" }],
+                    incomingMedia: [{ url, type: "video" }],
                     suggestedTitle: titulo,
                     scrapedContent: titulo,
                   },
-                })
-              }
+                });
+              }}
             >
               <Send className="w-4 h-4" />
               {t("hf.publicar")}
             </Button>
 
-            <Button asChild variant="outline" size="sm" className="w-full gap-2">
-              <a href={job.downloadUrl || job.outputUrl} download={job.downloadName || `${titulo || "video-hyperframes"}.mp4`}>
-                <Download className="w-4 h-4" />
-                {t("hf.baixar")}
-              </a>
+            <Button type="button" variant="outline" size="sm" className="w-full gap-2" onClick={() => void handleDownloadAndClear()}>
+              <Download className="w-4 h-4" />
+              {t("hf.baixar")}
             </Button>
           </>
         )}

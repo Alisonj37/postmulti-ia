@@ -10,6 +10,7 @@
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { chatCompletionBody } from "../../cf-shared/openaiChat";
 import { DEFAULT_SERVER_MODEL } from "../../cf-shared/aiModels";
+import { buildMaxBrainSystemPrompt, type MaxCognitiveMode, type MaxGemId } from "../../cf-shared/maxChat";
 
 type Env = AcessoEnv;
 
@@ -19,7 +20,7 @@ const cors: Record<string, string> = {
   "Access-Control-Allow-Headers": "authorization, content-type",
 };
 
-const SYSTEM_PROMPT = `Você é MAX, o assistente de marketing do PostMulti IA: estratégia de conteúdo, vídeos curtos e as redes TikTok, Instagram, YouTube, LinkedIn, Facebook e X. Responda no idioma em que a pessoa escrever, com tom direto e criativo. Quem pergunta aqui quer publicar, então entregue o material pronto para usar — ganchos, roteiros, legendas, hashtags — em vez de conselho genérico.`;
+const SYSTEM_PROMPT = `Você é MAX, o estrategista cognitivo e assistente de marketing do PostMulti IA: especialista em pesquisa de nicho, estratégia de conteúdo, SEO/AEO/GEO, vídeos curtos e redes TikTok, Instagram, YouTube, LinkedIn, Facebook e X. Responda no idioma em que a pessoa escrever, com raciocínio estruturado, direto e criativo. Entregue sempre diagnósticos claros, planos passo a passo e materiais prontos para usar — ganchos, roteiros, legendas, hashtags e revisões completas.`;
 
 function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -32,7 +33,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
   try {
-    const { messages } = await request.json();
+    const { messages, gemId, cognitiveMode } = (await request.json()) as {
+      messages?: { role: string; content: string }[];
+      gemId?: MaxGemId;
+      cognitiveMode?: MaxCognitiveMode;
+    };
     if (!messages || !Array.isArray(messages) || messages.length === 0) {
       return json({ error: "Mensagens são obrigatórias" }, 400);
     }
@@ -41,20 +46,19 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const key = blob ? String((JSON.parse(blob) as Record<string, string>).openai || "").trim() : "";
     if (!key) return json({ error: "Chave OpenAI não configurada. Vá em Configurações para cadastrar." }, 400);
 
+    const dynamicPrompt = buildMaxBrainSystemPrompt(SYSTEM_PROMPT, gemId || "brain", cognitiveMode || "auto");
+
     const response = await fetch("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify(
         chatCompletionBody("openai", {
-          // Estava cravado em gpt-5.5, um modelo caro, numa bolinha de chat
-          // que só bate papo — e sem o dono ter escolhido isso em lugar
-          // nenhum. Conversa vai no modelo barato como todo o resto.
           model: DEFAULT_SERVER_MODEL,
-          messages: [{ role: "system", content: SYSTEM_PROMPT }, ...messages.slice(-20)],
+          messages: [{ role: "system", content: dynamicPrompt }, ...messages.slice(-20)],
           stream: true,
-          maxTokens: 1600,
+          maxTokens: 2200,
           reasoningEffort: "low",
-          temperature: 0.8,
+          temperature: 0.75,
         })
       ),
     });

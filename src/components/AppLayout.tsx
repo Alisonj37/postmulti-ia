@@ -79,7 +79,6 @@ const navSections: { title: ChaveDeTexto; items: { to: string; icon: typeof Layo
       { to: "/scraping", icon: ScanSearch, label: "nav.scraping" },
       { to: "/inteligencia-viral", icon: Sparkles, label: "nav.viralIntelligence" },
       { to: "/biblioteca", icon: Images, label: "nav.biblioteca" },
-      { to: "/design-tools", icon: Palette, label: "nav.designTools" },
       { to: "/criativos", icon: ImagePlus, label: "nav.criativos" },
     ],
   },
@@ -110,6 +109,7 @@ const navSections: { title: ChaveDeTexto; items: { to: string; icon: typeof Layo
 ];
 
 const navItems = navSections.flatMap((s) => s.items);
+export const ROTAS_OCULTAS_DO_MENU: readonly ChaveDeTexto[] = ["nav.designTools"];
 
 /**
  * O painel do dono só aparece para o dono.

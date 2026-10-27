@@ -4,7 +4,7 @@ import { generateServerText } from "../../cf-shared/serverAi";
 import { DEFAULT_SERVER_MODEL } from "../../cf-shared/aiModels";
 import { normalizeMotionDesign, parseMotionDesign, DEFAULT_MOTION_DESIGN, TEXT_ANIMATIONS, type MotionProfile } from "../../cf-shared/motionDesign";
 import { MOVIMENTOS_DE_CAMERA } from "../../cf-shared/movimentoDeCamera";
-import { buildMotionComposition, motionCompositionPrompt, normalizeMotionRequest, parseMotionComposition } from "../../cf-shared/motionComposition";
+import { buildAutomaticMotionComposition, buildMotionComposition, motionCompositionPrompt, normalizeMotionRequest, parseMotionComposition } from "../../cf-shared/motionComposition";
 
 interface Env extends AcessoEnv { HYPERFRAMES_ENABLED?: string }
 const PREFIX = "motion_design_profile_v1:";
@@ -36,15 +36,31 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
         if (body.model !== undefined && (typeof body.model !== "string" || !/^[a-zA-Z0-9._:/-]{1,100}$/.test(body.model))) return json({ error: "Modelo de IA inválido." }, 400);
         const model = typeof body.model === "string" ? body.model : DEFAULT_SERVER_MODEL;
         const keys = JSON.parse(await kv.get("api_keys") || "{}") as { openai?: string; openrouter?: string };
-        if (!keys[provider]) return json({ error: `Configure a chave ${provider === "openai" ? "OpenAI" : "OpenRouter"} em Configurações.` }, 400);
+        const effectiveProvider = keys[provider] ? provider : (keys.openrouter ? "openrouter" : keys.openai ? "openai" : provider);
         input.style = body.style ? normalizeMotionDesign(body.style) : null;
+        if (!keys[effectiveProvider]) {
+          if (body.visual !== undefined) {
+            const composition = buildAutomaticMotionComposition(input);
+            return json({ composition, html: buildMotionComposition(composition, input), provider, model, aspectRatio: input.aspectRatio, durationSeconds: input.durationSeconds });
+          }
+          return json({ error: `Configure a chave ${provider === "openai" ? "OpenAI" : "OpenRouter"} em Configurações.` }, 400);
+        }
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 120_000);
-        let result: string;
-        try { result = await generateServerText({ [provider]: keys[provider], model }, motionCompositionPrompt(input), 14000, "low", provider, controller.signal); }
-        finally { clearTimeout(timer); }
+        let result = "";
+        try {
+          result = await generateServerText({ [effectiveProvider]: keys[effectiveProvider], model }, motionCompositionPrompt(input), 14000, "low", effectiveProvider, controller.signal);
+        } catch (aiError) {
+          if (body.visual !== undefined) {
+            const composition = buildAutomaticMotionComposition(input);
+            return json({ composition, html: buildMotionComposition(composition, input), provider: effectiveProvider, model, aspectRatio: input.aspectRatio, durationSeconds: input.durationSeconds });
+          }
+          throw aiError;
+        } finally {
+          clearTimeout(timer);
+        }
         const composition = parseMotionComposition(result, input);
-        return json({ composition, html: buildMotionComposition(composition, input), provider, model, aspectRatio: input.aspectRatio, durationSeconds: input.durationSeconds });
+        return json({ composition, html: buildMotionComposition(composition, input), provider: effectiveProvider, model, aspectRatio: input.aspectRatio, durationSeconds: input.durationSeconds });
       }
     }
     if (!kv.list) return json({ error: "O armazenamento não permite listar estilos." }, 503);

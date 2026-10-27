@@ -28,6 +28,7 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
 import { fetchAccounts, createPost, type ZernioAccount } from "@/services/lateService";
+import { rememberMedia } from "@/services/mediaLibraryService";
 
 const PLATFORMS = [
   { id: "instagram", label: "Instagram Reels", icon: "🎞️" },
@@ -45,9 +46,10 @@ const BEST_TIMES: Record<string, string> = {
 
 interface VideoActionsProps {
   videoUrl: string;
+  onDone?: () => void;
 }
 
-export default function VideoActions({ videoUrl }: VideoActionsProps) {
+export default function VideoActions({ videoUrl, onDone }: VideoActionsProps) {
   const [publishOpen, setPublishOpen] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -71,6 +73,7 @@ export default function VideoActions({ videoUrl }: VideoActionsProps) {
   const handleDownload = async () => {
     setDownloading(true);
     try {
+      rememberMedia([{ url: videoUrl, kind: "video", title: caption.trim() || "Vídeo Gerado", source: "video-studio" }]);
       const res = await fetch(videoUrl);
       if (!res.ok) throw new Error(`status ${res.status}`);
       const blob = await res.blob();
@@ -82,12 +85,19 @@ export default function VideoActions({ videoUrl }: VideoActionsProps) {
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(objectUrl);
-      toast.success("Download iniciado!");
+      toast.success("Vídeo baixado e salvo na Biblioteca!");
+      onDone?.();
     } catch {
-      // Cross-origin video hosts often block fetch() via CORS — fall back to
-      // just opening the file, which still lets the user save it manually.
-      window.open(videoUrl, "_blank", "noopener,noreferrer");
-      toast.info("Não foi possível baixar direto (bloqueio de CORS do host do vídeo) — abri o vídeo em outra aba, use \"Salvar como\" lá.");
+      const a = document.createElement("a");
+      a.href = videoUrl;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      a.download = `video-${Date.now()}.mp4`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      toast.info("Vídeo salvo na Biblioteca e aberto para download.");
+      onDone?.();
     } finally {
       setDownloading(false);
     }

@@ -1,10 +1,11 @@
 import { useState, useRef, useEffect, useCallback } from "react";
-import { Bot, Send, Sparkles, Minimize2 } from "lucide-react";
+import { Bot, Send, Sparkles, Minimize2, ExternalLink, Search, Brain, Compass, CheckCircle2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/hooks/use-toast";
 import MarkdownSobDemanda from "@/components/MarkdownSobDemanda";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
+import type { MaxCognitiveMode } from "../../cf-shared/maxChat";
 
 interface Message {
   id: string;
@@ -14,17 +15,20 @@ interface Message {
 
 export default function MaxFloatingChat() {
   const [open, setOpen] = useState(false);
+  const [cognitiveMode, setCognitiveMode] = useState<MaxCognitiveMode>("auto");
   const [messages, setMessages] = useState<Message[]>([
     {
       id: "welcome",
       role: "assistant",
-      content: "👋 Oi! Sou o **MAX**. Como posso ajudar com seu conteúdo?",
+      content:
+        "🧠 **MAX Brain 4D ativo!** Posso **pesquisar**, **pensar**, **planejar** e **revisar** seus conteúdos. Como posso ajudar?",
     },
   ]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
+  const navigate = useNavigate();
 
   const isMaxPage = location.pathname === "/max";
 
@@ -37,8 +41,8 @@ export default function MaxFloatingChat() {
     if (!text || isLoading) return;
 
     const userMsg: Message = { id: crypto.randomUUID(), role: "user", content: text };
-    const allMsgs = [...messages.filter(m => m.id !== "welcome"), userMsg];
-    setMessages(prev => [...prev, userMsg]);
+    const allMsgs = [...messages.filter((m) => m.id !== "welcome"), userMsg];
+    setMessages((prev) => [...prev, userMsg]);
     setInput("");
     setIsLoading(true);
 
@@ -46,12 +50,16 @@ export default function MaxFloatingChat() {
     const assistantId = crypto.randomUUID();
 
     try {
-      const apiMessages = allMsgs.map(m => ({ role: m.role, content: m.content }));
+      const apiMessages = allMsgs.map((m) => ({ role: m.role, content: m.content }));
       const { apiFetch } = await import("@/lib/apiClient");
       const resp = await apiFetch("/api/max-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: apiMessages }),
+        body: JSON.stringify({
+          messages: apiMessages,
+          gemId: "brain",
+          cognitiveMode,
+        }),
       });
 
       if (!resp.ok) {
@@ -81,11 +89,11 @@ export default function MaxFloatingChat() {
             const content = parsed.choices?.[0]?.delta?.content;
             if (content) {
               assistantContent += content;
-              setMessages(prev => {
+              setMessages((prev) => {
                 const last = prev[prev.length - 1];
                 if (last?.id === assistantId) {
                   return prev.map((m, i) =>
-                    i === prev.length - 1 ? { ...m, content: assistantContent } : m
+                    i === prev.length - 1 ? { ...m, content: assistantContent } : m,
                   );
                 }
                 return [...prev, { id: assistantId, role: "assistant", content: assistantContent }];
@@ -100,7 +108,7 @@ export default function MaxFloatingChat() {
     } catch (e) {
       toast({ title: "Erro", description: e instanceof Error ? e.message : "Erro desconhecido", variant: "destructive" });
       if (!assistantContent) {
-        setMessages(prev => [
+        setMessages((prev) => [
           ...prev,
           { id: assistantId, role: "assistant", content: "Erro técnico. Tente novamente! 🔄" },
         ]);
@@ -108,12 +116,12 @@ export default function MaxFloatingChat() {
     } finally {
       setIsLoading(false);
     }
-  }, [input, isLoading, messages]);
+  }, [input, isLoading, messages, cognitiveMode]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      sendMessage();
+      void sendMessage();
     }
   };
 
@@ -124,32 +132,73 @@ export default function MaxFloatingChat() {
       {!open && (
         <button
           onClick={() => setOpen(true)}
-          className="fixed bottom-6 right-6 z-50 w-14 h-14 rounded-full bg-gradient-to-br from-primary to-primary/70 shadow-lg shadow-primary/30 flex items-center justify-center hover:scale-110 transition-transform"
+          className="fixed bottom-6 right-6 z-50 w-14 h-14 rounded-full bg-gradient-to-br from-primary via-cyan-500 to-blue-600 shadow-lg shadow-primary/30 flex items-center justify-center hover:scale-110 transition-transform"
+          title="Abrir MAX Brain"
         >
           <Bot className="w-6 h-6 text-primary-foreground" />
         </button>
       )}
 
       {open && (
-        <div className="fixed bottom-6 right-6 z-50 w-[360px] h-[500px] bg-background border border-border rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+        <div className="fixed bottom-6 right-6 z-50 w-[370px] h-[520px] bg-background border border-border rounded-2xl shadow-2xl flex flex-col overflow-hidden">
           <div className="flex items-center gap-2 px-4 py-3 border-b border-border bg-muted/30">
-            <div className="w-8 h-8 rounded-full bg-gradient-to-br from-primary to-primary/70 flex items-center justify-center">
+            <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-primary via-cyan-500 to-blue-600 flex items-center justify-center">
               <Sparkles className="w-4 h-4 text-primary-foreground" />
             </div>
-            <div className="flex-1">
-              <span className="text-sm font-bold text-foreground">MAX</span>
-              <span className="text-xs text-muted-foreground ml-2">Estrategista IA</span>
+            <div className="flex-1 min-w-0">
+              <span className="text-sm font-bold text-foreground">MAX Brain</span>
+              <span className="text-[11px] text-primary ml-2 font-medium">Gems 4D</span>
             </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-[11px] gap-1"
+              onClick={() => {
+                setOpen(false);
+                navigate("/max");
+              }}
+              title="Abrir Estúdio Completo de Gems"
+            >
+              <span>Gems</span>
+              <ExternalLink className="w-3 h-3" />
+            </Button>
             <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setOpen(false)}>
               <Minimize2 className="w-3.5 h-3.5" />
             </Button>
+          </div>
+
+          {/* Barra rápida de modo cognitivo */}
+          <div className="flex items-center gap-1 px-2.5 py-1.5 border-b border-border/60 bg-card/40 overflow-x-auto">
+            {(
+              [
+                ["auto", "4D", Sparkles],
+                ["research", "Pesquisar", Search],
+                ["think", "Pensar", Brain],
+                ["plan", "Planejar", Compass],
+                ["review", "Revisar", CheckCircle2],
+              ] as const
+            ).map(([id, label, Icon]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setCognitiveMode(id)}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium transition shrink-0 ${
+                  cognitiveMode === id
+                    ? "bg-primary/15 text-primary border border-primary/40"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                <Icon className="w-2.5 h-2.5" />
+                <span>{label}</span>
+              </button>
+            ))}
           </div>
 
           <div className="flex-1 overflow-y-auto px-3 py-3 space-y-3" ref={scrollRef}>
             {messages.map((msg) => (
               <div key={msg.id} className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}>
                 <div
-                  className={`max-w-[80%] rounded-xl px-3 py-2 text-xs leading-relaxed ${
+                  className={`max-w-[82%] rounded-xl px-3 py-2 text-xs leading-relaxed ${
                     msg.role === "user"
                       ? "bg-primary text-primary-foreground rounded-br-sm"
                       : "bg-muted/50 text-foreground rounded-bl-sm"
@@ -168,7 +217,7 @@ export default function MaxFloatingChat() {
             {isLoading && messages[messages.length - 1]?.role === "user" && (
               <div className="flex justify-start">
                 <div className="bg-muted/50 rounded-xl rounded-bl-sm px-3 py-2 text-xs text-muted-foreground">
-                  MAX está digitando...
+                  MAX Brain está raciocinando...
                 </div>
               </div>
             )}
@@ -179,13 +228,13 @@ export default function MaxFloatingChat() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Pergunte ao MAX..."
+              placeholder="Peça para pesquisar, pensar, planejar ou revisar..."
               className="resize-none min-h-[36px] max-h-[80px] text-xs"
               rows={1}
               disabled={isLoading}
             />
             <Button
-              onClick={sendMessage}
+              onClick={() => void sendMessage()}
               disabled={!input.trim() || isLoading}
               size="icon"
               className="shrink-0 h-9 w-9"

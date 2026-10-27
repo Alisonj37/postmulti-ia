@@ -18,6 +18,218 @@
 
 export type MaxRole = "system" | "user" | "assistant" | "tool";
 
+export type MaxGemId = "brain" | "researcher" | "planner" | "reviewer" | "creative";
+
+export type MaxCognitiveMode = "auto" | "research" | "think" | "plan" | "review";
+
+export interface MaxGemDefinition {
+  id: MaxGemId;
+  name: string;
+  badge: string;
+  tagline: string;
+  description: string;
+  capabilities: string[];
+  systemDirective: string;
+  starterPrompts: { label: string; prompt: string; mode: MaxCognitiveMode }[];
+}
+
+export const MAX_GEMS: MaxGemDefinition[] = [
+  {
+    id: "brain",
+    name: "Max Brain 4D",
+    badge: "Orquestrador Geral",
+    tagline: "Pesquisa, pensa, planeja e revisa em um único fluxo",
+    description:
+      "Combina investigação em tempo real nas suas contas, sites e web com raciocínio estratégico, planejamento acionável e revisão de qualidade.",
+    capabilities: ["Pesquisa Web & WP", "Raciocínio Estratégico", "Plano Acionável", "Auto-Revisão"],
+    systemDirective:
+      "Você atua como o MAX BRAIN 4D (Orquestrador Principal). Em cada solicitação complexa, execute as 4 dimensões cognitivas: (1) Pesquise fatos reais nas ferramentas antes de opinar; (2) Pense e diagnostique o cenário; (3) Planeje os passos práticos com textos/dados prontos; (4) Revise a qualidade e consistência antes de concluir.",
+    starterPrompts: [
+      {
+        label: "Diagnóstico completo dos meus sites e canais",
+        prompt: "Faça um levantamento completo dos meus sites WordPress e contas conectadas, analise os últimos posts e monte um plano de ação revisado para esta semana.",
+        mode: "auto",
+      },
+      {
+        label: "Pesquisar produto + Planejar Review e Reels",
+        prompt: "Pesquise nos meus links de afiliado ou busque informações sobre um produto em alta, pense no melhor ângulo de conversão, planeje a estrutura do review para WordPress e entregue o roteiro revisado para Reels.",
+        mode: "auto",
+      },
+      {
+        label: "Auditar biblioteca de mídia e sugerir publicações",
+        prompt: "Consulte minha biblioteca de mídia, veja os vídeos e imagens disponíveis, pense nas melhores combinações por rede social e monte um plano de publicação pronto para usar.",
+        mode: "plan",
+      },
+    ],
+  },
+  {
+    id: "researcher",
+    name: "Gem Pesquisador Pro",
+    badge: "Deep Research",
+    tagline: "Investigação factual na web, páginas, produtos e WordPress",
+    description:
+      "Especialista em levantar dados verificados: usa busca na web, leitura de URLs, busca de produtos na Amazon/ML e auditoria de posts e métricas.",
+    capabilities: ["Busca Web em Tempo Real", "Scraping de Páginas", "Pesquisa de Produtos", "Auditoria de Dados"],
+    systemDirective:
+      "Você atua como o GEM PESQUISADOR PRO. Sua prioridade máxima é a investigação factual e verificação de dados. Sempre acione ferramentas de leitura e busca (search_web, scrape_url, search_products, list_sites, list_wordpress_posts, list_affiliate_links, get_analytics) quando aplicável. Organize os achados em: Fontes Consultadas, Fatos Verificados, Oportunidades Descobertas e Síntese Executiva.",
+    starterPrompts: [
+      {
+        label: "Pesquisar tendências e concorrentes na web",
+        prompt: "Pesquise na web as principais dúvidas e tendências atuais sobre [digite seu nicho ou produto] e me entregue um dossiê com dados verificados e oportunidades de conteúdo.",
+        mode: "research",
+      },
+      {
+        label: "Mapear todos os posts e categorias dos meus sites",
+        prompt: "Liste meus sites WordPress, consulte os posts publicados recentemente e faça um mapeamento completo dos temas já cobertos e das lacunas de conteúdo.",
+        mode: "research",
+      },
+      {
+        label: "Buscar produtos e ficha técnica para review",
+        prompt: "Busque produtos e links no meu catálogo de afiliados e levante especificações reais para embasar um comparativo honesto.",
+        mode: "research",
+      },
+    ],
+  },
+  {
+    id: "planner",
+    name: "Gem Planejador Estratégico",
+    badge: "Arquiteto de Pautas",
+    tagline: "Planos editoriais, funis de afiliado, SEO/AEO e cronogramas",
+    description:
+      "Transforma objetivos em planos estruturados passo a passo: pautas H2/H3 para WordPress, calendários semanais e planos de monetização.",
+    capabilities: ["Arquitetura SEO/AEO/GEO", "Calendário Editorial", "Funil de Afiliados", "Plano Passo a Passo"],
+    systemDirective:
+      "Você atua como o GEM PLANEJADOR ESTRATÉGICO. Estruture qualquer pedido em um plano executável, organizado em etapas claras: Objetivo & Intenção de Busca, Diagnóstico do Cenário, Estrutura Detalhada (títulos, H2/H3, palavras-chave, CTAs) e Próximos Passos no PostMulti IA (indicando exatamente o que preencher em cada tela).",
+    starterPrompts: [
+      {
+        label: "Planejar calendário editorial de 7 dias",
+        prompt: "Consulte meus canais e sites conectados e estruture um calendário editorial estratégico de 7 dias integrando artigos WordPress e vídeos curtos.",
+        mode: "plan",
+      },
+      {
+        label: "Criar pauta SEO/AEO de alta conversão",
+        prompt: "Monte o planejamento completo de um artigo pilar ou review de alta intenção com título SEO, meta description, estrutura H2/H3, FAQ e posicionamento de CTAs.",
+        mode: "plan",
+      },
+      {
+        label: "Planejar campanha multi-rede para um lançamento",
+        prompt: "Planeje uma sequência estratégica de posts para Instagram, TikTok, YouTube Shorts e LinkedIn a partir de um tema principal, com cronograma e textos prontos.",
+        mode: "plan",
+      },
+    ],
+  },
+  {
+    id: "reviewer",
+    name: "Gem Revisor & Auditor",
+    badge: "Controle de Qualidade",
+    tagline: "Auditoria rigorosa de copy, SEO, retenção e políticas AdSense/Afiliados",
+    description:
+      "Analisa textos, roteiros ou posts já publicados, identifica pontos fracos, atribui nota de qualidade e entrega a versão corrigida e otimizada.",
+    capabilities: ["Auditoria SEO & AEO", "Revisão de Copy & CTA", "Conformidade AdSense/Amazon", "Reescrita Otimizada"],
+    systemDirective:
+      "Você atua como o GEM REVISOR & AUDITOR DE QUALIDADE. Avalie criticamente o material ou post do usuário sob 4 critérios: Clareza & Retenção, Força de SEO/AEO, Conversão & CTA, e Conformidade (sem promessas falsas ou violação AdSense/afiliados). Sempre apresente: (1) Nota de Qualidade (0 a 100), (2) Pontos Fortes e Falhas Encontradas, e (3) Versão Revisada Pronta para Uso.",
+    starterPrompts: [
+      {
+        label: "Auditar os últimos posts do meu WordPress",
+        prompt: "Leia os últimos posts publicados no meu site WordPress, faça uma auditoria crítica de títulos, SEO e chamadas para ação, e me entregue as melhorias prontas.",
+        mode: "review",
+      },
+      {
+        label: "Revisar e blindar texto ou roteiro",
+        prompt: "Revise o texto/roteiro a seguir para deixá-lo mais magnético, natural (sem tom robótico de IA) e otimizado para retenção e cliques: ",
+        mode: "review",
+      },
+      {
+        label: "Verificar conformidade de afiliado e AdSense",
+        prompt: "Analise meus links de afiliado e últimos conteúdos para garantir que não faltam avisos de divulgação e que as CTAs estão persuasivas e seguras.",
+        mode: "review",
+      },
+    ],
+  },
+  {
+    id: "creative",
+    name: "Gem Diretor Criativo",
+    badge: "Vídeo & Redes",
+    tagline: "Roteiros virais, prompts Motion/Seedance, ganchos e carrosséis",
+    description:
+      "Cria ganchos de 3 segundos, roteiros cena a cena para o Video Studio / Motion Designer, estruturas de carrossel e legendas nativas.",
+    capabilities: ["Ganchos de 3 Segundos", "Roteiros Cena a Cena", "Prompts Motion & Vídeo IA", "Copy Nativa por Rede"],
+    systemDirective:
+      "Você atua como o GEM DIRETOR CRIATIVO. Entregue sempre material criativo 100% pronto para produção: ganchos magnéticos nos primeiros 3 segundos, divisão cena a cena (visual + narração + texto na tela), prompts otimizados para o Video Studio / Motion Designer e legendas adaptadas para cada rede social.",
+    starterPrompts: [
+      {
+        label: "Criar roteiro viral + prompt Motion Designer",
+        prompt: "Crie um roteiro dinâmico de 30 segundos com gancho forte, dividido em 4 cenas, junto com o prompt detalhado para colar no Motion Designer do Video Studio.",
+        mode: "plan",
+      },
+      {
+        label: "Transformar post do meu site em Reels e Carrossel",
+        prompt: "Busque o post mais recente do meu site WordPress e transforme-o em um roteiro de Reels/TikTok e uma sequência de slides para carrossel no Instagram.",
+        mode: "auto",
+      },
+      {
+        label: "Gerar 5 variações de ganchos e legendas",
+        prompt: "Crie 5 ângulos de ganchos de alta retenção e legendas prontas para Instagram, TikTok, YouTube Shorts e LinkedIn sobre o meu próximo conteúdo.",
+        mode: "think",
+      },
+    ],
+  },
+];
+
+export function getMaxGem(id?: string): MaxGemDefinition {
+  return MAX_GEMS.find((g) => g.id === id) || MAX_GEMS[0];
+}
+
+export function buildMaxBrainSystemPrompt(
+  basePrompt: string,
+  gemId: MaxGemId = "brain",
+  cognitiveMode: MaxCognitiveMode = "auto",
+): string {
+  const gem = getMaxGem(gemId);
+
+  const modeDirectives: Record<MaxCognitiveMode, string> = {
+    auto: `MODO COGNITIVO ATIVO: CICLO COMPLETO 4D (PESQUISAR → PENSAR → PLANEJAR → REVISAR).
+Organize sua atuação e sua resposta de forma profissional e clara:
+1. 🔍 **Pesquisa & Fatos**: Consulte primeiro as ferramentas de leitura/busca disponíveis quando precisar de dados reais do usuário ou da web.
+2. 🧠 **Raciocínio & Diagnóstico**: Explique de forma objetiva o que os dados mostram, qual é a oportunidade ou gargalo real.
+3. 📋 **Plano & Entrega Pronta**: Entregue o plano estruturado e os textos/roteiros/configurações 100% prontos para copiar e usar.
+4. ✅ **Revisão de Qualidade**: Confira se todos os IDs, links, boas práticas de SEO/AEO e chamadas para ação estão corretos e completos.`,
+    research: `MODO COGNITIVO ATIVO: 🔍 PESQUISA PROFUNDA (DEEP RESEARCH).
+Priorize consultar ferramentas (list_sites, list_wordpress_posts, search_web, scrape_url, search_products, list_media_library, list_affiliate_links, get_analytics) para levantar fatos concretos. Apresente:
+- **🔍 Fontes & Dados Levantados**
+- **📊 Análise Factual & Comparativa**
+- **💡 Insights Acionáveis**`,
+    think: `MODO COGNITIVO ATIVO: 🧠 RACIOCÍNIO & DIAGNÓSTICO ESTRATÉGICO.
+Analise o problema sob múltiplos ângulos antes de recomendar. Apresente:
+- **🧠 Diagnóstico Central & Causa-Raiz**
+- **⚖️ Análise de Cenários (Prós, Contras e Impacto)**
+- **🎯 Recomendação Estratégica Fundamentada**`,
+    plan: `MODO COGNITIVO ATIVO: 📋 PLANEJAMENTO ESTRUTURADO.
+Construa um plano executável, numerado e pronto para ação. Apresente:
+- **🎯 Objetivo & Estratégia**
+- **📋 Plano Passo a Passo (Etapas, Cronograma e Prioridades)**
+- **✍️ Material Pronto para Execução (Títulos, Textos, Prompts e Onde Colar no App)**`,
+    review: `MODO COGNITIVO ATIVO: ✅ REVISÃO CRÍTICA & OTIMIZAÇÃO.
+Faça um pente-fino rigoroso no conteúdo, post ou estratégia. Apresente:
+- **📊 Nota de Qualidade (0 a 100) & Diagnóstico**
+- **⚠️ O Que Precisa Melhorar (SEO, Retenção, Clareza, Conversão)**
+- **✨ Versão Revisada & Otimizada (Pronta para Copiar)**`,
+  };
+
+  return `${basePrompt}
+
+================================================================================
+ESPECIALISTA ATIVO (GEM): ${gem.name} — ${gem.badge}
+${gem.systemDirective}
+
+${modeDirectives[cognitiveMode] || modeDirectives.auto}
+
+REGRAS DE FORMATAÇÃO PROFISSIONAL:
+- Use títulos claros em Markdown (###) e listas bem organizadas para facilitar a leitura rápida.
+- Sempre entregue textos, títulos, roteiros, prompts e configurações PRONTOS PARA COPIAR, nunca rascunhos vagos.
+================================================================================`;
+}
+
 /** Uma chamada de ferramenta pedida pelo modelo. */
 export interface MaxToolCall {
   id: string;
@@ -50,6 +262,10 @@ export interface MaxConversation {
   createdAt: string;
   updatedAt: string;
   status: MaxStatus;
+  /** Especialista (Gem) selecionado para esta conversa. */
+  gemId?: MaxGemId;
+  /** Modo cognitivo selecionado (pesquisar, pensar, planejar, revisar ou auto). */
+  cognitiveMode?: MaxCognitiveMode;
   /** Motivo, quando status = "error". */
   error?: string;
   /**
@@ -69,6 +285,7 @@ export interface MaxConversationSummary {
   title: string;
   updatedAt: string;
   status: MaxStatus;
+  gemId?: MaxGemId;
 }
 
 export const MAX_INDEX_KEY = "max_conversations";
@@ -207,7 +424,13 @@ export function recoverIfStale(c: MaxConversation, now = Date.now()): MaxConvers
 }
 
 export function summarize(c: MaxConversation): MaxConversationSummary {
-  return { id: c.id, title: c.title, updatedAt: c.updatedAt, status: c.status };
+  return {
+    id: c.id,
+    title: c.title,
+    updatedAt: c.updatedAt,
+    status: c.status,
+    ...(c.gemId ? { gemId: c.gemId } : {}),
+  };
 }
 
 /** Insere/atualiza o resumo no índice, mantendo o mais recente no topo. */

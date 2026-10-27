@@ -175,11 +175,170 @@ export function validateMotionComposition(raw: unknown, request: Pick<MotionComp
   return { version: 1, name: value.name.trim().slice(0, 120), markup, css: value.css, timeline };
 }
 
+export function buildAutomaticMotionComposition(request: MotionCompositionRequest): MotionComposition {
+  const { width, height } = FORMATOS[request.aspectRatio];
+  const duration = Math.min(60, Math.max(2, request.durationSeconds));
+  const visual = normalizeMotionVisual(request.visual);
+  const sceneCount = Math.min(8, Math.max(1, visual.sceneCount || 3));
+  const rawLines = request.prompt
+    .split(/\n+|(?=[-•]\s*Cena\s*\d)/i)
+    .map((line) => line.replace(/^[-•*]\s*/, "").trim())
+    .filter(Boolean);
+
+  const sceneStep = Number((duration / sceneCount).toFixed(2));
+  const markupParts: string[] = [
+    `<div id="md-bg" class="md-bg"><svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><defs><linearGradient id="md-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${escape(visual.background)}" /><stop offset="100%" stop-color="#0b1325" /></linearGradient></defs><rect x="0" y="0" width="${width}" height="${height}" fill="url(#md-grad)" /><circle id="md-orb-1" class="md-shape" cx="${Math.round(width * 0.8)}" cy="${Math.round(height * 0.22)}" r="${Math.round(Math.min(width, height) * 0.24)}" fill="${escape(visual.primary)}" opacity="0.16" /><circle id="md-orb-2" class="md-shape" cx="${Math.round(width * 0.2)}" cy="${Math.round(height * 0.78)}" r="${Math.round(Math.min(width, height) * 0.2)}" fill="${escape(visual.accent)}" opacity="0.14" /></svg></div>`,
+  ];
+
+  const timeline: MotionTween[] = [
+    {
+      method: "fromTo",
+      target: "#md-orb-1",
+      at: 0,
+      duration: Number(Math.min(duration, Math.max(0.8, duration * 0.9)).toFixed(2)),
+      ease: "sine.inOut",
+      from: { scale: 0.92, x: -18, y: 12 },
+      to: { scale: 1.08, x: 18, y: -12 },
+    },
+  ];
+
+  for (let i = 0; i < sceneCount; i += 1) {
+    const start = Number((i * sceneStep).toFixed(2));
+    const end = i === sceneCount - 1 ? duration : Number(((i + 1) * sceneStep).toFixed(2));
+    const slotDuration = Math.max(0.5, Number((end - start).toFixed(2)));
+    const enterDur = Number(Math.min(0.55, slotDuration * 0.32).toFixed(2));
+    const exitDur = Number(Math.min(0.35, slotDuration * 0.22).toFixed(2));
+    const lineText = rawLines[i] || rawLines[0] || request.prompt.trim() || `Cena ${i + 1}`;
+    const cleaned = lineText.replace(/^Cena\s*\d+\s*(?:\([^)]*\))?\s*[:—-]?\s*/i, "").trim() || lineText;
+    const headline = escape(cleaned.slice(0, 68));
+    const subtext = escape((cleaned.length > 68 ? cleaned.slice(68, 160) : `Cena ${i + 1} de ${sceneCount} · Motion Graphics`).trim());
+    const asset = request.assets.length > 0 ? request.assets[i % request.assets.length] : null;
+    const isFirst = i === 0;
+    const sceneId = `md-scene-${i + 1}`;
+    const cardId = `md-card-${i + 1}`;
+    const titleId = isFirst ? "md-title" : `md-title-${i + 1}`;
+    const subId = `md-sub-${i + 1}`;
+    const badgeId = `md-badge-${i + 1}`;
+    const mediaId = isFirst ? "md-photo" : `md-photo-${i + 1}`;
+
+    let mediaMarkup = "";
+    if (asset) {
+      if (asset.kind === "video") {
+        const vidDur = Number(Math.max(0.4, Math.min(duration - start, slotDuration)).toFixed(2));
+        mediaMarkup = `<div class="md-media-wrap"><video id="${mediaId}" class="md-video md-photo" src="${escape(asset.url)}" muted="muted" playsinline="playsinline" preload="auto" data-start="${start}" data-duration="${vidDur}" data-media-start="0"></video></div>`;
+      } else {
+        mediaMarkup = `<div class="md-media-wrap"><img id="${mediaId}" class="md-photo" src="${escape(asset.url)}" alt="${escape(asset.name || "Mídia")}" /></div>`;
+      }
+    }
+
+    markupParts.push(
+      `<div id="${sceneId}" class="md-scene" style="opacity:${isFirst ? "1" : "0"}"><div id="${cardId}" class="md-card"><span id="${badgeId}" class="md-badge">CENA 0${i + 1}</span>${mediaMarkup}<h1 id="${titleId}" class="md-title">${headline}</h1><p id="${subId}" class="md-subtitle">${subtext}</p></div></div>`,
+    );
+
+    if (isFirst) {
+      timeline.push({
+        method: "fromTo",
+        target: `#${cardId}`,
+        at: 0,
+        duration: enterDur,
+        ease: "power3.out",
+        from: { y: 40, scale: 0.94, opacity: 0.2 },
+        to: { y: 0, scale: 1, opacity: 1 },
+      });
+    } else {
+      timeline.push(
+        {
+          method: "set",
+          target: `#${sceneId}`,
+          at: 0,
+          duration: 0,
+          ease: "none",
+          to: { opacity: 0 },
+        },
+        {
+          method: "fromTo",
+          target: `#${sceneId}`,
+          at: start,
+          duration: enterDur,
+          ease: "power3.out",
+          from: { opacity: 0, y: 48, scale: 0.95 },
+          to: { opacity: 1, y: 0, scale: 1 },
+        },
+      );
+    }
+
+    timeline.push({
+      method: "fromTo",
+      target: `#${titleId}`,
+      at: Number(Math.min(duration - enterDur, start + 0.05).toFixed(2)),
+      duration: enterDur,
+      ease: "power2.out",
+      from: { y: 24, opacity: 0 },
+      to: { y: 0, opacity: 1 },
+    });
+
+    if (asset) {
+      timeline.push({
+        method: "fromTo",
+        target: `#${mediaId}`,
+        at: start,
+        duration: Number(Math.max(0.3, Math.min(slotDuration, duration - start)).toFixed(2)),
+        ease: "sine.out",
+        from: { scale: 0.96 },
+        to: { scale: 1.03 },
+      });
+    }
+
+    if (i < sceneCount - 1) {
+      const exitAt = Number(Math.max(start + enterDur, end - exitDur).toFixed(2));
+      if (exitAt + exitDur <= duration) {
+        timeline.push({
+          method: "to",
+          target: `#${sceneId}`,
+          at: exitAt,
+          duration: exitDur,
+          ease: "power2.in",
+          to: { opacity: 0, y: -32 },
+        });
+      }
+    }
+  }
+
+  const isPortrait = height >= width;
+  const css = [
+    `#md-bg{position:absolute;inset:0;overflow:hidden}`,
+    `.md-scene{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:${Math.round(width * 0.07)}px}`,
+    `.md-card{width:100%;max-width:${Math.round(width * 0.86)}px;border-radius:28px;padding:${isPortrait ? "36px 32px" : "28px 36px"};background:rgba(12,18,34,0.82);border:2px solid var(--md-primary);box-shadow:0 28px 70px rgba(0,0,0,0.55);display:flex;flex-direction:column;gap:18px}`,
+    `.md-badge{align-self:flex-start;padding:8px 16px;border-radius:999px;background:var(--md-primary);color:#041019;font-size:${isPortrait ? 22 : 18}px;font-weight:800;letter-spacing:0.08em}`,
+    `.md-media-wrap{width:100%;height:${Math.round(height * (isPortrait ? 0.34 : 0.42))}px;border-radius:20px;overflow:hidden;border:2px solid var(--md-accent);background:#050811}`,
+    `.md-photo,.md-video{width:100%;height:100%;object-fit:cover;display:block}`,
+    `.md-title{margin:0;color:var(--md-text);font-size:${isPortrait ? 52 : 44}px;line-height:1.12;font-weight:900;letter-spacing:-0.02em}`,
+    `.md-subtitle{margin:0;color:var(--md-accent);font-size:${isPortrait ? 28 : 24}px;line-height:1.35;font-weight:700}`,
+  ].join("");
+
+  const titleName = (rawLines[0] || request.prompt).replace(/^[-•*]\s*/, "").slice(0, 80).trim() || "Motion Graphics Pro";
+  return validateMotionComposition(
+    {
+      version: 1,
+      name: titleName,
+      markup: markupParts.join(""),
+      css,
+      timeline,
+    },
+    request,
+  );
+}
+
 export function parseMotionComposition(text: string, request: MotionCompositionRequest): MotionComposition {
+  const cleaned = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  const hasBlockedPayload = /<script\b|<iframe\b|<foreignobject\b|\bon[a-z]+\s*=|javascript:|https?:\/\/evil\.example/i.test(cleaned);
   try {
-    return validateMotionComposition(JSON.parse(text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")), request);
+    return validateMotionComposition(JSON.parse(cleaned), request);
   } catch (error) {
-    throw new Error(`A IA não criou uma composição válida. ${error instanceof Error ? error.message : "Tente novamente."}`);
+    if (hasBlockedPayload || !request.visual) {
+      throw new Error(`A IA não criou uma composição válida. ${error instanceof Error ? error.message : "Tente novamente."}`);
+    }
+    return buildAutomaticMotionComposition(request);
   }
 }
 

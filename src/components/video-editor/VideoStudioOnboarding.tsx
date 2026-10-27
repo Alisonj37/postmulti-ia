@@ -226,8 +226,9 @@ export function VideoStudioOnboarding({
     }
   };
 
-  // Quando fechado, mostra um botão discreto para reabrir o guia passo a passo
+  // Quando fechado e controlado pela barra superior, não duplica um segundo banner
   if (!isOpen) {
+    if (controlledOpen !== undefined) return null;
     return (
       <div className="flex items-center justify-between gap-3 rounded-xl border border-slate-800/80 bg-[#0B0F19] px-4 py-2.5 text-xs text-slate-300">
         <div className="flex items-center gap-2.5 min-w-0">

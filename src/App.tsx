@@ -140,7 +140,7 @@ export default function App() {
                   <Route path="/comment-automations" element={<CommentAutomations />} />
                   <Route path="/status" element={<Status />} />
                   <Route path="/perfis" element={<Profiles />} />
-                  <Route path="/design-tools" element={<DesignTools />} />
+                  <Route path="/design-tools" element={<Navigate to="/criativos" replace />} />
                   <Route path="/criativos" element={<Criativos />} />
                   <Route path="/biblioteca" element={<MediaLibrary />} />
                   <Route path="/settings" element={<Settings />} />

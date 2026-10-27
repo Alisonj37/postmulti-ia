@@ -1,5 +1,5 @@
-import { useState, useEffect } from "react";
-import { Key, Eye, EyeOff, Save, Trash2, CheckCircle, Loader2, XCircle, Copy, Plug, RefreshCw, Download } from "lucide-react";
+import { useState, useEffect, useMemo } from "react";
+import { Key, Eye, EyeOff, Save, Trash2, CheckCircle, Loader2, XCircle, Copy, Plug, RefreshCw, Download, Search, Bot, Sliders, Activity, HelpCircle, ChevronDown } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
@@ -507,6 +507,64 @@ export default function Settings() {
   // the user pastes it into Cloudflare and into their AI tools.
   const [mcpToken, setMcpToken] = useState("");
   const [mcpVisible, setMcpVisible] = useState(true);
+  const [activeSection, setActiveSection] = useState<"chaves" | "hermes" | "automacoes" | "historico">("chaves");
+  const [keyCategory, setKeyCategory] = useState<"todas" | "ia" | "midia" | "redes" | "afiliados" | "pesquisa">("todas");
+  const [keySearch, setKeySearch] = useState("");
+  const [onlySaved, setOnlySaved] = useState(false);
+  const [howItWorksOpen, setHowItWorksOpen] = useState(false);
+
+  const getKeyCategory = (id: string): "ia" | "midia" | "redes" | "afiliados" | "pesquisa" => {
+    if (["openai", "openrouter", "modelo_servidor"].includes(id)) return "ia";
+    if (
+      [
+        "kieai",
+        "byteplus",
+        "byteplus_image_model",
+        "byteplus_video_model",
+        "cloudinary_cloud",
+        "cloudinary_preset",
+        "markupgo",
+        "markupgo_template",
+        "markupgo_template_cover",
+        "markupgo_template_content",
+        "markupgo_template_cta",
+      ].includes(id)
+    ) {
+      return "midia";
+    }
+    if (["zernio", "meta_app_id", "meta_app_secret"].includes(id)) return "redes";
+    if (
+      [
+        "rapidapi",
+        "rapidapi_host",
+        "amazon_associate_tag",
+        "amazon_scraped_images",
+        "ml_matt_word",
+        "ml_matt_tool",
+        "ml_auto_link",
+      ].includes(id)
+    ) {
+      return "afiliados";
+    }
+    return "pesquisa";
+  };
+
+  const savedCount = useMemo(
+    () => API_KEYS_CONFIG.filter((cfg) => !!savedKeys[cfg.apiKeyName]).length,
+    [savedKeys],
+  );
+
+  const filteredKeys = useMemo(() => {
+    const q = keySearch.trim().toLowerCase();
+    return API_KEYS_CONFIG.filter((cfg) => {
+      if (keyCategory !== "todas" && getKeyCategory(cfg.id) !== keyCategory) return false;
+      if (onlySaved && !savedKeys[cfg.apiKeyName]) return false;
+      if (!q) return true;
+      const label = (cfg.labelKey ? t(cfg.labelKey) : cfg.label).toLowerCase();
+      const desc = t(cfg.descKey, cfg.descValores).toLowerCase();
+      return label.includes(q) || desc.includes(q) || cfg.id.toLowerCase().includes(q);
+    });
+  }, [keyCategory, onlySaved, keySearch, savedKeys, t]);
 
   const copyText = async (text: string, label: string) => {
     try {
@@ -534,282 +592,477 @@ export default function Settings() {
   }
 
   return (
-    <div className="p-6 space-y-6 max-w-5xl">
-      <div>
-        <h1 className="text-2xl font-bold text-foreground">{t("apis.titulo")}</h1>
-        <p className="text-muted-foreground text-sm">
-          {t("apis.subtitulo")}
-        </p>
-      </div>
-
-      <ContentStudioControlPanel />
-
-      <ActivityLogPanel />
-
-      <MeuWhatsapp />
-
-      <div className="space-y-4">
-        {API_KEYS_CONFIG.map((cfg) => {
-          // Chave definida no build deixou de existir: ela ia colada no bundle
-          // público. Agora só há uma origem, o cofre do servidor.
-          const envActive = false;
-          const hasSaved = !!savedKeys[cfg.apiKeyName];
-          const isEditing = !!inputValues[cfg.id]?.trim();
-
-          return (
-            <div key={cfg.id} className="glass rounded-xl p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <span className="text-2xl">{cfg.icon}</span>
-                  <div>
-                    <h3 className="font-semibold text-foreground">{cfg.labelKey ? t(cfg.labelKey) : cfg.label}</h3>
-                    <p className="text-xs text-muted-foreground">{t(cfg.descKey, cfg.descValores)}</p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  {envActive && (
-                    <span className="flex items-center gap-1 text-xs text-green-400 bg-green-400/10 px-2 py-1 rounded-full">
-                      <CheckCircle className="w-3 h-3" /> ENV
-                    </span>
-                  )}
-                  {hasSaved && !envActive && (
-                    <span className="flex items-center gap-1 text-xs text-primary bg-primary/10 px-2 py-1 rounded-full">
-                      <CheckCircle className="w-3 h-3" /> {t("apis.salva")}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Show masked saved key */}
-              {hasSaved && !envActive && (
-                <div className="text-sm text-muted-foreground font-mono bg-accent/20 rounded-lg px-3 py-2">
-                  {visible[cfg.id] ? savedKeys[cfg.apiKeyName] : maskKey(savedKeys[cfg.apiKeyName])}
-                  <button
-                    onClick={() => toggleVisibility(cfg.id)}
-                    className="ml-2 text-muted-foreground hover:text-foreground inline-flex"
-                  >
-                    {visible[cfg.id] ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  </button>
-                </div>
-              )}
-
-              {/* Testar a chave JÁ SALVA.
-                  Só aparece onde existe uma verificação gratuita e inequívoca —
-                  ver testarChave.ts. Botão em serviço que não sabemos testar
-                  daria um "funciona" falso, que é pior do que botão nenhum:
-                  manda a pessoa procurar o defeito no lugar errado. */}
-              {hasSaved && podeTestar(cfg.apiKeyName) && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="gap-1.5 text-xs"
-                    disabled={testando[cfg.id]}
-                    onClick={() => handleTestar(cfg)}
-                  >
-                    {testando[cfg.id] ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <CheckCircle className="w-3.5 h-3.5" />
-                    )}
-                    {testando[cfg.id] ? t("apis.testando") : t("apis.testar")}
-                  </Button>
-                  {teste[cfg.id] && (
-                    <span
-                      className={`text-xs ${teste[cfg.id].ok ? "text-emerald-400" : "text-amber-400"}`}
-                      role="status"
-                    >
-                      {teste[cfg.id].ok ? "✅ " : "⚠️ "}
-                      {teste[cfg.id].texto}
-                    </span>
-                  )}
-                </div>
-              )}
-
-              <div className="flex gap-2">
-                <div className="relative flex-1">
-                  <Key className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-                  <Input
-                    type="password"
-                    placeholder={
-                      envActive
-                        ? t("apis.usandoAmbiente")
-                        : hasSaved
-                        ? t("apis.digiteNova")
-                        : cfg.placeholder
-                    }
-                    value={inputValues[cfg.id] || ""}
-                    onChange={(e) =>
-                      setInputValues((prev) => ({ ...prev, [cfg.id]: e.target.value }))
-                    }
-                    disabled={envActive}
-                    className="pl-9 bg-accent/30 border-border"
-                  />
-                </div>
-                <Button
-                  size="icon"
-                  onClick={() => handleSave(cfg.id)}
-                  disabled={envActive || !isEditing || saving[cfg.id]}
-                  className="bg-primary text-primary-foreground hover:bg-primary/90"
-                >
-                  {saving[cfg.id] ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Save className="w-4 h-4" />
-                  )}
-                </Button>
-                {hasSaved && (
-                  <Button
-                    size="icon"
-                    variant="outline"
-                    onClick={() => handleRemove(cfg.id)}
-                    className="text-destructive hover:bg-destructive/10"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </Button>
-                )}
-              </div>
-
-              {validation[cfg.id] && (
-                <div className={`flex items-center gap-2 text-sm ${validation[cfg.id]!.valid ? "text-green-400" : "text-destructive"}`}>
-                  {validation[cfg.id]!.valid ? <CheckCircle className="w-4 h-4" /> : <XCircle className="w-4 h-4" />}
-                  <span>{validation[cfg.id]!.message}</span>
-                </div>
-              )}
-
-              <a
-                href={cfg.docsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-xs text-primary hover:underline"
-              >
-                {t("apis.obterChave")}
-              </a>
-            </div>
-          );
-        })}
-      </div>
-
-      <HermesAgentPanel activeToken={mcpToken} />
-
-      <div className="glass rounded-xl p-5 space-y-4">
-        <div className="flex items-center gap-3">
-          <Plug className="w-6 h-6 text-primary" />
-          <div>
-            <h3 className="font-semibold text-foreground">Integração MCP &amp; Agente Hermes — conectar IAs</h3>
-            <p className="text-xs text-muted-foreground">
-              Permita que o Agente Hermes, Claude Code, Claude.ai, ChatGPT/Codex e outras IAs criem, agendem e publiquem posts sem abrir o app
-            </p>
-          </div>
-        </div>
-
-        <div className="space-y-2">
-          <p className="text-xs font-medium text-muted-foreground">URL do servidor MCP:</p>
-          <div className="flex items-center gap-2 text-xs font-mono bg-accent/20 rounded-lg px-3 py-2 break-all">
-            <span className="flex-1">{MCP_ENDPOINT}</span>
-            <button onClick={() => copyText(MCP_ENDPOINT, "URL")} className="text-muted-foreground hover:text-foreground shrink-0">
-              <Copy className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-
-        <div className="space-y-3">
-          <p className="text-sm text-muted-foreground">
-            1. Gere um token abaixo. 2. Cole ele nas variáveis de ambiente do Cloudflare
-            (chave <span className="font-mono">MCP_ACCESS_TOKEN</span>). 3. Use o mesmo token nas suas IAs.
-            Qualquer IA com o token poderá publicar nas suas redes — trate-o como uma senha.
+    <div className="p-4 sm:p-6 space-y-6 max-w-6xl mx-auto">
+      {/* Cabeçalho + Resumo de Status */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 rounded-2xl border border-border/80 bg-card/70 p-5">
+        <div className="space-y-1">
+          <h1 className="text-2xl font-bold text-foreground tracking-tight">{t("apis.titulo")}</h1>
+          <p className="text-muted-foreground text-sm">
+            {t("apis.subtitulo")}
           </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="rounded-xl border border-primary/30 bg-primary/10 px-3.5 py-2 text-xs">
+            <span className="text-muted-foreground block text-[10px] uppercase tracking-wider">Cofre do Servidor</span>
+            <span className="font-semibold text-primary text-sm">
+              {savedCount} de {API_KEYS_CONFIG.length} credenciais ativas
+            </span>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setHowItWorksOpen((v) => !v)}
+            className="gap-1.5 text-xs h-9"
+          >
+            <HelpCircle className="w-3.5 h-3.5 text-primary" />
+            {t("apis.comoFunciona")}
+            <ChevronDown className={`w-3.5 h-3.5 transition-transform ${howItWorksOpen ? "rotate-180" : ""}`} />
+          </Button>
+        </div>
+      </div>
 
-          {mcpToken ? (
-            <>
-              <div className="space-y-1">
-                <p className="text-xs font-medium text-muted-foreground">Seu token:</p>
-                <div className="flex items-center gap-2 text-sm font-mono bg-accent/20 rounded-lg px-3 py-2 break-all">
-                  <span className="flex-1">{mcpVisible ? mcpToken : maskKey(mcpToken)}</span>
-                  <button onClick={() => setMcpVisible((v) => !v)} className="text-muted-foreground hover:text-foreground shrink-0">
-                    {mcpVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  </button>
-                  <button onClick={() => copyText(mcpToken, "Token")} className="text-muted-foreground hover:text-foreground shrink-0">
-                    <Copy className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+      {howItWorksOpen && (
+        <div className="glass rounded-xl p-4 border border-primary/20">
+          <h3 className="font-semibold text-foreground text-sm mb-2">ℹ️ {t("apis.comoFunciona")}</h3>
+          <ul className="text-xs text-muted-foreground space-y-1.5 list-disc list-inside">
+            <li>{t("apis.comoFunciona1")}</li>
+            <li>{t("apis.comoFunciona2")}</li>
+            <li>{t("apis.comoFunciona3")}</li>
+            <li>{t("apis.comoFunciona4")}</li>
+          </ul>
+        </div>
+      )}
+
+      {/* Navegação Principal da Página de Configuração */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <button
+          type="button"
+          onClick={() => setActiveSection("chaves")}
+          className={`flex items-center gap-3 rounded-xl border p-3.5 text-left transition-all ${
+            activeSection === "chaves"
+              ? "border-primary bg-primary/10 text-foreground shadow-sm"
+              : "border-border bg-card/60 text-muted-foreground hover:border-border/90 hover:text-foreground"
+          }`}
+        >
+          <Key className={`w-5 h-5 shrink-0 ${activeSection === "chaves" ? "text-primary" : "text-muted-foreground"}`} />
+          <div className="min-w-0">
+            <span className="block text-sm font-semibold leading-tight truncate">Chaves de API &amp; IA</span>
+            <span className="block text-[11px] text-muted-foreground truncate">
+              {savedCount} salvas · 5 categorias
+            </span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSection("hermes")}
+          className={`flex items-center gap-3 rounded-xl border p-3.5 text-left transition-all ${
+            activeSection === "hermes"
+              ? "border-primary bg-primary/10 text-foreground shadow-sm"
+              : "border-border bg-card/60 text-muted-foreground hover:border-border/90 hover:text-foreground"
+          }`}
+        >
+          <Bot className={`w-5 h-5 shrink-0 ${activeSection === "hermes" ? "text-primary" : "text-muted-foreground"}`} />
+          <div className="min-w-0">
+            <span className="block text-sm font-semibold leading-tight truncate">Agente Hermes &amp; MCP</span>
+            <span className="block text-[11px] text-muted-foreground truncate">
+              Conectar IAs e WordPress
+            </span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSection("automacoes")}
+          className={`flex items-center gap-3 rounded-xl border p-3.5 text-left transition-all ${
+            activeSection === "automacoes"
+              ? "border-primary bg-primary/10 text-foreground shadow-sm"
+              : "border-border bg-card/60 text-muted-foreground hover:border-border/90 hover:text-foreground"
+          }`}
+        >
+          <Sliders className={`w-5 h-5 shrink-0 ${activeSection === "automacoes" ? "text-primary" : "text-muted-foreground"}`} />
+          <div className="min-w-0">
+            <span className="block text-sm font-semibold leading-tight truncate">WhatsApp &amp; Economia IA</span>
+            <span className="block text-[11px] text-muted-foreground truncate">
+              Atendimento, cache e créditos
+            </span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSection("historico")}
+          className={`flex items-center gap-3 rounded-xl border p-3.5 text-left transition-all ${
+            activeSection === "historico"
+              ? "border-primary bg-primary/10 text-foreground shadow-sm"
+              : "border-border bg-card/60 text-muted-foreground hover:border-border/90 hover:text-foreground"
+          }`}
+        >
+          <Activity className={`w-5 h-5 shrink-0 ${activeSection === "historico" ? "text-primary" : "text-muted-foreground"}`} />
+          <div className="min-w-0">
+            <span className="block text-sm font-semibold leading-tight truncate">Registro de Atividades</span>
+            <span className="block text-[11px] text-muted-foreground truncate">
+              Auditoria de ações e agentes
+            </span>
+          </div>
+        </button>
+      </div>
+
+      {/* ABA 1: CHAVES DE API & IA */}
+      {activeSection === "chaves" && (
+        <div className="space-y-4">
+          {/* Barra de filtro por categoria e busca rápida */}
+          <div className="rounded-xl border border-border bg-card/60 p-3.5 space-y-3">
+            <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
+              <div className="relative flex-1">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                <Input
+                  value={keySearch}
+                  onChange={(e) => setKeySearch(e.target.value)}
+                  placeholder="Filtrar serviço (ex.: OpenAI, BytePlus, Meta, Amazon, Mercado Livre)..."
+                  className="pl-9 h-9 text-xs bg-accent/20 border-border"
+                />
               </div>
+              <button
+                type="button"
+                onClick={() => setOnlySaved((v) => !v)}
+                className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition shrink-0 ${
+                  onlySaved
+                    ? "border-primary bg-primary/15 text-primary"
+                    : "border-border bg-background/40 text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {onlySaved ? "✓ Mostrando apenas salvas" : "Mostrar apenas salvas"}
+              </button>
+            </div>
 
-              <div className="space-y-2 border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
-                <p className="text-xs font-semibold text-foreground">📱 Claude.ai e ChatGPT (login/OAuth)</p>
-                <p className="text-xs text-muted-foreground">
-                  Adicione um conector/servidor MCP do tipo “HTTP” usando apenas a <strong>URL do servidor</strong> acima
-                  (sem token na URL). Na primeira conexão vai abrir uma tela pedindo seu token —
-                  cole o token acima ali para autorizar.
-                </p>
-              </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  ["todas", "Todas as Chaves"],
+                  ["ia", "🤖 IA & Texto"],
+                  ["midia", "🎬 Vídeo, Imagem & Design"],
+                  ["redes", "📱 Redes & Publicação"],
+                  ["afiliados", "🛒 Afiliados & E-commerce"],
+                  ["pesquisa", "🔍 Pesquisa & Web Scraping"],
+                ] as const
+              ).map(([catId, catLabel]) => (
+                <button
+                  key={catId}
+                  type="button"
+                  onClick={() => setKeyCategory(catId)}
+                  className={`px-3 py-1.5 rounded-lg border text-xs font-medium transition ${
+                    keyCategory === catId
+                      ? "border-primary bg-primary/15 text-foreground"
+                      : "border-border/70 bg-background/30 text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {catLabel}
+                </button>
+              ))}
+            </div>
+          </div>
 
-              <div className="space-y-1 border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
-                <p className="text-xs font-semibold text-foreground">💻 Claude Code e Codex (terminal)</p>
-                <p className="text-xs text-muted-foreground">Cole este comando (já com seu token):</p>
-                <div className="flex items-center gap-2 text-xs font-mono bg-accent/20 rounded-lg px-3 py-2 break-all">
-                  <span className="flex-1">{claudeCodeCommand}</span>
-                  <button onClick={() => copyText(claudeCodeCommand, "Comando")} className="text-muted-foreground hover:text-foreground shrink-0">
-                    <Copy className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  No Codex/Cursor, adicione um servidor MCP “HTTP” com a URL acima e o header
-                  <span className="font-mono"> Authorization: Bearer &lt;token&gt;</span>.
-                </p>
-              </div>
-
-              <Button variant="outline" size="sm" onClick={handleGenerateMcpToken} className="gap-2">
-                <RefreshCw className="w-4 h-4" />
-                Gerar outro token
+          {filteredKeys.length === 0 ? (
+            <div className="glass rounded-xl p-8 text-center space-y-2">
+              <p className="text-sm font-medium text-foreground">Nenhuma credencial encontrada para este filtro.</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setKeyCategory("todas");
+                  setKeySearch("");
+                  setOnlySaved(false);
+                }}
+              >
+                Limpar filtros
               </Button>
-            </>
+            </div>
           ) : (
-            <Button onClick={handleGenerateMcpToken} className="gap-2">
-              <Plug className="w-4 h-4" />
-              Gerar token de acesso MCP
-            </Button>
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {filteredKeys.map((cfg) => {
+                // Chave definida no build deixou de existir: ela ia colada no bundle
+                // público. Agora só há uma origem, o cofre do servidor.
+                const envActive = false;
+                const hasSaved = !!savedKeys[cfg.apiKeyName];
+                const isEditing = !!inputValues[cfg.id]?.trim();
+
+                return (
+                  <div key={cfg.id} className="glass rounded-xl p-4 space-y-3 flex flex-col justify-between border border-border/70">
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <span className="text-xl shrink-0 mt-0.5">{cfg.icon}</span>
+                          <div className="min-w-0">
+                            <h3 className="font-semibold text-sm text-foreground leading-snug">{cfg.labelKey ? t(cfg.labelKey) : cfg.label}</h3>
+                            <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{t(cfg.descKey, cfg.descValores)}</p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {envActive && (
+                            <span className="flex items-center gap-1 text-[11px] text-green-400 bg-green-400/10 px-2 py-0.5 rounded-full">
+                              <CheckCircle className="w-3 h-3" /> ENV
+                            </span>
+                          )}
+                          {hasSaved && !envActive && (
+                            <span className="flex items-center gap-1 text-[11px] text-primary bg-primary/10 px-2 py-0.5 rounded-full">
+                              <CheckCircle className="w-3 h-3" /> {t("apis.salva")}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Show masked saved key */}
+                      {hasSaved && !envActive && (
+                        <div className="text-xs text-muted-foreground font-mono bg-accent/20 rounded-lg px-3 py-1.5 flex items-center justify-between">
+                          <span className="truncate">{visible[cfg.id] ? savedKeys[cfg.apiKeyName] : maskKey(savedKeys[cfg.apiKeyName])}</span>
+                          <button
+                            onClick={() => toggleVisibility(cfg.id)}
+                            className="ml-2 text-muted-foreground hover:text-foreground inline-flex shrink-0"
+                          >
+                            {visible[cfg.id] ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Testar a chave JÁ SALVA.
+                          Só aparece onde existe uma verificação gratuita e inequívoca —
+                          ver testarChave.ts. Botão em serviço que não sabemos testar
+                          daria um "funciona" falso, que é pior do que botão nenhum:
+                          manda a pessoa procurar o defeito no lugar errado. */}
+                      {hasSaved && podeTestar(cfg.apiKeyName) && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="gap-1.5 text-xs h-7"
+                            disabled={testando[cfg.id]}
+                            onClick={() => handleTestar(cfg)}
+                          >
+                            {testando[cfg.id] ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <CheckCircle className="w-3.5 h-3.5" />
+                            )}
+                            {testando[cfg.id] ? t("apis.testando") : t("apis.testar")}
+                          </Button>
+                          {teste[cfg.id] && (
+                            <span
+                              className={`text-xs ${teste[cfg.id].ok ? "text-emerald-400" : "text-amber-400"}`}
+                              role="status"
+                            >
+                              {teste[cfg.id].ok ? "✅ " : "⚠️ "}
+                              {teste[cfg.id].texto}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="space-y-2 pt-1">
+                      <div className="flex gap-2">
+                        <div className="relative flex-1">
+                          <Key className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
+                          <Input
+                            type="password"
+                            placeholder={
+                              envActive
+                                ? t("apis.usandoAmbiente")
+                                : hasSaved
+                                ? t("apis.digiteNova")
+                                : cfg.placeholder
+                            }
+                            value={inputValues[cfg.id] || ""}
+                            onChange={(e) =>
+                              setInputValues((prev) => ({ ...prev, [cfg.id]: e.target.value }))
+                            }
+                            disabled={envActive}
+                            className="pl-8 h-9 text-xs bg-accent/30 border-border"
+                          />
+                        </div>
+                        <Button
+                          size="icon"
+                          onClick={() => handleSave(cfg.id)}
+                          disabled={envActive || !isEditing || saving[cfg.id]}
+                          className="h-9 w-9 bg-primary text-primary-foreground hover:bg-primary/90 shrink-0"
+                        >
+                          {saving[cfg.id] ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Save className="w-4 h-4" />
+                          )}
+                        </Button>
+                        {hasSaved && (
+                          <Button
+                            size="icon"
+                            variant="outline"
+                            onClick={() => handleRemove(cfg.id)}
+                            className="h-9 w-9 text-destructive hover:bg-destructive/10 shrink-0"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </Button>
+                        )}
+                      </div>
+
+                      {validation[cfg.id] && (
+                        <div className={`flex items-center gap-2 text-xs ${validation[cfg.id]!.valid ? "text-green-400" : "text-destructive"}`}>
+                          {validation[cfg.id]!.valid ? <CheckCircle className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />}
+                          <span>{validation[cfg.id]!.message}</span>
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between pt-0.5">
+                        <a
+                          href={cfg.docsUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-[11px] text-primary hover:underline"
+                        >
+                          {t("apis.obterChave")}
+                        </a>
+                        <span className="text-[10px] font-mono text-muted-foreground/70">{cfg.apiKeyName}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
+      )}
 
-        <div className="text-xs text-muted-foreground bg-accent/10 rounded-lg p-3 space-y-1">
-          <p className="font-medium text-foreground">Onde colar o token no Cloudflare:</p>
-          <p>Cloudflare → Workers &amp; Pages → seu projeto → Settings → Variables and Secrets → adicione <span className="font-mono">MCP_ACCESS_TOKEN</span> com o valor do token e faça um novo deploy.</p>
+      {/* ABA 2: AGENTE HERMES, MCP & CONECTOR WORDPRESS */}
+      {activeSection === "hermes" && (
+        <div className="space-y-5">
+          <HermesAgentPanel activeToken={mcpToken} />
+
+          <div className="glass rounded-xl p-5 space-y-4">
+            <div className="flex items-center gap-3">
+              <Plug className="w-6 h-6 text-primary" />
+              <div>
+                <h3 className="font-semibold text-foreground">Integração MCP &amp; Agente Hermes — conectar IAs</h3>
+                <p className="text-xs text-muted-foreground">
+                  Permita que o Agente Hermes, Claude Code, Claude.ai, ChatGPT/Codex e outras IAs criem, agendem e publiquem posts sem abrir o app
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-muted-foreground">URL do servidor MCP:</p>
+              <div className="flex items-center gap-2 text-xs font-mono bg-accent/20 rounded-lg px-3 py-2 break-all">
+                <span className="flex-1">{MCP_ENDPOINT}</span>
+                <button onClick={() => copyText(MCP_ENDPOINT, "URL")} className="text-muted-foreground hover:text-foreground shrink-0">
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-3">
+              <p className="text-sm text-muted-foreground">
+                1. Gere um token abaixo. 2. Cole ele nas variáveis de ambiente do Cloudflare
+                (chave <span className="font-mono">MCP_ACCESS_TOKEN</span>). 3. Use o mesmo token nas suas IAs.
+                Qualquer IA com o token poderá publicar nas suas redes — trate-o como uma senha.
+              </p>
+
+              {mcpToken ? (
+                <>
+                  <div className="space-y-1">
+                    <p className="text-xs font-medium text-muted-foreground">Seu token:</p>
+                    <div className="flex items-center gap-2 text-sm font-mono bg-accent/20 rounded-lg px-3 py-2 break-all">
+                      <span className="flex-1">{mcpVisible ? mcpToken : maskKey(mcpToken)}</span>
+                      <button onClick={() => setMcpVisible((v) => !v)} className="text-muted-foreground hover:text-foreground shrink-0">
+                        {mcpVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                      <button onClick={() => copyText(mcpToken, "Token")} className="text-muted-foreground hover:text-foreground shrink-0">
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
+                    <p className="text-xs font-semibold text-foreground">📱 Claude.ai e ChatGPT (login/OAuth)</p>
+                    <p className="text-xs text-muted-foreground">
+                      Adicione um conector/servidor MCP do tipo “HTTP” usando apenas a <strong>URL do servidor</strong> acima
+                      (sem token na URL). Na primeira conexão vai abrir uma tela pedindo seu token —
+                      cole o token acima ali para autorizar.
+                    </p>
+                  </div>
+
+                  <div className="space-y-1 border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
+                    <p className="text-xs font-semibold text-foreground">💻 Claude Code e Codex (terminal)</p>
+                    <p className="text-xs text-muted-foreground">Cole este comando (já com seu token):</p>
+                    <div className="flex items-center gap-2 text-xs font-mono bg-accent/20 rounded-lg px-3 py-2 break-all">
+                      <span className="flex-1">{claudeCodeCommand}</span>
+                      <button onClick={() => copyText(claudeCodeCommand, "Comando")} className="text-muted-foreground hover:text-foreground shrink-0">
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      No Codex/Cursor, adicione um servidor MCP “HTTP” com a URL acima e o header
+                      <span className="font-mono"> Authorization: Bearer &lt;token&gt;</span>.
+                    </p>
+                  </div>
+
+                  <Button variant="outline" size="sm" onClick={handleGenerateMcpToken} className="gap-2">
+                    <RefreshCw className="w-4 h-4" />
+                    Gerar outro token
+                  </Button>
+                </>
+              ) : (
+                <Button onClick={handleGenerateMcpToken} className="gap-2">
+                  <Plug className="w-4 h-4" />
+                  Gerar token de acesso MCP
+                </Button>
+              )}
+            </div>
+
+            <div className="text-xs text-muted-foreground bg-accent/10 rounded-lg p-3 space-y-1">
+              <p className="font-medium text-foreground">Onde colar o token no Cloudflare:</p>
+              <p>Cloudflare → Workers &amp; Pages → seu projeto → Settings → Variables and Secrets → adicione <span className="font-mono">MCP_ACCESS_TOKEN</span> com o valor do token e faça um novo deploy.</p>
+            </div>
+
+            <div className="space-y-2 border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
+              <p className="text-xs font-semibold text-foreground">🔌 Conector para sites WordPress</p>
+              <p className="text-xs text-muted-foreground">
+                Libera pela API do WordPress o que a REST nativa não cobre: robots.txt, opções do Rank Math,
+                configurações de plugin, IndexNow e arquivos do tema (list_theme_files/update_theme_file).
+                Sem ele instalado, esses recursos falham dizendo que o conector não foi encontrado.
+              </p>
+              <a
+                href="/postmulti-connector.php"
+                download="postmulti-connector.php"
+                className="inline-flex items-center gap-2 text-xs font-medium text-primary hover:underline"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Baixar postmulti-connector.php
+              </a>
+              <p className="text-xs text-muted-foreground">
+                Instale copiando o arquivo para <span className="font-mono">wp-content/mu-plugins/postmulti-connector.php</span> no
+                seu site (crie a pasta "mu-plugins" se ela não existir — sem FTP, dá pra usar o Gerenciador de Arquivos da
+                hospedagem). mu-plugins carregam sozinhos, não precisa "ativar" em Plugins. Se você já tinha instalado antes,
+                baixe de novo e substitua o arquivo para pegar os recursos mais recentes.
+              </p>
+            </div>
+          </div>
         </div>
+      )}
 
-        <div className="space-y-2 border-t pt-3" style={{ borderColor: "var(--border-subtle)" }}>
-          <p className="text-xs font-semibold text-foreground">🔌 Conector para sites WordPress</p>
-          <p className="text-xs text-muted-foreground">
-            Libera pela API do WordPress o que a REST nativa não cobre: robots.txt, opções do Rank Math,
-            configurações de plugin, IndexNow e arquivos do tema (list_theme_files/update_theme_file).
-            Sem ele instalado, esses recursos falham dizendo que o conector não foi encontrado.
-          </p>
-          <a
-            href="/postmulti-connector.php"
-            download="postmulti-connector.php"
-            className="inline-flex items-center gap-2 text-xs font-medium text-primary hover:underline"
-          >
-            <Download className="w-3.5 h-3.5" />
-            Baixar postmulti-connector.php
-          </a>
-          <p className="text-xs text-muted-foreground">
-            Instale copiando o arquivo para <span className="font-mono">wp-content/mu-plugins/postmulti-connector.php</span> no
-            seu site (crie a pasta "mu-plugins" se ela não existir — sem FTP, dá pra usar o Gerenciador de Arquivos da
-            hospedagem). mu-plugins carregam sozinhos, não precisa "ativar" em Plugins. Se você já tinha instalado antes,
-            baixe de novo e substitua o arquivo para pegar os recursos mais recentes.
-          </p>
+      {/* ABA 3: WHATSAPP & PRIORIZAÇÃO FINOPS IA */}
+      {activeSection === "automacoes" && (
+        <div className="space-y-5">
+          <MeuWhatsapp />
+          <ContentStudioControlPanel />
         </div>
-      </div>
+      )}
 
-      <div className="glass rounded-xl p-5">
-        <h3 className="font-semibold text-foreground mb-2">ℹ️ {t("apis.comoFunciona")}</h3>
-        <ul className="text-sm text-muted-foreground space-y-1 list-disc list-inside">
-          <li>{t("apis.comoFunciona1")}</li>
-          <li>{t("apis.comoFunciona2")}</li>
-          <li>{t("apis.comoFunciona3")}</li>
-          <li>{t("apis.comoFunciona4")}</li>
-        </ul>
-      </div>
+      {/* ABA 4: HISTÓRICO DE ATIVIDADES */}
+      {activeSection === "historico" && (
+        <div className="space-y-5">
+          <ActivityLogPanel />
+        </div>
+      )}
     </div>
   );
 }

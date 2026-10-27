@@ -30,13 +30,7 @@ export default function VideoStudio() {
   const { t } = useIdioma();
   const [searchParams, setSearchParams] = useSearchParams();
   const mode = normalizeMode(searchParams.get("mode"));
-  const [onboardingOpen, setOnboardingOpen] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem("pmia_videostudio_onboarding_v1") !== "dismissed";
-    } catch {
-      return true;
-    }
-  });
+  const [onboardingOpen, setOnboardingOpen] = useState<boolean>(false);
 
   const changeMode = (next: string) => {
     const params = new URLSearchParams(searchParams);

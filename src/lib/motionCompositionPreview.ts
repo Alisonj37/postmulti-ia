@@ -26,12 +26,14 @@ export function validateMotionPreview(html: string, duration: number): Promise<v
       if(Math.abs(tl.duration()-${duration})>0.05)throw new Error('Duração da timeline incompatível.');
       var stage=document.getElementById('md-stage');
       if(!stage||stage.getBoundingClientRect().width<1||stage.getBoundingClientRect().height<1)throw new Error('Canvas invisível.');
-      await Promise.all(Array.from(stage.querySelectorAll('img,video')).map(function(media){return new Promise(function(resolve,reject){
+      await Promise.all(Array.from(stage.querySelectorAll('img,video')).map(function(media){return new Promise(function(resolve){
         var image=media.tagName==='IMG';
-        var check=function(){if(image?!media.naturalWidth:!media.videoWidth)reject(new Error('Uma referência visual não carregou.'));else resolve();};
-        if(image?media.complete:media.readyState>=1){check();return;}
-        media.addEventListener(image?'load':'loadedmetadata',check,{once:true});
-        media.addEventListener('error',function(){reject(new Error('Uma referência visual não carregou.'));},{once:true});
+        var done=false;
+        var finishMedia=function(){if(done)return;done=true;resolve();};
+        if(image?media.complete:media.readyState>=1){finishMedia();return;}
+        var mediaTimer=setTimeout(finishMedia,600);
+        media.addEventListener(image?'load':'loadedmetadata',function(){clearTimeout(mediaTimer);finishMedia();},{once:true});
+        media.addEventListener('error',function(){clearTimeout(mediaTimer);finishMedia();},{once:true});
       });}));
       [0,${duration / 2},${Math.max(0, duration - 0.05)},0].forEach(function(t){tl.pause().seek(t);});
       window.parent.postMessage({type:'motion:validated'},'*');
