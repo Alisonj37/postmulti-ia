@@ -312,27 +312,32 @@ const CSS_BASE = `
   .hf-media-fallback::before { width:72%; aspect-ratio:1; left:-18%; top:-12%; background:radial-gradient(circle,#38bdf8,transparent 66%); animation:hfAmbientA 8s ease-in-out infinite alternate; }
   .hf-media-fallback::after { width:78%; aspect-ratio:1; right:-24%; bottom:-18%; background:radial-gradient(circle,#facc15,transparent 66%); animation:hfAmbientB 9s ease-in-out infinite alternate; }
   .hf-overlay { position:absolute; inset:0; background:linear-gradient(180deg,rgba(5,9,18,.2),rgba(5,9,18,.88)); }
-  .hf-copy { position:absolute; z-index:3; display:flex; flex-direction:column; gap:.32em; }
+  .hf-copy { position:absolute; z-index:3; display:flex; flex-direction:column; gap:.32em; max-width:100%; overflow-wrap:break-word; word-break:break-word; }
   .hf-brand { color:#38bdf8; text-transform:uppercase; letter-spacing:.16em; font-weight:800; }
-  .hf-headline { font-weight:900; line-height:1.02; text-wrap:balance; text-shadow:0 .08em .38em rgba(0,0,0,.65); }
-  .hf-body { color:#f8fafc; line-height:1.32; text-wrap:balance; text-shadow:0 .08em .3em rgba(0,0,0,.72); }
-  .hf-cta { display:inline-flex; align-self:flex-start; color:#07111f; background:#38bdf8; border-radius:999px; font-weight:900; padding:.38em .72em; }
+  .hf-headline { font-weight:900; line-height:1.06; text-wrap:balance; overflow-wrap:break-word; word-break:break-word; max-width:100%; text-shadow:0 .08em .38em rgba(0,0,0,.65); }
+  .hf-body { color:#f8fafc; line-height:1.32; text-wrap:balance; overflow-wrap:break-word; word-break:break-word; max-width:100%; text-shadow:0 .08em .3em rgba(0,0,0,.72); }
+  .hf-cta { display:inline-flex; align-self:flex-start; color:#07111f; background:#38bdf8; border-radius:999px; font-weight:900; padding:.38em .72em; max-width:100%; }
   .hf-logo { position:absolute; z-index:4; object-fit:contain; }
   .layout-media-fullscreen .hf-copy,.layout-headline-overlay .hf-copy { left:7.4%; right:7.4%; bottom:11%; }
   .layout-headline-overlay .hf-copy { top:29%; bottom:auto; text-align:center; align-items:center; }
   .layout-media-top .hf-media { bottom:auto; height:55%; }
   .layout-media-top .hf-overlay { top:42%; }
   .layout-media-top .hf-copy { left:7.4%; right:7.4%; bottom:8%; }
-  .layout-split-media-text .hf-media { right:48%; }
-  .layout-split-media-text .hf-overlay { background:linear-gradient(90deg,rgba(5,9,18,.12) 25%,#07111f 55%); }
-  .layout-split-media-text .hf-copy { left:56%; right:6%; top:24%; }
+  .layout-split-media-text .hf-media { inset:0; }
+  .layout-split-media-text .hf-overlay { background:linear-gradient(90deg,rgba(5,9,18,.18) 0%,rgba(7,17,31,.82) 48%,rgba(7,17,31,.92) 100%); }
+  .layout-split-media-text .hf-copy { left:48%; right:6%; top:16%; bottom:14%; justify-content:center; }
+  @media (max-aspect-ratio: 11/10) {
+    .layout-split-media-text .hf-media { inset:0 0 42% 0; }
+    .layout-split-media-text .hf-overlay { background:linear-gradient(180deg,rgba(5,9,18,.12) 32%,rgba(7,17,31,.92) 56%); }
+    .layout-split-media-text .hf-copy { left:7.4%; right:7.4%; top:52%; bottom:10%; justify-content:center; }
+  }
   .layout-breaking-news .hf-copy { left:7.4%; right:7.4%; bottom:9%; background:rgba(8,12,22,.88); border-left:12px solid #ef4444; padding:5.5%; }
   .layout-breaking-news::before { content:"AGORA"; position:absolute; z-index:5; left:7.4%; top:8%; background:#ef4444; padding:.34em .7em; font-weight:900; letter-spacing:.12em; }
   .layout-closing-card .hf-media { background:radial-gradient(circle at 50% 35%,#164e63,#07111f 72%); }
   .layout-closing-card .hf-overlay { background:linear-gradient(135deg,rgba(56,189,248,.12),rgba(5,9,18,.85)); }
   .layout-closing-card .hf-copy { inset:18% 9%; justify-content:center; align-items:center; text-align:center; }
   .layout-closing-card .hf-cta { align-self:center; }
-  .hf-caption { left:8%; right:8%; bottom:4%; z-index:8; padding:.32em .5em; border-radius:.35em; background:rgba(0,0,0,.72); color:#fff; text-align:center; font-weight:800; line-height:1.2; }
+  .hf-caption { left:6%; right:6%; bottom:4%; z-index:8; padding:.32em .5em; border-radius:.35em; background:rgba(0,0,0,.78); color:#fff; text-align:center; font-weight:800; line-height:1.22; overflow-wrap:break-word; word-break:break-word; }
   @keyframes hfFadeIn { from{opacity:0} to{opacity:1} }
   @keyframes hfFadeOut { from{opacity:1} to{opacity:0} }
   @keyframes hfSceneSlideIn { from{opacity:0;transform:translateX(7%)} to{opacity:1;transform:translateX(0)} }
@@ -603,10 +608,12 @@ function renderScene(scene: TemplateSceneInput, timing: SceneTiming, width: numb
   const cta = escapeHtml(scene.cta || "");
   const logo = mediaSegura(scene.logoUrl);
   const scale = width / 1080;
-  const headlineSize = Math.round((headline.length > 60 ? 70 : 96) * scale * (design?.titleScale ?? 1));
-  const bodySize = Math.round(42 * scale);
-  const brandSize = Math.round(28 * scale);
   const layout = SCENE_LAYOUTS.some((item) => item.id === scene.layout) ? scene.layout : "media-fullscreen";
+  const baseHeadline = headline.length > 75 ? 60 : headline.length > 48 ? 72 : 88;
+  const layoutFactor = layout === "split-media-text" ? 0.82 : 1;
+  const headlineSize = Math.round(baseHeadline * layoutFactor * scale * (design?.titleScale ?? 1));
+  const bodySize = Math.round((layout === "split-media-text" ? 36 : 42) * scale);
+  const brandSize = Math.round(28 * scale);
 
   return `<section
         id="hf-scene-${timing.index + 1}"

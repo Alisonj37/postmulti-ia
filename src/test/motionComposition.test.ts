@@ -58,6 +58,15 @@ describe("composição completa de motion", () => {
     expect(restoreStudioProjectState(updated, files).sourceHtml).toBe(updated);
     expect(updateMotionAudio(updated, { durationSeconds: 30 })).toBe(html);
     expect(updateMotionAudio(html, { durationSeconds: 30, narrationUrl: "javascript:alert(1)" })).toBe(html);
+    const withPtCaptions = updateMotionAudio(html, {
+      durationSeconds: 30,
+      narrationUrl: "https://cdn.example.com/voice.mp3",
+      timedCaptions: [{ texto: "Legenda sincronizada em português", inicio: 0.4, fim: 2.8 }],
+      captionStyle: "capcut",
+    });
+    expect(withPtCaptions).toContain('id="hf-captions-layer"');
+    expect(withPtCaptions).toContain("Legenda sincronizada em português");
+    expect(updateMotionAudio(withPtCaptions, { durationSeconds: 30 })).toBe(html);
   });
   it("valida a paleta e usa fundo claro com direção de cenas e letras", () => {
     const visual = normalizeMotionVisual({ ...DEFAULT_MOTION_VISUAL, sceneCount: 4, textReveal: "letters", background: "#ffffff" });

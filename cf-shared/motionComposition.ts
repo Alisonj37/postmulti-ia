@@ -343,15 +343,19 @@ export function parseMotionComposition(text: string, request: MotionCompositionR
 }
 
 export interface MotionTimedCaption {
-  start: number;
-  end: number;
-  text: string;
+  start?: number;
+  end?: number;
+  text?: string;
+  inicio?: number;
+  fim?: number;
+  texto?: string;
 }
 
 export type MotionCaptionStyle = "capcut" | "cinema" | "neon" | "minimal" | "none";
 
 export function motionCompositionPrompt(request: MotionCompositionRequest): string {
   const { width, height } = FORMATOS[request.aspectRatio];
+  const isVertical = height >= width;
   const assetDetails = request.assets.length > 0
     ? request.assets.map((a, idx) => `#${idx + 1} [${a.kind.toUpperCase()}] nome/função="${a.name}" url="${a.url}"`).join(" | ")
     : "Nenhuma mídia externa enviada";
@@ -364,6 +368,11 @@ OBEDIÊNCIA ESTRITA A POSIÇÕES, FOTOS PESSOAIS E VÍDEOS PRONTOS:
 - Obedeça rigorosamente as posições, trocas de lado (esquerda/direita/centro/topo/base), divisões de tela (split-screen) e ordem de cenas pedidas no BRIEFING.
 - Respeite a ordem e o nome/função de cada item em MÍDIAS DISPONÍVEIS (${assetDetails}): se o nome indicar a cena ou posição (ex.: "Cena 1", "Minha Foto", "Fundo", "Mockup", "Esquerda", "Direita"), posicione exatamente conforme indicado.
 - Quando houver fotos reais do usuário ou de produtos, enquadre-as com destaque realista (object-fit:cover, molduras elegantes, bordas arredondadas, sombras profundas box-shadow, badges flutuantes e iluminação coerente).
+REGRAS ANTI-CORTE E ANTI-TELA PRETA (OBRIGATÓRIO):
+- NUNCA use left:50% com transform:translate(-50%,-50%) ou translateX(-50%) no CSS, pois o GSAP sobrescreve transform quando anima x/y, deixando metade esquerda da tela preta e cortando palavras na direita.
+- Para centralizar cenas e cards, use SEMPRE position:absolute;inset:0;width:100%;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:7% ou left:7%;right:7%.
+- Preencha 100% do fundo de #md-stage (${width}x${height}) com um elemento de fundo (#md-bg com position:absolute;inset:0;width:100%;height:100%) para que NUNCA fique um lado preto ou vazio.
+- ${isVertical ? "Como o formato é vertical/quadrado, em divisões split-screen prefira dividir Topo (50% superior) e Base (50% inferior) ou mantenha largura mínima de 86% para os blocos de texto com fonte <= 54px, garantindo que nenhuma palavra seja cortada na lateral." : "Em divisões lado a lado (split-screen), garanta que cada coluna tenha padding interno, overflow-wrap:break-word e fontes proporcionais para nunca cortar palavras na borda direita."}
 Estruture cenas sobrepostas com posição absoluta. A primeira cena deve estar legível em t=0, e a última permanecer visível até o fim. O canvas deve estar completamente preenchido. Textos em português, sem conteúdo cortado e com margem de 7%.
 HTML: tags ${[...tags].join(", ")}. Atributos com valores ENTRE ASPAS, inclusive muted="muted". IDs/classes únicos começam com md-. Todos os elementos precisam estar dentro do canvas; use CSS para tamanho e posição.
 CSS estático, sem animation, transition, @keyframes, importações, fontes externas ou scripts. Fontes locais Arial/Georgia/Courier New. URLs somente das mídias fornecidas. SVG permite gradients, paths, clipPath e referências locais url(#md-id). Feche corretamente os elementos.
@@ -391,10 +400,11 @@ export function buildMotionComposition(spec: MotionComposition, request: MotionC
   const palette = visual ? `:root{--md-background:${visual.background};--md-text:${visual.text};--md-primary:${visual.primary};--md-accent:${visual.accent}}` : "";
   return `<!DOCTYPE html>
 <html><head><meta charset="UTF-8"><meta name="viewport" content="width=${width}, height=${height}">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'self' https: http:; style-src 'unsafe-inline'; img-src https:; media-src https:; connect-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'self' https: http:; style-src 'unsafe-inline'; img-src https: http: data: blob:; media-src https: http: data: blob:; connect-src 'none'; font-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>${escape(design.name)}</title><style>
 ${palette}
 html,body{margin:0;padding:0;overflow:hidden;background:${visual ? "var(--md-background)" : "#070b14"};color:${visual ? "var(--md-text)" : "#fff"};font-family:Arial,sans-serif}*{box-sizing:border-box}
+#md-stage h1,#md-stage h2,#md-stage h3,#md-stage p,#md-stage span{max-width:100%;overflow-wrap:break-word;word-break:break-word}
 ${design.css}
 ${visual ? "#md-stage{background:var(--md-background);color:var(--md-text)}" : ""}
 html,body{margin:0;padding:0;width:${width}px;height:${height}px;overflow:hidden}
@@ -406,6 +416,20 @@ html,body{margin:0;padding:0;width:${width}px;height:${height}px;overflow:hidden
 <script src="./gsap.min.js"></script><script>
 (function(){try{
 if(!window.gsap)throw new Error('GSAP não carregou.');
+var cssText=${jsonScript(design.css)};
+var ruleRe=/([^{}]+)\\{([^{}]*)\\}/g,m;
+while((m=ruleRe.exec(cssText))!==null){
+var sel=m[1].trim(),body=m[2];
+if(/translate\\s*\\(\\s*-50%\\s*,\\s*-50%\\s*\\)/i.test(body)){try{gsap.set(sel,{xPercent:-50,yPercent:-50});}catch(_e){}}
+else if(/translateX\\s*\\(\\s*-50%\\s*\\)/i.test(body)){try{gsap.set(sel,{xPercent:-50});}catch(_e){}}
+else if(/translateY\\s*\\(\\s*-50%\\s*\\)/i.test(body)){try{gsap.set(sel,{yPercent:-50});}catch(_e){}}
+}
+document.querySelectorAll('#md-stage [style]').forEach(function(el){
+var st=el.getAttribute('style')||'';
+if(/translate\\s*\\(\\s*-50%\\s*,\\s*-50%\\s*\\)/i.test(st))gsap.set(el,{xPercent:-50,yPercent:-50});
+else if(/translateX\\s*\\(\\s*-50%\\s*\\)/i.test(st))gsap.set(el,{xPercent:-50});
+else if(/translateY\\s*\\(\\s*-50%\\s*\\)/i.test(st))gsap.set(el,{yPercent:-50});
+});
 var entries=${jsonScript(design.timeline)};var tl=gsap.timeline({paused:true});
 entries.forEach(function(e){var targets=document.querySelectorAll(e.target);if(!targets.length)throw new Error('Elemento ausente: '+e.target);
 var to=Object.assign({},e.to,{duration:e.duration,ease:e.ease});
@@ -414,7 +438,14 @@ else if(e.method==='fromTo')tl.fromTo(targets,e.from,to,e.at);
 else tl.to(targets,to,e.at);
 });
 tl.to({},{duration:${duration}},0);window.__timelines=window.__timelines||{};window.__timelines.main=tl;
-tl.pause().seek(0);window.__motionCompositionReady=true;
+tl.pause().seek(0);
+document.querySelectorAll('#md-stage div,#md-stage h1,#md-stage h2,#md-stage h3,#md-stage p').forEach(function(el){
+var node=el;if(!node.offsetWidth)return;
+var left=node.offsetLeft||0,w=node.offsetWidth||0;
+if(left>=${Math.round(width * 0.42)}&&w>=${Math.round(width * 0.52)}&&left+w>${Math.round(width * 1.04)}){gsap.set(node,{xPercent:-50});}
+else if(left>20&&left<${Math.round(width * 0.88)}&&left+w>${width - 24}){node.style.maxWidth=Math.max(160,${width - 32}-left)+'px';}
+});
+window.__motionCompositionReady=true;
 }catch(error){window.__motionCompositionError=String(error.message||error);window.parent.postMessage({type:'hyperframes:error',message:window.__motionCompositionError},'*');}})();
 </script></body></html>`;
 }
@@ -437,23 +468,36 @@ function buildCaptionsOverlay(
 ): { layerHtml: string; scriptHtml: string } | null {
   if (!Array.isArray(cues) || cues.length === 0 || style === "none") return null;
   const validCues = cues
-    .filter((c) => c && typeof c.text === "string" && c.text.trim() && Number.isFinite(c.start) && Number.isFinite(c.end) && c.end > c.start)
+    .map((c) => {
+      if (!c || typeof c !== "object") return null;
+      const text = typeof c.text === "string" ? c.text.trim() : typeof c.texto === "string" ? c.texto.trim() : "";
+      const start = Number.isFinite(c.start) ? Number(c.start) : Number.isFinite(c.inicio) ? Number(c.inicio) : NaN;
+      const end = Number.isFinite(c.end) ? Number(c.end) : Number.isFinite(c.fim) ? Number(c.fim) : NaN;
+      if (!text || !Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+      return { text, start, end };
+    })
+    .filter((c): c is { text: string; start: number; end: number } => c !== null)
     .slice(0, 120);
   if (validCues.length === 0) return null;
 
+  const maxCueEnd = validCues.reduce((max, c) => Math.max(max, c.end), 0);
+  const timeScale = maxCueEnd > durationSeconds + 0.15 && maxCueEnd > 0 ? durationSeconds / maxCueEnd : 1;
+
   const badgeStyles: Record<Exclude<MotionCaptionStyle, "none">, string> = {
-    capcut: "background:rgba(10,14,23,0.88);color:#fde047;border:2px solid rgba(250,204,21,0.55);box-shadow:0 12px 32px rgba(0,0,0,0.65);text-shadow:0 2px 6px rgba(0,0,0,0.9);font-weight:900;letter-spacing:0.01em;",
-    cinema: "background:rgba(0,0,0,0.78);color:#ffffff;border:1px solid rgba(255,255,255,0.18);box-shadow:0 10px 28px rgba(0,0,0,0.55);font-weight:700;letter-spacing:0.02em;",
-    neon: "background:rgba(6,18,32,0.9);color:#38bdf8;border:2px solid rgba(56,189,248,0.6);box-shadow:0 0 26px rgba(56,189,248,0.45);font-weight:800;",
-    minimal: "background:rgba(255,255,255,0.94);color:#0f172a;border:1px solid rgba(15,23,42,0.15);box-shadow:0 10px 25px rgba(0,0,0,0.28);font-weight:800;",
+    capcut: "background:rgba(10,14,23,0.9);color:#fde047;border:2px solid rgba(250,204,21,0.65);box-shadow:0 12px 32px rgba(0,0,0,0.7);text-shadow:0 2px 6px rgba(0,0,0,0.92);font-weight:900;letter-spacing:0.01em;",
+    cinema: "background:rgba(0,0,0,0.82);color:#ffffff;border:1px solid rgba(255,255,255,0.22);box-shadow:0 10px 28px rgba(0,0,0,0.6);font-weight:700;letter-spacing:0.02em;",
+    neon: "background:rgba(6,18,32,0.92);color:#38bdf8;border:2px solid rgba(56,189,248,0.65);box-shadow:0 0 26px rgba(56,189,248,0.5);font-weight:800;",
+    minimal: "background:rgba(255,255,255,0.95);color:#0f172a;border:1px solid rgba(15,23,42,0.18);box-shadow:0 10px 25px rgba(0,0,0,0.3);font-weight:800;",
   };
   const chosenStyle = badgeStyles[style] || badgeStyles.capcut;
 
   const itemsHtml = validCues
     .map((cue, idx) => {
-      const start = Math.max(0, Math.min(durationSeconds - 0.05, Number(cue.start) || 0));
-      const end = Math.max(start + 0.05, Math.min(durationSeconds, Number(cue.end) || durationSeconds));
-      return `<div class="hf-cap-cue" data-idx="${idx}" data-start="${start.toFixed(3)}" data-end="${end.toFixed(3)}" style="position:absolute;left:6%;right:6%;bottom:9%;display:flex;justify-content:center;pointer-events:none;opacity:0;z-index:50"><div style="max-width:92%;padding:14px 26px;border-radius:18px;font-size:38px;line-height:1.22;text-align:center;${chosenStyle}">${escape(cue.text.trim())}</div></div>`;
+      const scaledStart = cue.start * timeScale;
+      const scaledEnd = cue.end * timeScale;
+      const start = Math.max(0, Math.min(durationSeconds - 0.05, scaledStart));
+      const end = Math.max(start + 0.05, Math.min(durationSeconds, scaledEnd));
+      return `<div class="hf-cap-cue" data-idx="${idx}" data-start="${start.toFixed(3)}" data-end="${end.toFixed(3)}" style="position:absolute;left:6%;right:6%;bottom:8.5%;display:flex;justify-content:center;pointer-events:none;opacity:0;z-index:50"><div style="max-width:92%;padding:14px 26px;border-radius:18px;font-size:38px;line-height:1.22;text-align:center;overflow-wrap:break-word;word-break:break-word;box-sizing:border-box;${chosenStyle}">${escape(cue.text)}</div></div>`;
     })
     .join("");
 

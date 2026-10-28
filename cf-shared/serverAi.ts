@@ -37,6 +37,12 @@ interface Attempt {
  * um modelo específico é descontinuado), OpenAI como reserva, e Gemini quando
  * configurado.
  */
+function isLikelyGoogleKey(key: string | null | undefined): boolean {
+  if (!key) return false;
+  const trimmed = key.trim();
+  return trimmed.startsWith("AIza") || trimmed.startsWith("AQ.");
+}
+
 function attemptsFor(keys: ServerAiKeys, preferredVendor: ServerAiVendor = "auto"): Attempt[] {
   const list: Attempt[] = [];
   // O MESMO modelo nos dois fornecedores. Antes o OpenRouter ia com
@@ -44,6 +50,9 @@ function attemptsFor(keys: ServerAiKeys, preferredVendor: ServerAiVendor = "auto
   // e a OpenAI ia fixa no Terra, 10x o preço do padrão. Nos dois casos o dono
   // pagava por uma escolha que não fez.
   const model = (keys.model || "").trim() || DEFAULT_SERVER_MODEL;
+  const openaiKey = keys.openai?.trim() || "";
+  const geminiKey = keys.gemini?.trim() || (isLikelyGoogleKey(openaiKey) ? openaiKey : "");
+  const validOpenaiKey = isLikelyGoogleKey(openaiKey) && preferredVendor === "auto" ? "" : openaiKey;
 
   if (keys.openrouter && (preferredVendor === "auto" || preferredVendor === "openrouter")) {
     list.push({
@@ -53,20 +62,23 @@ function attemptsFor(keys: ServerAiKeys, preferredVendor: ServerAiVendor = "auto
       model: openRouterIdFor(model),
     });
   }
-  if (keys.openai && (preferredVendor === "auto" || preferredVendor === "openai")) {
+  if (validOpenaiKey && (preferredVendor === "auto" || preferredVendor === "openai")) {
     list.push({
       vendor: "openai",
       url: "https://api.openai.com/v1/chat/completions",
-      key: keys.openai,
+      key: validOpenaiKey,
       model,
     });
   }
-  if (keys.gemini && (preferredVendor === "auto" || preferredVendor === "gemini")) {
-    const geminiModel = model.startsWith("gemini") ? model : "gemini-2.5-flash";
+  if (geminiKey && (preferredVendor === "auto" || preferredVendor === "gemini")) {
+    const geminiModel =
+      model.startsWith("gemini") && model !== "gemini-2.5-flash"
+        ? model
+        : "gemini-3.8-flash";
     list.push({
       vendor: "gemini",
       url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-      key: keys.gemini,
+      key: geminiKey,
       model: geminiModel,
     });
   }
@@ -123,6 +135,8 @@ export async function generateServerText(
     // Desligado só para ESTE fornecedor quando ele recusa o parâmetro — assim
     // um modelo sem raciocínio ajustável não derruba a geração inteira.
     let esforco: "minimal" | "low" | "medium" | "high" | undefined = reasoningEffort;
+    let activeModel = attempt.model;
+    let triedGeminiFallbackModel = false;
     for (let tryIndex = 0; tryIndex <= RETRY_DELAYS_MS.length; tryIndex++) {
       const isLastTry = tryIndex === RETRY_DELAYS_MS.length;
       try {
@@ -132,7 +146,7 @@ export async function generateServerText(
           headers: { Authorization: `Bearer ${attempt.key}`, "Content-Type": "application/json" },
           body: JSON.stringify(
             chatCompletionBody(attempt.vendor, {
-              model: attempt.model,
+              model: activeModel,
               messages: [{ role: "user", content: prompt }],
               maxTokens,
               reasoningEffort: esforco,
@@ -147,6 +161,12 @@ export async function generateServerText(
             esforco = undefined;
             // Não consome tentativa: o pedido foi recusado pela FORMA, não por
             // falha do fornecedor, e o modelo nem chegou a processá-lo.
+            tryIndex--;
+            continue;
+          }
+          if (attempt.vendor === "gemini" && res.status === 404 && !triedGeminiFallbackModel) {
+            triedGeminiFallbackModel = true;
+            activeModel = activeModel === "gemini-3.8-flash" ? "gemini-flash-latest" : "gemini-3.8-flash";
             tryIndex--;
             continue;
           }

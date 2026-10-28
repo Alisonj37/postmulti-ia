@@ -114,7 +114,7 @@ const COGNITIVE_MODES: {
 const AI_PROVIDERS: { id: MaxAiProvider; label: string; shortLabel: string; badge: string }[] = [
   { id: "auto", label: "⚡ Auto (ChatGPT + Gemini)", shortLabel: "Auto IA", badge: "Inteligente" },
   { id: "openai", label: "🤖 ChatGPT (OpenAI)", shortLabel: "ChatGPT", badge: "GPT-4o / DALL-E" },
-  { id: "gemini", label: "✨ Google Gemini", shortLabel: "Gemini", badge: "Gemini 2.5 / Imagen" },
+  { id: "gemini", label: "✨ Google Gemini", shortLabel: "Gemini", badge: "Gemini 3.8 Flash / Imagen" },
   { id: "openrouter", label: "🔀 OpenRouter", shortLabel: "OpenRouter", badge: "Multi-Model" },
 ];
 
@@ -362,6 +362,7 @@ export default function MaxAgent() {
   const [showZeroCostGuide, setShowZeroCostGuide] = useState(false);
   const [copiedMcpUrl, setCopiedMcpUrl] = useState(false);
   const [quickKeyInput, setQuickKeyInput] = useState("");
+  const [quickKeyTarget, setQuickKeyTarget] = useState<"auto" | "gemini" | "openai" | "openrouter" | "kieai" | "byteplus">("auto");
   const [savingQuickKey, setSavingQuickKey] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -369,11 +370,19 @@ export default function MaxAgent() {
   const saveQuickKey = useCallback(async () => {
     const val = quickKeyInput.trim();
     if (!val || savingQuickKey) return;
-    const providerKey = val.startsWith("AIza")
-      ? "gemini"
-      : val.startsWith("sk-or-")
-        ? "openrouter"
-        : "openai";
+    const detectedProvider =
+      val.startsWith("AIza") || val.startsWith("AQ.")
+        ? "gemini"
+        : val.startsWith("sk-or-")
+          ? "openrouter"
+          : val.startsWith("sk-")
+            ? "openai"
+            : aiProvider === "gemini"
+              ? "gemini"
+              : aiProvider === "openrouter"
+                ? "openrouter"
+                : "openai";
+    const providerKey = quickKeyTarget === "auto" ? detectedProvider : quickKeyTarget;
     setSavingQuickKey(true);
     try {
       const res = await apiFetch("/api/keys", {
@@ -383,16 +392,20 @@ export default function MaxAgent() {
       });
       if (!res.ok) throw new Error("Não foi possível salvar a chave no servidor.");
       setQuickKeyInput("");
-      setAiProvider(providerKey);
+      if (providerKey === "gemini" || providerKey === "openai" || providerKey === "openrouter") {
+        setAiProvider(providerKey);
+      }
       setShowZeroCostGuide(false);
+      const labelMap: Record<string, string> = {
+        gemini: "✨ Google Gemini (3.8 Flash) ativado no Agente MAX!",
+        openrouter: "🔀 OpenRouter ativado no Agente MAX!",
+        openai: "🤖 ChatGPT (OpenAI) ativado no Agente MAX!",
+        kieai: "🎬 Kie.ai (Vídeo & Imagem) salvo com sucesso!",
+        byteplus: "🎥 BytePlus Seedance salvo com sucesso!",
+      };
       toast({
-        title:
-          providerKey === "gemini"
-            ? "✨ Google Gemini ativado no Agente MAX!"
-            : providerKey === "openrouter"
-              ? "🔀 OpenRouter ativado no Agente MAX!"
-              : "🤖 ChatGPT (OpenAI) ativado no Agente MAX!",
-        description: "Agora você pode conversar e executar tudo direto aqui dentro do PostMulti IA sem precisar abrir outro site.",
+        title: labelMap[providerKey] || "✅ Chave de API salva com sucesso!",
+        description: "Chave gravada no cofre do servidor. Você pode trocar ou adicionar outras APIs aqui ou em Configurações.",
       });
     } catch (e) {
       toast({
@@ -403,7 +416,7 @@ export default function MaxAgent() {
     } finally {
       setSavingQuickKey(false);
     }
-  }, [quickKeyInput, savingQuickKey]);
+  }, [quickKeyInput, quickKeyTarget, aiProvider, savingQuickKey]);
 
   const rodando = active?.status === "running";
   const activeGem = useMemo(
@@ -746,27 +759,47 @@ export default function MaxAgent() {
                 </div>
 
                 {/* Ativação Direta em 1 Clique aqui no Agente MAX (sem precisar sair da tela) */}
-                <div className="rounded-xl border border-primary/35 bg-background/80 p-3.5 space-y-2">
+                <div className="rounded-xl border border-primary/35 bg-background/80 p-3.5 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-bold text-foreground">
-                      ⚡ Ativar Gemini / ChatGPT direto aqui dentro do Agente MAX (1 única vez):
+                      ⚡ Colocar ou Trocar Chave de API direto aqui no Agente MAX:
                     </span>
-                    <a
-                      href="https://aistudio.google.com/apikey"
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-1"
-                    >
-                      <ExternalLink className="w-3 h-3" />
-                      Pegar chave 100% Grátis do Gemini (AIzaSy...)
-                    </a>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <a
+                        href="https://aistudio.google.com/apikey"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-1"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        Pegar chave Grátis do Gemini (AIzaSy...)
+                      </a>
+                      <a
+                        href="/settings"
+                        className="text-[11px] font-semibold text-emerald-400 hover:underline inline-flex items-center gap-1"
+                      >
+                        Abrir Central de Todas as APIs →
+                      </a>
+                    </div>
                   </div>
                   <div className="flex flex-col sm:flex-row gap-2">
+                    <select
+                      value={quickKeyTarget}
+                      onChange={(e) => setQuickKeyTarget(e.target.value as typeof quickKeyTarget)}
+                      className="h-9 rounded-md border border-border bg-card px-2.5 text-xs text-foreground shrink-0"
+                    >
+                      <option value="auto">🔍 Detectar automático (Gemini / OpenAI / OpenRouter)</option>
+                      <option value="gemini">✨ Google Gemini (gemini-3.8-flash)</option>
+                      <option value="openai">🤖 ChatGPT / OpenAI (sk-...)</option>
+                      <option value="openrouter">🔀 OpenRouter (sk-or-...)</option>
+                      <option value="kieai">🎬 Kie.ai (Vídeos &amp; Imagens)</option>
+                      <option value="byteplus">🎥 BytePlus Seedance (Vídeo)</option>
+                    </select>
                     <Input
                       type="password"
                       value={quickKeyInput}
                       onChange={(e) => setQuickKeyInput(e.target.value)}
-                      placeholder="Cole aqui sua chave AIzaSy... (Gemini Grátis), sk-or-... (OpenRouter) ou sk-... (ChatGPT)"
+                      placeholder="Cole aqui sua chave AIzaSy... (Gemini), sk-or-... (OpenRouter) ou sk-... (OpenAI)"
                       className="h-9 text-xs flex-1 bg-card"
                     />
                     <Button
@@ -777,11 +810,11 @@ export default function MaxAgent() {
                       className="h-9 px-4 text-xs font-semibold gap-1.5 shrink-0"
                     >
                       {savingQuickKey ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
-                      Ativar aqui no MAX
+                      Salvar / Trocar API
                     </Button>
                   </div>
                   <p className="text-[11px] text-muted-foreground">
-                    Depois de colar uma única vez, <strong className="text-foreground">você nunca mais precisa entrar no site do Gemini ou ChatGPT</strong> — o Agente MAX passa a responder e executar tudo direto aqui dentro do aplicativo!
+                    Você pode escolher o serviço na lista ao lado e colar quantas chaves quiser (Gemini, ChatGPT, OpenRouter, Kie.ai ou BytePlus), ou gerenciar todas as 29 integrações na página <a href="/settings" className="text-primary underline font-medium">Configurações</a>.
                   </p>
                 </div>
 
@@ -836,7 +869,7 @@ export default function MaxAgent() {
                       <p className="text-[11px] text-muted-foreground leading-relaxed">
                         Diferente da OpenAI, o Google oferece uma chave <code className="text-foreground">AIzaSy...</code>{" "}
                         <strong className="text-foreground">100% Gratuita (sem cartão e sem créditos)</strong> no Google AI Studio com até{" "}
-                        <strong className="text-foreground">1.500 chamadas grátis por dia</strong> no Gemini 2.5 Flash!
+                        <strong className="text-foreground">1.500 chamadas grátis por dia</strong> no Gemini 3.8 Flash!
                       </p>
                     </div>
                     <div className="space-y-1.5 pt-1">

@@ -56,9 +56,13 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const blob = await kv?.get("api_keys");
     const keys = blob ? (JSON.parse(blob) as Record<string, string>) : {};
     const podeHerdar = podeHerdarChaveDoDono(env, identidade);
-    const openaiKey = String(keys.openai || (podeHerdar ? env.OPENAI_API_KEY || "" : "")).trim();
-    const geminiKey = String(keys.gemini || (podeHerdar ? env.GEMINI_API_KEY || "" : "")).trim();
+    const rawOpenaiKey = String(keys.openai || (podeHerdar ? env.OPENAI_API_KEY || "" : "")).trim();
+    const rawGeminiKey = String(keys.gemini || (podeHerdar ? env.GEMINI_API_KEY || "" : "")).trim();
     const openrouterKey = String(keys.openrouter || (podeHerdar ? env.OPENROUTER_API_KEY || "" : "")).trim();
+
+    const isGoogleKey = (k: string) => k.startsWith("AIza") || k.startsWith("AQ.");
+    const geminiKey = rawGeminiKey || (isGoogleKey(rawOpenaiKey) ? rawOpenaiKey : "");
+    const openaiKey = isGoogleKey(rawOpenaiKey) ? "" : rawOpenaiKey;
 
     let vendor: ChatVendor = "openai";
     let url = "https://api.openai.com/v1/chat/completions";
@@ -69,7 +73,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       vendor = "gemini";
       url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
       key = geminiKey;
-      model = "gemini-2.5-flash";
+      model = "gemini-3.8-flash";
     } else if (aiProvider === "openrouter" && openrouterKey) {
       vendor = "openrouter";
       url = "https://openrouter.ai/api/v1/chat/completions";
@@ -84,7 +88,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       vendor = "gemini";
       url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
       key = geminiKey;
-      model = "gemini-2.5-flash";
+      model = "gemini-3.8-flash";
     } else if (openrouterKey) {
       vendor = "openrouter";
       url = "https://openrouter.ai/api/v1/chat/completions";
@@ -101,7 +105,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
     const dynamicPrompt = buildMaxBrainSystemPrompt(SYSTEM_PROMPT, gemId || "brain", cognitiveMode || "auto");
 
-    const response = await fetch(url, {
+    let response = await fetch(url, {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify(
@@ -115,6 +119,22 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
         }),
       ),
     });
+
+    if (!response.ok && vendor === "gemini" && response.status === 404) {
+      response = await fetch(url, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        body: JSON.stringify(
+          chatCompletionBody(vendor, {
+            model: "gemini-flash-latest",
+            messages: [{ role: "system", content: dynamicPrompt }, ...messages.slice(-20)],
+            stream: true,
+            maxTokens: 2200,
+            temperature: 0.75,
+          }),
+        ),
+      });
+    }
 
     if (!response.ok) {
       let msg = "Tive um probleminha técnico. Tenta de novo em segundos! 🔄";

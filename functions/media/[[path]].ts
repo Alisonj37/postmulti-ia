@@ -49,13 +49,44 @@ export const onRequest = async (context: {
   // cópia — então o cache pode ser longo e imutável.
   headers.set("Cache-Control", "public, max-age=31536000, immutable");
   headers.set("Access-Control-Allow-Origin", "*");
+  headers.set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges");
+  headers.set("Accept-Ranges", "bytes");
+  headers.set("Cross-Origin-Resource-Policy", "cross-origin");
   // Impede execução de scripts em SVGs ou HTML disfarçados servidos no mesmo domínio.
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set(
     "Content-Security-Policy",
-    "default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'; sandbox",
+    "default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'unsafe-inline'; sandbox",
   );
   if (!headers.has("Content-Type")) headers.set("Content-Type", "application/octet-stream");
+
+  const rangeHeader = request.headers.get("Range") || request.headers.get("range");
+  if (rangeHeader && request.method === "GET" && object.size > 0) {
+    const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+    if (match) {
+      const total = object.size;
+      const startStr = match[1];
+      const endStr = match[2];
+      let start = startStr ? parseInt(startStr, 10) : 0;
+      let end = endStr ? parseInt(endStr, 10) : total - 1;
+      if (!startStr && endStr) {
+        const suffixLength = parseInt(endStr, 10);
+        start = Math.max(0, total - suffixLength);
+        end = total - 1;
+      }
+      if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start < total) {
+        end = Math.min(end, total - 1);
+        if (end >= start) {
+          const fullBuffer = await new Response(object.body).arrayBuffer();
+          const sliced = fullBuffer.slice(start, end + 1);
+          headers.set("Content-Range", `bytes ${start}-${end}/${total}`);
+          headers.set("Content-Length", String(sliced.byteLength));
+          return new Response(sliced, { status: 206, headers });
+        }
+      }
+    }
+  }
+
   // O tamanho vai sempre, inclusive no HEAD. É por ele que a publicação no
   // YouTube decide se o vídeo cabe no caminho pelo servidor (até ~95 MB) ou
   // se precisa ir direto do navegador.

@@ -374,17 +374,33 @@ export default function Settings() {
     setVisible((prev) => ({ ...prev, [id]: !prev[id] }));
 
   const handleSave = async (id: string) => {
-    const cfg = API_KEYS_CONFIG.find((c) => c.id === id)!;
-    const value = inputValues[id]?.trim();
-    if (!value) return;
+    let targetId = id;
+    const rawValue = inputValues[id]?.trim();
+    if (!rawValue) return;
 
-    setSaving((prev) => ({ ...prev, [id]: true }));
-    setValidation((prev) => ({ ...prev, [id]: null }));
+    // Se a pessoa colar uma chave do Google/Gemini (AIza... ou AQ....) no campo da OpenAI,
+    // redireciona automaticamente para o campo Google Gemini para evitar erro 401 na OpenAI.
+    if (id === "openai" && (rawValue.startsWith("AIza") || rawValue.startsWith("AQ."))) {
+      targetId = "gemini";
+      toast.info("✨ Detectamos uma chave do Google Gemini! Salvando automaticamente em Google Gemini.");
+    } else if (id === "gemini" && rawValue.startsWith("sk-or-")) {
+      targetId = "openrouter";
+      toast.info("🔀 Detectamos uma chave do OpenRouter! Salvando automaticamente em OpenRouter.");
+    } else if (id === "gemini" && rawValue.startsWith("sk-")) {
+      targetId = "openai";
+      toast.info("🤖 Detectamos uma chave da OpenAI! Salvando automaticamente em OpenAI.");
+    }
+
+    const cfg = API_KEYS_CONFIG.find((c) => c.id === targetId)!;
+    const value = rawValue;
+
+    setSaving((prev) => ({ ...prev, [id]: true, [targetId]: true }));
+    setValidation((prev) => ({ ...prev, [id]: null, [targetId]: null }));
 
     try {
       // Validate key first
       const result = await validateApiKey(cfg.apiKeyName, value);
-      setValidation((prev) => ({ ...prev, [id]: result }));
+      setValidation((prev) => ({ ...prev, [targetId]: result }));
 
       if (!result.valid) {
         logUserActivity({
@@ -397,7 +413,7 @@ export default function Settings() {
           platform: cfg.label,
         });
         toast.error(`❌ ${result.message}`);
-        setSaving((prev) => ({ ...prev, [id]: false }));
+        setSaving((prev) => ({ ...prev, [id]: false, [targetId]: false }));
         return;
       }
 
@@ -405,7 +421,7 @@ export default function Settings() {
       if (syncedToServer) {
         await syncApiKeysFromServer();
         setSavedKeys(getAllApiKeys());
-        setInputValues((prev) => ({ ...prev, [id]: "" }));
+        setInputValues((prev) => ({ ...prev, [id]: "", [targetId]: "" }));
         logUserActivity({
           category: "account_connection",
           action: "api_key_saved",
@@ -415,7 +431,7 @@ export default function Settings() {
           actor: "user",
           platform: cfg.label,
         });
-        toast.success(`✅ ${result.message} — Chave salva com sucesso`);
+        toast.success(`✅ ${cfg.label}: ${result.message} — Chave salva com sucesso`);
       } else {
         logUserActivity({
           category: "account_connection",
@@ -435,7 +451,7 @@ export default function Settings() {
       console.error("Error saving key:", err);
       toast.error(`Erro ao salvar chave ${cfg.label}`);
     } finally {
-      setSaving((prev) => ({ ...prev, [id]: false }));
+      setSaving((prev) => ({ ...prev, [id]: false, [targetId]: false }));
     }
   };
 
@@ -450,9 +466,9 @@ export default function Settings() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ nome: cfg.apiKeyName }),
       });
-      const r = (await resposta.json()) as { ok?: boolean; motivo?: string };
+      const r = (await resposta.json()) as { ok?: boolean; motivo?: string; detalhe?: string };
       const ehMeta = cfg.apiKeyName.startsWith("meta_app_");
-      const texto =
+      const baseTexto =
         r.motivo === "ok"
           ? t("apis.testeOk")
           : r.motivo === "chave-recusada"
@@ -462,6 +478,11 @@ export default function Settings() {
               : r.motivo === "sem-chave"
                 ? t(ehMeta ? "apis.testeSemChaveMeta" : "apis.testeSemChave")
                 : t("apis.testeForaDoAr");
+      const dicaGoogleNaOpenai =
+        cfg.apiKeyName === "openai" && r.detalhe && /AQ\.|AIza/i.test(r.detalhe)
+          ? " (Você colou uma chave do Google no campo da OpenAI — remova daqui e cole em Google Gemini)"
+          : "";
+      const texto = `${baseTexto}${dicaGoogleNaOpenai}`;
       setTeste((prev) => ({ ...prev, [cfg.id]: { ok: r.motivo === "ok", texto } }));
       logUserActivity({
         category: "account_connection",
@@ -521,6 +542,7 @@ export default function Settings() {
   const [keySearch, setKeySearch] = useState("");
   const [onlySaved, setOnlySaved] = useState(false);
   const [howItWorksOpen, setHowItWorksOpen] = useState(false);
+  const [quickSelectedId, setQuickSelectedId] = useState<string>("gemini");
 
   const getKeyCategory = (id: string): "ia" | "midia" | "redes" | "afiliados" | "pesquisa" => {
     if (["openai", "gemini", "openrouter", "modelo_servidor"].includes(id)) return "ia";
@@ -721,6 +743,162 @@ export default function Settings() {
       {/* ABA 1: CHAVES DE API & IA */}
       {activeSection === "chaves" && (
         <div className="space-y-4">
+          {/* Painel Rápido: Colocar ou Trocar Qualquer API em 1 Clique */}
+          {(() => {
+            const quickCfg = API_KEYS_CONFIG.find((c) => c.id === quickSelectedId) || API_KEYS_CONFIG[2];
+            const quickHasSaved = !!savedKeys[quickCfg.apiKeyName];
+            const quickValue = inputValues[quickCfg.id] || "";
+            const quickMainApis = ["gemini", "openai", "openrouter", "kieai", "byteplus", "zernio"];
+
+            return (
+              <div className="rounded-2xl border border-primary/40 bg-gradient-to-br from-primary/10 via-card to-card p-4 sm:p-5 space-y-3.5 shadow-sm">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-primary">
+                      <Key className="w-3.5 h-3.5" />
+                      Central Rápida — Colocar ou Trocar Outra Chave de API
+                    </span>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Escolha abaixo qual API você quer adicionar ou substituir (Google Gemini, ChatGPT/OpenAI, OpenRouter, Kie.ai, BytePlus ou qualquer outra), cole a chave e clique em <strong className="text-foreground">Salvar Chave</strong>.
+                    </p>
+                  </div>
+                  <a
+                    href={quickCfg.docsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-xs font-semibold text-primary hover:underline shrink-0"
+                  >
+                    {t("apis.obterChave")} ({quickCfg.label}) →
+                  </a>
+                </div>
+
+                {/* Atalhos das principais APIs */}
+                <div className="flex flex-wrap gap-1.5">
+                  {quickMainApis.map((apiId) => {
+                    const item = API_KEYS_CONFIG.find((c) => c.id === apiId);
+                    if (!item) return null;
+                    const isSel = quickSelectedId === item.id;
+                    const isSaved = !!savedKeys[item.apiKeyName];
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => setQuickSelectedId(item.id)}
+                        className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition inline-flex items-center gap-1.5 ${
+                          isSel
+                            ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                            : "border-border bg-background/60 text-foreground hover:border-primary/50"
+                        }`}
+                      >
+                        <span>{item.icon}</span>
+                        <span>{item.label}</span>
+                        {isSaved && (
+                          <span
+                            className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                              isSel ? "bg-primary-foreground/20 text-primary-foreground" : "bg-emerald-500/15 text-emerald-400"
+                            }`}
+                          >
+                            Ativa
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+                  <div className="md:col-span-4">
+                    <label className="block text-[11px] font-semibold text-muted-foreground mb-1">
+                      1. Escolha o serviço / API (todas as 29 opções):
+                    </label>
+                    <select
+                      value={quickCfg.id}
+                      onChange={(e) => setQuickSelectedId(e.target.value)}
+                      className="w-full h-9 rounded-lg border border-border bg-background px-2.5 text-xs text-foreground font-medium"
+                    >
+                      {API_KEYS_CONFIG.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.icon} {c.labelKey ? t(c.labelKey) : c.label} {savedKeys[c.apiKeyName] ? " (✓ Salva)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="md:col-span-5">
+                    <label className="block text-[11px] font-semibold text-muted-foreground mb-1">
+                      2. {quickHasSaved ? `Cole a nova chave para substituir ${quickCfg.label}:` : `Cole sua chave de ${quickCfg.label}:`}
+                    </label>
+                    <Input
+                      type="password"
+                      value={quickValue}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const trimmed = val.trim();
+                        if (quickCfg.id === "openai" && (trimmed.startsWith("AIza") || trimmed.startsWith("AQ."))) {
+                          setQuickSelectedId("gemini");
+                          setInputValues((prev) => ({ ...prev, gemini: val }));
+                        } else {
+                          setInputValues((prev) => ({ ...prev, [quickCfg.id]: val }));
+                        }
+                      }}
+                      placeholder={quickHasSaved ? `Substituir chave atual (${quickCfg.placeholder})...` : `Cole aqui (${quickCfg.placeholder})...`}
+                      className="h-9 text-xs bg-background border-border"
+                    />
+                  </div>
+
+                  <div className="md:col-span-3 flex items-end gap-2 pt-4 md:pt-5">
+                    <Button
+                      type="button"
+                      onClick={() => void handleSave(quickCfg.id)}
+                      disabled={!quickValue.trim() || saving[quickCfg.id]}
+                      className="h-9 flex-1 gap-1.5 text-xs font-semibold"
+                    >
+                      {saving[quickCfg.id] ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                      {quickHasSaved ? "Trocar Chave" : "Salvar Chave"}
+                    </Button>
+                    {quickHasSaved && podeTestar(quickCfg.apiKeyName) && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => void handleTestar(quickCfg)}
+                        disabled={testando[quickCfg.id]}
+                        className="h-9 px-3 text-xs gap-1 shrink-0"
+                      >
+                        {testando[quickCfg.id] ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle className="w-3.5 h-3.5" />}
+                        Testar
+                      </Button>
+                    )}
+                    {quickHasSaved && (
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="outline"
+                        onClick={() => void handleRemove(quickCfg.id)}
+                        title="Remover chave atual"
+                        className="h-9 w-9 text-destructive hover:bg-destructive/10 shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {teste[quickCfg.id] && (
+                  <div
+                    className={`text-xs font-medium px-3 py-2 rounded-lg border ${
+                      teste[quickCfg.id].ok
+                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                        : "border-amber-500/30 bg-amber-500/10 text-amber-300"
+                    }`}
+                  >
+                    {teste[quickCfg.id].ok ? "✅ " : "⚠️ "}
+                    {teste[quickCfg.id].texto}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {/* Barra de filtro por categoria e busca rápida */}
           <div className="rounded-xl border border-border bg-card/60 p-3.5 space-y-3">
             <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
@@ -729,7 +907,7 @@ export default function Settings() {
                 <Input
                   value={keySearch}
                   onChange={(e) => setKeySearch(e.target.value)}
-                  placeholder="Filtrar serviço (ex.: OpenAI, BytePlus, Meta, Amazon, Mercado Livre)..."
+                  placeholder="Filtrar serviço (ex.: Gemini, OpenAI, BytePlus, Meta, Amazon, Mercado Livre)..."
                   className="pl-9 h-9 text-xs bg-accent/20 border-border"
                 />
               </div>
@@ -871,6 +1049,11 @@ export default function Settings() {
                     </div>
 
                     <div className="space-y-2 pt-1">
+                      <span className="block text-[11px] font-medium text-muted-foreground">
+                        {hasSaved
+                          ? "🔄 Colar outra chave para substituir a atual:"
+                          : "➕ Colar chave de API:"}
+                      </span>
                       <div className="flex gap-2">
                         <div className="relative flex-1">
                           <Key className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
@@ -892,16 +1075,17 @@ export default function Settings() {
                           />
                         </div>
                         <Button
-                          size="icon"
+                          size="sm"
                           onClick={() => handleSave(cfg.id)}
                           disabled={envActive || !isEditing || saving[cfg.id]}
-                          className="h-9 w-9 bg-primary text-primary-foreground hover:bg-primary/90 shrink-0"
+                          className="h-9 px-3 bg-primary text-primary-foreground hover:bg-primary/90 shrink-0 gap-1.5 text-xs font-semibold"
                         >
                           {saving[cfg.id] ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           ) : (
-                            <Save className="w-4 h-4" />
+                            <Save className="w-3.5 h-3.5" />
                           )}
+                          {hasSaved ? "Trocar" : "Salvar"}
                         </Button>
                         {hasSaved && (
                           <Button

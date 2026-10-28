@@ -390,10 +390,10 @@ export default function HyperframesStudio() {
     setAspectRatio(result.aspectRatio);
     setDuracao(result.durationSeconds);
     setPreviewError(null);
-    if (narrationSeconds > result.durationSeconds + 0.05) {
-      setNarrationSeconds(0);
-    }
     const headings = Array.from(result.composition.markup.matchAll(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/gi))
+      .map((m) => m[1].replace(/<[^>]+>/g, "").trim())
+      .filter(Boolean);
+    const textBlocks = Array.from(result.composition.markup.matchAll(/<(?:h[1-3]|p)[^>]*>([\s\S]*?)<\/(?:h[1-3]|p)>/gi))
       .map((m) => m[1].replace(/<[^>]+>/g, "").trim())
       .filter(Boolean);
     const totalScenes = Math.max(1, headings.length || motionDraft.visual?.sceneCount || 3);
@@ -414,8 +414,56 @@ export default function HyperframesStudio() {
       };
     });
     setScenes(syncedScenes);
+
+    const promptFallback = motionDraft.prompt
+      .replace(/[-•*]\s*Cena\s*\d+\s*(?:\([^)]*\))?\s*[:—-]?\s*/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const spokenText = (script.trim() || textBlocks.join(". ") || promptFallback || result.composition.name).trim();
+    if (!script.trim() && spokenText) {
+      setScript(spokenText);
+    }
+
+    const needsNarrationSync =
+      Boolean(spokenText) &&
+      (!narrationUrl.trim() || narrationSeconds > result.durationSeconds + 0.05 || legendasCronometradas.length === 0);
+    if (narrationSeconds > result.durationSeconds + 0.05) {
+      setNarrationSeconds(0);
+    }
+    const epoch = projectEpochRef.current;
+    if (needsNarrationSync) {
+      setNarrando(true);
+      void generateNarration(spokenText, voz, result.durationSeconds)
+        .then((r) => {
+          if (projectEpochRef.current !== epoch) return;
+          setNarrationUrl(r.url);
+          setNarrationSeconds(r.seconds);
+          setLegendasCronometradas(r.captions || []);
+          if (r.trimmed && r.textUsed) setScript(r.textUsed);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (projectEpochRef.current === epoch) setNarrando(false);
+        });
+    }
+    if (!musicUrl.trim()) {
+      setBuscandoMusica(true);
+      void findFreeMusic(climaMusica, result.durationSeconds)
+        .then((faixa) => {
+          if (projectEpochRef.current !== epoch) return;
+          if (faixa?.url) {
+            setMusicUrl(faixa.url);
+            setCreditoMusica([faixa.title, faixa.creator, faixa.license].filter(Boolean).join(" · "));
+          }
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (projectEpochRef.current === epoch) setBuscandoMusica(false);
+        });
+    }
+
     setMotionDraft((prev) => ({ ...prev, prompt: "" }));
-    toast.success("Motion Designer Graphic gerado! Confira na prévia ao vivo ou clique em Renderizar Vídeo.");
+    toast.success("Motion Designer Graphic gerado com voz, legenda e trilha sincronizadas! Confira na prévia ao vivo.");
   };
   const undoGeneratedMotion = () => {
     if (!previousMotion) return;
@@ -447,12 +495,14 @@ export default function HyperframesStudio() {
     return () => window.removeEventListener("message", onMessage);
   }, []);
 
+  const hasPreviewContent = Boolean(htmlForPreview.trim() || script.trim() || imageUrl.trim() || scenes.length);
+
   useEffect(() => {
     const el = previewStageRef.current;
     if (!el) return;
     const measure = () => {
-      const w = el.clientWidth;
-      if (w > 40) setPreviewStageWidth(w);
+      const rectW = el.getBoundingClientRect?.().width || el.clientWidth;
+      if (rectW > 40) setPreviewStageWidth(rectW);
     };
     measure();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
@@ -462,7 +512,7 @@ export default function HyperframesStudio() {
       ro?.disconnect();
       window.removeEventListener("resize", measure);
     };
-  }, [aspectRatio]);
+  }, [aspectRatio, painelAtivo, sourceEditing, hasPreviewContent]);
 
   useEffect(() => {
     setAssetWarning(null);
@@ -2599,7 +2649,7 @@ export default function HyperframesStudio() {
           </div>
           <div
             ref={previewStageRef}
-            className="mx-auto bg-black rounded-xl overflow-hidden shadow-2xl border border-slate-800/90"
+            className="relative mx-auto bg-black rounded-xl overflow-hidden shadow-2xl border border-slate-800/90"
             style={{
               width: aspectRatio === "16:9" ? "min(100%, 560px)" : "min(100%, 360px)",
               aspectRatio: `${formato.width} / ${formato.height}`,
@@ -2611,14 +2661,15 @@ export default function HyperframesStudio() {
               srcDoc={buildHyperframesPreview(previewMarkup)}
               sandbox="allow-scripts"
               onLoad={() => {
-                const measured = previewStageRef.current?.clientWidth;
+                const el = previewStageRef.current;
+                const measured = el?.getBoundingClientRect?.().width || el?.clientWidth;
                 if (measured && measured > 40) setPreviewStageWidth(measured);
                 setPreviewDuration(0);
                 setPreviewTime(0);
                 setPreviewPlaying(true);
                 iframeRef.current?.contentWindow?.postMessage({ type: "hyperframes:connect" }, "*");
               }}
-              className="border-0 origin-top-left"
+              className="absolute top-0 left-0 border-0 origin-top-left"
               style={{
                 width: formato.width,
                 height: formato.height,

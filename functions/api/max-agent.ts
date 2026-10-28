@@ -246,8 +246,60 @@ interface AgentProviderTarget {
   model: string;
 }
 
+function isGoogleKeyFormat(k: string | null | undefined): boolean {
+  if (!k) return false;
+  const t = k.trim();
+  return t.startsWith("AIza") || t.startsWith("AQ.");
+}
+
+const WORKERS_AI_CORE_TOOLS = new Set([
+  "list_sites",
+  "list_wordpress_posts",
+  "list_wordpress_categories",
+  "create_article",
+  "publish_article",
+  "manage_content_strategy",
+  "manage_content_calendar",
+  "search_web",
+  "scrape_url",
+  "list_accounts",
+  "create_post",
+  "generate_image",
+  "generate_carousel",
+  "generate_video",
+  "create_hyperframes_composition",
+  "render_video",
+]);
+
+function buildCompactWorkersAiTools() {
+  const core = TOOLS.filter((t) => WORKERS_AI_CORE_TOOLS.has(t.name));
+  return core.map((t) => ({
+    type: "function" as const,
+    function: {
+      name: t.name,
+      description: (t.description || "").slice(0, 110),
+      parameters: {
+        type: "object",
+        properties: Object.fromEntries(
+          Object.entries((t.inputSchema?.properties || {}) as Record<string, Record<string, unknown>>)
+            .slice(0, 8)
+            .map(([k, v]) => [
+              k,
+              {
+                type: v.type || "string",
+                ...(typeof v.description === "string" ? { description: v.description.slice(0, 60) } : {}),
+                ...(Array.isArray(v.enum) ? { enum: v.enum } : {}),
+              },
+            ]),
+        ),
+        ...(Array.isArray(t.inputSchema?.required) ? { required: t.inputSchema.required } : {}),
+      },
+    },
+  }));
+}
+
 async function resolveAgentTargets(env: Env, preferred?: MaxAiProvider): Promise<AgentProviderTarget[]> {
-  const [openaiKey, geminiKey, openrouterKey, rawModel] = await Promise.all([
+  const [rawOpenaiKey, rawGeminiKey, openrouterKey, rawModel] = await Promise.all([
     getKey(env, "openai"),
     getKey(env, "gemini"),
     getKey(env, "openrouter"),
@@ -255,23 +307,35 @@ async function resolveAgentTargets(env: Env, preferred?: MaxAiProvider): Promise
   ]);
   const resolved = resolveServerModel(rawModel);
 
-  const openaiTarget: AgentProviderTarget | null = openaiKey
+  // Se uma chave Google/Gemini (AIza... ou AQ....) tiver sido colada por engano no campo da OpenAI,
+  // redireciona para o alvo Gemini em vez de enviar para api.openai.com (onde daria 401).
+  const effectiveGeminiKey =
+    rawGeminiKey?.trim() || (isGoogleKeyFormat(rawOpenaiKey) ? rawOpenaiKey!.trim() : "");
+  const effectiveOpenaiKey =
+    rawOpenaiKey && !isGoogleKeyFormat(rawOpenaiKey) ? rawOpenaiKey.trim() : "";
+
+  const openaiTarget: AgentProviderTarget | null = effectiveOpenaiKey
     ? {
         vendor: "openai",
         label: "ChatGPT (OpenAI)",
         url: "https://api.openai.com/v1/chat/completions",
-        apiKey: openaiKey.trim(),
+        apiKey: effectiveOpenaiKey,
         model: resolved.model,
       }
     : null;
 
-  const geminiTarget: AgentProviderTarget | null = geminiKey
+  const customGeminiModel =
+    rawModel && rawModel.trim().startsWith("gemini") && rawModel.trim() !== "gemini-2.5-flash"
+      ? rawModel.trim()
+      : "gemini-3.8-flash";
+
+  const geminiTarget: AgentProviderTarget | null = effectiveGeminiKey
     ? {
         vendor: "gemini",
         label: "Google Gemini",
         url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-        apiKey: geminiKey.trim(),
-        model: rawModel && rawModel.trim().startsWith("gemini") ? rawModel.trim() : "gemini-2.5-flash",
+        apiKey: effectiveGeminiKey,
+        model: customGeminiModel,
       }
     : null;
 
@@ -329,13 +393,16 @@ async function askModel(
 
   for (const target of targets) {
     let esforco: "none" | undefined = target.vendor === "openai" ? "none" : undefined;
+    let activeModel = target.model;
+    const geminiFallbackModels = ["gemini-3.8-flash", "gemini-flash-latest"];
+    let geminiFallbackIdx = 0;
 
     for (;;) {
       const res = await fetch(target.url, {
         method: "POST",
         headers: { Authorization: `Bearer ${target.apiKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({
-          ...chatCompletionBody(target.vendor, { model: target.model, ...corpo, reasoningEffort: esforco }),
+          ...chatCompletionBody(target.vendor, { model: activeModel, ...corpo, reasoningEffort: esforco }),
           tools: toChatTools(TOOLS),
           tool_choice: "auto",
         }),
@@ -361,19 +428,34 @@ async function askModel(
         continue;
       }
 
+      if (target.vendor === "gemini" && res.status === 404 && geminiFallbackIdx < geminiFallbackModels.length) {
+        const candidate = geminiFallbackModels[geminiFallbackIdx++];
+        if (candidate !== activeModel) {
+          activeModel = candidate;
+          continue;
+        }
+        if (geminiFallbackIdx < geminiFallbackModels.length) {
+          activeModel = geminiFallbackModels[geminiFallbackIdx++];
+          continue;
+        }
+      }
+
       erros.push(`${target.label} (${res.status}): ${texto.slice(0, 220)}`);
       break;
     }
   }
 
-  // Fallback gratuito nativo: Cloudflare Workers AI (Llama 3.3 70B Instruct)
+  // Fallback gratuito nativo: Cloudflare Workers AI (Llama 3.3 70B Instruct — janela de 24k tokens)
   if (env.AI) {
+    const recentMsgs = toApiMessages(messages).slice(-8);
+    const compactSystem = systemPrompt.slice(0, 3200);
+    const compactMessages = [{ role: "system", content: compactSystem }, ...recentMsgs];
     try {
-      const cfTools = toChatTools(TOOLS);
+      const cfTools = buildCompactWorkersAiTools();
       const result = (await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
-        messages: corpo.messages,
+        messages: compactMessages,
         tools: cfTools,
-        max_tokens: 2400,
+        max_tokens: 1200,
       })) as {
         response?: string;
         tool_calls?: Array<{ id?: string; name?: string; arguments?: unknown }>;
@@ -394,8 +476,19 @@ async function askModel(
         content: String(result?.response || "").trim(),
         toolCalls,
       };
-    } catch (e) {
-      erros.push(`Workers AI: ${e instanceof Error ? e.message : "falha"}`);
+    } catch {
+      try {
+        const plainResult = (await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
+          messages: compactMessages,
+          max_tokens: 1200,
+        })) as { response?: string };
+        return {
+          content: String(plainResult?.response || "").trim(),
+          toolCalls: [],
+        };
+      } catch (e2) {
+        erros.push(`Workers AI: ${e2 instanceof Error ? e2.message : "falha"}`);
+      }
     }
   }
 

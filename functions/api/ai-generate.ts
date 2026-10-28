@@ -180,11 +180,20 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
     let targetVendor: "openai" | "openrouter" | "gemini" = provider;
     let targetModel = model;
 
-    if (!key && keysMap.gemini?.trim()) {
+    const isGoogleKey = (k: string) => k.startsWith("AIza") || k.startsWith("AQ.");
+
+    if (targetVendor === "openai" && isGoogleKey(key)) {
+      key = keysMap.gemini?.trim() || key;
+      targetUrl = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+      targetVendor = "gemini";
+      targetModel =
+        model.startsWith("gemini") && model !== "gemini-2.5-flash" ? model : "gemini-3.8-flash";
+    } else if (!key && keysMap.gemini?.trim()) {
       key = keysMap.gemini.trim();
       targetUrl = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
       targetVendor = "gemini";
-      targetModel = model.startsWith("gemini") ? model : "gemini-2.5-flash";
+      targetModel =
+        model.startsWith("gemini") && model !== "gemini-2.5-flash" ? model : "gemini-3.8-flash";
     }
     if (!key) return json({ error: "Chave " + provider + " não configurada." }, 400);
     const headers: Record<string, string> = {
@@ -212,6 +221,22 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
     });
     let text = await response.text();
     if (!response.ok && targetVendor === "openai" && response.status === 400 && /reasoning_effort/i.test(text)) {
+      response = await fetch(targetUrl, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(
+          chatCompletionBody(targetVendor, {
+            model: targetModel,
+            messages: [{ role: "user", content: prompt }],
+            maxTokens,
+            temperature,
+          }),
+        ),
+      });
+      text = await response.text();
+    }
+    if (!response.ok && targetVendor === "gemini" && response.status === 404) {
+      targetModel = targetModel === "gemini-3.8-flash" ? "gemini-flash-latest" : "gemini-3.8-flash";
       response = await fetch(targetUrl, {
         method: "POST",
         headers,
