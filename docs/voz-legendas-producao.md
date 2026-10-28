@@ -42,3 +42,8 @@ Quando o Edge falha, a rota do Pages usa a chave OpenAI guardada na Central de A
 O uso é cobrado na chave configurada e informado no painel. Mapeamento: Francisca → Nova, Antônio → Onyx, Thalita → Shimmer. O resultado identifica `provider: openai` e `paidCreditsRequired: true`. Se a chave não existir ou o provedor recusar, a rota informa o erro e bloqueia a narração incompleta.
 
 O usuário autorizou explicitamente essa alternativa. O preview valida a API real usando a chave existente em memória, sem exibi-la ou gravá-la em artefatos. A amostra contém apenas áudio e marcações.
+
+
+### Resultado da validação OpenAI
+
+Na execução 40768953117, o teste leu a chave OpenAI da configuração global do KV em memória, sem exibi-la. A chamada real de speech retornou HTTP 401. A alternativa não pode ser declarada validada em produção até uma credencial aceita pela OpenAI ser configurada e o teste passar. Esse teste usa a configuração global do dono; a rota normal usa a configuração da conta autenticada. Se a conta ativa tiver uma chave diferente, validar por essa sessão.

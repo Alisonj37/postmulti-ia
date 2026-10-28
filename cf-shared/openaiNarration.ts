@@ -13,6 +13,7 @@ export async function openaiNarration(text: string, requestedVoice: string, key:
     body: JSON.stringify({ model: "tts-1", input: text, voice, response_format: "mp3", speed }),
   }, DEADLINE_MS);
   // Do not echo provider bodies: they may contain account or credential details.
+  if (speech.status === 401) throw new Error("A chave OpenAI foi recusada (HTTP 401). Atualize a chave em Configurações → Central de APIs.");
   if (!speech.ok) throw new Error(`A OpenAI recusou a geração de voz (HTTP ${speech.status}). Confira a chave, os créditos e a permissão de áudio.`);
   const bytes = new Uint8Array(await speech.arrayBuffer());
   if (!bytes.length || bytes.length > 24 * 1024 * 1024) throw new Error("A OpenAI devolveu áudio vazio ou grande demais.");

@@ -2,7 +2,7 @@ import { openaiNarration } from "../../cf-shared/openaiNarration";
 import { chaveGuardada } from "../../cf-shared/chavesDaConta";
 import { kvDaConta } from "../../cf-shared/kvDaConta";
 import { narrationResultError } from "../../cf-shared/narration";
-// Narração do vídeo, pelo Edge, sem chave e sem API paga.
+// Narração pelo Edge, com alternativa OpenAI configurada por conta.
 //
 // O CAMINHO, E POR QUE ELE É ASSIM:
 //
