@@ -174,39 +174,50 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
     }
 
     const raw = await kv?.get("api_keys");
-    const key = raw ? String((JSON.parse(raw) as Record<string, string>)[PROVIDERS[provider].key] || "") : "";
+    const keysMap = raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    let key = String(keysMap[PROVIDERS[provider].key] || "").trim();
+    let targetUrl = PROVIDERS[provider].url;
+    let targetVendor: "openai" | "openrouter" | "gemini" = provider;
+    let targetModel = model;
+
+    if (!key && keysMap.gemini?.trim()) {
+      key = keysMap.gemini.trim();
+      targetUrl = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+      targetVendor = "gemini";
+      targetModel = model.startsWith("gemini") ? model : "gemini-2.5-flash";
+    }
     if (!key) return json({ error: "Chave " + provider + " não configurada." }, 400);
     const headers: Record<string, string> = {
       authorization: "Bearer " + key,
       "content-type": "application/json",
     };
-    if (provider === "openrouter") {
+    if (targetVendor === "openrouter") {
       headers["HTTP-Referer"] = new URL(request.url).origin;
       headers["X-Title"] = "PostMulti IA";
     }
     const maxTokens = Math.min(Math.max(Number(body.maxTokens) || 1600, 64), 16_000);
     const temperature = Math.min(Math.max(Number(body.temperature) || 0.8, 0), 2);
-    let response = await fetch(PROVIDERS[provider].url, {
+    let response = await fetch(targetUrl, {
       method: "POST",
       headers,
       body: JSON.stringify(
-        chatCompletionBody(provider, {
-          model,
+        chatCompletionBody(targetVendor, {
+          model: targetModel,
           messages: [{ role: "user", content: prompt }],
           maxTokens,
           temperature,
-          reasoningEffort: "low",
+          reasoningEffort: targetVendor === "openai" ? "low" : undefined,
         }),
       ),
     });
     let text = await response.text();
-    if (!response.ok && provider === "openai" && response.status === 400 && /reasoning_effort/i.test(text)) {
-      response = await fetch(PROVIDERS[provider].url, {
+    if (!response.ok && targetVendor === "openai" && response.status === 400 && /reasoning_effort/i.test(text)) {
+      response = await fetch(targetUrl, {
         method: "POST",
         headers,
         body: JSON.stringify(
-          chatCompletionBody(provider, {
-            model,
+          chatCompletionBody(targetVendor, {
+            model: targetModel,
             messages: [{ role: "user", content: prompt }],
             maxTokens,
             temperature,
@@ -217,7 +228,7 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
     }
     if (!response.ok) {
       return json(
-        { error: "[" + provider + "/" + model + "] HTTP " + response.status + ": " + text.slice(0, 300) },
+        { error: "[" + targetVendor + "/" + targetModel + "] HTTP " + response.status + ": " + text.slice(0, 300) },
         502,
       );
     }

@@ -8,11 +8,21 @@
 // max-agent.ts.
 
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
-import { chatCompletionBody } from "../../cf-shared/openaiChat";
-import { DEFAULT_SERVER_MODEL } from "../../cf-shared/aiModels";
-import { buildMaxBrainSystemPrompt, type MaxCognitiveMode, type MaxGemId } from "../../cf-shared/maxChat";
+import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
+import { chatCompletionBody, type ChatVendor } from "../../cf-shared/openaiChat";
+import { DEFAULT_SERVER_MODEL, openRouterIdFor } from "../../cf-shared/aiModels";
+import {
+  buildMaxBrainSystemPrompt,
+  type MaxAiProvider,
+  type MaxCognitiveMode,
+  type MaxGemId,
+} from "../../cf-shared/maxChat";
 
-type Env = AcessoEnv;
+type Env = AcessoEnv & {
+  GEMINI_API_KEY?: string;
+  OPENAI_API_KEY?: string;
+  OPENROUTER_API_KEY?: string;
+};
 
 const cors: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -20,7 +30,7 @@ const cors: Record<string, string> = {
   "Access-Control-Allow-Headers": "authorization, content-type",
 };
 
-const SYSTEM_PROMPT = `Você é MAX, o estrategista cognitivo e assistente de marketing do PostMulti IA: especialista em pesquisa de nicho, estratégia de conteúdo, SEO/AEO/GEO, vídeos curtos e redes TikTok, Instagram, YouTube, LinkedIn, Facebook e X. Responda no idioma em que a pessoa escrever, com raciocínio estruturado, direto e criativo. Entregue sempre diagnósticos claros, planos passo a passo e materiais prontos para usar — ganchos, roteiros, legendas, hashtags e revisões completas.`;
+const SYSTEM_PROMPT = `Você é MAX, o estrategista cognitivo e assistente de marketing do PostMulti IA conectado ao ChatGPT (OpenAI) e ao Google Gemini: especialista em detecção de nichos, estratégia de conteúdo, SEO/AEO/GEO, geração de imagens/vídeos, Content Studio e agendamento para TikTok, Instagram, YouTube, LinkedIn, Facebook e WordPress. Responda no idioma em que a pessoa escrever, com raciocínio estruturado, direto e criativo. Entregue sempre diagnósticos claros, planos passo a passo e materiais prontos para usar.`;
 
 function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
@@ -33,44 +43,87 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
   try {
-    const { messages, gemId, cognitiveMode } = (await request.json()) as {
+    const { messages, gemId, cognitiveMode, aiProvider } = (await request.json()) as {
       messages?: { role: string; content: string }[];
       gemId?: MaxGemId;
       cognitiveMode?: MaxCognitiveMode;
+      aiProvider?: MaxAiProvider;
     };
     if (!messages || !Array.isArray(messages) || messages.length === 0) {
       return json({ error: "Mensagens são obrigatórias" }, 400);
     }
     const kv = kvDoPedido(env, identidade);
     const blob = await kv?.get("api_keys");
-    const key = blob ? String((JSON.parse(blob) as Record<string, string>).openai || "").trim() : "";
-    if (!key) return json({ error: "Chave OpenAI não configurada. Vá em Configurações para cadastrar." }, 400);
+    const keys = blob ? (JSON.parse(blob) as Record<string, string>) : {};
+    const podeHerdar = podeHerdarChaveDoDono(env, identidade);
+    const openaiKey = String(keys.openai || (podeHerdar ? env.OPENAI_API_KEY || "" : "")).trim();
+    const geminiKey = String(keys.gemini || (podeHerdar ? env.GEMINI_API_KEY || "" : "")).trim();
+    const openrouterKey = String(keys.openrouter || (podeHerdar ? env.OPENROUTER_API_KEY || "" : "")).trim();
+
+    let vendor: ChatVendor = "openai";
+    let url = "https://api.openai.com/v1/chat/completions";
+    let key = openaiKey;
+    let model = DEFAULT_SERVER_MODEL;
+
+    if (aiProvider === "gemini" && geminiKey) {
+      vendor = "gemini";
+      url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+      key = geminiKey;
+      model = "gemini-2.5-flash";
+    } else if (aiProvider === "openrouter" && openrouterKey) {
+      vendor = "openrouter";
+      url = "https://openrouter.ai/api/v1/chat/completions";
+      key = openrouterKey;
+      model = openRouterIdFor(DEFAULT_SERVER_MODEL);
+    } else if (openaiKey) {
+      vendor = "openai";
+      url = "https://api.openai.com/v1/chat/completions";
+      key = openaiKey;
+      model = DEFAULT_SERVER_MODEL;
+    } else if (geminiKey) {
+      vendor = "gemini";
+      url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+      key = geminiKey;
+      model = "gemini-2.5-flash";
+    } else if (openrouterKey) {
+      vendor = "openrouter";
+      url = "https://openrouter.ai/api/v1/chat/completions";
+      key = openrouterKey;
+      model = openRouterIdFor(DEFAULT_SERVER_MODEL);
+    }
+
+    if (!key) {
+      return json(
+        { error: "Nenhuma chave (OpenAI/ChatGPT ou Google Gemini) configurada. Vá em Configurações para cadastrar." },
+        400,
+      );
+    }
 
     const dynamicPrompt = buildMaxBrainSystemPrompt(SYSTEM_PROMPT, gemId || "brain", cognitiveMode || "auto");
 
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    const response = await fetch(url, {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
       body: JSON.stringify(
-        chatCompletionBody("openai", {
-          model: DEFAULT_SERVER_MODEL,
+        chatCompletionBody(vendor, {
+          model,
           messages: [{ role: "system", content: dynamicPrompt }, ...messages.slice(-20)],
           stream: true,
           maxTokens: 2200,
-          reasoningEffort: "low",
+          reasoningEffort: vendor === "openai" ? "low" : undefined,
           temperature: 0.75,
-        })
+        }),
       ),
     });
 
     if (!response.ok) {
       let msg = "Tive um probleminha técnico. Tenta de novo em segundos! 🔄";
       if (response.status === 429) msg = "Muitas requisições. Aguarde um momento.";
-      if (response.status === 402 || response.status === 401) msg = "Chave OpenAI inválida ou sem créditos. Verifique em Configurações.";
+      if (response.status === 402 || response.status === 401)
+        msg = "Chave de IA inválida ou sem créditos. Verifique em Configurações.";
       return json({ error: msg }, response.status);
     }
 
-    // Pass the OpenAI SSE stream straight through to the client.
     return new Response(response.body, {
       headers: { ...cors, "Content-Type": "text/event-stream" },
     });

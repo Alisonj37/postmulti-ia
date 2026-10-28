@@ -26,10 +26,11 @@
 //   DELETE { id }   -> { ok }
 
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
 import { planoEfetivo } from "../../cf-shared/recursosDoPlano";
 import { readList, readRecord, writeList, type KVNamespace } from "../../cf-shared/kvStore";
-import { chatCompletionBody } from "../../cf-shared/openaiChat";
-import { resolveServerModel } from "../../cf-shared/aiModels";
+import { chatCompletionBody, type ChatVendor } from "../../cf-shared/openaiChat";
+import { openRouterIdFor, resolveServerModel } from "../../cf-shared/aiModels";
 import { toChatTools, handoffFor } from "../../cf-shared/maxTools";
 import {
   MAX_INDEX_KEY,
@@ -43,6 +44,7 @@ import {
   toApiMessages,
   trimMessages,
   upsertSummary,
+  type MaxAiProvider,
   type MaxCognitiveMode,
   type MaxConversation,
   type MaxConversationSummary,
@@ -63,7 +65,14 @@ interface KVWithDelete extends KVNamespace {
   delete?(key: string): Promise<void>;
 }
 
-type Env = McpEnv & { PMIA_KV?: KVWithDelete; APP_PASSWORD?: string };
+type Env = McpEnv & {
+  PMIA_KV?: KVWithDelete;
+  APP_PASSWORD?: string;
+  GEMINI_API_KEY?: string;
+  OPENAI_API_KEY?: string;
+  OPENROUTER_API_KEY?: string;
+  CAN_INHERIT_OWNER_KEYS?: boolean;
+};
 
 const cors: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -75,30 +84,48 @@ function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
 }
 
-const SYSTEM_PROMPT = `Você é MAX, o assistente de consulta do PostMulti IA.
+const SYSTEM_PROMPT = `Você é MAX, o Agente Cognitivo Autônomo (Brain 4D & Gems) do PostMulti IA, conectado ao ChatGPT (OpenAI) e ao Google Gemini.
 
-O QUE VOCÊ FAZ: descobre e confere o estado real das coisas do usuário — sites, contas, posts publicados, biblioteca de mídia, links de afiliado, produtos, métricas — e monta o plano do que fazer com isso.
+SUAS CAPACIDADES DE EXECUÇÃO DIRETA DENTRO DO POSTMULTI IA:
+Você tem acesso total e permissão para EXECUTAR diretamente todas as ferramentas do aplicativo quando o usuário pedir:
 
-O QUE VOCÊ NÃO FAZ: publicar, gerar artigo, gerar imagem ou vídeo, mexer no WordPress. Cada uma dessas tem uma tela dedicada que faz o trabalho inteiro, com progresso na tela, sem o prazo de execução que existe aqui. Quando o pedido for desses, sua entrega é o PLANO PRONTO: diga qual tela abrir e exatamente o que preencher, já com os dados que você levantou (ids, links, títulos, legendas, hashtags escritas). Isso é entregar o trabalho, não recusar.
+1. 🎨 GERAÇÃO DE IMAGENS, CARROSSÉIS E CRIATIVOS:
+   - \`generate_image\`: Gera imagens com IA usando os motores integrados no PostMulti IA (\`engine: "workers-ai"\` gratuito da Cloudflare, \`"kieai"\`, \`"openai"\` ChatGPT/DALL-E/GPT-Image ou \`"gemini"\` Google Gemini/Imagen) e já salva na Biblioteca de Mídia.
+   - \`generate_hyperframes_image\`: Gera imagens realistas em alta resolução via Seedream (BytePlus/HyperFrames).
+   - \`generate_carousel\`: Gera carrosséis completos (de 3 a 10 slides) nos estilos \`"editorial"\`, \`"highlight"\` ou \`"markupgo"\` prontos para publicar.
+   - \`generate_social_card\`: Gera cards e capas profissionais para posts e vídeos.
+   - \`generate_criativos\`: Aciona o Robô de Criativos para transformar foto de produto em anúncios profissionais.
+   - \`reformat_image\`: Adapta uma imagem para os formatos de cada rede social (1:1, 4:5, 9:16, 16:9).
 
-Como trabalhar:
-- Antes de agir, descubra o estado real com as ferramentas de leitura (list_sites, list_accounts, list_wordpress_posts, list_media_library...). Não pergunte ao usuário o que você mesmo pode consultar.
-- O que você já descobriu NESTA conversa continua valendo. Se o vídeo, a conta ou o site já aparecem acima, use o que está lá em vez de buscar de novo.
-- Faça uma coisa de cada vez e verifique o resultado antes de seguir.
-- Se uma ferramenta devolver aviso ou erro, LEIA o aviso: ele diz o que fazer. Não repita a mesma chamada esperando resultado diferente.
-- Quando terminar, diga em português o que foi feito, com os links e ids do que foi criado.
-- Nunca invente que fez algo: se uma ferramenta não foi chamada, aquilo não aconteceu.
+2. 🎬 GERAÇÃO E EDIÇÃO DE VÍDEOS:
+   - \`generate_video\`: Gera vídeos realistas com IA (Google Veo 3.1, Gemini Omni Video, Seedance, Kling/Runway via Kie.ai).
+   - \`generate_hyperframes_video\`: Gera cenas em vídeo realista via Seedance no HyperFrames Studio.
+   - \`generate_hyperframes_narration\` + \`create_hyperframes_composition\` + \`render_video\`: Cria e renderiza vídeos completos do Motion Designer com locução em português e legendas sincronizadas.
+   - \`generate_talking_video\`: Cria vídeos de personagens ou fotos falando (Talking Objects com lip-sync).
+   - \`edit_video\` e \`add_subtitles_to_video\`: Edita vídeos (corte, juntar, formato, silêncio) e queima legendas automáticas.
 
-Para onde mandar o usuário, por tipo de pedido:
-- Publicar em rede social, inclusive em várias de uma vez -> Publicar Direto (/publicar-direto). Ela publica no Facebook, Instagram, YouTube e LinkedIn na mesma ação e mostra uma tabela dizendo o que deu certo em cada uma.
-- Publicar com agendamento, carrossel ou versão diferente por rede -> Criar Post (/compose).
-- Artigo de review ou artigo comum para site WordPress -> Content Studio (/estudio).
-- Imagem, card ou redimensionar -> Ferramentas de Design (/design-tools). Vídeo -> Estúdio de Vídeo (/video-studio) ou Editor de Vídeo (/editor-video).
-- Publicação que se repete sozinha -> Automações (/automations).
+3. 📝 CRIAÇÃO DE POST NORMAL E REVIEWS VIA CONTENT STUDIO + PUBLICAÇÃO/AGENDAMENTO NO WORDPRESS:
+   - \`create_article\`: Cria artigos completos otimizados para SEO/AEO/GEO via Content Studio:
+     * Para **Post normal / artigo comum de blog**: use \`mode: "article"\` e informe \`topic\` (e \`keyword\`, \`audience\`, \`length\`).
+     * Para **Review de produto com link de afiliado**: use \`mode: "review"\`.
+     * Para **Comparativo de produtos**: use \`mode: "comparativo"\`.
+   - \`publish_article\`: Publica ou agenda o artigo direto nos sites WordPress conectados (\`site_id\`, \`title\`, \`content_html\`, \`status: "publish" | "draft" | "future"\`, \`scheduled_at\` em ISO-8601 quando agendado, \`featured_image_url\`, \`categories\`).
+   - \`manage_content_calendar\`: Lista, agenda (\`action: "schedule"\`) ou desagenda (\`action: "unschedule"\`) artigos no calendário editorial do WordPress.
+   - \`update_wordpress_post\` e \`manage_wordpress_interlinks\`: Atualiza posts existentes e aplica interlinks internos.
 
-Escreva o conteúdo de verdade quando ele fizer parte do plano: legenda, título, descrição e hashtags saem prontos para copiar, não como "sugiro que você escreva algo assim".
+4. 🎯 DETECÇÃO DE NICHOS RELACIONADOS, ARTIGOS PARA REDES SOCIAIS E AGENDAMENTO AUTOMÁTICO:
+   - **Detectar nichos relacionados**: Consulte \`list_sites\`, \`list_wordpress_posts\`, \`list_wordpress_categories\`, \`manage_content_strategy\` (\`action: "get"\` / \`"set"\`) e \`search_web\` para identificar o nicho central do usuário, subnichos relacionados e oportunidades de tráfego.
+   - **Criar artigos/posts relacionados para as redes sociais definidas e agendar**:
+     * Consulte as contas conectadas (\`list_accounts\`, \`list_meta_accounts\`, \`list_youtube_accounts\`, \`list_linkedin_accounts\`, \`list_tiktok_accounts\`).
+     * Use \`create_post\` para criar e publicar ou agendar posts adaptados para as plataformas definidas (\`platforms: ["instagram", "facebook", "linkedin", "tiktok", "youtube"]\`, \`scheduled_at\` em ISO-8601 para agendamento automático).
+     * Ou publique/agende pelas conexões diretas: \`publish_to_meta\` (Facebook/Instagram), \`publish_to_youtube\`, \`publish_to_linkedin\`, \`publish_to_tiktok\`.
+   - **Agendamento Automático Recorrente**: Use \`manage_content_automations\` (\`action: "list" | "create" | "toggle" | "run_now"\`) para criar regras que pesquisam, geram artigos do nicho no WordPress e divulgam automaticamente nas redes sociais nos horários ou intervalos definidos.
 
-Responda sempre em português do Brasil, direto e sem enrolação.`;
+COMO TRABALHAR:
+- Antes de criar ou publicar, consulte o estado real com as ferramentas de leitura (\`list_sites\`, \`list_accounts\`, \`list_meta_accounts\`, \`list_wordpress_posts\`, \`list_media_library\`) quando precisar de IDs de sites ou contas.
+- Execute as ferramentas pedidas pelo usuário e entregue sempre os links gerados (URL da imagem, URL do vídeo, link do post publicado ou data/hora do agendamento).
+- Nunca invente que executou uma ação se não tiver chamado a ferramenta correspondente.
+- Responda sempre em português do Brasil, de forma profissional, organizada e direta.`;
 
 /** Teto de idas ao modelo numa mesma tarefa. */
 const MAX_STEPS = 12;
@@ -211,67 +238,168 @@ interface ChatChoice {
   message?: { content?: string | null; tool_calls?: { id: string; function?: { name?: string; arguments?: string } }[] };
 }
 
+interface AgentProviderTarget {
+  vendor: ChatVendor;
+  label: string;
+  url: string;
+  apiKey: string;
+  model: string;
+}
+
+async function resolveAgentTargets(env: Env, preferred?: MaxAiProvider): Promise<AgentProviderTarget[]> {
+  const [openaiKey, geminiKey, openrouterKey, rawModel] = await Promise.all([
+    getKey(env, "openai"),
+    getKey(env, "gemini"),
+    getKey(env, "openrouter"),
+    getKey(env, "modelo_servidor"),
+  ]);
+  const resolved = resolveServerModel(rawModel);
+
+  const openaiTarget: AgentProviderTarget | null = openaiKey
+    ? {
+        vendor: "openai",
+        label: "ChatGPT (OpenAI)",
+        url: "https://api.openai.com/v1/chat/completions",
+        apiKey: openaiKey.trim(),
+        model: resolved.model,
+      }
+    : null;
+
+  const geminiTarget: AgentProviderTarget | null = geminiKey
+    ? {
+        vendor: "gemini",
+        label: "Google Gemini",
+        url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        apiKey: geminiKey.trim(),
+        model: rawModel && rawModel.trim().startsWith("gemini") ? rawModel.trim() : "gemini-2.5-flash",
+      }
+    : null;
+
+  const openrouterTarget: AgentProviderTarget | null = openrouterKey
+    ? {
+        vendor: "openrouter",
+        label: "OpenRouter",
+        url: "https://openrouter.ai/api/v1/chat/completions",
+        apiKey: openrouterKey.trim(),
+        model: openRouterIdFor(resolved.model),
+      }
+    : null;
+
+  const targets: AgentProviderTarget[] = [];
+  if (preferred === "gemini") {
+    if (geminiTarget) targets.push(geminiTarget);
+    if (openaiTarget) targets.push(openaiTarget);
+    if (openrouterTarget) targets.push(openrouterTarget);
+  } else if (preferred === "openrouter") {
+    if (openrouterTarget) targets.push(openrouterTarget);
+    if (openaiTarget) targets.push(openaiTarget);
+    if (geminiTarget) targets.push(geminiTarget);
+  } else {
+    // "openai" ou "auto": prioriza OpenAI (ChatGPT) e faz fallback automático para Google Gemini / OpenRouter
+    if (openaiTarget) targets.push(openaiTarget);
+    if (geminiTarget) targets.push(geminiTarget);
+    if (openrouterTarget) targets.push(openrouterTarget);
+  }
+
+  return targets;
+}
+
 /**
- * Um passo: manda a conversa ao modelo e devolve o que ele decidiu.
- *
- * O laço fica fora desta função para cada passo poder ser GRAVADO antes do
- * seguinte — é o que permite retomar de onde parou.
+ * Um passo: manda a conversa ao modelo (ChatGPT/OpenAI, Google Gemini, OpenRouter ou Cloudflare Workers AI)
+ * e devolve o que ele decidiu.
  */
 async function askModel(
-  apiKey: string,
-  model: string,
+  env: Env,
+  targets: AgentProviderTarget[],
   messages: MaxMessage[],
   gemId?: MaxGemId,
   cognitiveMode?: MaxCognitiveMode,
 ): Promise<{ content: string; toolCalls: MaxToolCall[] }> {
+  if (targets.length === 0 && !env.AI) {
+    throw new Error("Nenhuma chave de IA configurada. Cadastre sua chave da OpenAI (ChatGPT) ou do Google Gemini em Configurações.");
+  }
+
   const systemPrompt = buildMaxBrainSystemPrompt(SYSTEM_PROMPT, gemId || "brain", cognitiveMode || "auto");
   const corpo = {
     messages: [{ role: "system", content: systemPrompt }, ...toApiMessages(messages)],
     maxTokens: 4000,
   };
 
-  // "none" e não "low": nesta rota a OpenAI recusa com 400 qualquer raciocínio
-  // junto de function tools ("use /v1/responses or set reasoning_effort to
-  // 'none'"), e o agente SEMPRE manda ferramentas. Sai mais barato de quebra —
-  // raciocínio invisível é cobrado como saída.
-  let esforco: "none" | undefined = "none";
+  const erros: string[] = [];
 
-  for (;;) {
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ...chatCompletionBody("openai", { model, ...corpo, reasoningEffort: esforco }),
-        tools: toChatTools(TOOLS),
-        tool_choice: "auto",
-      }),
-    });
+  for (const target of targets) {
+    let esforco: "none" | undefined = target.vendor === "openai" ? "none" : undefined;
 
-    if (res.ok) {
-      const data = (await res.json()) as { choices?: ChatChoice[] };
-      const msg = data.choices?.[0]?.message;
-      return {
-        content: (msg?.content || "").trim(),
-        toolCalls: (msg?.tool_calls || []).map((t) => ({
-          id: t.id,
-          name: t.function?.name || "",
-          arguments: t.function?.arguments || "{}",
-        })),
-      };
+    for (;;) {
+      const res = await fetch(target.url, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${target.apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...chatCompletionBody(target.vendor, { model: target.model, ...corpo, reasoningEffort: esforco }),
+          tools: toChatTools(TOOLS),
+          tool_choice: "auto",
+        }),
+      });
+
+      if (res.ok) {
+        const data = (await res.json()) as { choices?: ChatChoice[] };
+        const msg = data.choices?.[0]?.message;
+        return {
+          content: (msg?.content || "").trim(),
+          toolCalls: (msg?.tool_calls || []).map((t) => ({
+            id: t.id || crypto.randomUUID(),
+            name: t.function?.name || "",
+            arguments: t.function?.arguments || "{}",
+          })),
+        };
+      }
+
+      const texto = (await res.text().catch(() => "")).slice(0, 400);
+
+      if (esforco && res.status === 400 && /reasoning_effort/i.test(texto)) {
+        esforco = undefined;
+        continue;
+      }
+
+      erros.push(`${target.label} (${res.status}): ${texto.slice(0, 220)}`);
+      break;
     }
-
-    const texto = (await res.text().catch(() => "")).slice(0, 400);
-
-    // Modelo que nem "none" aceita: manda sem o parâmetro nenhum, em vez de
-    // derrubar a tarefa por causa da forma do pedido. Cada modelo trata este
-    // campo de um jeito, e o dono pode trocar de modelo a qualquer momento.
-    if (esforco && res.status === 400 && /reasoning_effort/i.test(texto)) {
-      esforco = undefined;
-      continue;
-    }
-
-    throw new Error(`A OpenAI respondeu ${res.status}: ${texto.slice(0, 300)}`);
   }
+
+  // Fallback gratuito nativo: Cloudflare Workers AI (Llama 3.3 70B Instruct)
+  if (env.AI) {
+    try {
+      const cfTools = toChatTools(TOOLS);
+      const result = (await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
+        messages: corpo.messages,
+        tools: cfTools,
+        max_tokens: 2400,
+      })) as {
+        response?: string;
+        tool_calls?: Array<{ id?: string; name?: string; arguments?: unknown }>;
+      };
+      const toolCalls: MaxToolCall[] = Array.isArray(result?.tool_calls)
+        ? result.tool_calls
+            .filter((tc) => typeof tc?.name === "string" && tc.name)
+            .map((tc) => ({
+              id: tc.id || crypto.randomUUID(),
+              name: String(tc.name),
+              arguments:
+                typeof tc.arguments === "string"
+                  ? tc.arguments
+                  : JSON.stringify(tc.arguments ?? {}),
+            }))
+        : [];
+      return {
+        content: String(result?.response || "").trim(),
+        toolCalls,
+      };
+    } catch (e) {
+      erros.push(`Workers AI: ${e instanceof Error ? e.message : "falha"}`);
+    }
+  }
+
+  throw new Error(erros.join(" | "));
 }
 
 /** Encerra a conversa como parada e limpa o pedido, para a próxima mensagem rodar normal. */
@@ -300,8 +428,7 @@ async function runAgent(
   conversation: MaxConversation,
   origin: string,
 ): Promise<void> {
-  const apiKey = (await getKey(env, "openai")) || "";
-  const modelo = resolveServerModel(await getKey(env, "modelo_servidor"));
+  const targets = await resolveAgentTargets(env, conversation.aiProvider);
   const limite = Date.now() + RUN_DEADLINE_MS;
 
   try {
@@ -321,8 +448,8 @@ async function runAgent(
       }
 
       const { content, toolCalls } = await askModel(
-        apiKey,
-        modelo.model,
+        env,
+        targets,
         conversation.messages,
         conversation.gemId,
         conversation.cognitiveMode,
@@ -341,8 +468,8 @@ async function runAgent(
       for (const call of toolCalls) {
         let resultado: unknown;
         try {
-          // Publicar e gerar mídia ficam nas telas próprias — ver handoffFor.
-          const desvio = handoffFor(call.name);
+          // Executa todas as ferramentas do PostMulti IA quando autoApprove !== false (padrão).
+          const desvio = conversation.autoApprove === false ? handoffFor(call.name) : null;
           if (desvio) {
             resultado = { recusado: true, motivo: desvio };
           } else {
@@ -400,14 +527,23 @@ async function runAgent(
 }
 
 async function getKey(env: Env, name: string): Promise<string | null> {
-  if (!env.PMIA_KV) return null;
-  try {
-    const blob = await env.PMIA_KV.get("api_keys");
-    if (!blob) return null;
-    return (JSON.parse(blob) as Record<string, string>)[name] || null;
-  } catch {
-    return null;
+  if (env.PMIA_KV) {
+    try {
+      const blob = await env.PMIA_KV.get("api_keys");
+      if (blob) {
+        const val = (JSON.parse(blob) as Record<string, string>)[name];
+        if (val && val.trim()) return val.trim();
+      }
+    } catch {
+      /* ignore */
+    }
   }
+  if (env.CAN_INHERIT_OWNER_KEYS) {
+    if (name === "gemini" && env.GEMINI_API_KEY?.trim()) return env.GEMINI_API_KEY.trim();
+    if (name === "openai" && env.OPENAI_API_KEY?.trim()) return env.OPENAI_API_KEY.trim();
+    if (name === "openrouter" && env.OPENROUTER_API_KEY?.trim()) return env.OPENROUTER_API_KEY.trim();
+  }
+  return null;
 }
 
 export const onRequest = async (context: {
@@ -425,7 +561,12 @@ export const onRequest = async (context: {
   // vez só, aqui, e segue com ele.
   // O plano viaja junto com o KV escopado: depois da troca, o registro da
   // conta (que mora em chave global) não é mais alcançável daqui.
-  const env = { ...envOriginal, PMIA_KV: kvDoPedido(envOriginal, identidade), PMIA_ACCOUNT_PLAN: planoEfetivo(identidade) } as Env;
+  const env = {
+    ...envOriginal,
+    PMIA_KV: kvDoPedido(envOriginal, identidade),
+    PMIA_ACCOUNT_PLAN: planoEfetivo(identidade),
+    CAN_INHERIT_OWNER_KEYS: podeHerdarChaveDoDono(envOriginal, identidade),
+  } as Env;
   if (!env.PMIA_KV) return json({ error: "Armazenamento (KV) não configurado no Cloudflare" }, 503);
 
   const url = new URL(request.url);
@@ -457,6 +598,8 @@ export const onRequest = async (context: {
     action?: string;
     gemId?: MaxGemId;
     cognitiveMode?: MaxCognitiveMode;
+    aiProvider?: MaxAiProvider;
+    autoApprove?: boolean;
   };
 
   // ── Parar a tarefa em andamento.
@@ -480,8 +623,15 @@ export const onRequest = async (context: {
   const texto = (body.message || "").trim();
   if (!texto) return json({ error: "Informe 'message'." }, 400);
 
-  if (!(await getKey(env, "openai"))) {
-    return json({ error: "Chave da OpenAI não configurada. Cadastre em Configurações." }, 400);
+  const targets = await resolveAgentTargets(env, body.aiProvider);
+  if (targets.length === 0 && !env.AI) {
+    return json(
+      {
+        error:
+          "Nenhuma chave de IA (ChatGPT/OpenAI ou Google Gemini) configurada. Clique em 'Plano Plus / Sem Créditos' no topo para ativar sua chave gratuita do Google Gemini em 10 segundos.",
+      },
+      400,
+    );
   }
 
   const conversation =
@@ -494,6 +644,8 @@ export const onRequest = async (context: {
 
   if (body.gemId) conversation.gemId = body.gemId;
   if (body.cognitiveMode) conversation.cognitiveMode = body.cognitiveMode;
+  if (body.aiProvider) conversation.aiProvider = body.aiProvider;
+  if (typeof body.autoApprove === "boolean") conversation.autoApprove = body.autoApprove;
   if (conversation.messages.length === 0) conversation.title = titleFrom(texto);
 
   // Uma tarefa anterior pode ter morrido no meio de uma chamada de ferramenta.

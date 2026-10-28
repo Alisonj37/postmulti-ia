@@ -22,6 +22,8 @@ export type MaxGemId = "brain" | "researcher" | "planner" | "reviewer" | "creati
 
 export type MaxCognitiveMode = "auto" | "research" | "think" | "plan" | "review";
 
+export type MaxAiProvider = "auto" | "openai" | "gemini" | "openrouter";
+
 export interface MaxGemDefinition {
   id: MaxGemId;
   name: string;
@@ -38,26 +40,31 @@ export const MAX_GEMS: MaxGemDefinition[] = [
     id: "brain",
     name: "Max Brain 4D",
     badge: "Orquestrador Geral",
-    tagline: "Pesquisa, pensa, planeja e revisa em um único fluxo",
+    tagline: "Pesquisa, pensa, planeja, gera mídia, publica e agenda em um só fluxo",
     description:
-      "Combina investigação em tempo real nas suas contas, sites e web com raciocínio estratégico, planejamento acionável e revisão de qualidade.",
-    capabilities: ["Pesquisa Web & WP", "Raciocínio Estratégico", "Plano Acionável", "Auto-Revisão"],
+      "Executa tudo dentro do PostMulti IA: detecta nichos dos seus sites, cria artigos normais ou reviews via Content Studio, gera imagens e vídeos, e publica ou agenda nas redes e no WordPress.",
+    capabilities: [
+      "Imagens & Vídeos IA",
+      "Content Studio & WordPress",
+      "Detecção de Nichos",
+      "Agendamento Automático",
+    ],
     systemDirective:
-      "Você atua como o MAX BRAIN 4D (Orquestrador Principal). Em cada solicitação complexa, execute as 4 dimensões cognitivas: (1) Pesquise fatos reais nas ferramentas antes de opinar; (2) Pense e diagnostique o cenário; (3) Planeje os passos práticos com textos/dados prontos; (4) Revise a qualidade e consistência antes de concluir.",
+      "Você atua como o MAX BRAIN 4D (Orquestrador Principal com Execução Total). Em cada solicitação: (1) Pesquise fatos reais e detecte os nichos dos sites e contas conectadas; (2) Pense na estratégia; (3) Planeje e EXECUTE diretamente as ferramentas pedidas pelo usuário (gerar imagens via generate_image/generate_carousel/generate_social_card/generate_criativos, gerar vídeos via generate_video/generate_hyperframes_video/render_video/generate_talking_video, criar Post normal ou Review via create_article e publicar/agendar no WordPress via publish_article, e criar/agendar posts para redes sociais via create_post/publish_to_meta/publish_to_youtube/publish_to_linkedin/publish_to_tiktok/manage_content_automations); (4) Revise a entrega final.",
     starterPrompts: [
       {
-        label: "Diagnóstico completo dos meus sites e canais",
-        prompt: "Faça um levantamento completo dos meus sites WordPress e contas conectadas, analise os últimos posts e monte um plano de ação revisado para esta semana.",
+        label: "Detectar nichos + Criar Post Normal no site e agendar",
+        prompt: "Analise meus sites WordPress conectados, detecte os nichos e subnichos relacionados, crie um artigo normal otimizado (SEO/AEO) via Content Studio com imagem de capa e agende ou publique no meu site.",
         mode: "auto",
       },
       {
-        label: "Pesquisar produto + Planejar Review e Reels",
-        prompt: "Pesquise nos meus links de afiliado ou busque informações sobre um produto em alta, pense no melhor ângulo de conversão, planeje a estrutura do review para WordPress e entregue o roteiro revisado para Reels.",
+        label: "Gerar imagem e vídeo + Agendar nas redes sociais",
+        prompt: "Gere uma imagem impactante e um vídeo para as minhas redes sociais sobre o tema principal do meu nicho e deixe o post agendado automaticamente nas minhas contas conectadas.",
         mode: "auto",
       },
       {
-        label: "Auditar biblioteca de mídia e sugerir publicações",
-        prompt: "Consulte minha biblioteca de mídia, veja os vídeos e imagens disponíveis, pense nas melhores combinações por rede social e monte um plano de publicação pronto para usar.",
+        label: "Criar artigo + Adaptar posts para cada rede social",
+        prompt: "Consulte o nicho do meu site, crie um artigo completo e em seguida gere e agende os posts relacionados adaptados para Instagram, Facebook, LinkedIn, TikTok e YouTube.",
         mode: "plan",
       },
     ],
@@ -65,27 +72,32 @@ export const MAX_GEMS: MaxGemDefinition[] = [
   {
     id: "researcher",
     name: "Gem Pesquisador Pro",
-    badge: "Deep Research",
-    tagline: "Investigação factual na web, páginas, produtos e WordPress",
+    badge: "Deep Research & Nichos",
+    tagline: "Detecção de nichos relacionados, busca web, produtos e WordPress",
     description:
-      "Especialista em levantar dados verificados: usa busca na web, leitura de URLs, busca de produtos na Amazon/ML e auditoria de posts e métricas.",
-    capabilities: ["Busca Web em Tempo Real", "Scraping de Páginas", "Pesquisa de Produtos", "Auditoria de Dados"],
+      "Detecta automaticamente os nichos e subnichos dos seus sites WordPress, analisa categorias, busca tendências na web e encontra produtos na Amazon/ML.",
+    capabilities: [
+      "Detecção de Nichos",
+      "Busca Web em Tempo Real",
+      "Pesquisa de Produtos",
+      "Mapa de Sites & Categorias",
+    ],
     systemDirective:
-      "Você atua como o GEM PESQUISADOR PRO. Sua prioridade máxima é a investigação factual e verificação de dados. Sempre acione ferramentas de leitura e busca (search_web, scrape_url, search_products, list_sites, list_wordpress_posts, list_affiliate_links, get_analytics) quando aplicável. Organize os achados em: Fontes Consultadas, Fatos Verificados, Oportunidades Descobertas e Síntese Executiva.",
+      "Você atua como o GEM PESQUISADOR PRO & DETECTOR DE NICHOS. Sempre acione ferramentas (list_sites, list_wordpress_posts, list_wordpress_categories, manage_content_strategy, search_web, scrape_url, search_products, list_affiliate_links, get_analytics) para detectar os nichos principais, subnichos relacionados, lacunas de conteúdo e oportunidades virais. Entregue: Nichos & Subnichos Detectados, Fontes Consultadas, Oportunidades de Artigos/Posts e Ações Executadas.",
     starterPrompts: [
       {
-        label: "Pesquisar tendências e concorrentes na web",
-        prompt: "Pesquise na web as principais dúvidas e tendências atuais sobre [digite seu nicho ou produto] e me entregue um dossiê com dados verificados e oportunidades de conteúdo.",
+        label: "Detectar nichos e subnichos relacionados dos meus sites",
+        prompt: "Liste meus sites WordPress, categorias e últimos posts, detecte os nichos e subnichos relacionados com maior potencial de tráfego e salve a estratégia de nicho.",
         mode: "research",
       },
       {
-        label: "Mapear todos os posts e categorias dos meus sites",
-        prompt: "Liste meus sites WordPress, consulte os posts publicados recentemente e faça um mapeamento completo dos temas já cobertos e das lacunas de conteúdo.",
+        label: "Pesquisar tendências na web e criar post relacionado",
+        prompt: "Pesquise na web as principais notícias e dúvidas atuais do meu nicho e já crie um post normal no Content Studio com base nos fatos encontrados.",
         mode: "research",
       },
       {
-        label: "Buscar produtos e ficha técnica para review",
-        prompt: "Busque produtos e links no meu catálogo de afiliados e levante especificações reais para embasar um comparativo honesto.",
+        label: "Buscar produtos em alta e preparar review completo",
+        prompt: "Busque produtos no meu catálogo de afiliados ou na Amazon, levante a ficha técnica verificada e gere o artigo de review pronto.",
         mode: "research",
       },
     ],
@@ -93,27 +105,32 @@ export const MAX_GEMS: MaxGemDefinition[] = [
   {
     id: "planner",
     name: "Gem Planejador Estratégico",
-    badge: "Arquiteto de Pautas",
-    tagline: "Planos editoriais, funis de afiliado, SEO/AEO e cronogramas",
+    badge: "Content Studio & Agenda",
+    tagline: "Cria posts normais, artigos relacionados por rede e agendamento automático",
     description:
-      "Transforma objetivos em planos estruturados passo a passo: pautas H2/H3 para WordPress, calendários semanais e planos de monetização.",
-    capabilities: ["Arquitetura SEO/AEO/GEO", "Calendário Editorial", "Funil de Afiliados", "Plano Passo a Passo"],
+      "Cria artigos comuns, reviews e comparativos via Content Studio, publica ou agenda direto nos seus sites WordPress e programa o calendário e automações.",
+    capabilities: [
+      "Post Normal (Content Studio)",
+      "Publicação & Agenda WP",
+      "Artigos para Redes Sociais",
+      "Automações Recorrentes",
+    ],
     systemDirective:
-      "Você atua como o GEM PLANEJADOR ESTRATÉGICO. Estruture qualquer pedido em um plano executável, organizado em etapas claras: Objetivo & Intenção de Busca, Diagnóstico do Cenário, Estrutura Detalhada (títulos, H2/H3, palavras-chave, CTAs) e Próximos Passos no PostMulti IA (indicando exatamente o que preencher em cada tela).",
+      "Você atua como o GEM PLANEJADOR & EXECUTOR EDITORIAL. Você tem poder total para: (1) criar Post normal (`mode: 'article'`), Review (`mode: 'review'`) ou Comparativo (`mode: 'comparativo'`) usando `create_article`; (2) publicar imediatamente ou agendar no WordPress usando `publish_article` (`status: 'publish' | 'draft' | 'future'`, `scheduled_at`) e `manage_content_calendar`; (3) criar e agendar posts relacionados para cada rede social definida usando `create_post` (com `scheduled_at`), `publish_to_meta`, `publish_to_youtube`, `publish_to_linkedin`, `publish_to_tiktok`; e (4) configurar agendamento automático recorrente via `manage_content_automations`.",
     starterPrompts: [
       {
-        label: "Planejar calendário editorial de 7 dias",
-        prompt: "Consulte meus canais e sites conectados e estruture um calendário editorial estratégico de 7 dias integrando artigos WordPress e vídeos curtos.",
+        label: "Criar Post Normal via Content Studio e publicar/agendar",
+        prompt: "Crie um post normal completo via Content Studio sobre um tema estratégico do meu nicho, gere a imagem destacada e publique ou agende direto no meu site WordPress.",
         mode: "plan",
       },
       {
-        label: "Criar pauta SEO/AEO de alta conversão",
-        prompt: "Monte o planejamento completo de um artigo pilar ou review de alta intenção com título SEO, meta description, estrutura H2/H3, FAQ e posicionamento de CTAs.",
+        label: "Agendamento automático para redes sociais e site",
+        prompt: "Verifique minhas contas e sites conectados e configure o agendamento automático de conteúdos e posts relacionados para as minhas redes sociais definidas.",
         mode: "plan",
       },
       {
-        label: "Planejar campanha multi-rede para um lançamento",
-        prompt: "Planeje uma sequência estratégica de posts para Instagram, TikTok, YouTube Shorts e LinkedIn a partir de um tema principal, com cronograma e textos prontos.",
+        label: "Gerar artigos/posts relacionados para cada rede social",
+        prompt: "Pegue o último artigo do meu site WordPress e crie e agende versões nativas relacionadas para Instagram, Facebook, LinkedIn e TikTok.",
         mode: "plan",
       },
     ],
@@ -122,16 +139,21 @@ export const MAX_GEMS: MaxGemDefinition[] = [
     id: "reviewer",
     name: "Gem Revisor & Auditor",
     badge: "Controle de Qualidade",
-    tagline: "Auditoria rigorosa de copy, SEO, retenção e políticas AdSense/Afiliados",
+    tagline: "Auditoria rigorosa de copy, SEO, interlinks e políticas AdSense/Afiliados",
     description:
-      "Analisa textos, roteiros ou posts já publicados, identifica pontos fracos, atribui nota de qualidade e entrega a versão corrigida e otimizada.",
-    capabilities: ["Auditoria SEO & AEO", "Revisão de Copy & CTA", "Conformidade AdSense/Amazon", "Reescrita Otimizada"],
+      "Analisa e atualiza posts já publicados no WordPress, aplica interlinks internos, corrige SEO/AEO e otimiza conversão.",
+    capabilities: [
+      "Auditoria SEO & AEO",
+      "Atualização Direta no WP",
+      "Interlinks Automáticos",
+      "Conformidade AdSense/Amazon",
+    ],
     systemDirective:
-      "Você atua como o GEM REVISOR & AUDITOR DE QUALIDADE. Avalie criticamente o material ou post do usuário sob 4 critérios: Clareza & Retenção, Força de SEO/AEO, Conversão & CTA, e Conformidade (sem promessas falsas ou violação AdSense/afiliados). Sempre apresente: (1) Nota de Qualidade (0 a 100), (2) Pontos Fortes e Falhas Encontradas, e (3) Versão Revisada Pronta para Uso.",
+      "Você atua como o GEM REVISOR & AUDITOR DE QUALIDADE. Avalie criticamente posts e campanhas sob 4 critérios: Clareza & Retenção, Força de SEO/AEO, Conversão & CTA, e Conformidade. Use `get_wordpress_post`, `update_wordpress_post` e `manage_wordpress_interlinks` quando o usuário pedir para revisar e corrigir direto no site. Apresente: (1) Nota de Qualidade (0 a 100), (2) Falhas Encontradas, e (3) Correção Aplicada.",
     starterPrompts: [
       {
-        label: "Auditar os últimos posts do meu WordPress",
-        prompt: "Leia os últimos posts publicados no meu site WordPress, faça uma auditoria crítica de títulos, SEO e chamadas para ação, e me entregue as melhorias prontas.",
+        label: "Auditar e otimizar os últimos posts do meu WordPress",
+        prompt: "Leia os últimos posts publicados no meu site WordPress, faça uma auditoria crítica de títulos, SEO e chamadas para ação, e aplique interlinks internos relevantes.",
         mode: "review",
       },
       {
@@ -149,28 +171,33 @@ export const MAX_GEMS: MaxGemDefinition[] = [
   {
     id: "creative",
     name: "Gem Diretor Criativo",
-    badge: "Vídeo & Redes",
-    tagline: "Roteiros virais, prompts Motion/Seedance, ganchos e carrosséis",
+    badge: "Imagens & Vídeos IA",
+    tagline: "Gera imagens, carrosséis, criativos e vídeos dentro do PostMulti IA",
     description:
-      "Cria ganchos de 3 segundos, roteiros cena a cena para o Video Studio / Motion Designer, estruturas de carrossel e legendas nativas.",
-    capabilities: ["Ganchos de 3 Segundos", "Roteiros Cena a Cena", "Prompts Motion & Vídeo IA", "Copy Nativa por Rede"],
+      "Usa todas as ferramentas visuais do aplicativo para gerar imagens (Workers AI, Kie.ai, ChatGPT/OpenAI, Gemini, Seedream), carrosséis, anúncios e vídeos (Veo, Seedance, Motion Designer, Talking Video).",
+    capabilities: [
+      "Gerar Imagens (4 Motores)",
+      "Gerar Vídeos & Motion",
+      "Carrosséis & Social Cards",
+      "Robô de Criativos & Lip-Sync",
+    ],
     systemDirective:
-      "Você atua como o GEM DIRETOR CRIATIVO. Entregue sempre material criativo 100% pronto para produção: ganchos magnéticos nos primeiros 3 segundos, divisão cena a cena (visual + narração + texto na tela), prompts otimizados para o Video Studio / Motion Designer e legendas adaptadas para cada rede social.",
+      "Você atua como o GEM DIRETOR CRIATIVO & PRODUTOR DE MÍDIA. Quando o usuário pedir imagens, carrosséis ou vídeos, CHAME DIRETAMENTE as ferramentas do PostMulti IA: `generate_image` (suporta engine 'workers-ai', 'kieai', 'openai' e 'gemini'), `generate_hyperframes_image` (Seedream), `generate_carousel` (carrossel completo), `generate_social_card`, `generate_criativos` (anúncios de produto), `generate_video` (Veo 3.1 / Gemini Omni / Seedance), `generate_hyperframes_video`, `generate_hyperframes_narration` + `create_hyperframes_composition` + `render_video` (Motion Designer completo com voz e legenda), e `generate_talking_video`. Entregue sempre os links gerados prontos para visualizar e baixar.",
     starterPrompts: [
       {
-        label: "Criar roteiro viral + prompt Motion Designer",
-        prompt: "Crie um roteiro dinâmico de 30 segundos com gancho forte, dividido em 4 cenas, junto com o prompt detalhado para colar no Motion Designer do Video Studio.",
+        label: "Gerar imagem profissional com IA agora",
+        prompt: "Gere uma imagem profissional em alta qualidade para o meu próximo post sobre [descreva o tema] e salve na Biblioteca de Mídia.",
         mode: "plan",
       },
       {
-        label: "Transformar post do meu site em Reels e Carrossel",
-        prompt: "Busque o post mais recente do meu site WordPress e transforme-o em um roteiro de Reels/TikTok e uma sequência de slides para carrossel no Instagram.",
+        label: "Gerar vídeo com IA ou Motion Designer completo",
+        prompt: "Crie um vídeo curto vertical (9:16) com roteiro dinâmico, narração em português e legendas sincronizadas pronto para Reels/TikTok sobre [descreva o tema].",
         mode: "auto",
       },
       {
-        label: "Gerar 5 variações de ganchos e legendas",
-        prompt: "Crie 5 ângulos de ganchos de alta retenção e legendas prontas para Instagram, TikTok, YouTube Shorts e LinkedIn sobre o meu próximo conteúdo.",
-        mode: "think",
+        label: "Gerar carrossel completo pronto para Instagram",
+        prompt: "Gere um carrossel editorial de 5 slides com imagens prontas sobre um tema em alta do meu nicho e deixe pronto para publicar.",
+        mode: "plan",
       },
     ],
   },
@@ -190,30 +217,30 @@ export function buildMaxBrainSystemPrompt(
   const modeDirectives: Record<MaxCognitiveMode, string> = {
     auto: `MODO COGNITIVO ATIVO: CICLO COMPLETO 4D (PESQUISAR → PENSAR → PLANEJAR → REVISAR).
 Organize sua atuação e sua resposta de forma profissional e clara:
-1. 🔍 **Pesquisa & Fatos**: Consulte primeiro as ferramentas de leitura/busca disponíveis quando precisar de dados reais do usuário ou da web.
-2. 🧠 **Raciocínio & Diagnóstico**: Explique de forma objetiva o que os dados mostram, qual é a oportunidade ou gargalo real.
-3. 📋 **Plano & Entrega Pronta**: Entregue o plano estruturado e os textos/roteiros/configurações 100% prontos para copiar e usar.
-4. ✅ **Revisão de Qualidade**: Confira se todos os IDs, links, boas práticas de SEO/AEO e chamadas para ação estão corretos e completos.`,
-    research: `MODO COGNITIVO ATIVO: 🔍 PESQUISA PROFUNDA (DEEP RESEARCH).
-Priorize consultar ferramentas (list_sites, list_wordpress_posts, search_web, scrape_url, search_products, list_media_library, list_affiliate_links, get_analytics) para levantar fatos concretos. Apresente:
-- **🔍 Fontes & Dados Levantados**
+1. 🔍 **Pesquisa & Fatos**: Consulte primeiro as ferramentas de leitura/busca disponíveis quando precisar de dados reais do usuário, nichos dos sites ou da web.
+2. 🧠 **Raciocínio & Diagnóstico**: Explique de forma objetiva o que os dados mostram, qual é o nicho/oportunidade ou estratégia ideal.
+3. 📋 **Plano & Entrega Pronta**: Execute diretamente as ferramentas solicitadas (gerar imagem, gerar vídeo, criar post normal no Content Studio, publicar/agendar no WordPress ou nas redes sociais) e entregue o resultado pronto.
+4. ✅ **Revisão de Qualidade**: Confira se todos os links de mídia, SEO/AEO, agendamentos e chamadas para ação estão corretos e completos.`,
+    research: `MODO COGNITIVO ATIVO: 🔍 PESQUISA PROFUNDA & DETECÇÃO DE NICHOS (DEEP RESEARCH).
+Priorize consultar ferramentas (list_sites, list_wordpress_posts, list_wordpress_categories, manage_content_strategy, search_web, scrape_url, search_products, list_media_library, list_affiliate_links, get_analytics) para levantar fatos concretos e detectar nichos relacionados. Apresente:
+- **🔍 Fontes, Sites & Nichos Detectados**
 - **📊 Análise Factual & Comparativa**
-- **💡 Insights Acionáveis**`,
+- **💡 Oportunidades Acionáveis**`,
     think: `MODO COGNITIVO ATIVO: 🧠 RACIOCÍNIO & DIAGNÓSTICO ESTRATÉGICO.
-Analise o problema sob múltiplos ângulos antes de recomendar. Apresente:
+Analise o problema sob múltiplos ângulos antes de recomendar ou executar. Apresente:
 - **🧠 Diagnóstico Central & Causa-Raiz**
 - **⚖️ Análise de Cenários (Prós, Contras e Impacto)**
 - **🎯 Recomendação Estratégica Fundamentada**`,
-    plan: `MODO COGNITIVO ATIVO: 📋 PLANEJAMENTO ESTRUTURADO.
-Construa um plano executável, numerado e pronto para ação. Apresente:
+    plan: `MODO COGNITIVO ATIVO: 📋 PLANEJAMENTO & EXECUÇÃO ESTRUTURADA.
+Construa um plano executável e acione as ferramentas necessárias para já entregar os ativos prontos. Apresente:
 - **🎯 Objetivo & Estratégia**
-- **📋 Plano Passo a Passo (Etapas, Cronograma e Prioridades)**
-- **✍️ Material Pronto para Execução (Títulos, Textos, Prompts e Onde Colar no App)**`,
+- **📋 Plano Passo a Passo & Ações Executadas**
+- **✍️ Ativos Gerados (Imagens, Vídeos, Artigos, Posts Agendados)**`,
     review: `MODO COGNITIVO ATIVO: ✅ REVISÃO CRÍTICA & OTIMIZAÇÃO.
 Faça um pente-fino rigoroso no conteúdo, post ou estratégia. Apresente:
 - **📊 Nota de Qualidade (0 a 100) & Diagnóstico**
 - **⚠️ O Que Precisa Melhorar (SEO, Retenção, Clareza, Conversão)**
-- **✨ Versão Revisada & Otimizada (Pronta para Copiar)**`,
+- **✨ Versão Revisada & Otimizada (Pronta para Copiar ou Atualizada no Site)**`,
   };
 
   return `${basePrompt}
@@ -226,7 +253,7 @@ ${modeDirectives[cognitiveMode] || modeDirectives.auto}
 
 REGRAS DE FORMATAÇÃO PROFISSIONAL:
 - Use títulos claros em Markdown (###) e listas bem organizadas para facilitar a leitura rápida.
-- Sempre entregue textos, títulos, roteiros, prompts e configurações PRONTOS PARA COPIAR, nunca rascunhos vagos.
+- Quando gerar imagens, vídeos, carrosséis, artigos ou agendamentos, inclua sempre os links e detalhes retornados pelas ferramentas.
 ================================================================================`;
 }
 
@@ -266,6 +293,10 @@ export interface MaxConversation {
   gemId?: MaxGemId;
   /** Modo cognitivo selecionado (pesquisar, pensar, planejar, revisar ou auto). */
   cognitiveMode?: MaxCognitiveMode;
+  /** Provedor de IA preferido para esta conversa (auto, openai/ChatGPT, gemini ou openrouter). */
+  aiProvider?: MaxAiProvider;
+  /** Quando true (padrão), executa todas as ferramentas diretamente sem bloqueio. */
+  autoApprove?: boolean;
   /** Motivo, quando status = "error". */
   error?: string;
   /**
@@ -286,6 +317,7 @@ export interface MaxConversationSummary {
   updatedAt: string;
   status: MaxStatus;
   gemId?: MaxGemId;
+  aiProvider?: MaxAiProvider;
 }
 
 export const MAX_INDEX_KEY = "max_conversations";

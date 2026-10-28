@@ -5,7 +5,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/hooks/use-toast";
 import MarkdownSobDemanda from "@/components/MarkdownSobDemanda";
 import { useLocation, useNavigate } from "react-router-dom";
-import type { MaxCognitiveMode } from "../../cf-shared/maxChat";
+import type { MaxAiProvider, MaxCognitiveMode } from "../../cf-shared/maxChat";
 
 interface Message {
   id: string;
@@ -16,12 +16,13 @@ interface Message {
 export default function MaxFloatingChat() {
   const [open, setOpen] = useState(false);
   const [cognitiveMode, setCognitiveMode] = useState<MaxCognitiveMode>("auto");
+  const [aiProvider, setAiProvider] = useState<MaxAiProvider>("auto");
   const [messages, setMessages] = useState<Message[]>([
     {
       id: "welcome",
       role: "assistant",
       content:
-        "🧠 **MAX Brain 4D ativo!** Posso **pesquisar**, **pensar**, **planejar** e **revisar** seus conteúdos. Como posso ajudar?",
+        "🧠 **MAX Brain 4D ativo!** Conectado ao **ChatGPT** e **Google Gemini**. Posso **pesquisar**, **pensar**, **planejar**, **gerar imagens/vídeos** e **agendar posts**. Como posso ajudar?",
     },
   ]);
   const [input, setInput] = useState("");
@@ -59,6 +60,7 @@ export default function MaxFloatingChat() {
           messages: apiMessages,
           gemId: "brain",
           cognitiveMode,
+          aiProvider,
         }),
       });
 
@@ -116,7 +118,7 @@ export default function MaxFloatingChat() {
     } finally {
       setIsLoading(false);
     }
-  }, [input, isLoading, messages, cognitiveMode]);
+  }, [input, isLoading, messages, cognitiveMode, aiProvider]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -140,7 +142,7 @@ export default function MaxFloatingChat() {
       )}
 
       {open && (
-        <div className="fixed bottom-6 right-6 z-50 w-[370px] h-[520px] bg-background border border-border rounded-2xl shadow-2xl flex flex-col overflow-hidden">
+        <div className="fixed bottom-6 right-6 z-50 w-[370px] h-[540px] bg-background border border-border rounded-2xl shadow-2xl flex flex-col overflow-hidden">
           <div className="flex items-center gap-2 px-4 py-3 border-b border-border bg-muted/30">
             <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-primary via-cyan-500 to-blue-600 flex items-center justify-center">
               <Sparkles className="w-4 h-4 text-primary-foreground" />
@@ -148,6 +150,26 @@ export default function MaxFloatingChat() {
             <div className="flex-1 min-w-0">
               <span className="text-sm font-bold text-foreground">MAX Brain</span>
               <span className="text-[11px] text-primary ml-2 font-medium">Gems 4D</span>
+            </div>
+            <div className="flex items-center gap-0.5 rounded-lg border border-border bg-background/60 p-0.5">
+              {(
+                [
+                  ["auto", "Auto"],
+                  ["openai", "GPT"],
+                  ["gemini", "Gemini"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setAiProvider(id)}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-semibold transition ${
+                    aiProvider === id ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
             <Button
               variant="ghost"
@@ -159,7 +181,7 @@ export default function MaxFloatingChat() {
               }}
               title="Abrir Estúdio Completo de Gems"
             >
-              <span>Gems</span>
+              <span>Estúdio</span>
               <ExternalLink className="w-3 h-3" />
             </Button>
             <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setOpen(false)}>

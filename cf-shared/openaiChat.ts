@@ -15,7 +15,7 @@
 // Every OpenAI-compatible call goes through here so the shape can't drift
 // apart again.
 
-export type ChatVendor = "openai" | "openrouter";
+export type ChatVendor = "openai" | "openrouter" | "gemini";
 
 export interface ChatMessage {
   role: "system" | "user" | "assistant";

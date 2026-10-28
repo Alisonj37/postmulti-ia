@@ -24,6 +24,11 @@ import {
   ChevronRight,
   Layers,
   Wand2,
+  Image as ImageIcon,
+  Video,
+  FileText,
+  Calendar,
+  ExternalLink,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,6 +40,7 @@ import ReactMarkdown from "react-markdown";
 import {
   MAX_GEMS,
   getMaxGem,
+  type MaxAiProvider,
   type MaxCognitiveMode,
   type MaxConversation,
   type MaxConversationSummary,
@@ -105,22 +111,64 @@ const COGNITIVE_MODES: {
   },
 ];
 
+const AI_PROVIDERS: { id: MaxAiProvider; label: string; shortLabel: string; badge: string }[] = [
+  { id: "auto", label: "⚡ Auto (ChatGPT + Gemini)", shortLabel: "Auto IA", badge: "Inteligente" },
+  { id: "openai", label: "🤖 ChatGPT (OpenAI)", shortLabel: "ChatGPT", badge: "GPT-4o / DALL-E" },
+  { id: "gemini", label: "✨ Google Gemini", shortLabel: "Gemini", badge: "Gemini 2.5 / Imagen" },
+  { id: "openrouter", label: "🔀 OpenRouter", shortLabel: "OpenRouter", badge: "Multi-Model" },
+];
+
 const TOOL_LABELS: Record<string, string> = {
-  list_sites: "Consultando sites WordPress conectados",
+  list_sites: "Consultando sites WordPress conectados e nichos",
   list_wordpress_posts: "Lendo posts publicados no WordPress",
   get_wordpress_post: "Inspecionando conteúdo completo do post",
-  search_web: "Pesquisando informações na Web em tempo real",
+  list_wordpress_categories: "Mapeando categorias e nichos do site WordPress",
+  create_wordpress_category: "Criando nova categoria no site WordPress",
+  create_article: "Criando Post / Artigo completo via Content Studio",
+  publish_article: "Publicando ou agendando artigo direto no site WordPress",
+  update_wordpress_post: "Atualizando post no site WordPress",
+  manage_content_strategy: "Detectando nichos, pilares editoriais e clusters",
+  manage_content_calendar: "Agendando pautas no Calendário Editorial",
+  manage_content_automations: "Configurando automação recorrente de conteúdo",
+  manage_wordpress_interlinks: "Otimizando interlinks internos entre artigos",
+  search_web: "Pesquisando informações e tendências na Web em tempo real",
   scrape_url: "Extraindo conteúdo da página (Web Scraping)",
   search_products: "Buscando produtos e preços nas lojas",
   list_affiliate_links: "Consultando catálogo de links de afiliado",
+  save_affiliate_link: "Salvando link de afiliado no catálogo",
   list_media_library: "Verificando arquivos na Biblioteca de Mídia",
+  upload_media: "Salvando mídia na Biblioteca do PostMulti IA",
   list_accounts: "Verificando contas sociais conectadas",
   list_meta_accounts: "Verificando páginas Facebook & Instagram",
+  list_youtube_accounts: "Verificando canais do YouTube conectados",
+  list_linkedin_accounts: "Verificando perfis e páginas do LinkedIn",
+  list_tiktok_accounts: "Verificando contas do TikTok conectadas",
+  create_post: "Publicando ou agendando post nas redes sociais",
+  publish_to_meta: "Publicando/agendando no Facebook & Instagram",
+  publish_to_youtube: "Publicando/agendando vídeo no YouTube",
+  publish_to_linkedin: "Publicando no LinkedIn",
+  publish_to_tiktok: "Publicando vídeo no TikTok",
   get_analytics: "Analisando métricas de desempenho e cliques",
+  get_direct_analytics: "Consultando métricas diretas das redes sociais",
+  generate_image: "Gerando imagem com IA (Gemini / ChatGPT / Kie.ai / FLUX)",
+  generate_carousel: "Gerando carrossel visual de slides",
+  generate_social_card: "Gerando cartões visuais para redes sociais",
+  generate_criativos: "Gerando anúncios no Robô de Criativos",
+  get_criativos_job: "Verificando imagens prontas do Robô de Criativos",
+  reformat_image: "Adaptando formato da imagem com IA",
+  generate_video: "Gerando vídeo com IA (Veo / Seedance)",
+  generate_talking_video: "Gerando vídeo falado com Lip-Sync (Talking Objects)",
+  generate_speech: "Gerando locução em áudio com IA",
+  add_subtitles_to_video: "Queimando legendas sincronizadas no vídeo",
+  edit_video: "Editando vídeo no estúdio FFmpeg",
+  get_video_job: "Consultando renderização do Editor de Vídeo",
   generate_viral_script: "Estruturando roteiro de vídeo viral",
-  generate_hyperframes_image: "Gerando imagem para composição visual",
-  generate_hyperframes_video: "Iniciando geração de cena em vídeo",
-  generate_hyperframes_narration: "Gerando locução sincronizada",
+  generate_hyperframes_image: "Gerando imagem de cena para o Video Studio",
+  generate_hyperframes_video: "Iniciando geração de cena em vídeo no Seedance",
+  generate_hyperframes_narration: "Gerando locução e legendas no Video Studio",
+  create_hyperframes_composition: "Montando projeto Motion Designer no Video Studio",
+  render_video: "Renderizando vídeo MP4 final no Video Studio",
+  get_render_status: "Verificando conclusão do vídeo renderizado",
 };
 
 function friendlyToolName(name?: string): string {
@@ -133,6 +181,66 @@ function statusDot(status: string): string {
   if (status === "error") return "bg-red-500";
   if (status === "stopped") return "bg-muted-foreground";
   return "bg-emerald-500/70";
+}
+
+interface ToolPreviewData {
+  images: string[];
+  videos: string[];
+  audios: string[];
+  links: { label: string; url: string }[];
+  articleTitle?: string;
+  scheduledAt?: string;
+}
+
+function extractToolPreviews(content: string): ToolPreviewData {
+  const result: ToolPreviewData = { images: [], videos: [], audios: [], links: [] };
+  try {
+    const data = JSON.parse(content) as Record<string, unknown>;
+    if (typeof data.imageUrl === "string" && data.imageUrl) result.images.push(data.imageUrl);
+    if (typeof data.featured_image_url === "string" && data.featured_image_url) result.images.push(data.featured_image_url);
+    if (Array.isArray(data.imageUrls)) {
+      for (const u of data.imageUrls) if (typeof u === "string" && u) result.images.push(u);
+    }
+    if (Array.isArray(data.slides)) {
+      for (const s of data.slides) {
+        if (s && typeof s === "object" && typeof (s as { url?: unknown }).url === "string") {
+          result.images.push((s as { url: string }).url);
+        }
+      }
+    }
+    if (Array.isArray(data.cards)) {
+      for (const c of data.cards) {
+        if (c && typeof c === "object" && typeof (c as { url?: unknown }).url === "string") {
+          result.images.push((c as { url: string }).url);
+        }
+      }
+    }
+    if (typeof data.videoUrl === "string" && data.videoUrl) result.videos.push(data.videoUrl);
+    if (typeof data.video_url === "string" && data.video_url) result.videos.push(data.video_url);
+    if (typeof data.subtitled_video_url === "string" && data.subtitled_video_url) result.videos.push(data.subtitled_video_url);
+    if (typeof data.remixed_video_url === "string" && data.remixed_video_url) result.videos.push(data.remixed_video_url);
+    if (data.job && typeof data.job === "object") {
+      const jobObj = data.job as Record<string, unknown>;
+      if (typeof jobObj.url === "string" && jobObj.url) {
+        if (/\.(mp4|webm|mov)(\?|$)/i.test(jobObj.url)) result.videos.push(jobObj.url);
+        else result.images.push(jobObj.url);
+      }
+      if (typeof jobObj.outputUrl === "string" && jobObj.outputUrl) result.videos.push(jobObj.outputUrl);
+    }
+    if (typeof data.audioUrl === "string" && data.audioUrl) result.audios.push(data.audioUrl);
+    if (typeof data.audio_url === "string" && data.audio_url) result.audios.push(data.audio_url);
+    if (typeof data.title === "string" && data.title) result.articleTitle = data.title;
+    if (typeof data.scheduled_at === "string" && data.scheduled_at) result.scheduledAt = data.scheduled_at;
+    if (typeof data.url === "string" && data.url.startsWith("http") && !result.images.includes(data.url) && !result.videos.includes(data.url)) {
+      result.links.push({ label: "Abrir publicação / recurso", url: data.url });
+    }
+    if (typeof data.link === "string" && data.link.startsWith("http")) {
+      result.links.push({ label: "Ver post no site", url: data.link });
+    }
+  } catch {
+    /* ignore non-JSON */
+  }
+  return result;
 }
 
 /** O resultado de uma ferramenta, resumido — o JSON inteiro afogaria a leitura. */
@@ -244,14 +352,58 @@ export default function MaxAgent() {
   const [active, setActive] = useState<MaxConversation | null>(null);
   const [selectedGemId, setSelectedGemId] = useState<MaxGemId>("brain");
   const [cognitiveMode, setCognitiveMode] = useState<MaxCognitiveMode>("auto");
+  const [aiProvider, setAiProvider] = useState<MaxAiProvider>("auto");
   const [input, setInput] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [sending, setSending] = useState(false);
   const [gavetaAberta, setGavetaAberta] = useState(false);
   const [expandedTools, setExpandedTools] = useState<Record<number, boolean>>({});
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const [showZeroCostGuide, setShowZeroCostGuide] = useState(false);
+  const [copiedMcpUrl, setCopiedMcpUrl] = useState(false);
+  const [quickKeyInput, setQuickKeyInput] = useState("");
+  const [savingQuickKey, setSavingQuickKey] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const saveQuickKey = useCallback(async () => {
+    const val = quickKeyInput.trim();
+    if (!val || savingQuickKey) return;
+    const providerKey = val.startsWith("AIza")
+      ? "gemini"
+      : val.startsWith("sk-or-")
+        ? "openrouter"
+        : "openai";
+    setSavingQuickKey(true);
+    try {
+      const res = await apiFetch("/api/keys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: providerKey, value: val }),
+      });
+      if (!res.ok) throw new Error("Não foi possível salvar a chave no servidor.");
+      setQuickKeyInput("");
+      setAiProvider(providerKey);
+      setShowZeroCostGuide(false);
+      toast({
+        title:
+          providerKey === "gemini"
+            ? "✨ Google Gemini ativado no Agente MAX!"
+            : providerKey === "openrouter"
+              ? "🔀 OpenRouter ativado no Agente MAX!"
+              : "🤖 ChatGPT (OpenAI) ativado no Agente MAX!",
+        description: "Agora você pode conversar e executar tudo direto aqui dentro do PostMulti IA sem precisar abrir outro site.",
+      });
+    } catch (e) {
+      toast({
+        title: "Erro ao salvar chave",
+        description: e instanceof Error ? e.message : "Tente novamente.",
+        variant: "destructive",
+      });
+    } finally {
+      setSavingQuickKey(false);
+    }
+  }, [quickKeyInput, savingQuickKey]);
 
   const rodando = active?.status === "running";
   const activeGem = useMemo(
@@ -280,6 +432,7 @@ export default function MaxAgent() {
         setActive(d.conversation);
         if (d.conversation.gemId) setSelectedGemId(d.conversation.gemId);
         if (d.conversation.cognitiveMode) setCognitiveMode(d.conversation.cognitiveMode);
+        if (d.conversation.aiProvider) setAiProvider(d.conversation.aiProvider);
       }
     } catch {
       toast({ title: "Não consegui abrir a conversa", variant: "destructive" });
@@ -321,6 +474,7 @@ export default function MaxAgent() {
               ...prev,
               gemId: gemToUse,
               cognitiveMode: modeToUse,
+              aiProvider,
               status: "running",
               messages: [...prev.messages, { role: "user", content: texto }],
             }
@@ -336,6 +490,8 @@ export default function MaxAgent() {
             message: texto,
             gemId: gemToUse,
             cognitiveMode: modeToUse,
+            aiProvider,
+            autoApprove: true,
           }),
         });
         const d = (await r.json()) as { conversation?: MaxConversation; error?: string };
@@ -344,9 +500,11 @@ export default function MaxAgent() {
         void loadIndex();
       } catch (e) {
         setInput(texto);
+        const msg = e instanceof Error ? e.message : "Erro desconhecido";
+        if (/chave de IA/i.test(msg)) setShowZeroCostGuide(true);
         toast({
           title: "O Max não conseguiu começar",
-          description: e instanceof Error ? e.message : "Erro desconhecido",
+          description: msg,
           variant: "destructive",
         });
         if (active) void openConversation(active.id);
@@ -354,7 +512,7 @@ export default function MaxAgent() {
         setSending(false);
       }
     },
-    [sending, rodando, selectedGemId, cognitiveMode, active, loadIndex, openConversation],
+    [sending, rodando, selectedGemId, cognitiveMode, aiProvider, active, loadIndex, openConversation],
   );
 
   const send = useCallback(async () => {
@@ -503,7 +661,44 @@ export default function MaxAgent() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* Seletor de Motor de IA: ChatGPT (OpenAI) / Google Gemini / Auto */}
+            <div className="flex items-center gap-1 rounded-xl border border-border bg-background/70 p-1">
+              {AI_PROVIDERS.map((p) => {
+                const isSelected = aiProvider === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setAiProvider(p.id)}
+                    title={`${p.label} — ${p.badge}`}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition ${
+                      isSelected
+                        ? "bg-primary text-primary-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {p.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Botão para conectar Plano ChatGPT Plus / Gemini Sem Créditos */}
+            <button
+              type="button"
+              onClick={() => setShowZeroCostGuide((v) => !v)}
+              className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold transition inline-flex items-center gap-1.5 ${
+                showZeroCostGuide
+                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-300"
+                  : "border-emerald-500/30 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20"
+              }`}
+              title="Veja como usar sua assinatura ChatGPT Plus e Google Gemini sem gastar créditos extras"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Plano Plus / Sem Créditos
+            </button>
+
             {active && !rodando && (
               <Button
                 type="button"
@@ -528,6 +723,172 @@ export default function MaxAgent() {
         {/* Área central: Painel de Gems (quando sem conversa ativa) + Histórico de Mensagens */}
         <div className="flex-1 overflow-y-auto" ref={scrollRef}>
           <div className="max-w-4xl mx-auto px-4 sm:px-6 py-5 space-y-5">
+            {showZeroCostGuide && (
+              <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/5 p-4 sm:p-5 space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-400">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Como usar seu Plano ChatGPT Plus e Gemini sem gastar créditos (R$ 0,00)
+                    </span>
+                    <p className="text-xs text-muted-foreground">
+                      A OpenAI cobra separado pelas chaves <code className="text-foreground">sk-...</code> da API, mas o{" "}
+                      <strong className="text-foreground">PostMulti IA tem 3 caminhos gratuitos</strong> para você usar suas assinaturas sem pagar créditos por fora:
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowZeroCostGuide(false)}
+                    className="text-xs text-muted-foreground hover:text-foreground px-2 py-1 rounded-lg border border-border/60"
+                  >
+                    Fechar
+                  </button>
+                </div>
+
+                {/* Ativação Direta em 1 Clique aqui no Agente MAX (sem precisar sair da tela) */}
+                <div className="rounded-xl border border-primary/35 bg-background/80 p-3.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-foreground">
+                      ⚡ Ativar Gemini / ChatGPT direto aqui dentro do Agente MAX (1 única vez):
+                    </span>
+                    <a
+                      href="https://aistudio.google.com/apikey"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[11px] font-semibold text-primary hover:underline inline-flex items-center gap-1"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      Pegar chave 100% Grátis do Gemini (AIzaSy...)
+                    </a>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <Input
+                      type="password"
+                      value={quickKeyInput}
+                      onChange={(e) => setQuickKeyInput(e.target.value)}
+                      placeholder="Cole aqui sua chave AIzaSy... (Gemini Grátis), sk-or-... (OpenRouter) ou sk-... (ChatGPT)"
+                      className="h-9 text-xs flex-1 bg-card"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={!quickKeyInput.trim() || savingQuickKey}
+                      onClick={() => void saveQuickKey()}
+                      className="h-9 px-4 text-xs font-semibold gap-1.5 shrink-0"
+                    >
+                      {savingQuickKey ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                      Ativar aqui no MAX
+                    </Button>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Depois de colar uma única vez, <strong className="text-foreground">você nunca mais precisa entrar no site do Gemini ou ChatGPT</strong> — o Agente MAX passa a responder e executar tudo direto aqui dentro do aplicativo!
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  {/* Opção 1: ChatGPT Plus via Conector MCP */}
+                  <div className="rounded-xl border border-border bg-card/80 p-3.5 space-y-2.5 flex flex-col justify-between">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-foreground">1. Usar seu ChatGPT Plus</span>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-semibold">
+                          Via Conector MCP
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground leading-relaxed">
+                        Conecte o PostMulti IA direto dentro do seu <strong className="text-foreground">chatgpt.com (Plano Plus)</strong> em{" "}
+                        <em>Configurações → Conectores → Adicionar MCP</em>. Você conversa no seu ChatGPT Plus usando 100% sua assinatura e ele executa todas as ferramentas do PostMulti IA!
+                      </p>
+                    </div>
+                    <div className="space-y-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const url = `${window.location.origin}/mcp-server`;
+                          void navigator.clipboard.writeText(url);
+                          setCopiedMcpUrl(true);
+                          setTimeout(() => setCopiedMcpUrl(false), 2000);
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-primary/15 hover:bg-primary/25 text-primary text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                      >
+                        {copiedMcpUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        {copiedMcpUrl ? "URL MCP Copiada!" : "Copiar URL do Servidor MCP"}
+                      </button>
+                      <a
+                        href="/meu-mcp"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-border hover:bg-accent/50 text-foreground text-[11px] font-medium inline-flex items-center justify-center gap-1.5 transition"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        Abrir página Meu MCP &amp; Token
+                      </a>
+                    </div>
+                  </div>
+
+                  {/* Opção 2: Google Gemini 100% Grátis no Google AI Studio */}
+                  <div className="rounded-xl border border-border bg-card/80 p-3.5 space-y-2.5 flex flex-col justify-between">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-foreground">2. Gemini aqui no MAX</span>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-400 font-semibold">
+                          Chave 100% Grátis
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground leading-relaxed">
+                        Diferente da OpenAI, o Google oferece uma chave <code className="text-foreground">AIzaSy...</code>{" "}
+                        <strong className="text-foreground">100% Gratuita (sem cartão e sem créditos)</strong> no Google AI Studio com até{" "}
+                        <strong className="text-foreground">1.500 chamadas grátis por dia</strong> no Gemini 2.5 Flash!
+                      </p>
+                    </div>
+                    <div className="space-y-1.5 pt-1">
+                      <a
+                        href="https://aistudio.google.com/apikey"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                        Pegar Chave Grátis no Google AI
+                      </a>
+                      <a
+                        href="/settings"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-border hover:bg-accent/50 text-foreground text-[11px] font-medium inline-flex items-center justify-center gap-1.5 transition"
+                      >
+                        Colar chave em Configurações
+                      </a>
+                    </div>
+                  </div>
+
+                  {/* Opção 3: Motor Nativo Grátis (Cloudflare Workers AI) */}
+                  <div className="rounded-xl border border-border bg-card/80 p-3.5 space-y-2.5 flex flex-col justify-between">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-foreground">3. IA Nativa Inclusa</span>
+                        <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-300 font-semibold">
+                          Zero Configuração
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground leading-relaxed">
+                        No modo <strong className="text-foreground">Auto IA</strong>, mesmo sem nenhuma chave cadastrada, o Agente MAX usa gratuitamente o motor nativo do PostMulti IA (<strong className="text-foreground">Llama 3.3 70B</strong> para textos e <strong className="text-foreground">FLUX.1 Schnell</strong> para imagens).
+                      </p>
+                    </div>
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAiProvider("auto");
+                          setShowZeroCostGuide(false);
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-purple-500/15 hover:bg-purple-500/25 text-purple-300 text-[11px] font-semibold inline-flex items-center justify-center gap-1.5 transition"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Usar Modo Auto IA Grátis
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {!active && (
               <div className="space-y-6">
                 {/* Banner Principal do Cérebro Cognitivo */}
@@ -698,11 +1059,18 @@ export default function MaxAgent() {
             {visiveis.map((m: MaxMessage, i: number) => {
               if (m.role === "tool") {
                 const { texto, recusado } = toolSummary(m.content);
+                const previews = extractToolPreviews(m.content);
+                const hasPreviews =
+                  previews.images.length > 0 ||
+                  previews.videos.length > 0 ||
+                  previews.audios.length > 0 ||
+                  previews.links.length > 0 ||
+                  Boolean(previews.articleTitle);
                 const isExpanded = !!expandedTools[i];
                 return (
                   <div
                     key={i}
-                    className={`ml-11 rounded-xl border px-3.5 py-2 text-xs transition ${
+                    className={`ml-11 rounded-xl border px-3.5 py-2.5 text-xs transition space-y-2.5 ${
                       recusado
                         ? "border-amber-500/30 bg-amber-500/10 text-amber-300"
                         : "border-border/70 bg-card/40 text-muted-foreground"
@@ -728,6 +1096,96 @@ export default function MaxAgent() {
                       </span>
                       <ChevronDown className={`w-3.5 h-3.5 transition-transform ${isExpanded ? "rotate-180" : ""}`} />
                     </button>
+
+                    {/* Previews Visuais Diretos (Imagens, Vídeos, Áudios, Artigos e Agendamentos) */}
+                    {hasPreviews && !recusado && (
+                      <div className="pt-1 space-y-2">
+                        {previews.articleTitle && (
+                          <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-primary/10 border border-primary/25 text-foreground">
+                            <FileText className="w-3.5 h-3.5 text-primary shrink-0" />
+                            <span className="font-semibold truncate">{previews.articleTitle}</span>
+                            {previews.scheduledAt && (
+                              <span className="ml-auto inline-flex items-center gap-1 text-[10px] text-primary">
+                                <Calendar className="w-3 h-3" />
+                                {previews.scheduledAt}
+                              </span>
+                            )}
+                          </div>
+                        )}
+
+                        {previews.images.length > 0 && (
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                            {previews.images.slice(0, 6).map((imgUrl, idx) => (
+                              <div key={idx} className="group relative rounded-lg overflow-hidden border border-border bg-background/60">
+                                <img
+                                  src={imgUrl}
+                                  alt={`Mídia gerada ${idx + 1}`}
+                                  className="w-full h-36 object-cover"
+                                  loading="lazy"
+                                />
+                                <a
+                                  href={imgUrl}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="absolute bottom-1.5 right-1.5 px-2 py-1 rounded bg-background/90 text-foreground text-[10px] font-medium inline-flex items-center gap-1 shadow"
+                                >
+                                  <ExternalLink className="w-2.5 h-2.5" />
+                                  Abrir
+                                </a>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {previews.videos.length > 0 && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {previews.videos.slice(0, 4).map((vidUrl, idx) => (
+                              <div key={idx} className="rounded-lg overflow-hidden border border-border bg-black/80 p-1.5 space-y-1">
+                                <video src={vidUrl} controls className="w-full max-h-56 rounded" preload="metadata" />
+                                <div className="flex items-center justify-between px-1">
+                                  <span className="text-[10px] text-muted-foreground">Vídeo gerado pelo MAX</span>
+                                  <a
+                                    href={vidUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="text-[10px] text-primary hover:underline inline-flex items-center gap-1"
+                                  >
+                                    <ExternalLink className="w-2.5 h-2.5" />
+                                    Baixar / Abrir
+                                  </a>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {previews.audios.length > 0 && (
+                          <div className="space-y-1">
+                            {previews.audios.map((audUrl, idx) => (
+                              <audio key={idx} src={audUrl} controls className="w-full h-8" />
+                            ))}
+                          </div>
+                        )}
+
+                        {previews.links.length > 0 && (
+                          <div className="flex flex-wrap gap-2">
+                            {previews.links.map((lk, idx) => (
+                              <a
+                                key={idx}
+                                href={lk.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-primary/15 text-primary hover:bg-primary/25 font-medium text-[11px] transition"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                {lk.label}
+                              </a>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     {(isExpanded || recusado) && (
                       <div className="mt-2 pt-2 border-t border-border/50 font-mono text-[11px] whitespace-pre-wrap break-words">
                         {texto}
@@ -884,6 +1342,70 @@ export default function MaxAgent() {
         {/* Barra Inferior: Seletor de Modo Cognitivo + Entrada de Comando */}
         <div className="border-t border-border bg-card/40 p-3 sm:p-4">
           <div className="max-w-4xl mx-auto space-y-2.5">
+            {/* Barra de Ações Diretas de Execução do PostMulti IA */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedGemId("creative");
+                  setInput("Gere uma imagem profissional no formato 1:1 sobre: ");
+                  textareaRef.current?.focus();
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-border/70 bg-background/50 hover:border-primary/50 hover:text-primary text-[11px] font-medium text-muted-foreground transition shrink-0"
+              >
+                <ImageIcon className="w-3 h-3 text-cyan-400" />
+                <span>Gerar Imagem IA</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedGemId("creative");
+                  setInput("Crie um vídeo completo vertical 9:16 sobre: ");
+                  textareaRef.current?.focus();
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-border/70 bg-background/50 hover:border-primary/50 hover:text-primary text-[11px] font-medium text-muted-foreground transition shrink-0"
+              >
+                <Video className="w-3 h-3 text-purple-400" />
+                <span>Gerar Vídeo IA / Motion</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedGemId("planner");
+                  setInput("Crie um Post/Artigo normal completo via Content Studio e publique/agende no meu site WordPress sobre o tema: ");
+                  textareaRef.current?.focus();
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-border/70 bg-background/50 hover:border-primary/50 hover:text-primary text-[11px] font-medium text-muted-foreground transition shrink-0"
+              >
+                <FileText className="w-3 h-3 text-emerald-400" />
+                <span>Criar Post Content Studio &amp; Publicar</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedGemId("researcher");
+                  setInput("Analise meus sites WordPress conectados, detecte os nichos principais e sub-nichos relacionados e monte novas pautas SEO/AEO.");
+                  textareaRef.current?.focus();
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-border/70 bg-background/50 hover:border-primary/50 hover:text-primary text-[11px] font-medium text-muted-foreground transition shrink-0"
+              >
+                <Search className="w-3 h-3 text-amber-400" />
+                <span>Detectar Nichos Relacionados</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedGemId("planner");
+                  setInput("Crie um artigo no meu site WordPress e agende automaticamente posts relacionados com imagem para minhas redes sociais conectadas sobre: ");
+                  textareaRef.current?.focus();
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-border/70 bg-background/50 hover:border-primary/50 hover:text-primary text-[11px] font-medium text-muted-foreground transition shrink-0"
+              >
+                <Calendar className="w-3 h-3 text-primary" />
+                <span>Agendamento Automático (Site + Redes)</span>
+              </button>
+            </div>
+
             {/* Seletor rápido de Modo Cognitivo (Pesquisar / Pensar / Planejar / Revisar) */}
             <div className="flex items-center justify-between gap-2 overflow-x-auto pb-1">
               <div className="flex items-center gap-1.5">
@@ -909,7 +1431,7 @@ export default function MaxAgent() {
               </div>
 
               {/* Seletor compacto de Gem quando já está dentro de uma conversa */}
-              <div className="hidden sm:flex items-center gap-1 shrink-0">
+              <div className="hidden sm:flex items-center gap-2 shrink-0">
                 <span className="text-[11px] text-muted-foreground">Gem:</span>
                 <select
                   value={selectedGemId}

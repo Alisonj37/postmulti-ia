@@ -60,6 +60,15 @@ const API_KEYS_CONFIG: {
     docsUrl: "https://platform.openai.com/api-keys",
   },
   {
+    id: "gemini",
+    label: "Google Gemini",
+    apiKeyName: "gemini",
+    icon: "✨",
+    descKey: "apis.desc.gemini",
+    placeholder: "AIzaSy...",
+    docsUrl: "https://aistudio.google.com/app/apikey",
+  },
+  {
     id: "openrouter",
     label: "OpenRouter",
     apiKeyName: "openrouter",
@@ -514,7 +523,7 @@ export default function Settings() {
   const [howItWorksOpen, setHowItWorksOpen] = useState(false);
 
   const getKeyCategory = (id: string): "ia" | "midia" | "redes" | "afiliados" | "pesquisa" => {
-    if (["openai", "openrouter", "modelo_servidor"].includes(id)) return "ia";
+    if (["openai", "gemini", "openrouter", "modelo_servidor"].includes(id)) return "ia";
     if (
       [
         "kieai",

@@ -172,6 +172,30 @@ export default function MeuMcp() {
             </div>
           </div>
 
+          <div className="p-4 space-y-2.5" style={{ ...caixa, border: "1px solid rgba(16, 185, 129, 0.35)" }}>
+            <p className="text-xs font-bold uppercase tracking-wide" style={{ color: "#34d399" }}>
+              Como usar sua assinatura ChatGPT Plus sem gastar créditos de API (R$ 0,00)
+            </p>
+            <ol className="text-xs space-y-1.5 list-decimal list-inside leading-relaxed" style={{ color: "var(--text-secondary)" }}>
+              <li>
+                Copie o <strong>Endereço do Servidor MCP Padrão</strong> acima (<code>{mcpServerUrl}</code>).
+              </li>
+              <li>
+                Abra o seu <strong>ChatGPT Plus (chatgpt.com)</strong> e vá em{" "}
+                <strong>Configurações → Conectores (ou Apps &amp; Conectores / Modo Desenvolvedor) → Adicionar Conector MCP</strong>.
+              </li>
+              <li>
+                Cole a URL <code>{mcpServerUrl}</code>. O ChatGPT abrirá a tela de autorização OAuth do PostMulti IA — clique em{" "}
+                <strong>Autorizar</strong> (ou use o Token Mestre abaixo caso seu cliente peça Bearer Token).
+              </li>
+              <li>
+                Pronto! Agora você pode pedir direto dentro do seu ChatGPT Plus para{" "}
+                <strong>criar posts no Content Studio, detectar nichos, publicar/agendar nos seus sites WordPress e gerar imagens/vídeos</strong>{" "}
+                usando 100% o seu plano Plus, sem gastar 1 centavo de crédito de API!
+              </li>
+            </ol>
+          </div>
+
           {novoToken && (
             <div className="p-4 space-y-3" style={{ ...caixa, border: "1px solid var(--accent-primary)" }}>
               <div className="flex items-start gap-2">

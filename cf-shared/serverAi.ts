@@ -13,6 +13,7 @@ import { DEFAULT_SERVER_MODEL, openRouterIdFor } from "./aiModels";
 export interface ServerAiKeys {
   openrouter?: string | null;
   openai?: string | null;
+  gemini?: string | null;
   /**
    * Modelo escolhido pelo dono. Vazio = o padrão barato.
    *
@@ -33,7 +34,8 @@ interface Attempt {
 
 /**
  * Ordem de tentativa: OpenRouter primeiro por ser roteador (não quebra quando
- * um modelo específico é descontinuado), OpenAI como reserva.
+ * um modelo específico é descontinuado), OpenAI como reserva, e Gemini quando
+ * configurado.
  */
 function attemptsFor(keys: ServerAiKeys, preferredVendor: ServerAiVendor = "auto"): Attempt[] {
   const list: Attempt[] = [];
@@ -57,6 +59,15 @@ function attemptsFor(keys: ServerAiKeys, preferredVendor: ServerAiVendor = "auto
       url: "https://api.openai.com/v1/chat/completions",
       key: keys.openai,
       model,
+    });
+  }
+  if (keys.gemini && (preferredVendor === "auto" || preferredVendor === "gemini")) {
+    const geminiModel = model.startsWith("gemini") ? model : "gemini-2.5-flash";
+    list.push({
+      vendor: "gemini",
+      url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+      key: keys.gemini,
+      model: geminiModel,
     });
   }
   return list;
@@ -98,9 +109,9 @@ export async function generateServerText(
   const attempts = attemptsFor(keys, preferredVendor);
   if (attempts.length === 0) {
     if (preferredVendor === "auto") {
-      throw new Error("Nenhuma chave de IA configurada. Adicione a chave do OpenRouter ou da OpenAI em Configurações.");
+      throw new Error("Nenhuma chave de IA configurada. Adicione a chave do OpenRouter, da OpenAI ou do Google Gemini em Configurações.");
     }
-    const label = preferredVendor === "openrouter" ? "OpenRouter" : "OpenAI";
+    const label = preferredVendor === "openrouter" ? "OpenRouter" : preferredVendor === "gemini" ? "Google Gemini" : "OpenAI";
     throw new Error(`Nenhuma chave do ${label} configurada. Adicione a chave em Configurações.`);
   }
 
