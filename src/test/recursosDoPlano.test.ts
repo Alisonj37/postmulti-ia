@@ -110,7 +110,7 @@ describe("a tranca vale nas três portas", () => {
   it("a lista do MCP sai filtrada pelo plano", () => {
     // Mostrar ferramenta trancada faria o assistente tentar, tomar erro, e
     // provavelmente tentar de novo de outro jeito.
-    expect(middleware).toContain("ferramentasDoPlano(env.PMIA_ACCOUNT_PLAN)");
+    expect(middleware).toContain("ferramentasDoPlano(env.PMIA_ACCOUNT_PLAN, env.HERMES_KEY_SCOPES, env.HERMES_KEY_CATEGORIES)");
   });
 
   it("o executor tranca ANTES de contar volume", () => {

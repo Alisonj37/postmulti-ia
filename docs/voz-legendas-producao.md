@@ -1,0 +1,34 @@
+# Voz e legendas: correção e publicação
+
+A narração do Studio agora tem estado próprio: habilitada, em geração, pronta, desatualizada ou com erro. Uma falha não pode mais ser anunciada como voz pronta. Trocar a voz inicia uma nova geração; editar o texto ou a duração invalida o áudio anterior. Respostas antigas são descartadas ao trocar de projeto ou gerar novamente.
+
+A exportação valida a narração solicitada no navegador e no endpoint antes de enfileirar o render. Áudio externo é uma escolha explícita e não recebe legendas inventadas. É possível desativar a narração e continuar usando música. Projetos antigos sem identificação de texto/voz precisam regenerar a narração ao abrir no Studio.
+
+As legendas do Motion preservam o relógio da fala. Marcação que termina depois do vídeo é recortada, sem adiantar as demais. Estilo de legenda e estado da voz são persistidos no projeto.
+
+O cliente do Edge espera a conclusão do áudio e das marcações, rejeita áudio parcial e tem prazo incluindo conexão. O adaptador respeita o fechamento de metadados de msedge-tts 2.0.7, que destrói esse stream após o término normal do áudio. A rota valida duração, marcações e bytes antes de gravar no R2. A exportação rejeita o resultado se as faixas solicitadas desaparecerem do MP4.
+
+## Verificações
+
+- Suíte completa: 205 arquivos e 2.655 testes aprovados.
+- Typecheck do aplicativo/Functions e do Worker; lint sem erros (avisos anteriores de Fast Refresh permanecem).
+- Build de produção e verificação de segredos no bundle.
+- Teste real de navegador: visibilidade das legendas, tempos originais, seek reverso, sandbox e vídeo decodificado.
+- Lockfiles do aplicativo e do Worker incluídos; os workflows usam instalação reproduzível.
+
+## Portão de publicação
+
+O deploy do Worker executa `HF_TEST_TTS=1 bash smoke/run.sh`: exige uma resposta real de voz com marcações antes de renderizar usando esse áudio. O preview também verifica `/tts` com a autenticação do Worker. Falhas do provedor bloqueiam a publicação.
+
+Na tentativa local de voz real, o Edge respondeu HTTP 403. Isso confirma uma recusa neste ambiente; não identifica o comportamento da instalação na Cloudflare. Não considerar o serviço de voz validado em produção até o preview retornar MP3 e marcações e o smoke do deploy passar.
+
+O teste local da imagem usa as mesmas versões do renderer/Chrome/GSAP, com certificado e download adaptados ao proxy do ambiente e sem instalar CUDA (renderização CPU). Essas adaptações locais não fazem parte do Dockerfile publicado.
+
+## Sequência de liberação
+
+1. Aplicar a branch de correção no preview do Pages e executar o workflow **Preview completo do HyperFrames** na mesma branch.
+2. Conferir o passo de voz real. Se houver HTTP 403, analisar os logs do renderer e a conectividade da Cloudflare com o Edge antes de promover.
+3. Gerar uma narração, trocar voz/texto/duração e verificar que a exportação exige áudio atualizado; testar a opção sem narração.
+4. Promover após o smoke com voz real e verificar um MP4 baixado com AAC e legendas visíveis nos tempos esperados.
+
+As correções adicionais de WordPress/Max Agent e os ajustes de testes existentes removem bloqueios encontrados no typecheck/lint da branch original, sem introduzir provedores pagos de voz.

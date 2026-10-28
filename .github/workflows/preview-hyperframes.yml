@@ -38,7 +38,7 @@ jobs:
           node-version: 22
 
       - name: Instalar dependências
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Conferir credenciais sem exibir valores
         run: |
@@ -74,6 +74,21 @@ jobs:
           done
           echo "Worker de preview não respondeu /health em 5 minutos." | tee -a "$GITHUB_STEP_SUMMARY"
           exit 1
+
+      - name: Validar voz real e marcações no Worker de preview
+        run: |
+          curl --fail-with-body --max-time 120 -sS -X POST "$PREVIEW_URL/tts" \
+            -H "content-type: application/json" \
+            -H "authorization: Bearer $HYPERFRAMES_SECRET" \
+            --data '{"text":"Olá! Este vídeo tem voz e legendas sincronizadas.","voice":"francisca"}' \
+            -o /tmp/preview-edge-tts.json
+          python3 - <<'PYTTS'
+          import json
+          voice = json.load(open("/tmp/preview-edge-tts.json"))
+          assert voice.get("audioBase64") and voice.get("seconds", 0) > 0, "Narração sem áudio válido"
+          assert voice.get("captions"), "Narração sem marcações de legenda"
+          print("Voz real e marcações validadas no preview.")
+          PYTTS
 
       - name: Gerar narração TTS e payload vertical de 10 segundos
         run: |

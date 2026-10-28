@@ -29,9 +29,9 @@ export async function saveSite(
     category: "account_connection",
     action: site.id ? "wp_site_updated" : "wp_site_connected",
     title: site.id
-      ? `Site WordPress atualizado: ${data.site?.label || site.label || site.url || "Site"}`
-      : `Site WordPress conectado: ${data.site?.label || site.label || site.url || "Site"}`,
-    detail: `URL: ${data.site?.url || site.url || ""} · Usuário: ${data.site?.username || site.username || "configurado"}`,
+      ? `Site WordPress atualizado: ${data.site?.label || site.label || site.baseUrl || "Site"}`
+      : `Site WordPress conectado: ${data.site?.label || site.label || site.baseUrl || "Site"}`,
+    detail: `URL: ${data.site?.baseUrl || site.baseUrl || ""} · Usuário: ${data.site?.username || site.username || "configurado"}`,
     status: data.warning ? "warning" : "success",
     actor: "user",
     platform: "WordPress",

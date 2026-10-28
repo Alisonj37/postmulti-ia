@@ -24,6 +24,9 @@ export default function MotionAudioControls({
   onFindMusic,
   findingMusic = false,
   musicCredit = "",
+  enabled = true,
+  onEnabledChange,
+  status,
 }: {
   text: string;
   voice: string;
@@ -46,6 +49,9 @@ export default function MotionAudioControls({
   onFindMusic?: () => void;
   findingMusic?: boolean;
   musicCredit?: string;
+  enabled?: boolean;
+  onEnabledChange?: (enabled: boolean) => void;
+  status?: string;
 }) {
   const { idioma } = useIdioma();
   const label = (pt: string, en: string) => (idioma === "en" ? en : pt);
@@ -68,7 +74,13 @@ export default function MotionAudioControls({
           {timedCaptionsCount > 0 ? ` · ${timedCaptionsCount} leg.` : ""}
         </span>
       </summary>
+      {onEnabledChange && <label className="mt-3 flex items-center gap-2 text-xs text-slate-300">
+        <input type="checkbox" checked={enabled} disabled={disabled} onChange={(e) => onEnabledChange(e.target.checked)} />
+        {label("Incluir narração e legendas", "Include narration and captions")}
+      </label>}
+      {status && <p role="status" className="mt-2 text-xs text-cyan-200">{status}</p>}
       <fieldset disabled={disabled || busy || findingMusic} className="mt-3 space-y-3 disabled:opacity-60">
+        <fieldset disabled={!enabled} className="space-y-3 disabled:opacity-60">
         <label className="block space-y-1 text-xs text-slate-300">
           <span className="font-medium">{label("Texto da narração e legendas", "Narration & captions script")}</span>
           <textarea
@@ -172,6 +184,7 @@ export default function MotionAudioControls({
           </p>
         )}
 
+        </fieldset>
         <div className="border-t border-slate-800/80 pt-2.5 space-y-2">
           <label className="block space-y-1 text-xs text-slate-300">
             <span>{label("Música de fundo (URL HTTPS)", "Background music (HTTPS URL)")}</span>
@@ -219,8 +232,8 @@ export default function MotionAudioControls({
         {(url || musicUrl) && (
           <p className="text-[11px] text-emerald-400">
             {label(
-              "O áudio e as legendas entram automaticamente na prévia e no render final, inclusive em um motion já criado.",
-              "Audio and captions are automatically included when saving and rendering, including existing motion.",
+              "O áudio pronto entra na prévia e na exportação. As legendas automáticas acompanham a voz gerada neste painel.",
+              "Ready audio is included in preview and export. Automatic captions accompany voice generated in this panel.",
             )}
           </p>
         )}

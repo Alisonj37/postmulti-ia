@@ -292,7 +292,7 @@ function buildCompactWorkersAiTools() {
               },
             ]),
         ),
-        ...(Array.isArray(t.inputSchema?.required) ? { required: t.inputSchema.required } : {}),
+        ...("required" in t.inputSchema && Array.isArray(t.inputSchema.required) ? { required: t.inputSchema.required } : {}),
       },
     },
   }));
@@ -632,9 +632,9 @@ async function getKey(env: Env, name: string): Promise<string | null> {
     }
   }
   if (env.CAN_INHERIT_OWNER_KEYS) {
-    if (name === "gemini" && env.GEMINI_API_KEY?.trim()) return env.GEMINI_API_KEY.trim();
-    if (name === "openai" && env.OPENAI_API_KEY?.trim()) return env.OPENAI_API_KEY.trim();
-    if (name === "openrouter" && env.OPENROUTER_API_KEY?.trim()) return env.OPENROUTER_API_KEY.trim();
+    const inherited = { gemini: env.GEMINI_API_KEY, openai: env.OPENAI_API_KEY, openrouter: env.OPENROUTER_API_KEY };
+    const key = inherited[name as keyof typeof inherited];
+    if (key?.trim()) return key.trim();
   }
   return null;
 }

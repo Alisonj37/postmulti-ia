@@ -132,3 +132,14 @@ describe("composição completa de motion", () => {
     expect(() => normalizeMotionRequest({ ...request, assets: [{ name: "Privado", url: "http://127.0.0.1/x", kind: "image" }] })).toThrow();
   });
 });
+
+
+it("preserva o relógio da fala e recorta apenas legendas que ultrapassam o vídeo", () => {
+  const html = '<html><body><script id="hf-audio-tracks" type="application/json">[]</script></body></html>';
+  const updated = updateMotionAudio(html, { durationSeconds: 10, narrationUrl: "https://cdn.example.com/voice.mp3",
+    timedCaptions: [{ texto: "Antes", inicio: 1, fim: 2 }, { texto: "Final", inicio: 8, fim: 12 }, { texto: "Fora", inicio: 13, fim: 14 }] });
+  expect(updated).toContain('data-start="1.000" data-end="2.000"');
+  expect(updated).toContain('data-start="8.000" data-end="10.000"');
+  expect(updated).not.toContain('>Fora<');
+  expect(updated).not.toContain('data-start="6.667"');
+});

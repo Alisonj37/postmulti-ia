@@ -1,3 +1,4 @@
+import { narrationResultError } from "../../cf-shared/narration";
 // Narração do vídeo, pelo Edge, sem chave e sem API paga.
 //
 // O CAMINHO, E POR QUE ELE É ASSIM:
@@ -122,6 +123,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     return json({ error: `O texto tem ${textoOriginal.length} caracteres; o limite é ${MAX_CARACTERES}.` }, 400);
   }
   const voz = String(corpo.voice || "francisca");
+  if (!VOZES.some((item) => item.id === voz)) return json({ error: "Escolha uma voz válida." }, 400);
   const alvo = Number(corpo.targetSeconds);
   const temAlvo = Number.isFinite(alvo) && alvo >= 1;
 
@@ -147,7 +149,13 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       const detalhe = await resposta.text().catch(() => "");
       return json({ error: `A narração falhou (${resposta.status}): ${detalhe.slice(0, 300)}` }, 502);
     }
-    return (await resposta.json()) as Resultado;
+    try {
+      const result = (await resposta.json()) as Resultado;
+      const problem = narrationResultError(result);
+      return problem ? json({ error: problem }, 502) : result;
+    } catch {
+      return json({ error: "O renderer devolveu uma resposta de voz inválida." }, 502);
+    }
   };
 
   // ── O TEMPO ESCOLHIDO É A LEI ─────────────────────────────────────────
@@ -195,12 +203,17 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     }
   }
 
+  const validationError = narrationResultError(dados, temAlvo ? alvo : undefined);
+  if (validationError) return json({ error: validationError }, 502);
   if (!dados.audioBase64) return json({ error: "O renderer devolveu narração sem áudio." }, 502);
   if (!env.PMIA_MEDIA) {
     return json({ error: "O bucket de mídia não está ligado; não tenho onde guardar a narração." }, 503);
   }
 
-  const bytes = bytesDeBase64(dados.audioBase64);
+  let bytes: Uint8Array;
+  try { bytes = bytesDeBase64(dados.audioBase64); }
+  catch { return json({ error: "O renderer devolveu áudio corrompido." }, 502); }
+  if (bytes.byteLength === 0) return json({ error: "O renderer devolveu áudio vazio." }, 502);
   const tenantPath = tenantId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 100) || "owner";
   const chave = `hyperframes/tenants/${tenantPath}/narracao/${crypto.randomUUID()}.mp3`;
   try {

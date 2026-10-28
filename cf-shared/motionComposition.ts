@@ -480,8 +480,7 @@ function buildCaptionsOverlay(
     .slice(0, 120);
   if (validCues.length === 0) return null;
 
-  const maxCueEnd = validCues.reduce((max, c) => Math.max(max, c.end), 0);
-  const timeScale = maxCueEnd > durationSeconds + 0.15 && maxCueEnd > 0 ? durationSeconds / maxCueEnd : 1;
+  // Preserve the speech clock. Only clip cues to the visible video interval.
 
   const badgeStyles: Record<Exclude<MotionCaptionStyle, "none">, string> = {
     capcut: "background:rgba(10,14,23,0.9);color:#fde047;border:2px solid rgba(250,204,21,0.65);box-shadow:0 12px 32px rgba(0,0,0,0.7);text-shadow:0 2px 6px rgba(0,0,0,0.92);font-weight:900;letter-spacing:0.01em;",
@@ -492,11 +491,10 @@ function buildCaptionsOverlay(
   const chosenStyle = badgeStyles[style] || badgeStyles.capcut;
 
   const itemsHtml = validCues
+    .filter((cue) => cue.start < durationSeconds && cue.end > 0)
     .map((cue, idx) => {
-      const scaledStart = cue.start * timeScale;
-      const scaledEnd = cue.end * timeScale;
-      const start = Math.max(0, Math.min(durationSeconds - 0.05, scaledStart));
-      const end = Math.max(start + 0.05, Math.min(durationSeconds, scaledEnd));
+      const start = Math.max(0, cue.start);
+      const end = Math.min(durationSeconds, cue.end);
       return `<div class="hf-cap-cue" data-idx="${idx}" data-start="${start.toFixed(3)}" data-end="${end.toFixed(3)}" style="position:absolute;left:6%;right:6%;bottom:8.5%;display:flex;justify-content:center;pointer-events:none;opacity:0;z-index:50"><div style="max-width:92%;padding:14px 26px;border-radius:18px;font-size:38px;line-height:1.22;text-align:center;overflow-wrap:break-word;word-break:break-word;box-sizing:border-box;${chosenStyle}">${escape(cue.text)}</div></div>`;
     })
     .join("");

@@ -39,6 +39,7 @@ import {
 } from "../../../cf-shared/hyperframes";
 import { renderIdentity } from "../../../cf-shared/hyperframes";
 import { timingSafeEqual } from "../../../cf-shared/session";
+import { studioNarrationPreflight } from "../../../cf-shared/studioNarrationPreflight";
 
 interface Env extends AcessoEnv {
   APP_PASSWORD?: string;
@@ -260,6 +261,8 @@ export const onRequest = async (context: {
 
     // ── Pedir renderização.
     if (request.method === "POST" && acao === "render") {
+      const narrationProblem = studioNarrationPreflight(projeto.files, projeto.html);
+      if (narrationProblem) return json({ error: narrationProblem }, 409);
       if (!projeto.html.trim()) {
         return json({ error: "Este projeto ainda não tem composição — escreva o conteúdo antes de renderizar." }, 400);
       }
