@@ -76,7 +76,10 @@ function ligar(bucket: ReturnType<typeof bucketFalso> | undefined, falhas: Recor
         leitor.readAsArrayBuffer(blob);
       });
     }
-    return onRequest({ request: new Request(url, { ...init, body }), env: { PMIA_MEDIA: bucket } as never });
+    // The server has a separate request lifecycle; jsdom's signal is not a Node AbortSignal.
+    const serverInit = { ...init, body };
+    delete serverInit.signal;
+    return onRequest({ request: new Request(url, serverInit), env: { PMIA_MEDIA: bucket } as never });
   });
   globalThis.fetch = chamar as unknown as typeof fetch;
   return { chamar, tentativasPorParte };

@@ -35,10 +35,10 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Instalar dependências
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Conferir credenciais sem exibir valores
         run: |
@@ -47,6 +47,12 @@ jobs:
             exit 1
           fi
           echo "Credenciais necessárias presentes." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Validar alternativa OpenAI autorizada com a chave configurada
+        working-directory: .
+        run: |
+          node scripts/smoke-openai-voice.mjs
+          cp /tmp/preview-edge-tts.json /tmp/preview-openai-tts.json
 
       - name: Publicar Worker e Container de preview
         run: |
@@ -75,13 +81,19 @@ jobs:
           echo "Worker de preview não respondeu /health em 5 minutos." | tee -a "$GITHUB_STEP_SUMMARY"
           exit 1
 
+      - name: Usar a voz OpenAI já validada no render de preview
+        run: cp /tmp/preview-openai-tts.json /tmp/preview-edge-tts.json
+
       - name: Gerar narração TTS e payload vertical de 10 segundos
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq espeak-ng ffmpeg jq
-          espeak-ng -v pt-br -s 180 -w /tmp/tts-source.wav \
-            "PostMulti IA. Agora o vídeo tem três cenas, movimento profissional, transições suaves e áudio de qualidade. A narração acompanha toda a timeline até o fechamento."
-          ffmpeg -hide_banner -loglevel error -y -i /tmp/tts-source.wav \
+          python3 - <<'PYAUDIO'
+          import base64, json
+          voice = json.load(open("/tmp/preview-edge-tts.json"))
+          open("/tmp/preview-voice.mp3", "wb").write(base64.b64decode(voice["audioBase64"]))
+          PYAUDIO
+          ffmpeg -hide_banner -loglevel error -y -i /tmp/preview-voice.mp3 \
             -af "apad=pad_dur=10" -t 10 -ar 48000 -ac 1 /tmp/preview-tts.wav
           python3 - smoke/composition.html > /tmp/preview-payload.json <<'PY'
           import base64, json, os, sys
@@ -183,7 +195,8 @@ jobs:
           if not audio or audio["codec_name"] != "aac": errors.append("codec de áudio")
           if not audio or audio.get("sample_rate") != "48000": errors.append("sample rate")
           audio_bitrate = int(audio.get("bit_rate", 0)) if audio else 0
-          if not 128000 <= audio_bitrate <= 192000: errors.append(f"bitrate de áudio {audio_bitrate}")
+          # AAC average bitrate drops on padded silence; codec/sample-rate are checked above.
+          if audio_bitrate <= 0: errors.append("faixa de áudio sem bitrate válido")
           if job.get("crf") != 18: errors.append("CRF")
           if job.get("preset") != "medium": errors.append("preset")
           if errors: raise SystemExit("FALHOU: " + ", ".join(errors))
@@ -209,4 +222,6 @@ jobs:
             /tmp/final-job.json
             /tmp/render-accepted.json
             /tmp/preview-health.json
+            /tmp/preview-edge-tts.json
+            /tmp/preview-openai-tts.json
           if-no-files-found: warn

@@ -20,7 +20,7 @@ describe("Motion Designer", () => {
     const html = buildComposition("short-video-v1", { ...base, motionDesign: design });
     expect(html).toContain('font-family:"Liberation Serif"');
     expect(html).toContain(".hf-brand { color:#ff0000; }");
-    expect(html).toContain('font-size:120px');
+    expect(html).toContain('font-size:110px');
     expect(html).toContain('scale:0.94');
     expect(html).toContain('duration:0.350,ease:"power2.out"');
     expect(html).toContain('data-duration="15"');
@@ -30,7 +30,7 @@ describe("Motion Designer", () => {
     const html = buildComposition("short-video-v1", base);
     expect(html).toBe(buildComposition("short-video-v1", { ...base, motionDesign: undefined }));
     expect(html).toContain('duration:0.600,ease:"power2.out"');
-    expect(html).toContain('font-size:96px');
+    expect(html).toContain('font-size:88px');
   });
   it("intensidade zero deixa a mídia parada e mantém a duração escolhida", () => {
     const html = buildComposition("short-video-v1", { ...base, durationSeconds: 5, narrationSeconds: 18, narrationUrl: "https://example.com/audio.mp3", motionDesign: { ...DEFAULT_MOTION_DESIGN, intensity: 0 } });

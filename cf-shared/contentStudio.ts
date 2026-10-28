@@ -585,6 +585,7 @@ export function sanitizeArticleBodyHtml(html: string): string {
     .replace(/(?:[\s/]+)on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
     .replace(/(?:[\s/]+)srcdoc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
     .replace(
+      // eslint-disable-next-line no-control-regex -- Reject control characters before executable URL schemes.
       /(?:[\s/]+)(href|src|xlink:href|action|formaction)\s*=\s*(?:"[\s\x00-\x20]*(?:javascript|vbscript|data)\s*:[^"]*"|'[\s\x00-\x20]*(?:javascript|vbscript|data)\s*:[^']*'|[\s\x00-\x20]*(?:javascript|vbscript|data)\s*:[^\s>]*)/gi,
       ' $1="#"',
     );
@@ -619,6 +620,7 @@ export function sanitizePreviewHtml(html: string): string {
     .replace(/(?:[\s/]+)on[a-z0-9_-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
     .replace(/(?:[\s/]+)srcdoc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
     .replace(
+      // eslint-disable-next-line no-control-regex -- Reject control characters before executable URL schemes.
       /(?:[\s/]+)(href|src|xlink:href|action|formaction)\s*=\s*(?:"[\s\x00-\x20]*(?:javascript|vbscript|data)\s*:[^"]*"|'[\s\x00-\x20]*(?:javascript|vbscript|data)\s*:[^']*'|[\s\x00-\x20]*(?:javascript|vbscript|data)\s*:[^\s>]*)/gi,
       ' $1="#"',
     );

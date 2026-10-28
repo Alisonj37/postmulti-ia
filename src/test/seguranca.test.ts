@@ -1,6 +1,6 @@
-import { describe, it, expect, vi, afterEach } from "vitest";
-import { readFileSync, existsSync } from "node:fs";
 import { execSync } from "node:child_process";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { requireSession, loginRequired, signSession } from "../../cf-shared/session";
 import { onRequest as fetchVideo } from "../../functions/api/fetch-video";
 import { onRequest as whisperTranscribe } from "../../functions/api/whisper-transcribe";
@@ -89,14 +89,9 @@ describe("nenhuma chave nasce dentro do pacote do navegador", () => {
   it("nenhum serviço do cliente pede chave por VITE_", () => {
     // Acesso por colchete é o perigoso: significa nome de variável vindo de
     // dado, que o verificador de pacote não consegue prever.
-    const arquivos = execSync(
-      // src/test fica de fora: este próprio arquivo cita o padrão que procura.
-      "grep -rl 'import.meta.env\\[' src/ --include=*.ts --include=*.tsx --exclude-dir=test || true",
-      { encoding: "utf-8" },
-    )
-      .trim()
-      .split("\n")
-      .filter(Boolean)
+    const arquivos = readdirSync("src", { recursive: true }).map(String)
+      .filter((caminho) => /\.tsx?$/.test(caminho) && !caminho.startsWith("test/"))
+      .map((caminho) => `src/${caminho}`)
       .filter((caminho) => semComentarios(caminho).includes("import.meta.env["));
     expect(arquivos, `arquivos lendo env dinamicamente: ${arquivos.join(", ")}`).toEqual([]);
   });

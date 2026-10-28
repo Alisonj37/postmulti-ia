@@ -14,6 +14,14 @@ export function buildHyperframesPreview(composition: string): string {
   // must not stay on their first frame while the GSAP graphics move around them.
   var videos = Array.from(document.querySelectorAll("video"));
   var audioItems = [];
+  var audioWarningSent = false;
+  var audioWarning = function (error) {
+    if (audioWarningSent) return;
+    audioWarningSent = true;
+    send({type:"hyperframes:audio-error",message:error && error.name === "NotAllowedError"
+      ? "O navegador bloqueou o som automático. Use Ouvir narração no painel de áudio."
+      : "Não foi possível reproduzir uma faixa de áudio na prévia. Confira o áudio no painel antes de exportar."});
+  };
   try {
     var tracksEl = document.getElementById("hf-audio-tracks");
     var parsedTracks = tracksEl && tracksEl.textContent ? JSON.parse(tracksEl.textContent) : [];
@@ -24,6 +32,7 @@ export function buildHyperframesPreview(composition: string): string {
         a.src = t.src;
         a.preload = "auto";
         a.loop = Boolean(t.loop);
+        a.addEventListener("error", audioWarning);
         a.volume = Math.max(0, Math.min(1, Number.isFinite(Number(t.volume)) ? Number(t.volume) : 1));
         audioItems.push({
           el: a,
@@ -69,7 +78,9 @@ export function buildHyperframesPreview(composition: string): string {
       if (!active || timeline.paused()) {
         if (!audio.paused) audio.pause();
       } else if (audio.paused) {
-        audio.play().catch(function () {});
+        audio.play().then(function () {
+          if (audioWarningSent) { audioWarningSent = false; send({type:"hyperframes:audio-ready"}); }
+        }).catch(audioWarning);
       }
     });
   };

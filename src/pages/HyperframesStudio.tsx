@@ -1,3 +1,4 @@
+import { useStudioNarration } from "@/hooks/useStudioNarration";
 // HyperFrames Studio — vídeo a partir de template, renderizado no servidor.
 //
 // Entra AO LADO do editor de vídeo, nunca no lugar dele: o editor funciona
@@ -97,9 +98,7 @@ import {
   CLIMAS_MUSICA,
   VOZES_NARRACAO,
   findFreeMusic,
-  generateNarration,
   generateVideoScript,
-  type TimedCaption,
   findFreeSceneAssets,
   generateBytePlusMedia,
   getBytePlusMediaStatus,
@@ -179,14 +178,9 @@ export default function HyperframesStudio() {
   const [elenco, setElenco] = useState<Elenco>(ELENCO_VAZIO);
   const [transition, setTransition] = useState<TransitionKind>("crossfade");
   const [logoUrl, setLogoUrl] = useState("");
-  const [narrationUrl, setNarrationUrl] = useState("");
-  // Duração medida pelo TTS, não estimada pelo tamanho do texto.
-  const [narrationSeconds, setNarrationSeconds] = useState(0);
   const [musicUrl, setMusicUrl] = useState("");
   const [climaMusica, setClimaMusica] = useState("calmo");
   const [voz, setVoz] = useState("francisca");
-  const [narrando, setNarrando] = useState(false);
-  const [legendasCronometradas, setLegendasCronometradas] = useState<TimedCaption[]>([]);
   const [motionCaptionStyle, setMotionCaptionStyle] = useState<MotionCaptionStyle>("capcut");
   const [creditoMusica, setCreditoMusica] = useState("");
   const [buscandoMusica, setBuscandoMusica] = useState(false);
@@ -221,6 +215,7 @@ export default function HyperframesStudio() {
   const [motionDraft, setMotionDraft] = useState<MotionPromptDraft>({ prompt: "", provider: "openai", model: "", assets: [] });
   const [previousMotion, setPreviousMotion] = useState<{ html: string; editing: boolean; files: Record<string, string>; title: string; aspectRatio: AspectRatio; duration: number } | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [previewAudioError, setPreviewAudioError] = useState<string | null>(null);
   const [previewMarkup, setPreviewMarkup] = useState("");
   const [previewTime, setPreviewTime] = useState(0);
   const [previewDuration, setPreviewDuration] = useState(0);
@@ -241,6 +236,17 @@ export default function HyperframesStudio() {
   const bytePlusCancelRef = useRef(false);
   const bytePlusResumeRef = useRef(new Set<string>());
   const projectEpochRef = useRef(0);
+  const narration = useStudioNarration(script.trim() || [title, subtitle].filter(Boolean).join(". "), voz, duracao, projectEpochRef);
+  const { generate: generateStudioNarration, restore: restoreNarration } = narration;
+  const narrationUrl = narration.result?.url || "";
+  const narrationSeconds = narration.result?.seconds || 0;
+  const legendasCronometradas = useMemo(() => narration.result?.captions || [], [narration.result]);
+  const narrando = narration.busy;
+  const narrationStatus = !narration.enabled ? "Vídeo sem narração."
+    : narrando ? "Gerando voz e legendas…"
+    : narration.error || (narration.needsUpdate ? "O texto, a voz ou a duração mudou. Gere a narração novamente."
+    : narration.ready ? (narration.source === "external" ? "Áudio externo pronto. Sem legendas automáticas." : narration.result?.provider === "openai" ? "Voz e legendas prontas pela OpenAI (cobrança na chave configurada)." : "Voz e legendas prontas.")
+    : "Gere a voz e as legendas antes de exportar, ou desative a narração.");
 
   const formato = FORMATOS[aspectRatio];
   // A linha do tempo aceita no máximo dez cenas. Para 60 segundos, o padrão
@@ -349,12 +355,12 @@ export default function HyperframesStudio() {
   );
 
   const studioSnapshot = useMemo(() => ({
-    version: 1, sourceEditing, motionDesign, motionDraft, templateId, aspectRatio, duracao, script, scriptTopic, scriptProvider, researchScript,
+    version: 1, narrationState: narration.saved, motionCaptionStyle, sourceEditing, motionDesign, motionDraft, templateId, aspectRatio, duracao, script, scriptTopic, scriptProvider, researchScript,
     title, subtitle, brand, cta, imageUrl, mediaType, mediaFit, layout, motion, transition, logoUrl,
     narrationUrl, narrationSeconds, musicUrl, climaMusica, voz, legendasCronometradas, captions, scenes,
     duracaoPorCena, modeloImagem, modeloVideo, cinema, elenco,
   }), [
-    sourceEditing, motionDesign, motionDraft, templateId, aspectRatio, duracao, script, scriptTopic, scriptProvider, researchScript, title, subtitle,
+    narration.saved, motionCaptionStyle, sourceEditing, motionDesign, motionDraft, templateId, aspectRatio, duracao, script, scriptTopic, scriptProvider, researchScript, title, subtitle,
     brand, cta, imageUrl, mediaType, mediaFit, layout, motion, transition, logoUrl, narrationUrl,
     narrationSeconds, musicUrl, climaMusica, voz, legendasCronometradas, captions, scenes, duracaoPorCena,
     modeloImagem, modeloVideo, cinema, elenco,
@@ -424,26 +430,18 @@ export default function HyperframesStudio() {
       setScript(spokenText);
     }
 
-    const needsNarrationSync =
-      Boolean(spokenText) &&
-      (!narrationUrl.trim() || narrationSeconds > result.durationSeconds + 0.05 || legendasCronometradas.length === 0);
-    if (narrationSeconds > result.durationSeconds + 0.05) {
-      setNarrationSeconds(0);
-    }
     const epoch = projectEpochRef.current;
-    if (needsNarrationSync) {
-      setNarrando(true);
-      void generateNarration(spokenText, voz, result.durationSeconds)
+    if (narration.enabled) {
+      void generateStudioNarration(spokenText, voz, result.durationSeconds)
         .then((r) => {
           if (projectEpochRef.current !== epoch) return;
-          setNarrationUrl(r.url);
-          setNarrationSeconds(r.seconds);
-          setLegendasCronometradas(r.captions || []);
-          if (r.trimmed && r.textUsed) setScript(r.textUsed);
+          if (r.textUsed) setScript(r.textUsed);
+          toast.success("Voz e legendas do Motion prontas.");
         })
-        .catch(() => undefined)
-        .finally(() => {
-          if (projectEpochRef.current === epoch) setNarrando(false);
+        .catch((error) => {
+          if (projectEpochRef.current === epoch && error?.name !== "AbortError") {
+            toast.error(error instanceof Error ? error.message : "Não foi possível gerar a voz do Motion.");
+          }
         });
     }
     if (!musicUrl.trim()) {
@@ -463,7 +461,7 @@ export default function HyperframesStudio() {
     }
 
     setMotionDraft((prev) => ({ ...prev, prompt: "" }));
-    toast.success("Motion Designer Graphic gerado com voz, legenda e trilha sincronizadas! Confira na prévia ao vivo.");
+    toast.success("Composição do Motion pronta. Acompanhe a geração da voz no painel de áudio.");
   };
   const undoGeneratedMotion = () => {
     if (!previousMotion) return;
@@ -474,7 +472,7 @@ export default function HyperframesStudio() {
 
   useEffect(() => {
     const timer = window.setTimeout(() => setPreviewMarkup(htmlForPreview), sourceEditing ? 250 : 0);
-    setPreviewError(null);
+    setPreviewError(null); setPreviewAudioError(null);
     return () => window.clearTimeout(timer);
   }, [htmlForPreview, sourceEditing]);
 
@@ -487,6 +485,8 @@ export default function HyperframesStudio() {
         setPreviewTime(0);
       }
       if (data?.type === "hyperframes:error") setPreviewError(String((data as { message?: unknown }).message || "Não foi possível carregar a animação.").slice(0, 300));
+      if (data?.type === "hyperframes:audio-error") setPreviewAudioError(String((data as { message?: unknown }).message || "Não foi possível ouvir o áudio na prévia.").slice(0, 300));
+      if (data?.type === "hyperframes:audio-ready") setPreviewAudioError(null);
       if (data?.type === "hyperframes:time" && typeof data.seconds === "number" && Number.isFinite(data.seconds)) {
         setPreviewTime(Math.max(0, data.seconds));
       }
@@ -634,12 +634,11 @@ export default function HyperframesStudio() {
     if (typeof value.motion === "string") setMotion(value.motion as MotionEffect);
     if (typeof value.transition === "string") setTransition(value.transition as TransitionKind);
     if (typeof value.logoUrl === "string") setLogoUrl(value.logoUrl);
-    if (typeof value.narrationUrl === "string") setNarrationUrl(value.narrationUrl);
-    if (typeof value.narrationSeconds === "number") setNarrationSeconds(value.narrationSeconds);
+    restoreNarration(value);
     if (typeof value.musicUrl === "string") setMusicUrl(value.musicUrl);
     if (typeof value.climaMusica === "string") setClimaMusica(value.climaMusica);
     if (typeof value.voz === "string") setVoz(value.voz);
-    if (Array.isArray(value.legendasCronometradas)) setLegendasCronometradas(value.legendasCronometradas as TimedCaption[]);
+    setMotionCaptionStyle(["capcut", "cinema", "neon", "minimal", "none"].includes(String(value.motionCaptionStyle)) ? value.motionCaptionStyle as MotionCaptionStyle : "capcut");
     if (typeof value.captions === "string") setCaptions(value.captions);
     if (Array.isArray(value.scenes)) setScenes(value.scenes as StudioScene[]);
     if (typeof value.duracaoPorCena === "number") setDuracaoPorCena(value.duracaoPorCena);
@@ -648,10 +647,12 @@ export default function HyperframesStudio() {
     if (value.cinema && typeof value.cinema === "object") setCinema(value.cinema as EscolhaDeCinema);
     if (value.elenco && typeof value.elenco === "object") setElenco(value.elenco as Elenco);
     if (typeof value.sourceEditing === "boolean") setSourceEditing(value.sourceEditing);
-  }, [setScenes]);
+  }, [setScenes, restoreNarration]);
 
   const carregarProjeto = useCallback(async (id: string) => {
     const epoch = ++projectEpochRef.current;
+    restoreNarration();
+    setTurboRunning(false); setTurboStepLabel("");
     setLoadingProject(true);
     try {
       const { project } = await getProject(id);
@@ -680,7 +681,7 @@ export default function HyperframesStudio() {
     } finally {
       if (epoch === projectEpochRef.current) setLoadingProject(false);
     }
-  }, [aplicarSnapshot, t]);
+  }, [aplicarSnapshot, restoreNarration, t]);
 
   const salvarProjeto = useCallback(async (silencioso = false) => {
     const epoch = projectEpochRef.current;
@@ -772,41 +773,26 @@ export default function HyperframesStudio() {
     [formato, updateScene, scenes, script],
   );
 
-  const gerarNarracao = useCallback(async (targetSeconds = duracao) => {
+  const gerarNarracao = useCallback(async (targetSeconds = duracao, voice = voz) => {
     const epoch = projectEpochRef.current;
-    // O TEXTO DA NARRAÇÃO É O ROTEIRO, e não o título: é o roteiro que tem
-    // frase inteira para ser lida. Sem ele não há o que falar.
-    const texto = (script || [title, subtitle].filter(Boolean).join(". ")).trim();
-    if (!texto) {
-      toast.error(t("hf.erro.roteiroAntesNarracao"));
-      return;
-    }
-    setNarrando(true);
+    const texto = (script.trim() || [title, subtitle].filter(Boolean).join(". ")).trim();
+    if (!texto) { toast.error(t("hf.erro.roteiroAntesNarracao")); return; }
     try {
-      // O TEMPO ESCOLHIDO É A LEI: a narração é encaixada em `duracao`. Se o
-      // roteiro não couber, o servidor corta e devolve o texto que foi falado,
-      // e é ele que vira o roteiro — assim legenda, voz e texto batem.
-      const r = await generateNarration(texto, voz, targetSeconds);
-      if (projectEpochRef.current !== epoch) return;
-      setNarrationUrl(r.url);
-      setNarrationSeconds(r.seconds);
-      setLegendasCronometradas(r.captions || []);
-      if (r.trimmed && r.textUsed) {
-        setScript(r.textUsed);
-        toast.success(
-          `Narração pronta em ${r.seconds.toFixed(1)}s para um vídeo de ${targetSeconds}s. O roteiro foi encurtado de ${r.wordsOriginal} para ${r.wordsUsed} palavras para caber no tempo escolhido.`,
-        );
-      } else {
-        toast.success(
-          `Narração pronta: ${r.seconds.toFixed(1)}s para um vídeo de ${targetSeconds}s, com ${r.captions?.length || 0} legendas sincronizadas.`,
-        );
-      }
+      const r = await generateStudioNarration(texto, voice, targetSeconds);
+      if (epoch !== projectEpochRef.current) return;
+      if (r.textUsed) setScript(r.textUsed);
+      toast.success(`Narração pronta: ${r.seconds.toFixed(1)}s, com ${r.captions.length} legendas sincronizadas.${r.trimmed ? " O roteiro foi encurtado para caber no vídeo." : ""}`);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : t("hf.erroNarracao"));
-    } finally {
-      setNarrando(false);
+      if (epoch === projectEpochRef.current && !(error instanceof Error && error.name === "AbortError")) {
+        toast.error(error instanceof Error ? error.message : t("hf.erroNarracao"));
+      }
     }
-  }, [script, title, subtitle, voz, duracao, t]);
+  }, [script, title, subtitle, voz, duracao, generateStudioNarration, t]);
+
+  const escolherVoz = (voice: string) => {
+    setVoz(voice);
+    void gerarNarracao(duracao, voice);
+  };
 
   const buscarTrilha = useCallback(async () => {
     setBuscandoMusica(true);
@@ -963,6 +949,7 @@ export default function HyperframesStudio() {
       toast.error(t("hf.faltaTema"));
       return;
     }
+    const epoch = projectEpochRef.current;
     setTurboRunning(true);
     setJob(null);
     setSourceEditing(false);
@@ -979,6 +966,7 @@ export default function HyperframesStudio() {
             provider: scriptProvider,
             research: researchScript,
           });
+          if (epoch !== projectEpochRef.current) return;
           currentScript = generated.script;
           currentTitle = generated.title || currentTitle;
           setScript(currentScript);
@@ -986,6 +974,7 @@ export default function HyperframesStudio() {
           setScriptSourceCount(generated.sources.length);
           setActivePresetId(null);
         } catch {
+          if (epoch !== projectEpochRef.current) return;
           if (!currentScript) {
             currentScript = `${scriptTopic.trim()}. Confira os principais destaques e acompanhe nosso perfil para mais conteúdos.`;
             setScript(currentScript);
@@ -1013,7 +1002,7 @@ export default function HyperframesStudio() {
 
       setTurboStepLabel("2/3 Gerando voz, trilha e cenas...");
       const [narrationRes, musicRes, assetsRes] = await Promise.allSettled([
-        generateNarration(currentScript, voz, duracao),
+        narration.enabled ? generateStudioNarration(currentScript, voz, duracao) : Promise.resolve(null),
         findFreeMusic(climaMusica, duracao),
         planned.length > 0
           ? findFreeSceneAssets(
@@ -1027,13 +1016,9 @@ export default function HyperframesStudio() {
           : Promise.resolve({ assets: [] }),
       ]);
 
-      if (narrationRes.status === "fulfilled") {
-        const r = narrationRes.value;
-        setNarrationUrl(r.url);
-        setNarrationSeconds(r.seconds);
-        setLegendasCronometradas(r.captions || []);
-        if (r.trimmed && r.textUsed) setScript(r.textUsed);
-      }
+      if (epoch !== projectEpochRef.current) return;
+      if (narrationRes.status === "rejected") throw narrationRes.reason;
+      if (narrationRes.value?.textUsed) setScript(narrationRes.value.textUsed);
 
       if (musicRes.status === "fulfilled") {
         const faixa = musicRes.value;
@@ -1058,14 +1043,16 @@ export default function HyperframesStudio() {
         setScenes(ready);
       }
 
-      setTurboStepLabel("3/3 Salvando composição...");
-      await salvarProjeto(true).catch(() => undefined);
-      toast.success("Vídeo completo montado com roteiro, cenas, voz e trilha! Confira na prévia ao vivo.");
+      setTurboStepLabel("3/3 Composição pronta");
+      // Export/save uses the next committed state, including the returned narration.
+      toast.success(narration.enabled ? "Composição montada com voz e legendas. Confira a prévia e exporte o vídeo." : "Composição montada sem narração. Confira a prévia.");
+      if (musicRes.status === "rejected") toast.warning("A trilha não pôde ser gerada. Você pode tentar novamente no painel de áudio.");
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Não foi possível concluir a montagem expressa.");
+      if (epoch === projectEpochRef.current && !(error instanceof Error && error.name === "AbortError")) {
+        toast.error(error instanceof Error ? error.message : "Não foi possível concluir a montagem expressa.");
+      }
     } finally {
-      setTurboRunning(false);
-      setTurboStepLabel("");
+      if (epoch === projectEpochRef.current) { setTurboRunning(false); setTurboStepLabel(""); }
     }
   }, [
     scriptTopic,
@@ -1082,7 +1069,8 @@ export default function HyperframesStudio() {
     climaMusica,
     formato,
     setScenes,
-    salvarProjeto,
+    narration.enabled,
+    generateStudioNarration,
     t,
   ]);
 
@@ -1160,7 +1148,7 @@ export default function HyperframesStudio() {
     } finally {
       setGerandoVideoUnico(false);
     }
-  }, [script, duracao, brand, cta, aspectRatio, modeloVideo, elenco, imageUrl, t]);
+  }, [script, title, duracao, brand, cta, aspectRatio, modeloVideo, elenco, imageUrl, t]);
 
   const montarCenasBytePlus = useCallback(
     async (kind: "image" | "video") => {
@@ -1510,6 +1498,16 @@ export default function HyperframesStudio() {
 
   const renderizar = useCallback(
     async (quality: RenderQuality) => {
+      if (narrando || turboRunning || loadingProject || enviando) {
+        toast.error("Aguarde a geração e o carregamento do projeto antes de exportar.");
+        return;
+      }
+      if ((!sourceEditing || projectFiles[MOTION_COMPOSITION_FILE]) && narration.enabled && !narration.ready) {
+        toast.error(narrationStatus);
+        setAudioOpen(true);
+        return;
+      }
+      const epoch = projectEpochRef.current;
       setEnviando(true);
       try {
         if (quality === "high") {
@@ -1521,11 +1519,14 @@ export default function HyperframesStudio() {
             return;
           }
         }
+        if (epoch !== projectEpochRef.current) return;
         setJob(null);
         // Salva composição e estado editável antes de renderizar.
         const project = await salvarProjeto(true);
 
+        if (epoch !== projectEpochRef.current) return;
         const r = await requestRender(project.id, quality);
+        if (epoch !== projectEpochRef.current) return;
         if (r.reaproveitado) {
           toast.info(t("hf.jaEmAndamento"));
         }
@@ -1538,7 +1539,7 @@ export default function HyperframesStudio() {
         setEnviando(false);
       }
     },
-    [salvarProjeto, t],
+    [salvarProjeto, t, narrando, turboRunning, loadingProject, enviando, sourceEditing, projectFiles, narration.enabled, narration.ready, narrationStatus],
   );
 
   if (desligado) {
@@ -1585,6 +1586,8 @@ export default function HyperframesStudio() {
               onValueChange={(value) => {
                 if (value === "new") {
                   projectEpochRef.current++;
+                  restoreNarration();
+                  setTurboRunning(false); setTurboStepLabel("");
                   setProjectId(null);
                   setJob(null);
                   setMotionDesign(null);
@@ -1645,10 +1648,11 @@ export default function HyperframesStudio() {
               renderingVideo={enviando || rodando}
               audioControls={(!sourceEditing || Boolean(projectFiles[MOTION_COMPOSITION_FILE])) && <MotionAudioControls
                 text={script} voice={voz} url={narrationUrl} musicUrl={musicUrl} seconds={narrationSeconds}
-                duration={motionDraft.durationSeconds || duracao} busy={narrando} disabled={loadingProject || enviando || rodando}
-                onTextChange={setScript} onVoiceChange={setVoz}
-                onUrlChange={(url) => { setNarrationUrl(url); setNarrationSeconds(0); }} onMusicChange={setMusicUrl}
-                onGenerate={() => void gerarNarracao(motionDraft.durationSeconds || duracao)}
+                duration={duracao} busy={narrando} disabled={loadingProject || enviando || rodando}
+                enabled={narration.enabled} onEnabledChange={narration.setEnabled} status={narrationStatus}
+                onTextChange={setScript} onVoiceChange={escolherVoz}
+                onUrlChange={narration.setExternalUrl} onMusicChange={setMusicUrl}
+                onGenerate={() => void gerarNarracao()}
                 timedCaptionsCount={legendasCronometradas.length}
                 captionStyle={motionCaptionStyle}
                 onCaptionStyleChange={setMotionCaptionStyle}
@@ -2436,14 +2440,21 @@ export default function HyperframesStudio() {
               <div className="border-t border-border px-4 pb-4">
           <div className="space-y-3 pt-3">
             <div className="space-y-2">
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={narration.enabled} disabled={enviando || rodando} onChange={(e) => narration.setEnabled(e.target.checked)} />
+                Incluir narração e legendas
+              </label>
+              <p role="status" className="text-xs">{narrationStatus}</p>
+              <p className="text-xs text-muted-foreground">A OpenAI configurada gera a voz e sincroniza as legendas, com cobrança de API. Vozes de IA: Francisca → Nova; Antônio → Onyx; Thalita → Shimmer.</p>
               <Label htmlFor="hf-narration">{t("hf.narracao")}</Label>
-              <Input id="hf-narration" value={narrationUrl} onChange={(e) => { setNarrationUrl(e.target.value); setNarrationSeconds(0); }} placeholder="https://.../narracao.mp3" />
+              <Input id="hf-narration" value={narrationUrl} onChange={(e) => narration.setExternalUrl(e.target.value)} placeholder="https://.../narracao.mp3" />
               <div className="flex flex-wrap gap-1.5 pt-1">
                 {VOZES_NARRACAO.map((v) => (
                   <button
                     key={v.id}
                     type="button"
-                    onClick={() => setVoz(v.id)}
+                    onClick={() => escolherVoz(v.id)}
+                    disabled={narrando || enviando || rodando || !narration.enabled}
                     className={`px-2.5 py-1 rounded-md text-xs border transition-colors ${
                       voz === v.id
                         ? "bg-primary text-primary-foreground border-primary"
@@ -2454,7 +2465,7 @@ export default function HyperframesStudio() {
                   </button>
                 ))}
               </div>
-              <Button type="button" variant="outline" size="sm" className="w-full" onClick={() => void gerarNarracao()} disabled={narrando}>
+              <Button type="button" variant="outline" size="sm" className="w-full" onClick={() => void gerarNarracao()} disabled={narrando || enviando || rodando || !narration.enabled}>
                 {narrando ? t("hf.gerandoNarracao") : t("hf.gerarNarracao")}
               </Button>
               {legendasCronometradas.length > 0 && (
@@ -2539,11 +2550,11 @@ export default function HyperframesStudio() {
               {!sourceEditing && !scenes.length && !imageUrl.trim() && <span className="text-xs text-muted-foreground">{t("hf.crieCenas")}</span>}
             </div>
             <div className="grid grid-cols-2 gap-3">
-              <Button variant="outline" disabled={enviando || rodando || !podeRenderizar} onClick={() => void renderizar("draft")}>
+              <Button variant="outline" disabled={enviando || rodando || narrando || turboRunning || loadingProject || !podeRenderizar} onClick={() => void renderizar("draft")}>
                 {enviando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4 mr-1" />}
                 {t("hf.rascunho")}
               </Button>
-              <Button disabled={enviando || rodando || !podeRenderizar} onClick={() => void renderizar("high")}>
+              <Button disabled={enviando || rodando || narrando || turboRunning || loadingProject || !podeRenderizar} onClick={() => void renderizar("high")}>
                 {enviando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Film className="w-4 h-4 mr-1" />}
                 {t("hf.renderFinal")}
               </Button>
@@ -2647,6 +2658,7 @@ export default function HyperframesStudio() {
               {formatPreviewTime(previewTime)} / {formatPreviewTime(previewDuration)}
             </span>
           </div>
+          {previewAudioError && <p role="status" className="text-xs text-amber-400">{previewAudioError}</p>}
           <div
             ref={previewStageRef}
             className="relative mx-auto bg-black rounded-xl overflow-hidden shadow-2xl border border-slate-800/90"
@@ -2660,6 +2672,7 @@ export default function HyperframesStudio() {
               title={t("hf.previa")}
               srcDoc={buildHyperframesPreview(previewMarkup)}
               sandbox="allow-scripts"
+              allow="autoplay"
               onLoad={() => {
                 const el = previewStageRef.current;
                 const measured = el?.getBoundingClientRect?.().width || el?.clientWidth;

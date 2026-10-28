@@ -300,7 +300,8 @@ describe("a cobrança vem depois da entrega", () => {
   it("callTool só debita ferramenta que não estourou", () => {
     const trecho = middleware.slice(middleware.indexOf("export async function callTool"));
     const corpo = trecho.slice(0, trecho.indexOf("\nasync function executarFerramenta"));
-    const ondeExecuta = corpo.indexOf("const saida = await executarFerramenta");
+    expect(corpo).toContain("const out = await executarFerramenta(env, name, args, origin)");
+    const ondeExecuta = corpo.lastIndexOf("const saida = await runAndLog()");
     const ondeDebita = corpo.indexOf("await somarPost(");
     expect(ondeExecuta).toBeGreaterThan(-1);
     expect(ondeDebita, "o débito precisa vir depois da execução").toBeGreaterThan(ondeExecuta);

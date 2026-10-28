@@ -1,3 +1,4 @@
+import { narrationResultError } from "../../cf-shared/narration";
 // Cliente da API do HyperFrames Studio.
 //
 // Trata um caso que as outras telas não têm: o módulo pode estar DESLIGADO.
@@ -226,6 +227,8 @@ export interface TimedCaption {
 }
 
 export interface Narration {
+  provider?: "edge" | "openai";
+  paidCreditsRequired?: boolean;
   url: string;
   seconds: number;
   voice?: string;
@@ -258,16 +261,23 @@ export async function generateNarration(
   text: string,
   voice: string,
   targetSeconds?: number,
+  signal?: AbortSignal,
 ): Promise<Narration> {
   // Com targetSeconds, o servidor encaixa a fala na duração escolhida: corta o
   // que não cabe e, se sobrar tempo demais, fala um pouco mais devagar.
   const response = await apiFetch("/api/hyperframes-tts", {
+    signal,
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text, voice, ...(targetSeconds ? { targetSeconds } : {}) }),
   });
   const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok) throw new Error((data.error as string) || `Erro ${response.status}`);
+  const problem = narrationResultError(data, targetSeconds);
+  if (problem) throw new Error(problem);
+  if (typeof data.url !== "string" || !/^https?:\/\//.test(data.url) || !(Number(data.bytes) > 0)) {
+    throw new Error("O serviço de voz não devolveu um arquivo de áudio válido.");
+  }
   return data as unknown as Narration;
 }
 

@@ -467,6 +467,7 @@ async function renderJob(body, aoProgredir) {
     }
 
     const probe = await probeOutput(outPath);
+    if (tracks.length && !probe.hasAudio) throw new Error("O vídeo final perdeu as faixas de áudio. A exportação foi interrompida.");
     const warnings = probeWarnings(profile, probe);
     await extrairCapa(outPath, jobId, probe.duration);
     console.log(JSON.stringify({ event: "render_probe", jobId, profile, probe, warnings }));
@@ -559,6 +560,7 @@ const server = createServer(async (req, res) => {
       // cf-shared/encaixeDaNarracao.ts no aplicativo.
       const r = await narrar(texto, String(body.voice || VOZ_PADRAO), undefined, body.rate);
       const measuredSeconds = await measuredAudioDuration(r.mp3);
+      if (!(measuredSeconds > 0)) throw new Error("O áudio gerado não pôde ser validado. Gere a voz novamente.");
       json(200, {
         audioBase64: r.mp3.toString("base64"),
         contentType: "audio/mpeg",

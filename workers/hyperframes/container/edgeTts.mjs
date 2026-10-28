@@ -22,6 +22,7 @@
 // chaves. Offset e Duration vêm em unidades de 100 nanossegundos.
 
 import { MsEdgeTTS, OUTPUT_FORMAT } from "msedge-tts";
+import { readTtsStreams, withTtsDeadline } from "./ttsStreams.mjs";
 import { lerMarcacoes, agruparLegendas } from "./edgeCaptions.mjs";
 
 /** As vozes de pt-BR que o Edge oferece hoje, confirmadas contra o serviço. */
@@ -62,49 +63,29 @@ export async function narrar(texto, vozPedida = VOZ_PADRAO, timeoutMs = 60_000, 
   const voz = VOZES[vozPedida] || VOZES[VOZ_PADRAO];
   const tts = new MsEdgeTTS();
   try {
-    await tts.setMetadata(voz, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3, {
-      wordBoundaryEnabled: true,
-      sentenceBoundaryEnabled: false,
-    });
+    return await withTtsDeadline(async () => {
+      await tts.setMetadata(voz, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3, {
+        wordBoundaryEnabled: true,
+        sentenceBoundaryEnabled: false,
+      });
 
-    // Só passa opções quando há velocidade: a biblioteca mescla com os padrões,
-    // e um `rate: undefined` sobrescreveria o padrão e viraria "undefined" no SSML.
-    const velocidade = velocidadeValida(rate);
-    const { audioStream, metadataStream } = velocidade ? tts.toStream(limpo, { rate: velocidade }) : tts.toStream(limpo);
-    const pedacos = [];
-    const marcacao = [];
-    audioStream.on("data", (c) => pedacos.push(c));
-    metadataStream?.on("data", (c) => marcacao.push(c.toString()));
-
-    const acabou = (fluxo) =>
-      fluxo
-        ? new Promise((ok) => {
-            fluxo.on("end", ok);
-            fluxo.on("close", ok);
-            fluxo.on("error", ok);
-          })
-        : Promise.resolve();
-
-    await Promise.race([
-      Promise.all([acabou(audioStream), acabou(metadataStream)]),
-      new Promise((_, falhar) =>
-        setTimeout(() => falhar(new Error(`O Edge não respondeu em ${Math.round(timeoutMs / 1000)}s.`)), timeoutMs),
-      ),
-    ]);
-
-    const mp3 = Buffer.concat(pedacos);
-    if (mp3.byteLength === 0) throw new Error("O Edge respondeu sem áudio.");
-
-    const palavras = lerMarcacoes(marcacao.join(""));
-    return {
-      mp3,
-      voz,
-      palavras,
-      legendas: agruparLegendas(palavras),
-      // A duração sai da última palavra, e não de um ffprobe: é o número que a
-      // composição precisa para encaixar as cenas, e ele já está aqui.
-      segundos: palavras.length ? Number(palavras[palavras.length - 1].fim.toFixed(3)) : 0,
-    };
+      // Só passa opções quando há velocidade: a biblioteca mescla com os padrões,
+      // e um `rate: undefined` sobrescreveria o padrão e viraria "undefined" no SSML.
+      const velocidade = velocidadeValida(rate);
+      const { audioStream, metadataStream } = velocidade ? tts.toStream(limpo, { rate: velocidade }) : tts.toStream(limpo);
+      const { mp3, metadata } = await readTtsStreams(audioStream, metadataStream);
+      const palavras = lerMarcacoes(metadata);
+      if (!palavras.length) throw new Error("O serviço de voz não retornou as marcações das palavras. Tente gerar novamente.");
+      return {
+        mp3,
+        voz,
+        palavras,
+        legendas: agruparLegendas(palavras),
+        // A duração sai da última palavra, e não de um ffprobe: é o número que a
+        // composição precisa para encaixar as cenas, e ele já está aqui.
+        segundos: palavras.length ? Number(palavras[palavras.length - 1].fim.toFixed(3)) : 0,
+      };
+    }, timeoutMs, () => { try { tts.close(); } catch { /* socket already closed */ } });
   } finally {
     try {
       tts.close();

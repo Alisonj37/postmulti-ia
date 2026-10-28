@@ -15,7 +15,7 @@ for (const file of ["motionOptions", "motionComposition", "hyperframes", "hyperf
   const code = stripTypeScriptTypes(await fs.readFile(`cf-shared/${file}.ts`, "utf8"), { mode: "transform" }).replace(/from "\.\/([^".]+)"/g, 'from "./$1.mjs"');
   await fs.writeFile(path.join(directory, file + ".mjs"), code);
 }
-const { buildMotionComposition } = await import(pathToFileURL(path.join(directory, "motionComposition.mjs")));
+const { buildMotionComposition, updateMotionAudio } = await import(pathToFileURL(path.join(directory, "motionComposition.mjs")));
 const { buildHyperframesPreview } = await import(pathToFileURL(path.join(directory, "hyperframesPreview.mjs")));
 const probeCode = stripTypeScriptTypes(await fs.readFile("src/lib/motionCompositionPreview.ts", "utf8"), { mode: "transform" }).replace('"../../cf-shared/hyperframesPreview"', '"./hyperframesPreview.mjs"');
 await fs.writeFile(path.join(directory, "probe.mjs"), probeCode);
@@ -63,6 +63,20 @@ try {
   await page.evaluate(() => { window.__timelines.main.seek(29).seek(0).seek(10); });
   assert.deepEqual(await page.screenshot(), forward, "Reverse seek changed the captured frame");
   console.log("Verified frames and reverse seek");
+  const captioned = updateMotionAudio(html, {durationSeconds:30, timedCaptions:[
+    {texto:"Primeira legenda",inicio:2,fim:4}, {texto:"Relógio da fala preservado",inicio:8,fim:32}
+  ]});
+  files.set("/captions.html", ["text/html", captioned]);
+  await page.goto(origin + "/captions.html");
+  for (const [time, index, visible] of [[1,0,false],[3,0,true],[5,0,false],[7.8,1,false],[9,1,true]]) {
+    await page.evaluate((t) => { window.__timelines.main.pause().seek(t); }, time);
+    const opacity = Number(await page.locator('.hf-cap-cue').nth(index).evaluate(el => getComputedStyle(el).opacity));
+    assert.equal(opacity > 0.9, visible, `Caption ${index} at ${time}s`);
+  }
+  assert.equal(await page.locator('.hf-cap-cue').nth(1).getAttribute('data-start'), '8.000');
+  await page.screenshot({path:path.join(output, "caption-frame-9.png")});
+  console.log("Verified caption visibility and original speech timestamps");
+
   await page.goto(origin + "/parent.html");
   await page.evaluate(async (html) => { const { validateMotionPreview } = await import("/probe.mjs"); await validateMotionPreview(html, 30); }, html);
   console.log("Validated browser preview");
