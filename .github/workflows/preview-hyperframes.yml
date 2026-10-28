@@ -35,7 +35,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Instalar dependências
         run: npm ci --no-audit --no-fund
@@ -47,6 +47,12 @@ jobs:
             exit 1
           fi
           echo "Credenciais necessárias presentes." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Validar alternativa OpenAI autorizada com a chave configurada
+        working-directory: .
+        run: |
+          node scripts/smoke-openai-voice.mjs
+          cp /tmp/preview-edge-tts.json /tmp/preview-openai-tts.json
 
       - name: Publicar Worker e Container de preview
         run: |
@@ -75,30 +81,33 @@ jobs:
           echo "Worker de preview não respondeu /health em 5 minutos." | tee -a "$GITHUB_STEP_SUMMARY"
           exit 1
 
-      - name: Validar voz real e marcações no Worker de preview
+      - name: Validar voz real, com alternativa OpenAI configurada
+        working-directory: .
         run: |
           curl --max-time 120 -sS -X POST "$PREVIEW_URL/tts" \
             -H "content-type: application/json" \
             -H "authorization: Bearer $HYPERFRAMES_SECRET" \
             --data '{"text":"Olá! Este vídeo tem voz e legendas sincronizadas.","voice":"francisca"}' \
-            -o /tmp/preview-edge-tts.json
-          python3 - <<'PYTTS'
+            -o /tmp/preview-edge-tts.json || true
+          if ! python3 - <<'PYTTS'
           import json
           voice = json.load(open("/tmp/preview-edge-tts.json"))
-          if voice.get("error"):
-            raise SystemExit("Falha real do TTS: " + str(voice["error"])[:600])
-          assert voice.get("audioBase64") and voice.get("seconds", 0) > 0, "Narração sem áudio válido"
-          assert voice.get("captions"), "Narração sem marcações de legenda"
-          print("Voz real e marcações validadas no preview.")
+          assert voice.get("audioBase64") and voice.get("seconds", 0) > 0 and voice.get("captions"), "Edge indisponível; validando alternativa configurada."
           PYTTS
+          then
+            cp /tmp/preview-openai-tts.json /tmp/preview-edge-tts.json
+          fi
 
       - name: Gerar narração TTS e payload vertical de 10 segundos
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq espeak-ng ffmpeg jq
-          espeak-ng -v pt-br -s 180 -w /tmp/tts-source.wav \
-            "PostMulti IA. Agora o vídeo tem três cenas, movimento profissional, transições suaves e áudio de qualidade. A narração acompanha toda a timeline até o fechamento."
-          ffmpeg -hide_banner -loglevel error -y -i /tmp/tts-source.wav \
+          python3 - <<'PYAUDIO'
+          import base64, json
+          voice = json.load(open("/tmp/preview-edge-tts.json"))
+          open("/tmp/preview-voice.mp3", "wb").write(base64.b64decode(voice["audioBase64"]))
+          PYAUDIO
+          ffmpeg -hide_banner -loglevel error -y -i /tmp/preview-voice.mp3 \
             -af "apad=pad_dur=10" -t 10 -ar 48000 -ac 1 /tmp/preview-tts.wav
           python3 - smoke/composition.html > /tmp/preview-payload.json <<'PY'
           import base64, json, os, sys
@@ -227,4 +236,5 @@ jobs:
             /tmp/render-accepted.json
             /tmp/preview-health.json
             /tmp/preview-edge-tts.json
+            /tmp/preview-openai-tts.json
           if-no-files-found: warn

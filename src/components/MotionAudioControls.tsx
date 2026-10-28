@@ -78,6 +78,7 @@ export default function MotionAudioControls({
         <input type="checkbox" checked={enabled} disabled={disabled} onChange={(e) => onEnabledChange(e.target.checked)} />
         {label("Incluir narração e legendas", "Include narration and captions")}
       </label>}
+      <p className="mt-2 text-xs text-slate-400">{label("Se o Edge falhar, a OpenAI configurada gera voz e legendas com cobrança de API. Vozes de IA: Francisca → Nova; Antônio → Onyx; Thalita → Shimmer.", "If Edge fails, configured OpenAI generates voice and captions with API billing. AI voices: Francisca → Nova; Antônio → Onyx; Thalita → Shimmer.")}</p>
       {status && <p role="status" className="mt-2 text-xs text-cyan-200">{status}</p>}
       <fieldset disabled={disabled || busy || findingMusic} className="mt-3 space-y-3 disabled:opacity-60">
         <fieldset disabled={!enabled} className="space-y-3 disabled:opacity-60">

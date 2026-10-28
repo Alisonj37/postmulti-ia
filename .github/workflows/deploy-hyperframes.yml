@@ -49,6 +49,8 @@ jobs:
         timeout-minutes: 20
         env:
           HF_TEST_TTS: "1"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           bash smoke/run.sh
 

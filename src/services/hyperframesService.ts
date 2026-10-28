@@ -227,6 +227,8 @@ export interface TimedCaption {
 }
 
 export interface Narration {
+  provider?: "edge" | "openai";
+  paidCreditsRequired?: boolean;
   url: string;
   seconds: number;
   voice?: string;

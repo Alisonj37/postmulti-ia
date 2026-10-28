@@ -12,6 +12,24 @@ async function request(payload: Record<string,unknown>, renderer: unknown, statu
   return {response,put,body:await response.json()};
 }
 describe("TTS valida o contrato antes de gravar no R2",()=>{
+  it("usa a OpenAI configurada quando o Edge falha e grava áudio com legendas",async()=>{
+    const put=vi.fn().mockResolvedValue(undefined);
+    const fetcher=vi.fn(async(url:unknown)=>{
+      if(String(url).endsWith('/audio/speech')) return new Response(new Uint8Array([1,2,3]));
+      if(String(url).endsWith('/audio/transcriptions')) return new Response(JSON.stringify({duration:2,words:[{word:"Olá",start:0.1,end:0.8}]}));
+      return new Response(JSON.stringify({error:"Edge 403"}),{status:502});
+    });
+    vi.stubGlobal("fetch",fetcher);
+    const kv={get:vi.fn(async()=>JSON.stringify({openai:"configured-test-key"})),put:vi.fn(),delete:vi.fn()};
+    const response=await onRequest({request:await pedidoAutenticado("https://app.example/api/hyperframes-tts",{method:"POST",body:JSON.stringify({text:"Olá",targetSeconds:3})}),
+      env:envAutenticado({HYPERFRAMES_ENABLED:"true",HYPERFRAMES_WORKER_URL:"https://renderer.example",HYPERFRAMES_SECRET:"test",PMIA_MEDIA:{put},PMIA_KV:kv}) as Env});
+    const data=await response.json();
+    expect(response.status).toBe(200);
+    expect(data).toMatchObject({provider:"openai",paidCreditsRequired:true,voice:"nova"});
+    expect(data.captions).toHaveLength(1);expect(put).toHaveBeenCalledOnce();
+    expect(JSON.stringify(data)).not.toContain("configured-test-key");
+    expect(fetcher.mock.calls.filter(([url])=>String(url)==="https://renderer.example/tts")).toHaveLength(1);
+  });
   it("retorna áudio e legendas válidos",async()=>{
     const {response,body,put}=await request({text:"Olá mundo",voice:"francisca",targetSeconds:2},valid());
     expect(response.status).toBe(200);expect(put).toHaveBeenCalledOnce();

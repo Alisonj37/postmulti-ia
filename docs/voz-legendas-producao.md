@@ -33,3 +33,12 @@ O teste local da imagem usa as mesmas versões do renderer/Chrome/GSAP, com cert
 4. Promover após o smoke com voz real e verificar um MP4 baixado com AAC e legendas visíveis nos tempos esperados.
 
 As correções adicionais de WordPress/Max Agent e os ajustes de testes existentes removem bloqueios encontrados no typecheck/lint da branch original, sem introduzir provedores pagos de voz.
+
+
+## Alternativa OpenAI autorizada
+
+Quando o Edge falha, a rota do Pages usa a chave OpenAI guardada na Central de APIs da própria conta. Não envia a chave ao navegador nem utiliza a chave de outra conta. A voz é gerada por `tts-1`; o mesmo MP3 é transcrito por `whisper-1` com tempos de palavras. Esses tempos são agrupados em legendas e passam pelas mesmas validações de duração e exportação. Não há estimativa de tempos por quantidade de caracteres.
+
+O uso é cobrado na chave configurada e informado no painel. Mapeamento: Francisca → Nova, Antônio → Onyx, Thalita → Shimmer. O resultado identifica `provider: openai` e `paidCreditsRequired: true`. Se a chave não existir ou o provedor recusar, a rota informa o erro e bloqueia a narração incompleta.
+
+O usuário autorizou explicitamente essa alternativa. O preview valida a API real usando a chave existente em memória, sem exibi-la ou gravá-la em artefatos. A amostra contém apenas áudio e marcações.

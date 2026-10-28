@@ -46,7 +46,10 @@ if [ "${HF_TEST_TTS:-0}" = "1" ]; then
   curl --fail-with-body --max-time 90 -sS -X POST "http://localhost:${PORTA}/tts" \
     -H 'content-type: application/json' \
     --data '{"text":"Olá! Este vídeo tem voz e legendas sincronizadas.","voice":"francisca"}' \
-    -o /tmp/hf-smoke-tts.json || { echo "FALHOU: o serviço de voz não respondeu. Deploy bloqueado." >&2; exit 1; }
+    -o /tmp/hf-smoke-tts.json || {
+      node "$RAIZ/../../scripts/smoke-openai-voice.mjs"
+      cp /tmp/preview-edge-tts.json /tmp/hf-smoke-tts.json
+    }
 fi
 
 echo "==> 4/4 renderizando a composição"

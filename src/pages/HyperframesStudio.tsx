@@ -245,7 +245,7 @@ export default function HyperframesStudio() {
   const narrationStatus = !narration.enabled ? "Vídeo sem narração."
     : narrando ? "Gerando voz e legendas…"
     : narration.error || (narration.needsUpdate ? "O texto, a voz ou a duração mudou. Gere a narração novamente."
-    : narration.ready ? (narration.source === "external" ? "Áudio externo pronto. Sem legendas automáticas." : "Voz e legendas prontas.")
+    : narration.ready ? (narration.source === "external" ? "Áudio externo pronto. Sem legendas automáticas." : narration.result?.provider === "openai" ? "Voz e legendas prontas pela OpenAI (cobrança na chave configurada)." : "Voz e legendas prontas.")
     : "Gere a voz e as legendas antes de exportar, ou desative a narração.");
 
   const formato = FORMATOS[aspectRatio];
@@ -2445,6 +2445,7 @@ export default function HyperframesStudio() {
                 Incluir narração e legendas
               </label>
               <p role="status" className="text-xs">{narrationStatus}</p>
+              <p className="text-xs text-muted-foreground">Se o Edge falhar, a OpenAI configurada gera a voz e sincroniza as legendas, com cobrança de API. Vozes de IA: Francisca → Nova; Antônio → Onyx; Thalita → Shimmer.</p>
               <Label htmlFor="hf-narration">{t("hf.narracao")}</Label>
               <Input id="hf-narration" value={narrationUrl} onChange={(e) => narration.setExternalUrl(e.target.value)} placeholder="https://.../narracao.mp3" />
               <div className="flex flex-wrap gap-1.5 pt-1">

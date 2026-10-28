@@ -1,3 +1,6 @@
+import { openaiNarration } from "../../cf-shared/openaiNarration";
+import { chaveGuardada } from "../../cf-shared/chavesDaConta";
+import { kvDaConta } from "../../cf-shared/kvDaConta";
 import { narrationResultError } from "../../cf-shared/narration";
 // Narração do vídeo, pelo Edge, sem chave e sem API paga.
 //
@@ -15,7 +18,7 @@ import { narrationResultError } from "../../cf-shared/narration";
 // consiga buscar depois. Guardar no R2 aqui resolve as duas coisas de uma vez.
 
 import { hyperframesEnabled } from "../../cf-shared/hyperframes";
-import { contaDaIdentidade, identificar, type AcessoEnv } from "../../cf-shared/acesso";
+import { contaDaIdentidade, identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { fetchWithTimeout } from "../../cf-shared/timeout";
 import { timingSafeEqual } from "../../cf-shared/session";
 import {
@@ -106,15 +109,6 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     : "";
   const tenantId = internalScope || contaDaIdentidade(identidade) || "owner";
 
-  if (!env.HYPERFRAMES_WORKER_URL || !env.HYPERFRAMES_SECRET) {
-    return json(
-      {
-        error: "O renderer não está configurado.",
-        comoLigar: "Defina HYPERFRAMES_WORKER_URL e HYPERFRAMES_SECRET nas variáveis do projeto Pages.",
-      },
-      503,
-    );
-  }
 
   const corpo = (await request.json().catch(() => ({}))) as { text?: unknown; voice?: unknown; targetSeconds?: unknown };
   const textoOriginal = String(corpo.text || "").replace(/\s+/g, " ").trim();
@@ -127,10 +121,14 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const alvo = Number(corpo.targetSeconds);
   const temAlvo = Number.isFinite(alvo) && alvo >= 1;
 
-  type Resultado = { audioBase64?: string; seconds?: number; voice?: string; captions?: Caption[]; words?: PalavraCronometrada[] };
+  const keyScope = internalScope ? kvDaConta(env.PMIA_KV, internalScope === "owner" ? null : internalScope) : kvDoPedido(env, identidade);
+  const openaiKey = (await chaveGuardada(keyScope, "openai")).trim();
+  let useOpenai = !env.HYPERFRAMES_WORKER_URL || !env.HYPERFRAMES_SECRET;
+
+  type Resultado = { provider?: "edge" | "openai"; paidCreditsRequired?: boolean; audioBase64?: string; seconds?: number; voice?: string; captions?: Caption[]; words?: PalavraCronometrada[] };
 
   /** Uma ida ao container. Devolve a resposta de erro pronta quando falha. */
-  const narrar = async (texto: string, rate?: string): Promise<Resultado | Response> => {
+  const narrarEdge = async (texto: string, rate?: string): Promise<Resultado | Response> => {
     let resposta: Response;
     try {
       resposta = await fetchWithTimeout(
@@ -156,6 +154,18 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     } catch {
       return json({ error: "O renderer devolveu uma resposta de voz inválida." }, 502);
     }
+  };
+
+  const narrar = async (texto: string, rate?: string): Promise<Resultado | Response> => {
+    if (!useOpenai) {
+      const edge = await narrarEdge(texto, rate);
+      if (!(edge instanceof Response)) return { ...edge, provider: "edge", paidCreditsRequired: false };
+      if (!openaiKey) return edge;
+      useOpenai = true;
+    }
+    if (!openaiKey) return json({ error: "Configure a chave OpenAI em Configurações para gerar voz e legendas quando o Edge estiver indisponível." }, 503);
+    try { return await openaiNarration(texto, voz, openaiKey, rate); }
+    catch (error) { return json({ error: error instanceof Error ? error.message : "Não foi possível gerar a narração pela OpenAI." }, 502); }
   };
 
   // ── O TEMPO ESCOLHIDO É A LEI ─────────────────────────────────────────
@@ -228,7 +238,8 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     voice: dados.voice,
     captions: dados.captions || [],
     bytes: bytes.byteLength,
-    paidCreditsRequired: false,
+    provider: dados.provider || "edge",
+    paidCreditsRequired: dados.paidCreditsRequired === true,
     // O texto que de fato foi falado. Quando o encaixe cortou, a tela mostra
     // isto no lugar do roteiro — a legenda e o campo não podem discordar.
     textUsed: texto,
