@@ -12,7 +12,7 @@ async function request(payload: Record<string,unknown>, renderer: unknown, statu
   return {response,put,body:await response.json()};
 }
 describe("TTS valida o contrato antes de gravar no R2",()=>{
-  it("usa a OpenAI configurada quando o Edge falha e grava áudio com legendas",async()=>{
+  it("prioriza a OpenAI configurada sem ocupar o container do Edge",async()=>{
     const put=vi.fn().mockResolvedValue(undefined);
     const fetcher=vi.fn(async(url:unknown)=>{
       if(String(url).endsWith('/audio/speech')) return new Response(new Uint8Array([1,2,3]));
@@ -28,7 +28,7 @@ describe("TTS valida o contrato antes de gravar no R2",()=>{
     expect(data).toMatchObject({provider:"openai",paidCreditsRequired:true,voice:"nova"});
     expect(data.captions).toHaveLength(1);expect(put).toHaveBeenCalledOnce();
     expect(JSON.stringify(data)).not.toContain("configured-test-key");
-    expect(fetcher.mock.calls.filter(([url])=>String(url)==="https://renderer.example/tts")).toHaveLength(1);
+    expect(fetcher.mock.calls.filter(([url])=>String(url)==="https://renderer.example/tts")).toHaveLength(0);
   });
   it("retorna áudio e legendas válidos",async()=>{
     const {response,body,put}=await request({text:"Olá mundo",voice:"francisca",targetSeconds:2},valid());

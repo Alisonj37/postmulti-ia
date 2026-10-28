@@ -37,7 +37,7 @@ As correções adicionais de WordPress/Max Agent e os ajustes de testes existent
 
 ## Alternativa OpenAI autorizada
 
-Quando o Edge falha, a rota do Pages usa a chave OpenAI guardada na Central de APIs da própria conta. Não envia a chave ao navegador nem utiliza a chave de outra conta. A voz é gerada por `tts-1`; o mesmo MP3 é transcrito por `whisper-1` com tempos de palavras. Esses tempos são agrupados em legendas e passam pelas mesmas validações de duração e exportação. Não há estimativa de tempos por quantidade de caracteres.
+Quando há chave OpenAI configurada, a rota do Pages prioriza essa chave, guardada na Central de APIs da própria conta. Não envia a chave ao navegador nem utiliza a chave de outra conta. A voz é gerada por `tts-1`; o mesmo MP3 é transcrito por `whisper-1` com tempos de palavras. Esses tempos são agrupados em legendas e passam pelas mesmas validações de duração e exportação. Não há estimativa de tempos por quantidade de caracteres.
 
 O uso é cobrado na chave configurada e informado no painel. Mapeamento: Francisca → Nova, Antônio → Onyx, Thalita → Shimmer. O resultado identifica `provider: openai` e `paidCreditsRequired: true`. Se a chave não existir ou o provedor recusar, a rota informa o erro e bloqueia a narração incompleta.
 
@@ -47,3 +47,6 @@ O usuário autorizou explicitamente essa alternativa. O preview valida a API rea
 ### Resultado da validação OpenAI
 
 Na execução 40768953117, o teste leu a chave OpenAI da configuração global do KV em memória, sem exibi-la. A chamada real de speech retornou HTTP 401. A alternativa não pode ser declarada validada em produção até uma credencial aceita pela OpenAI ser configurada e o teste passar. Esse teste usa a configuração global do dono; a rota normal usa a configuração da conta autenticada. Se a conta ativa tiver uma chave diferente, validar por essa sessão.
+
+
+A chave atualizada passou na geração real de voz e marcações na execução 40770741690. A mesma execução revelou concorrência insuficiente no preview (TTS ocupava a única instância, render retornou 503). O preview permite duas instâncias e usa diretamente a voz OpenAI já validada; o aplicativo prioriza a OpenAI configurada para não alocar um container Edge desnecessário. A validação de AAC aceita bitrate médio menor em trechos de silêncio, mantendo as exigências de codec e sample rate.

@@ -74,7 +74,8 @@ workers_dev = true
 [[env.preview.containers]]
 class_name = "RenderJob"
 image = "./Dockerfile"
-max_instances = 1
+# Allow one TTS instance and one render during preview validation.
+max_instances = 2
 instance_type = "standard-4"
 
 [[env.preview.durable_objects.bindings]]

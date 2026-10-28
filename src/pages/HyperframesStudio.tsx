@@ -2445,7 +2445,7 @@ export default function HyperframesStudio() {
                 Incluir narração e legendas
               </label>
               <p role="status" className="text-xs">{narrationStatus}</p>
-              <p className="text-xs text-muted-foreground">Se o Edge falhar, a OpenAI configurada gera a voz e sincroniza as legendas, com cobrança de API. Vozes de IA: Francisca → Nova; Antônio → Onyx; Thalita → Shimmer.</p>
+              <p className="text-xs text-muted-foreground">A OpenAI configurada gera a voz e sincroniza as legendas, com cobrança de API. Vozes de IA: Francisca → Nova; Antônio → Onyx; Thalita → Shimmer.</p>
               <Label htmlFor="hf-narration">{t("hf.narracao")}</Label>
               <Input id="hf-narration" value={narrationUrl} onChange={(e) => narration.setExternalUrl(e.target.value)} placeholder="https://.../narracao.mp3" />
               <div className="flex flex-wrap gap-1.5 pt-1">

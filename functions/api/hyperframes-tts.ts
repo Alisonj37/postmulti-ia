@@ -123,7 +123,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   const keyScope = internalScope ? kvDaConta(env.PMIA_KV, internalScope === "owner" ? null : internalScope) : kvDoPedido(env, identidade);
   const openaiKey = (await chaveGuardada(keyScope, "openai")).trim();
-  let useOpenai = !env.HYPERFRAMES_WORKER_URL || !env.HYPERFRAMES_SECRET;
+  let useOpenai = Boolean(openaiKey) || !env.HYPERFRAMES_WORKER_URL || !env.HYPERFRAMES_SECRET;
 
   type Resultado = { provider?: "edge" | "openai"; paidCreditsRequired?: boolean; audioBase64?: string; seconds?: number; voice?: string; captions?: Caption[]; words?: PalavraCronometrada[] };
 
