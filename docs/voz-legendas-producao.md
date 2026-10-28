@@ -14,6 +14,7 @@ O cliente do Edge espera a conclusão do áudio e das marcações, rejeita áudi
 - Typecheck do aplicativo/Functions e do Worker; lint sem erros (avisos anteriores de Fast Refresh permanecem).
 - Build de produção e verificação de segredos no bundle.
 - Teste real de navegador: visibilidade das legendas, tempos originais, seek reverso, sandbox e vídeo decodificado.
+- Exportação local real em container: MP4 H.264, 1080×1920, 30 fps, 10 segundos e faixa AAC 48 kHz. Usa sinal de áudio de teste; não comprova a geração de fala pelo Edge.
 - Lockfiles do aplicativo e do Worker incluídos; os workflows usam instalação reproduzível.
 
 ## Portão de publicação
