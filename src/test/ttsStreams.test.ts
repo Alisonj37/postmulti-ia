@@ -2,7 +2,7 @@ import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { readTtsStreams, withTtsDeadline } from "../../workers/hyperframes/container/ttsStreams.mjs";
 describe("streams da voz",()=>{
-  it("aceita o fechamento normal dos metadados usado por msedge-tts 2.0.7",async()=>{
+  it("aceita o fechamento normal dos metadados usado por msedge-tts 2.x",async()=>{
     const audio=new PassThrough(), metadata=new PassThrough();
     audio.once("close",()=>metadata.destroy());
     const pending=readTtsStreams(audio,metadata);

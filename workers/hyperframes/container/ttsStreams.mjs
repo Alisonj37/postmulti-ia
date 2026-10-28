@@ -1,6 +1,6 @@
 import { finished } from "node:stream/promises";
 
-/** msedge-tts 2.0.7 destroys metadata after a normal audio end (no metadata EOF). */
+/** msedge-tts 2.x destroys metadata after a normal audio end (no metadata EOF). */
 export async function readTtsStreams(audioStream, metadataStream) {
   if (!audioStream || !metadataStream) throw new Error("O serviço de voz não abriu os canais de áudio e legendas.");
   const audio = [], metadata = [];

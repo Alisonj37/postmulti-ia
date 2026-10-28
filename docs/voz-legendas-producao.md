@@ -6,7 +6,7 @@ A exportação valida a narração solicitada no navegador e no endpoint antes d
 
 As legendas do Motion preservam o relógio da fala. Marcação que termina depois do vídeo é recortada, sem adiantar as demais. Estilo de legenda e estado da voz são persistidos no projeto.
 
-O cliente do Edge espera a conclusão do áudio e das marcações, rejeita áudio parcial e tem prazo incluindo conexão. O adaptador respeita o fechamento de metadados de msedge-tts 2.0.7, que destrói esse stream após o término normal do áudio. A rota valida duração, marcações e bytes antes de gravar no R2. A exportação rejeita o resultado se as faixas solicitadas desaparecerem do MP4.
+O cliente do Edge espera a conclusão do áudio e das marcações, rejeita áudio parcial e tem prazo incluindo conexão. O adaptador respeita o fechamento de metadados de msedge-tts 2.x, que destrói esse stream após o término normal do áudio. A rota valida duração, marcações e bytes antes de gravar no R2. A exportação rejeita o resultado se as faixas solicitadas desaparecerem do MP4.
 
 ## Verificações
 
@@ -21,7 +21,7 @@ O cliente do Edge espera a conclusão do áudio e das marcações, rejeita áudi
 
 O deploy do Worker executa `HF_TEST_TTS=1 bash smoke/run.sh`: exige uma resposta real de voz com marcações antes de renderizar usando esse áudio. O preview também verifica `/tts` com a autenticação do Worker. Falhas do provedor bloqueiam a publicação.
 
-Na tentativa local de voz real, o Edge respondeu HTTP 403. Isso confirma uma recusa neste ambiente; não identifica o comportamento da instalação na Cloudflare. Não considerar o serviço de voz validado em produção até o preview retornar MP3 e marcações e o smoke do deploy passar.
+O cliente antigo msedge-tts 2.0.7 recebeu HTTP 403 no teste local; a chamada real do preview também falhou (HTTP 502 na rota). Atualizar para msedge-tts 2.1.1, que implementa o protocolo Sec-MS-GEC v2 e recuperação de relógio, resolveu a recusa no mesmo ambiente: MP3 de 26.352 bytes, 3,525s e duas legendas cronometradas. A versão foi fixada no Dockerfile. Confirmar também a chamada real e o render no preview da Cloudflare antes de promover.
 
 O teste local da imagem usa as mesmas versões do renderer/Chrome/GSAP, com certificado e download adaptados ao proxy do ambiente e sem instalar CUDA (renderização CPU). Essas adaptações locais não fazem parte do Dockerfile publicado.
 

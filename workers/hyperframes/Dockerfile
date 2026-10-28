@@ -119,7 +119,7 @@ WORKDIR /app
 # --ignore-scripts porque o pacote traz um preinstall com `npx only-allow pnpm`,
 # uma trava para quem contribui no projeto dele. O código publicado é JavaScript
 # já pronto em dist/, então pular o script não deixa nada por construir.
-ARG MSEDGE_TTS_VERSION=2.0.7
+ARG MSEDGE_TTS_VERSION=2.1.1
 RUN npm init -y >/dev/null \
     && npm install msedge-tts@${MSEDGE_TTS_VERSION} --ignore-scripts --no-audit --no-fund \
     && node --input-type=module -e "import('msedge-tts').then(m=>{if(!m.MsEdgeTTS)throw new Error('sem MsEdgeTTS');console.log('msedge-tts resolvido por import de ESM')})"
