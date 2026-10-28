@@ -77,7 +77,7 @@ jobs:
 
       - name: Validar voz real e marcações no Worker de preview
         run: |
-          curl --fail-with-body --max-time 120 -sS -X POST "$PREVIEW_URL/tts" \
+          curl --max-time 120 -sS -X POST "$PREVIEW_URL/tts" \
             -H "content-type: application/json" \
             -H "authorization: Bearer $HYPERFRAMES_SECRET" \
             --data '{"text":"Olá! Este vídeo tem voz e legendas sincronizadas.","voice":"francisca"}' \
@@ -85,6 +85,8 @@ jobs:
           python3 - <<'PYTTS'
           import json
           voice = json.load(open("/tmp/preview-edge-tts.json"))
+          if voice.get("error"):
+            raise SystemExit("Falha real do TTS: " + str(voice["error"])[:600])
           assert voice.get("audioBase64") and voice.get("seconds", 0) > 0, "Narração sem áudio válido"
           assert voice.get("captions"), "Narração sem marcações de legenda"
           print("Voz real e marcações validadas no preview.")
@@ -224,4 +226,5 @@ jobs:
             /tmp/final-job.json
             /tmp/render-accepted.json
             /tmp/preview-health.json
+            /tmp/preview-edge-tts.json
           if-no-files-found: warn
