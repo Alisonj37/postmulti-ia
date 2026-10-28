@@ -403,7 +403,12 @@ export class RenderJob extends Container<Env> {
         errorMessage: e instanceof Error ? e.message : "Erro desconhecido",
       });
     } finally {
-      if (this.activeRender?.jobId === jobId) this.activeRender = null;
+      if (this.activeRender?.jobId === jobId) {
+        this.activeRender = null;
+        // Upload and cover have settled; release the finished job's capacity.
+        try { await this.stop(); }
+        catch { console.warn(JSON.stringify({ event: "render_container_stop_failed", jobId })); }
+      }
     }
   }
 
