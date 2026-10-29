@@ -103,7 +103,18 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       );
     }
 
-    const dynamicPrompt = buildMaxBrainSystemPrompt(SYSTEM_PROMPT, gemId || "brain", cognitiveMode || "auto");
+    const latestUserPrompt = [...messages]
+      .reverse()
+      .filter((m) => m.role === "user")
+      .slice(0, 2)
+      .map((m) => m.content)
+      .join(" ");
+    const dynamicPrompt = buildMaxBrainSystemPrompt(
+      SYSTEM_PROMPT,
+      gemId || "brain",
+      cognitiveMode || "auto",
+      latestUserPrompt,
+    );
 
     let response = await fetch(url, {
       method: "POST",

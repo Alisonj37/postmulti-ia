@@ -395,7 +395,19 @@ async function askModel(
     throw new Error("Nenhuma chave de IA configurada. Cadastre sua chave da OpenAI (ChatGPT) ou do Google Gemini em Configurações.");
   }
 
-  const systemPrompt = buildMaxBrainSystemPrompt(SYSTEM_PROMPT, gemId || "brain", cognitiveMode || "auto");
+  const latestUserText = [...messages]
+    .reverse()
+    .filter((m) => m.role === "user")
+    .slice(0, 2)
+    .map((m) => m.content)
+    .join(" ");
+
+  const systemPrompt = buildMaxBrainSystemPrompt(
+    SYSTEM_PROMPT,
+    gemId || "brain",
+    cognitiveMode || "auto",
+    latestUserText,
+  );
   const corpo = {
     messages: [{ role: "system", content: systemPrompt }, ...toApiMessages(messages)],
     maxTokens: 3200,

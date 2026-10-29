@@ -49,6 +49,63 @@ export interface HyperframesQuickPreset {
 
 export const HYPERFRAMES_QUICK_PRESETS: HyperframesQuickPreset[] = [
   {
+    id: "preset-linkedin-b2b",
+    label: "🏢 LinkedIn B2B (16:9)",
+    badge: "30s · 16:9",
+    templateId: "article-to-video-v1",
+    aspectRatio: "16:9",
+    durationSeconds: 30,
+    sceneDurationSeconds: 7.5,
+    layout: "split-media-text",
+    motion: "zoomIn",
+    transition: "crossfade",
+    musicMood: "calmo",
+    title: "3 Pilares Estratégicos para Escalar Resultados com Inteligência Artificial",
+    subtitle: "Diagnóstico executivo, eficiência operacional e aplicação prática nos negócios",
+    cta: "Comente sua opinião e conecte-se no LinkedIn",
+    topic: "Como empresas estão automatizando processos e escalando produtividade com IA",
+    script:
+      "Empresas que integraram fluxos inteligentes na operação reduziram o tempo de execução em mais de setenta por cento. " +
+      "O primeiro pilar é eliminar tarefas manuais repetitivas. " +
+      "O segundo é padronizar a comunicação em todos os canais corporativos. " +
+      "E o terceiro é acompanhar indicadores em tempo real para decisões rápidas. " +
+      "Deixe seu comentário abaixo sobre como sua equipe está aplicando essa virada.",
+    scenes: [
+      {
+        headline: "Gancho Executivo: +70% de Eficiência Operacional",
+        body: "O impacto direto da automação inteligente nas equipes de alta performance.",
+        query: "executive business presentation modern office",
+        layout: "split-media-text",
+        motion: "zoomIn",
+        aprovada: true,
+      },
+      {
+        headline: "Pilar 01: Fim do Retrabalho Manual",
+        body: "Processos padronizados liberam tempo para decisões estratégicas.",
+        query: "corporate analytics dashboard screen",
+        layout: "headline-overlay",
+        motion: "panRight",
+        aprovada: true,
+      },
+      {
+        headline: "Pilar 02 & 03: Escala e Dados em Tempo Real",
+        body: "Previsibilidade comercial e presença multicanal consistente.",
+        query: "business team meeting boardroom",
+        layout: "split-media-text",
+        motion: "panLeft",
+        aprovada: true,
+      },
+      {
+        headline: "Conecte-se e Comente",
+        body: "Qual desses pilares é prioridade na sua operação este trimestre?",
+        query: "modern corporate building glass architecture",
+        layout: "closing-card",
+        motion: "scaleIn",
+        aprovada: true,
+      },
+    ],
+  },
+  {
     id: "preset-noticia-urgente",
     label: "01. Giro de Notícia",
     badge: "15s · 9:16",

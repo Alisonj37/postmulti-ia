@@ -2,9 +2,11 @@ import { describe, it, expect } from "vitest";
 import {
   MAX_CONVERSATIONS,
   MAX_GEMS,
+  MAX_SPECIALIST_PERSONAS,
   buildMaxBrainSystemPrompt,
   closeDanglingToolCalls,
   conversationKey,
+  detectSpecialistPersonas,
   getMaxGem,
   newConversation,
   recoverIfStale,
@@ -288,7 +290,7 @@ describe("MAX Brain 4D & Gems", () => {
     expect(autoPrompt).toContain("Max Brain 4D");
     expect(autoPrompt).toContain("PESQUISAR → PENSAR → PLANEJAR → REVISAR");
     expect(autoPrompt).toContain("Pesquisa & Fatos");
-    expect(autoPrompt).toContain("Raciocínio & Diagnóstico");
+    expect(autoPrompt).toContain("Raciocínio & Persona de Especialista");
     expect(autoPrompt).toContain("Plano & Entrega Pronta");
     expect(autoPrompt).toContain("Revisão de Qualidade");
 
@@ -296,5 +298,32 @@ describe("MAX Brain 4D & Gems", () => {
     expect(researchPrompt).toContain("Gem Pesquisador Pro");
     expect(researchPrompt).toContain("PESQUISA PROFUNDA");
   });
+
+  it("detecta automaticamente Personas de Especialista (LinkedIn, Facebook, Instagram, Pinterest, TikTok, YouTube)", () => {
+    expect(MAX_SPECIALIST_PERSONAS.length).toBeGreaterThanOrEqual(8);
+
+    const singleLinkedin = detectSpecialistPersonas("Crie um post executivo para o LinkedIn sobre IA");
+    expect(singleLinkedin.map((p) => p.id)).toEqual(["linkedin"]);
+
+    const multiSocial = detectSpecialistPersonas(
+      "Preciso de um post para LinkedIn, um post do Facebook, um carrossel no Instagram e um Pin para o Pinterest",
+    );
+    expect(multiSocial.map((p) => p.id)).toEqual(["linkedin", "instagram", "facebook", "pinterest"]);
+
+    const promptWithPersonas = buildMaxBrainSystemPrompt(
+      "BASE_PROMPT",
+      "brain",
+      "auto",
+      "Crie um post LinkedIn, um post do Facebook, um Reels no Instagram e um Pin no Pinterest",
+    );
+    expect(promptWithPersonas).toContain("PERSONAS DE ESPECIALISTA ATIVADAS AUTOMATICAMENTE");
+    expect(promptWithPersonas).toContain("PERSONA ESPECIALISTA LINKEDIN B2B");
+    expect(promptWithPersonas).toContain("PERSONA ESPECIALISTA INSTAGRAM");
+    expect(promptWithPersonas).toContain("PERSONA ESPECIALISTA FACEBOOK");
+    expect(promptWithPersonas).toContain("PERSONA ESPECIALISTA PINTEREST");
+    expect(promptWithPersonas).toContain("Tom de Voz da Persona");
+    expect(promptWithPersonas).toContain("Diretrizes de Formatação da Plataforma");
+  });
 });
+
 

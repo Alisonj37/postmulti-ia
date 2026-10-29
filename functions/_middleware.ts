@@ -5214,7 +5214,7 @@ async function toolCreateHyperframesComposition(env: Env, origin: string, args: 
   };
   const html = buildComposition(templateId, entrada);
 
-  return toolHyperframes(env, origin, "projects", "POST", {
+  const projectRes = await toolHyperframes(env, origin, "projects", "POST", {
     title,
     templateId,
     aspectRatio,
@@ -5225,6 +5225,21 @@ async function toolCreateHyperframesComposition(env: Env, origin: string, args: 
     // vídeo de 30 s aparecia como 60 s, e salvar dali sobrescrevia o vídeo.
     files: { "studio-state.json": JSON.stringify(estadoDoStudioDoMcp(templateId, aspectRatio, entrada)) },
   });
+
+  const qualityGate = {
+    aspect_ratio: aspectRatio,
+    resolution: `${dimensions.width}x${dimensions.height}`,
+    duration_seconds: entrada.durationSeconds,
+    scene_count: entrada.scenes.length,
+    has_narration: Boolean(entrada.narrationUrl),
+    has_music: Boolean(entrada.musicUrl),
+    synced_captions_count: entrada.timedCaptions.length,
+    ready_for_broadcast: entrada.scenes.length >= 2 && (Boolean(entrada.narrationUrl) || Boolean(entrada.musicUrl)),
+  };
+
+  return typeof projectRes === "object" && projectRes !== null
+    ? { ...(projectRes as Record<string, unknown>), quality_gate: qualityGate }
+    : { project: projectRes, quality_gate: qualityGate };
 }
 
 /** Executa uma ferramenta pelo nome. Compartilhada com o agente Max — ver TOOLS. */

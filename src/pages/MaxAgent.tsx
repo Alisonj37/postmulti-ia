@@ -39,6 +39,8 @@ import { apiFetch } from "@/lib/apiClient";
 import ReactMarkdown from "react-markdown";
 import {
   MAX_GEMS,
+  MAX_SPECIALIST_PERSONAS,
+  detectSpecialistPersonas,
   getMaxGem,
   type MaxAiProvider,
   type MaxCognitiveMode,
@@ -424,6 +426,12 @@ export default function MaxAgent() {
     [active?.gemId, selectedGemId],
   );
   const ActiveGemIcon = GEM_ICONS[activeGem.id] || Brain;
+
+  const detectedPersonas = useMemo(() => {
+    if (input.trim()) return detectSpecialistPersonas(input);
+    const lastUser = [...(active?.messages || [])].reverse().find((m) => m.role === "user");
+    return detectSpecialistPersonas(lastUser?.content || "");
+  }, [input, active?.messages]);
 
   const loadIndex = useCallback(async () => {
     try {
@@ -1088,6 +1096,57 @@ export default function MaxAgent() {
                     ))}
                   </div>
                 </div>
+
+                {/* Catálogo de Personas de Especialista por Plataforma (Ativação Automática + 1 Clique) */}
+                <div className="rounded-xl border border-primary/25 bg-card/50 p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-primary" />
+                      <h3 className="text-xs font-semibold text-foreground">
+                        Personas de Especialista por Plataforma (Aplicação Automática)
+                      </h3>
+                    </div>
+                    <span className="text-[11px] text-muted-foreground">
+                      Ao pedir post para LinkedIn, Facebook, Instagram, Pinterest, TikTok ou YouTube, o MAX aplica tom de voz, formatação e melhores práticas automaticamente
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    {MAX_SPECIALIST_PERSONAS.map((persona) => {
+                      const isAutoActive = detectedPersonas.some((p) => p.id === persona.id);
+                      return (
+                        <button
+                          key={persona.id}
+                          type="button"
+                          onClick={() => {
+                            setInput(persona.samplePrompt);
+                            textareaRef.current?.focus();
+                          }}
+                          className={`rounded-xl border p-3 text-left transition space-y-1.5 ${
+                            isAutoActive
+                              ? "border-primary bg-primary/10 shadow-sm"
+                              : "border-border/80 bg-background/40 hover:border-primary/50 hover:bg-primary/5"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="text-xs font-bold text-foreground truncate">
+                              {persona.platformLabel}
+                            </span>
+                            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-primary/15 text-primary font-medium shrink-0">
+                              {persona.badge}
+                            </span>
+                          </div>
+                          <p className="text-[11px] font-medium text-foreground/90 truncate">
+                            {persona.roleTitle}
+                          </p>
+                          <p className="text-[10px] text-muted-foreground line-clamp-2">
+                            {persona.toneOfVoice}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               </div>
             )}
 
@@ -1390,8 +1449,48 @@ export default function MaxAgent() {
         {/* Barra Inferior: Seletor de Modo Cognitivo + Entrada de Comando */}
         <div className="border-t border-border bg-card/40 p-3 sm:p-4">
           <div className="max-w-4xl mx-auto space-y-2.5">
-            {/* Barra de Ações Diretas de Execução do PostMulti IA */}
+            {/* Indicador Ao Vivo de Personas de Especialista Detectadas */}
+            {detectedPersonas.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-primary/35 bg-primary/10 text-[11px]">
+                <Sparkles className="w-3.5 h-3.5 text-primary shrink-0" />
+                <span className="font-semibold text-foreground">
+                  Persona de Especialista Ativa Automaticamente:
+                </span>
+                {detectedPersonas.map((p) => (
+                  <span
+                    key={p.id}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-background/80 border border-primary/40 text-primary font-semibold"
+                  >
+                    {p.platformLabel} ({p.badge})
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {/* Barra de Ações Diretas de Execução + Personas por Rede Social */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              {MAX_SPECIALIST_PERSONAS.slice(0, 5).map((persona) => {
+                const isDetected = detectedPersonas.some((p) => p.id === persona.id);
+                return (
+                  <button
+                    key={persona.id}
+                    type="button"
+                    onClick={() => {
+                      setInput(persona.samplePrompt);
+                      textareaRef.current?.focus();
+                    }}
+                    title={`${persona.name}: ${persona.toneOfVoice}`}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition shrink-0 ${
+                      isDetected
+                        ? "border-primary bg-primary/20 text-primary"
+                        : "border-primary/30 bg-primary/5 hover:border-primary/60 text-foreground/90"
+                    }`}
+                  >
+                    <Sparkles className="w-3 h-3 text-primary" />
+                    <span>Persona {persona.platformLabel}</span>
+                  </button>
+                );
+              })}
               <button
                 type="button"
                 onClick={() => {

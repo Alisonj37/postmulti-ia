@@ -15,6 +15,12 @@ import {
 } from "../../cf-shared/motionComposition";
 import { normalizeMotionVisual, type MotionVisualOptions } from "../../cf-shared/motionOptions";
 import { FORMATOS, type AspectRatio } from "../../cf-shared/hyperframes";
+import {
+  OPENMONTAGE_PIPELINES,
+  evaluateVideoQualityGate,
+  type OpenMontagePipelineDef,
+  type OpenMontagePipelineId,
+} from "../../cf-shared/openMontagePipelines";
 
 export interface MotionPromptDraft {
   prompt: string;
@@ -24,6 +30,7 @@ export interface MotionPromptDraft {
   aspectRatio?: AspectRatio;
   durationSeconds?: number;
   visual?: MotionVisualOptions;
+  pipelineId?: OpenMontagePipelineId;
 }
 
 const control =
@@ -346,6 +353,40 @@ export default function MotionCompositionPanel({
     }
   }
 
+  const [pipelineTopic, setPipelineTopic] = useState("");
+  const activePipeline: OpenMontagePipelineDef | null =
+    OPENMONTAGE_PIPELINES.find((p) => p.id === draft.pipelineId) || null;
+
+  const qualityReport = evaluateVideoQualityGate({
+    aspectRatio,
+    durationSeconds,
+    sceneCount: visual.sceneCount,
+    hasNarration: Boolean(input.narrationUrl),
+    hasMusic: Boolean(input.musicUrl),
+    captionCount: input.narrationUrl ? Math.max(1, visual.sceneCount) : 0,
+    targetPlatform: activePipeline?.platform,
+  });
+
+  function applyOpenMontagePipeline(pipe: OpenMontagePipelineDef) {
+    setDurationText(String(pipe.durationSeconds));
+    setSceneCountText(String(pipe.sceneCount));
+    const generatedPrompt = pipe.buildMotionPrompt(pipelineTopic);
+    onDraftChange({
+      ...draft,
+      pipelineId: pipe.id,
+      aspectRatio: pipe.aspectRatio,
+      durationSeconds: pipe.durationSeconds,
+      visual: { ...pipe.visual },
+      prompt: generatedPrompt.slice(0, MAX_MOTION_PROMPT),
+    });
+    setMessage(
+      label(
+        `Pipeline "${pipe.name}" aplicado (${pipe.aspectRatio} · ${pipe.durationSeconds}s · ${pipe.sceneCount} cenas). Clique em "Criar motion completo"!`,
+        `Pipeline "${pipe.name}" applied (${pipe.aspectRatio} · ${pipe.durationSeconds}s · ${pipe.sceneCount} scenes). Click "Create full motion"!`,
+      ),
+    );
+  }
+
   return (
     <section
       className="min-w-0 overflow-hidden space-y-3.5 rounded-xl border border-cyan-500/30 bg-gradient-to-b from-cyan-950/20 via-[#0B101D] to-[#080C16] p-3.5 sm:p-4 shadow-lg"
@@ -374,6 +415,110 @@ export default function MotionCompositionPanel({
       </div>
 
       <fieldset disabled={busy || uploading || disabled} className="min-w-0 space-y-3.5 disabled:opacity-60">
+        {/* Seção 0: Pipelines de Produção Agêntica (Estilo OpenMontage) */}
+        <div className="rounded-xl border border-cyan-500/30 bg-[#070B14]/90 p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-bold text-cyan-300 block">
+                {label(
+                  "🎬 Pipelines de Produção Agêntica (Playbooks Multi-Cenas)",
+                  "🎬 Agentic Production Pipelines (Multi-Scene Playbooks)",
+                )}
+              </span>
+              <span className="text-[11px] text-slate-400">
+                {label(
+                  "Escolha a rede social e o objetivo: configura proporção, duração, cores, número de cenas e roteiro estruturado em 1 clique.",
+                  "Pick platform & goal: sets aspect ratio, duration, colors, scene count and structured script in 1 click.",
+                )}
+              </span>
+            </div>
+            <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-0.5 text-[10px] font-mono font-semibold text-emerald-300">
+              Quality Gate: {qualityReport.score}%
+            </span>
+          </div>
+
+          <input
+            type="text"
+            value={pipelineTopic}
+            onChange={(e) => setPipelineTopic(e.target.value)}
+            placeholder={label(
+              "Opcional: digite o tema antes de clicar no Pipeline (ex.: Automação de Vendas B2B)...",
+              "Optional: enter topic before clicking a Pipeline (e.g. B2B Sales Automation)...",
+            )}
+            className={control}
+          />
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+            {OPENMONTAGE_PIPELINES.map((pipe) => {
+              const isSelected = draft.pipelineId === pipe.id;
+              return (
+                <button
+                  key={pipe.id}
+                  type="button"
+                  onClick={() => applyOpenMontagePipeline(pipe)}
+                  className={`rounded-lg border p-2 text-left transition-all flex flex-col justify-between gap-1 ${
+                    isSelected
+                      ? "border-cyan-400 bg-cyan-500/20 text-cyan-100 shadow-sm"
+                      : "border-slate-800 bg-[#0C1220] text-slate-300 hover:border-cyan-500/40 hover:text-white"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-xs font-bold truncate">{pipe.shortName}</span>
+                    <span className="rounded bg-slate-900/90 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300 shrink-0">
+                      {pipe.badge}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-slate-400 line-clamp-2 leading-snug">{pipe.description}</p>
+                </button>
+              );
+            })}
+          </div>
+
+          {activePipeline && (
+            <div className="rounded-lg border border-slate-800 bg-[#0A0F1C] p-2.5 space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-semibold text-cyan-300">
+                  Etapas do Pipeline: {activePipeline.name}
+                </span>
+                <span className="font-mono text-[10px] text-slate-400">
+                  {activePipeline.aspectRatio} · {activePipeline.durationSeconds}s
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {activePipeline.stages.map((st) => (
+                  <div
+                    key={st.stage}
+                    className="rounded border border-slate-800/80 bg-[#070A12] px-2 py-1 text-[10px] text-slate-300"
+                  >
+                    <span className="font-bold text-cyan-400">
+                      Cena {st.stage} ({st.timeRangeLabel}):
+                    </span>{" "}
+                    <span className="font-medium text-slate-200">{st.name}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Quality Gate Checklist */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            {qualityReport.checks.map((chk) => (
+              <span
+                key={chk.id}
+                title={chk.detail}
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-medium ${
+                  chk.passed
+                    ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                    : "border-amber-500/30 bg-amber-500/10 text-amber-300"
+                }`}
+              >
+                <span>{chk.passed ? "✓" : "•"}</span>
+                <span>{chk.label}</span>
+              </span>
+            ))}
+          </div>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label className="space-y-1 text-xs text-slate-300">
             <span>{label("Formato do motion", "Motion format")}</span>
