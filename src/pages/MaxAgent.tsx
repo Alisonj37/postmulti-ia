@@ -473,7 +473,7 @@ export default function MaxAgent() {
   const sendText = useCallback(
     async (rawText: string, overrideGem?: MaxGemId, overrideMode?: MaxCognitiveMode) => {
       const texto = rawText.trim();
-      if (!texto || sending || rodando) return;
+      if (!texto || sending) return;
       const gemToUse = overrideGem || selectedGemId;
       const modeToUse = overrideMode || cognitiveMode;
 
@@ -489,6 +489,7 @@ export default function MaxAgent() {
               cognitiveMode: modeToUse,
               aiProvider,
               status: "running",
+              error: undefined,
               messages: [...prev.messages, { role: "user", content: texto }],
             }
           : prev,
@@ -525,7 +526,7 @@ export default function MaxAgent() {
         setSending(false);
       }
     },
-    [sending, rodando, selectedGemId, cognitiveMode, aiProvider, active, loadIndex, openConversation],
+    [sending, selectedGemId, cognitiveMode, aiProvider, active, loadIndex, openConversation],
   );
 
   const send = useCallback(async () => {
@@ -534,6 +535,8 @@ export default function MaxAgent() {
 
   const parar = useCallback(async () => {
     if (!active) return;
+    // Atualiza o estado visual na hora para destravar imediatamente
+    setActive((prev) => (prev ? { ...prev, status: "stopped" } : prev));
     try {
       const r = await apiFetch("/api/max-agent", {
         method: "POST",
@@ -1344,14 +1347,26 @@ export default function MaxAgent() {
             )}
 
             {rodando && (
-              <div className="ml-11 rounded-xl border border-primary/30 bg-primary/5 p-3.5 space-y-2">
-                <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                  <Loader2 className="w-4 h-4 animate-spin text-primary" />
-                  <span>
-                    {lastToolInProgress
-                      ? friendlyToolName(lastToolInProgress)
-                      : `${activeGem.name} está processando seu pedido...`}
-                  </span>
+              <div className="ml-11 rounded-xl border border-primary/30 bg-primary/5 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-foreground min-w-0">
+                    <Loader2 className="w-4 h-4 animate-spin text-primary shrink-0" />
+                    <span className="truncate">
+                      {lastToolInProgress
+                        ? friendlyToolName(lastToolInProgress)
+                        : `${activeGem.name} está processando seu pedido...`}
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => void parar()}
+                    className="h-7 px-2.5 text-[11px] font-semibold gap-1.5 shrink-0"
+                  >
+                    <Square className="w-3 h-3 fill-current" />
+                    Parar Agora
+                  </Button>
                 </div>
                 <div className="grid grid-cols-4 gap-1.5 text-[10px]">
                   <span className="px-2 py-1 rounded bg-primary/15 text-primary font-medium truncate">
@@ -1381,7 +1396,21 @@ export default function MaxAgent() {
                 type="button"
                 onClick={() => {
                   setSelectedGemId("creative");
-                  setInput("Gere uma imagem profissional no formato 1:1 sobre: ");
+                  setInput(
+                    "Crie um vídeo profissional no formato ideal do LinkedIn (16:9 corporativo ou 9:16 mobile) e publique em todas as minhas contas do LinkedIn sobre: ",
+                  );
+                  textareaRef.current?.focus();
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-blue-500/40 bg-blue-500/10 hover:border-blue-400 text-[11px] font-semibold text-blue-300 transition shrink-0"
+              >
+                <Video className="w-3 h-3 text-blue-400" />
+                <span>Vídeo/Post LinkedIn (Formato B2B)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedGemId("creative");
+                  setInput("Gere uma imagem profissional no formato ideal da rede social sobre: ");
                   textareaRef.current?.focus();
                 }}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-border/70 bg-background/50 hover:border-primary/50 hover:text-primary text-[11px] font-medium text-muted-foreground transition shrink-0"
@@ -1393,7 +1422,7 @@ export default function MaxAgent() {
                 type="button"
                 onClick={() => {
                   setSelectedGemId("creative");
-                  setInput("Crie um vídeo completo vertical 9:16 sobre: ");
+                  setInput("Crie um vídeo completo vertical 9:16 (Reels/TikTok/Shorts) sobre: ");
                   textareaRef.current?.focus();
                 }}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-border/70 bg-background/50 hover:border-primary/50 hover:text-primary text-[11px] font-medium text-muted-foreground transition shrink-0"
@@ -1498,17 +1527,30 @@ export default function MaxAgent() {
                 }}
                 placeholder={
                   rodando
-                    ? "O MAX está trabalhando nesta sessão — clique em 'Nova Sessão MAX' para abrir outra em paralelo"
+                    ? "Digite aqui a qualquer momento para enviar outra instrução ou clique em Parar..."
                     : `Peça para o ${activeGem.name} pesquisar, pensar, planejar ou revisar...`
                 }
                 className="resize-none min-h-[46px] max-h-[160px] bg-background/80"
                 rows={1}
-                disabled={sending || rodando}
+                disabled={sending}
               />
+              {rodando && (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  onClick={() => void parar()}
+                  title="Parar execução do MAX imediatamente"
+                  className="shrink-0 h-11 px-3.5 rounded-xl font-semibold text-xs gap-1.5"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                  <span>Parar</span>
+                </Button>
+              )}
               <Button
                 onClick={() => void send()}
-                disabled={!input.trim() || sending || rodando}
+                disabled={!input.trim() || sending}
                 size="icon"
+                title={rodando ? "Interromper tarefa atual e enviar esta nova mensagem" : "Enviar mensagem"}
                 className="shrink-0 h-11 w-11 rounded-xl"
               >
                 {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}

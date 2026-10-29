@@ -596,29 +596,75 @@ async function toolCreatePost(env: Env, args: Record<string, unknown>): Promise<
   const publishNow = args.publish_now !== undefined ? Boolean(args.publish_now) : !scheduledAt;
 
   const accounts = await fetchAccounts(env, args.profile_id);
-  let entries: { platform: string; accountId: string; platformSpecificData?: { contentType: string } }[] = [];
+  let entries: {
+    platform: string;
+    accountId: string;
+    accountName?: string;
+    platformSpecificData?: { contentType: string };
+  }[] = [];
 
   if (accountIdsArg.length > 0) {
     entries = accountIdsArg
       .map((id) => {
         const acc = accounts.find((a) => (a._id || a.id) === id);
-        return acc ? { platform: acc.platform || "", accountId: id } : null;
+        return acc
+          ? {
+              platform: acc.platform || "",
+              accountId: id,
+              accountName: acc.displayName || acc.username || id,
+            }
+          : null;
       })
-      .filter((e): e is { platform: string; accountId: string } => !!e);
+      .filter((e): e is { platform: string; accountId: string; accountName: string } => !!e);
+
+    // Se o modelo passou `platforms` junto com apenas 1 `account_id`, garante que
+    // todas as contas das plataformas pedidas também entrem sem duplicar.
+    if (platformsArg.length > 0) {
+      const seenIds = new Set(entries.map((e) => e.accountId));
+      for (const name of platformsArg) {
+        const normalized = PLATFORM_ALIASES[name.toLowerCase()];
+        if (!normalized) continue;
+        for (const acc of accounts) {
+          const id = acc._id || acc.id;
+          if (acc.platform === normalized && id && !seenIds.has(id)) {
+            seenIds.add(id);
+            entries.push({
+              platform: normalized,
+              accountId: id,
+              accountName: acc.displayName || acc.username || id,
+            });
+          }
+        }
+      }
+    }
   } else if (platformsArg.length > 0) {
     // A platform name can match MULTIPLE connected accounts (e.g. two
-    // Instagram profiles) — publish to all of them, not just the first.
+    // LinkedIn or Instagram profiles) — publish to all of them, not just the first.
+    const seenIds = new Set<string>();
     entries = platformsArg.flatMap((name) => {
       const normalized = PLATFORM_ALIASES[name.toLowerCase()];
       if (!normalized) return [];
       return accounts
-        .filter((a) => a.platform === normalized && (a._id || a.id))
-        .map((acc) => ({ platform: normalized, accountId: (acc._id || acc.id)! }));
+        .filter((a) => {
+          const id = a._id || a.id;
+          if (!id || a.platform !== normalized || seenIds.has(id)) return false;
+          seenIds.add(id);
+          return true;
+        })
+        .map((acc) => ({
+          platform: normalized,
+          accountId: (acc._id || acc.id)!,
+          accountName: acc.displayName || acc.username || (acc._id || acc.id)!,
+        }));
     });
   } else {
     entries = accounts
       .filter((a) => a._id || a.id)
-      .map((a) => ({ platform: a.platform || "", accountId: (a._id || a.id)! }));
+      .map((a) => ({
+        platform: a.platform || "",
+        accountId: (a._id || a.id)!,
+        accountName: a.displayName || a.username || (a._id || a.id)!,
+      }));
   }
 
   if (entries.length === 0) {
@@ -634,17 +680,45 @@ async function toolCreatePost(env: Env, args: Record<string, unknown>): Promise<
     entries = entries.map((e) => ({ ...e, platformSpecificData: { contentType: postType } }));
   }
 
-  const body: Record<string, unknown> = { content, platforms: entries };
-  if (mediaUrls.length > 0) body.mediaItems = mediaUrls.map((url) => ({ url, type: detectMediaType(url) }));
-  if (postType) body.postType = postType;
-  if (scheduledAt) {
-    body.scheduledFor = scheduledAt;
-    body.timezone = timezone;
-  } else if (publishNow) {
-    body.publishNow = true;
+  // Quando há 2+ contas da MESMA plataforma (ex.: 2 contas do LinkedIn "Alison Jean" e "Alison jean"),
+  // agrupar em lotes com no máximo 1 conta por plataforma garante que o Zernio publique em TODAS elas,
+  // sem ignorar a segunda conta da mesma rede.
+  const batches: (typeof entries)[] = [];
+  for (const entry of entries) {
+    let placed = false;
+    for (const batch of batches) {
+      if (!batch.some((b) => b.platform === entry.platform)) {
+        batch.push(entry);
+        placed = true;
+        break;
+      }
+    }
+    if (!placed) {
+      batches.push([entry]);
+    }
   }
 
-  const result = await lateProxy(env, "posts", "POST", body);
+  const batchResults = await Promise.all(
+    batches.map((batch) => {
+      const cleanBatch = batch.map(({ platform, accountId, platformSpecificData }) => ({
+        platform,
+        accountId,
+        ...(platformSpecificData ? { platformSpecificData } : {}),
+      }));
+      const body: Record<string, unknown> = { content, platforms: cleanBatch };
+      if (mediaUrls.length > 0) body.mediaItems = mediaUrls.map((url) => ({ url, type: detectMediaType(url) }));
+      if (postType) body.postType = postType;
+      if (scheduledAt) {
+        body.scheduledFor = scheduledAt;
+        body.timezone = timezone;
+      } else if (publishNow) {
+        body.publishNow = true;
+      }
+      return lateProxy(env, "posts", "POST", body);
+    }),
+  );
+
+  const result = batchResults.length === 1 ? batchResults[0] : batchResults;
 
   try {
     await triggerAutomations(env.PMIA_KV, zernioKey(env), scheduledAt ? "post_scheduled" : "post_published", {
@@ -661,6 +735,11 @@ async function toolCreatePost(env: Env, args: Record<string, unknown>): Promise<
   return {
     status: scheduledAt ? "agendado" : publishNow ? "publicado" : "rascunho criado",
     platforms: entries.map((e) => e.platform),
+    accounts_published: entries.map((e) => ({
+      accountId: e.accountId,
+      platform: e.platform,
+      name: e.accountName,
+    })),
     scheduled_for: scheduledAt ?? null,
     result,
   };

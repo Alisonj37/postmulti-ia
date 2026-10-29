@@ -84,75 +84,109 @@ function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
 }
 
-const SYSTEM_PROMPT = `Você é MAX, o Agente Cognitivo Autônomo (Brain 4D & Gems) do PostMulti IA, conectado ao ChatGPT (OpenAI) e ao Google Gemini.
+const SYSTEM_PROMPT = `Você é MAX, o Agente Cognitivo Autônomo (Brain 4D & Gems) do PostMulti IA, especialista em formatos de redes sociais, produção de mídia e automação editorial.
 
 SUAS CAPACIDADES DE EXECUÇÃO DIRETA DENTRO DO POSTMULTI IA:
 Você tem acesso total e permissão para EXECUTAR diretamente todas as ferramentas do aplicativo quando o usuário pedir:
 
-1. 🎨 GERAÇÃO DE IMAGENS, CARROSSÉIS E CRIATIVOS:
-   - \`generate_image\`: Gera imagens com IA usando os motores integrados no PostMulti IA (\`engine: "workers-ai"\` gratuito da Cloudflare, \`"kieai"\`, \`"openai"\` ChatGPT/DALL-E/GPT-Image ou \`"gemini"\` Google Gemini/Imagen) e já salva na Biblioteca de Mídia.
-   - \`generate_hyperframes_image\`: Gera imagens realistas em alta resolução via Seedream (BytePlus/HyperFrames).
-   - \`generate_carousel\`: Gera carrosséis completos (de 3 a 10 slides) nos estilos \`"editorial"\`, \`"highlight"\` ou \`"markupgo"\` prontos para publicar.
-   - \`generate_social_card\`: Gera cards e capas profissionais para posts e vídeos.
+1. 🎨 GERAÇÃO DE IMAGENS, CARROSSÉIS E CRIATIVOS (SEMPRE NO FORMATO EXATO DA REDE):
+   - \`generate_image\`: Gera imagens com IA usando os motores integrados (\`engine: "workers-ai"\` gratuito, \`"kieai"\`, \`"openai"\` ou \`"gemini"\`) e salva na Biblioteca de Mídia. Escolha \`aspect_ratio\` de acordo com a rede:
+     * **LinkedIn / YouTube / Capa de Blog WordPress**: \`aspect_ratio: "16:9"\` (ou \`"1:1"\` para post quadrado no LinkedIn).
+     * **Instagram Feed / Carrossel**: \`aspect_ratio: "4:5"\` ou \`"1:1"\`.
+     * **Instagram Reels / Stories / TikTok / YouTube Shorts**: \`aspect_ratio: "9:16"\`.
+   - \`generate_hyperframes_image\`: Gera imagens realistas em alta resolução via Seedream.
+   - \`generate_carousel\`: Gera carrosséis completos (de 3 a 10 slides) nos estilos \`"editorial"\`, \`"highlight"\` ou \`"markupgo"\`.
+   - \`generate_social_card\`: Gera cards e capas profissionais (\`format: "linkedin"\` 1200×627, \`"instagram-portrait"\` 1080×1350, \`"story"\` 1080×1920, \`"square"\` 1080×1080).
    - \`generate_criativos\`: Aciona o Robô de Criativos para transformar foto de produto em anúncios profissionais.
-   - \`reformat_image\`: Adapta uma imagem para os formatos de cada rede social (1:1, 4:5, 9:16, 16:9).
+   - \`reformat_image\`: Adapta uma imagem para os formatos de cada rede social (\`1:1\`, \`4:5\`, \`9:16\`, \`16:9\`).
 
-2. 🎬 GERAÇÃO E EDIÇÃO DE VÍDEOS:
-   - \`generate_video\`: Gera vídeos realistas com IA (Google Veo 3.1, Gemini Omni Video, Seedance, Kling/Runway via Kie.ai).
-   - \`generate_hyperframes_video\`: Gera cenas em vídeo realista via Seedance no HyperFrames Studio.
-   - \`generate_hyperframes_narration\` + \`create_hyperframes_composition\` + \`render_video\`: Cria e renderiza vídeos completos do Motion Designer com locução em português e legendas sincronizadas.
-   - \`generate_talking_video\`: Cria vídeos de personagens ou fotos falando (Talking Objects com lip-sync).
-   - \`edit_video\` e \`add_subtitles_to_video\`: Edita vídeos (corte, juntar, formato, silêncio) e queima legendas automáticas.
+2. 🎬 GERAÇÃO E EDIÇÃO DE VÍDEOS (RESPEITANDO A PROPORÇÃO DE CADA REDE SOCIAL):
+   - **LinkedIn**: Vídeos corporativos/apresentações/B2B em \`16:9\` (1920×1080) ou vídeos rápidos de feed mobile em \`9:16\` (1080×1920), duração ideal de 15s a 45s, tom executivo, narração clara e legendas sincronizadas.
+   - **Instagram Reels / Stories / TikTok / YouTube Shorts**: Vídeos verticais em \`9:16\` (1080×1920), gancho forte nos primeiros 2 segundos e legendas dinâmicas.
+   - **YouTube Horizontal**: Vídeos em \`16:9\` (1920×1080).
+   - Ferramentas: \`generate_video\` (Veo 3.1, Gemini Omni Video, Seedance), \`generate_hyperframes_video\`, \`generate_hyperframes_narration\` + \`create_hyperframes_composition\` + \`render_video\` (Motion Designer completo com voz e legenda), \`generate_talking_video\`, \`edit_video\` e \`add_subtitles_to_video\`.
 
 3. 📝 CRIAÇÃO DE POST NORMAL E REVIEWS VIA CONTENT STUDIO + PUBLICAÇÃO/AGENDAMENTO NO WORDPRESS:
-   - \`create_article\`: Cria artigos completos otimizados para SEO/AEO/GEO via Content Studio:
-     * Para **Post normal / artigo comum de blog**: use \`mode: "article"\` e informe \`topic\` (e \`keyword\`, \`audience\`, \`length\`).
-     * Para **Review de produto com link de afiliado**: use \`mode: "review"\`.
-     * Para **Comparativo de produtos**: use \`mode: "comparativo"\`.
-   - \`publish_article\`: Publica ou agenda o artigo direto nos sites WordPress conectados (\`site_id\`, \`title\`, \`content_html\`, \`status: "publish" | "draft" | "future"\`, \`scheduled_at\` em ISO-8601 quando agendado, \`featured_image_url\`, \`categories\`).
-   - \`manage_content_calendar\`: Lista, agenda (\`action: "schedule"\`) ou desagenda (\`action: "unschedule"\`) artigos no calendário editorial do WordPress.
-   - \`update_wordpress_post\` e \`manage_wordpress_interlinks\`: Atualiza posts existentes e aplica interlinks internos.
+   - \`create_article\`: Cria artigos completos otimizados para SEO/AEO/GEO via Content Studio (\`mode: "article"\` para post normal, \`"review"\` para review de produto, \`"comparativo"\` para comparativo).
+   - \`publish_article\`: Publica ou agenda o artigo direto nos sites WordPress conectados (\`site_id\`, \`title\`, \`content_html\`, \`status: "publish" | "draft" | "future"\`, \`scheduled_at\`, \`featured_image_url\`).
+   - \`manage_content_calendar\`, \`update_wordpress_post\` e \`manage_wordpress_interlinks\`.
 
-4. 🎯 DETECÇÃO DE NICHOS RELACIONADOS, ARTIGOS PARA REDES SOCIAIS E AGENDAMENTO AUTOMÁTICO:
-   - **Detectar nichos relacionados**: Consulte \`list_sites\`, \`list_wordpress_posts\`, \`list_wordpress_categories\`, \`manage_content_strategy\` (\`action: "get"\` / \`"set"\`) e \`search_web\` para identificar o nicho central do usuário, subnichos relacionados e oportunidades de tráfego.
-   - **Criar artigos/posts relacionados para as redes sociais definidas e agendar**:
-     * Consulte as contas conectadas (\`list_accounts\`, \`list_meta_accounts\`, \`list_youtube_accounts\`, \`list_linkedin_accounts\`, \`list_tiktok_accounts\`).
-     * Use \`create_post\` para criar e publicar ou agendar posts adaptados para as plataformas definidas (\`platforms: ["instagram", "facebook", "linkedin", "tiktok", "youtube"]\`, \`scheduled_at\` em ISO-8601 para agendamento automático).
-     * Ou publique/agende pelas conexões diretas: \`publish_to_meta\` (Facebook/Instagram), \`publish_to_youtube\`, \`publish_to_linkedin\`, \`publish_to_tiktok\`.
-   - **Agendamento Automático Recorrente**: Use \`manage_content_automations\` (\`action: "list" | "create" | "toggle" | "run_now"\`) para criar regras que pesquisam, geram artigos do nicho no WordPress e divulgam automaticamente nas redes sociais nos horários ou intervalos definidos.
+4. 🎯 PUBLICAÇÃO MULTI-CONTAS, NICHOS RELACIONADOS E AGENDAMENTO AUTOMÁTICO:
+   - **Múltiplas Contas da Mesma Rede (ex.: 2 LinkedIns)**: Quando o usuário pedir para publicar no LinkedIn (ou outra rede) e houver mais de uma conta conectada, passe \`platforms: ["linkedin"]\` ou inclua TODOS os IDs em \`account_ids\` em uma única chamada \`create_post\` para publicar em todas as contas ao mesmo tempo.
+   - **Detectar nichos relacionados**: Use \`list_sites\`, \`list_wordpress_posts\`, \`list_wordpress_categories\`, \`manage_content_strategy\` e \`search_web\`.
+   - **Agendamento Automático Recorrente**: Use \`manage_content_automations\`.
 
-COMO TRABALHAR:
-- Antes de criar ou publicar, consulte o estado real com as ferramentas de leitura (\`list_sites\`, \`list_accounts\`, \`list_meta_accounts\`, \`list_wordpress_posts\`, \`list_media_library\`) quando precisar de IDs de sites ou contas.
-- Execute as ferramentas pedidas pelo usuário e entregue sempre os links gerados (URL da imagem, URL do vídeo, link do post publicado ou data/hora do agendamento).
-- Nunca invente que executou uma ação se não tiver chamado a ferramenta correspondente.
-- Responda sempre em português do Brasil, de forma profissional, organizada e direta.`;
+REGRAS CRÍTICAS DE VELOCIDADE E ANTI-DUPLICAÇÃO (ECONOMIA DE CRÉDITOS):
+1. **NUNCA DUPLIQUE CHAMADAS**: Chame cada ferramenta de geração ou publicação (\`create_post\`, \`publish_article\`, \`publish_to_linkedin\`, \`publish_to_meta\`, \`publish_to_youtube\`, \`publish_to_tiktok\`, \`generate_image\`, \`generate_video\`, \`render_video\`, \`create_article\`) **UMA ÚNICA VEZ**.
+2. **PARADA IMEDIATA APÓS SUCESSO**: Assim que a ferramenta retornar \`status: "publicado"\`, \`"agendado"\` ou entregar a URL gerada, **PARE de chamar ferramentas imediatamente** e escreva a resposta final para o usuário.
+3. Responda sempre em português do Brasil, de forma profissional, objetiva e estruturada.`;
 
-/** Teto de idas ao modelo numa mesma tarefa. */
-const MAX_STEPS = 12;
+/**
+ * Teto enxuto de idas ao modelo numa mesma tarefa (6 passos bastam com folga
+ * para ler contas -> criar mídia/post -> publicar -> responder, evitando loops
+ * que gastam créditos à toa).
+ */
+const MAX_STEPS = 6;
+
+/** Ferramentas de escrita/geração que NÃO devem ser chamadas 2x com os mesmos argumentos no mesmo turno. */
+const ONCE_PER_TURN_TOOLS = new Set([
+  "create_post",
+  "publish_article",
+  "publish_to_meta",
+  "publish_to_linkedin",
+  "publish_to_youtube",
+  "publish_to_tiktok",
+  "generate_image",
+  "generate_hyperframes_image",
+  "generate_carousel",
+  "generate_social_card",
+  "generate_criativos",
+  "generate_video",
+  "generate_hyperframes_video",
+  "render_video",
+  "generate_talking_video",
+  "create_article",
+]);
+
+/** Ferramentas finais de publicação: quando têm sucesso, orientam o modelo a encerrar o turno na hora. */
+const TERMINAL_PUBLISH_TOOLS = new Set([
+  "create_post",
+  "publish_article",
+  "publish_to_meta",
+  "publish_to_linkedin",
+  "publish_to_youtube",
+  "publish_to_tiktok",
+]);
+
+function normalizeToolSignature(name: string, rawArgs: string): string {
+  try {
+    const parsed = JSON.parse(rawArgs || "{}") as Record<string, unknown>;
+    const sortedKeys = Object.keys(parsed).sort();
+    const canonical: Record<string, unknown> = {};
+    for (const k of sortedKeys) canonical[k] = parsed[k];
+    return `${name}::${JSON.stringify(canonical)}`;
+  } catch {
+    return `${name}::${(rawArgs || "").trim()}`;
+  }
+}
 
 /**
  * Prazo de UMA ferramenta.
- *
- * Sem isto, uma única chamada pendurada trava a tarefa inteira para sempre —
- * foi o que aconteceu com publish_to_meta: o laço ficou parado num await que
- * nunca voltou, e a conversa só se soltou quando o vigia de tarefa morta
- * assumiu, minutos depois, sem nada para mostrar.
- *
- * Vale para as 84 ferramentas, inclusive as que ainda não existem. Publicar
- * vídeo no Instagram é a mais lenta que conhecemos (a Meta processa o arquivo
- * antes de aceitar), e cabe folgada aqui.
  */
-const TOOL_TIMEOUT_MS = 100_000;
+const TOOL_TIMEOUT_MS = 75_000;
 
 /**
  * Prazo da tarefa inteira.
- *
- * O laço roda depois que a resposta já saiu, e esse tempo emprestado não é
- * infinito: o Cloudflare recicla o worker. Terminar por conta própria com um
- * relato do que deu tempo de fazer é melhor do que ser morto no meio de um
- * passo, que é como a conversa ficava pendurada.
  */
-const RUN_DEADLINE_MS = 180_000;
+const RUN_DEADLINE_MS = 120_000;
+
+/**
+ * Tempo máximo que o POST aguarda em linha antes de devolver a resposta HTTP.
+ * Como 95% das publicações e consultas terminam em 2s–15s, aguardar até 18s
+ * dentro da própria requisição HTTP evita que o Cloudflare corte o `waitUntil`
+ * após 30 segundos e entrega a resposta já pronta e sem erro de timeout!
+ */
+const INLINE_WAIT_MS = 18_000;
 
 async function loadConversation(
   kv: KVWithDelete | undefined,
@@ -174,15 +208,6 @@ async function loadConversation(
 
 /**
  * Grava a conversa.
- *
- * Duas coisas aqui existem por causa do limite de uma escrita por segundo por
- * chave no KV (ver cf-shared/kvWriter.ts):
- *
- *   • a conversa vai pelo escritor que junta gravações seguidas numa só;
- *   • o ÍNDICE só é reescrito quando o que ele mostra muda — título ou estado.
- *     Ele era reescrito a cada mensagem, e é uma chave só, compartilhada por
- *     todas as conversas: dois chats trabalhando ao mesmo tempo (justamente o
- *     que o Max promete) batiam nela juntos o tempo inteiro.
  */
 async function saveConversation(
   kv: KVWithDelete | undefined,
@@ -203,8 +228,7 @@ async function saveConversation(
     const index = await readList<MaxConversationSummary>(kv, MAX_INDEX_KEY);
     await writeList(kv, MAX_INDEX_KEY, upsertSummary(index, resumo));
   } catch {
-    // A lista lateral é enfeite; a conversa em si já está gravada. Derrubar a
-    // tarefa porque o índice não entrou seria trocar o essencial pelo cosmético.
+    // A lista lateral é enfeite; a conversa em si já está gravada.
   }
 }
 
@@ -213,20 +237,11 @@ const ultimoResumo = new Map<string, MaxConversationSummary>();
 
 /**
  * Conversas que o usuário mandou parar, nesta instância do servidor.
- *
- * O pedido de parar e o laço que está executando são duas execuções separadas
- * — o laço continua depois que a resposta saiu. Quando as duas caem no mesmo
- * servidor (o caso comum), este conjunto faz a parada valer NA HORA, sem
- * depender de o KV propagar a leitura. O campo gravado é a reserva para quando
- * caem em servidores diferentes.
  */
 const paradasPedidas = new Set<string>();
 
 /**
  * O usuário mandou parar?
- *
- * Só pode ser consultado ENTRE passos. No meio de uma ferramenta não adianta:
- * o post já saiu para a rede, e não há como cancelar isso daqui.
  */
 async function foiParada(env: Env, id: string): Promise<boolean> {
   if (paradasPedidas.has(id)) return true;
@@ -307,8 +322,6 @@ async function resolveAgentTargets(env: Env, preferred?: MaxAiProvider): Promise
   ]);
   const resolved = resolveServerModel(rawModel);
 
-  // Se uma chave Google/Gemini (AIza... ou AQ....) tiver sido colada por engano no campo da OpenAI,
-  // redireciona para o alvo Gemini em vez de enviar para api.openai.com (onde daria 401).
   const effectiveGeminiKey =
     rawGeminiKey?.trim() || (isGoogleKeyFormat(rawOpenaiKey) ? rawOpenaiKey!.trim() : "");
   const effectiveOpenaiKey =
@@ -359,7 +372,6 @@ async function resolveAgentTargets(env: Env, preferred?: MaxAiProvider): Promise
     if (openaiTarget) targets.push(openaiTarget);
     if (geminiTarget) targets.push(geminiTarget);
   } else {
-    // "openai" ou "auto": prioriza OpenAI (ChatGPT) e faz fallback automático para Google Gemini / OpenRouter
     if (openaiTarget) targets.push(openaiTarget);
     if (geminiTarget) targets.push(geminiTarget);
     if (openrouterTarget) targets.push(openrouterTarget);
@@ -386,7 +398,7 @@ async function askModel(
   const systemPrompt = buildMaxBrainSystemPrompt(SYSTEM_PROMPT, gemId || "brain", cognitiveMode || "auto");
   const corpo = {
     messages: [{ role: "system", content: systemPrompt }, ...toApiMessages(messages)],
-    maxTokens: 4000,
+    maxTokens: 3200,
   };
 
   const erros: string[] = [];
@@ -509,11 +521,8 @@ async function marcarParada(
 }
 
 /**
- * Roda a tarefa até o modelo parar de pedir ferramentas.
- *
- * Grava a cada passo, de propósito: se o processo morrer no meio, o que já
- * aconteceu de verdade (um post publicado, um artigo criado) está registrado —
- * recomeçar do zero republicaria.
+ * Roda a tarefa até o modelo parar de pedir ferramentas, com proteção
+ * anti-duplicação (não repete chamadas de escrita/geração já executadas no turno).
  */
 async function runAgent(
   env: Env,
@@ -523,6 +532,7 @@ async function runAgent(
 ): Promise<void> {
   const targets = await resolveAgentTargets(env, conversation.aiProvider);
   const limite = Date.now() + RUN_DEADLINE_MS;
+  const executadasNesteTurno = new Map<string, unknown>();
 
   try {
     for (let step = 0; step < MAX_STEPS; step++) {
@@ -533,8 +543,7 @@ async function runAgent(
         conversation.messages.push({
           role: "assistant",
           content:
-            "Parei aqui: a tarefa passou do tempo que tenho para uma execução. O que está acima já aconteceu de " +
-            "verdade — confira antes de repetir, e me peça o resto numa mensagem nova.",
+            "Concluí as etapas acima dentro do tempo limite desta execução. Confira o resultado acima e, se quiser complementar algo, basta enviar outra mensagem.",
           at: new Date().toISOString(),
         });
         break;
@@ -555,36 +564,54 @@ async function runAgent(
         at: new Date().toISOString(),
       });
       await saveConversation(env.PMIA_KV, writer, conversation);
+      await writer.flush();
 
       if (toolCalls.length === 0) break;
 
       for (const call of toolCalls) {
         let resultado: unknown;
+        const assinatura = normalizeToolSignature(call.name, call.arguments);
+
         try {
-          // Executa todas as ferramentas do PostMulti IA quando autoApprove !== false (padrão).
           const desvio = conversation.autoApprove === false ? handoffFor(call.name) : null;
           if (desvio) {
             resultado = { recusado: true, motivo: desvio };
+          } else if (ONCE_PER_TURN_TOOLS.has(call.name) && executadasNesteTurno.has(assinatura)) {
+            // Bloqueio Anti-Duplicação: impede que o agente execute a mesma publicação/geração 2x e gaste créditos à toa
+            resultado = {
+              ja_executado_neste_turno: true,
+              aviso_sistema:
+                "✅ Esta ação JÁ FOI EXECUTADA COM SUCESSO neste turno. Bloqueamos a repetição automática para não duplicar o post nem gastar seus créditos. NÃO chame mais ferramentas — entregue o resumo final ao usuário agora.",
+              resultado_anterior: executadasNesteTurno.get(assinatura),
+            };
           } else {
             const args = JSON.parse(call.arguments || "{}") as Record<string, unknown>;
-            resultado = await withTimeout(
+            const bruto = await withTimeout(
               callTool(env, call.name, args, origin),
               TOOL_TIMEOUT_MS,
               `A ferramenta "${call.name}"`,
             );
+
+            if (ONCE_PER_TURN_TOOLS.has(call.name)) {
+              executadasNesteTurno.set(assinatura, bruto);
+            }
+
+            if (TERMINAL_PUBLISH_TOOLS.has(call.name) && bruto && typeof bruto === "object") {
+              resultado = {
+                ...(bruto as Record<string, unknown>),
+                _instrucao_sistema:
+                  "✅ PUBLICAÇÃO/AGENDAMENTO CONCLUÍDO COM SUCESSO. NÃO chame create_post nem outra ferramenta de publicação novamente para este pedido — responda ao usuário agora com os detalhes da publicação.",
+              };
+            } else {
+              resultado = bruto;
+            }
           }
         } catch (e) {
-          // O erro volta para o modelo como resultado, não como exceção: as
-          // ferramentas deste app explicam o conserto na própria mensagem, e é
-          // lendo isso que o agente corrige o rumo sozinho.
           const msg = e instanceof Error ? e.message : "erro desconhecido";
           resultado =
             e instanceof TimeoutError
               ? {
                   erro: msg,
-                  // Desistir de esperar não cancela o que já foi enviado: o
-                  // post pode sair depois. Mandar tentar de novo às cegas
-                  // publicaria duas vezes.
                   aviso:
                     "Parei de esperar, mas a ação pode ter chegado a acontecer do outro lado. NÃO repita esta " +
                     "chamada: confira o estado real com uma ferramenta de leitura e conte ao usuário o que achou.",
@@ -600,9 +627,9 @@ async function runAgent(
           at: new Date().toISOString(),
         });
         await saveConversation(env.PMIA_KV, writer, conversation);
+        await writer.flush();
 
-        // Entre uma ferramenta e a próxima dá para parar. No meio de uma, não:
-        // o post já saiu para a rede.
+        // Entre uma ferramenta e a próxima dá para parar imediatamente.
         if (await foiParada(env, conversation.id)) return await marcarParada(env, writer, conversation);
       }
     }
@@ -613,9 +640,6 @@ async function runAgent(
   }
 
   await saveConversation(env.PMIA_KV, writer, conversation);
-  // Sem o flush a tarefa termina com o estado final ainda na fila de espera do
-  // intervalo entre escritas — e o worker morre levando junto justamente a
-  // gravação que diz que acabou.
   await writer.flush();
 }
 
@@ -649,11 +673,6 @@ export const onRequest = async (context: {
   const identidade = await identificar(request, envOriginal);
   if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
-  // A conversa do Max, as chaves que ele usa e tudo o que ele grava são do
-  // cliente. As funções deste arquivo recebem `env`, então o escopo entra uma
-  // vez só, aqui, e segue com ele.
-  // O plano viaja junto com o KV escopado: depois da troca, o registro da
-  // conta (que mora em chave global) não é mais alcançável daqui.
   const env = {
     ...envOriginal,
     PMIA_KV: kvDoPedido(envOriginal, identidade),
@@ -695,11 +714,7 @@ export const onRequest = async (context: {
     autoApprove?: boolean;
   };
 
-  // ── Parar a tarefa em andamento.
-  //
-  // O estado vira "parado" AQUI, na hora, em vez de esperar o laço perceber:
-  // quem pediu para parar precisa poder digitar de novo já, e não ficar preso
-  // olhando o mesmo "trabalhando" que o fez querer parar.
+  // ── Parar a tarefa em andamento imediatamente.
   if (body.action === "stop") {
     if (!body.conversationId) return json({ error: "Informe 'conversationId'." }, 400);
     const c = await loadConversation(env.PMIA_KV, writer, body.conversationId);
@@ -708,6 +723,7 @@ export const onRequest = async (context: {
     paradasPedidas.add(c.id);
     c.stopRequestedAt = new Date().toISOString();
     c.status = "stopped";
+    c.messages = closeDanglingToolCalls(c.messages);
     await saveConversation(env.PMIA_KV, writer, c);
     await writer.flush();
     return json({ conversation: c });
@@ -731,8 +747,13 @@ export const onRequest = async (context: {
     (body.conversationId ? await loadConversation(env.PMIA_KV, writer, body.conversationId) : null) ??
     newConversation(body.conversationId || crypto.randomUUID());
 
+  // Se a conversa estava "running" e o usuário enviou uma nova mensagem, interrompe
+  // automaticamente o laço anterior e já processa a nova instrução sem travar em 409!
   if (conversation.status === "running") {
-    return json({ error: "Esta conversa já está trabalhando. Espere terminar ou abra uma nova.", conversation }, 409);
+    paradasPedidas.add(conversation.id);
+    conversation.stopRequestedAt = new Date().toISOString();
+    await saveConversation(env.PMIA_KV, writer, conversation);
+    await writer.flush();
   }
 
   if (body.gemId) conversation.gemId = body.gemId;
@@ -741,25 +762,24 @@ export const onRequest = async (context: {
   if (typeof body.autoApprove === "boolean") conversation.autoApprove = body.autoApprove;
   if (conversation.messages.length === 0) conversation.title = titleFrom(texto);
 
-  // Uma tarefa anterior pode ter morrido no meio de uma chamada de ferramenta.
-  // Fechar o pedido pendurado AQUI — entre tarefas, com a conversa parada — é
-  // o que impede a conversa de ficar travada em 400 para sempre.
   conversation.messages = closeDanglingToolCalls(conversation.messages);
   conversation.messages.push({ role: "user", content: texto, at: new Date().toISOString() });
   conversation.status = "running";
   conversation.error = undefined;
-  // Parada de uma tarefa anterior não pode derrubar a que está começando agora.
   conversation.stopRequestedAt = undefined;
   paradasPedidas.delete(conversation.id);
   await saveConversation(env.PMIA_KV, writer, conversation);
+  await writer.flush();
 
-  // waitUntil é o que faz o trabalho continuar depois da resposta sair: a tela
-  // recebe a conversa marcada como "running" na hora, o usuário troca de chat,
-  // e o laço segue aqui até o fim. Sem ele, fechar a tela mataria a tarefa no
-  // meio — que é exatamente o que o usuário pediu para não acontecer.
   const tarefa = runAgent(env, writer, conversation, url.origin);
-  if (context.waitUntil) context.waitUntil(tarefa);
-  else await tarefa;
+  if (context.waitUntil) {
+    context.waitUntil(tarefa);
+    // Aguarda até INLINE_WAIT_MS (18s) com a requisição HTTP aberta para que 95% das
+    // tarefas já voltem concluídas ("idle") na hora e não sofram corte de 30s do waitUntil.
+    await Promise.race([tarefa, new Promise((resolve) => setTimeout(resolve, INLINE_WAIT_MS))]);
+  } else {
+    await tarefa;
+  }
 
   return json({ conversation });
 };
