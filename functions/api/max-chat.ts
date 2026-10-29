@@ -73,12 +73,12 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       vendor = "gemini";
       url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
       key = geminiKey;
-      model = "gemini-3.8-flash";
+      model = "gemini-2.5-flash";
     } else if (aiProvider === "openrouter" && openrouterKey) {
       vendor = "openrouter";
       url = "https://openrouter.ai/api/v1/chat/completions";
       key = openrouterKey;
-      model = openRouterIdFor(DEFAULT_SERVER_MODEL);
+      model = "openai/gpt-4o-mini";
     } else if (openaiKey) {
       vendor = "openai";
       url = "https://api.openai.com/v1/chat/completions";
@@ -88,17 +88,17 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       vendor = "gemini";
       url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
       key = geminiKey;
-      model = "gemini-3.8-flash";
+      model = "gemini-2.5-flash";
     } else if (openrouterKey) {
       vendor = "openrouter";
       url = "https://openrouter.ai/api/v1/chat/completions";
       key = openrouterKey;
-      model = openRouterIdFor(DEFAULT_SERVER_MODEL);
+      model = openRouterIdFor("gpt-4o-mini");
     }
 
     if (!key) {
       return json(
-        { error: "Nenhuma chave (OpenAI/ChatGPT ou Google Gemini) configurada. Vá em Configurações para cadastrar." },
+        { error: "Nenhuma chave (OpenAI/ChatGPT, Google Gemini ou OpenRouter) configurada. Vá em Configurações para cadastrar." },
         400,
       );
     }
@@ -116,43 +116,43 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       latestUserPrompt,
     );
 
-    let response = await fetch(url, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify(
-        chatCompletionBody(vendor, {
-          model,
-          messages: [{ role: "system", content: dynamicPrompt }, ...messages.slice(-20)],
-          stream: true,
-          maxTokens: 2200,
-          reasoningEffort: vendor === "openai" ? "low" : undefined,
-          temperature: 0.75,
-        }),
-      ),
-    });
+    const candidateModels =
+      vendor === "gemini"
+        ? [model, "gemini-2.0-flash", "gemini-flash-latest", "gemini-1.5-flash", "gemini-3.8-flash"]
+        : vendor === "openrouter"
+          ? [model, "google/gemini-2.0-flash-001", "meta-llama/llama-3.3-70b-instruct"]
+          : [model];
 
-    if (!response.ok && vendor === "gemini" && response.status === 404) {
+    let response: Response | null = null;
+    for (const candidateModel of candidateModels) {
       response = await fetch(url, {
         method: "POST",
-        headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+        headers: {
+          Authorization: `Bearer ${key}`,
+          "Content-Type": "application/json",
+          ...(vendor === "openrouter" ? { "HTTP-Referer": "https://postmulti.ia", "X-Title": "PostMulti IA" } : {}),
+        },
         body: JSON.stringify(
           chatCompletionBody(vendor, {
-            model: "gemini-flash-latest",
+            model: candidateModel,
             messages: [{ role: "system", content: dynamicPrompt }, ...messages.slice(-20)],
             stream: true,
             maxTokens: 2200,
+            reasoningEffort: vendor === "openai" ? "low" : undefined,
             temperature: 0.75,
           }),
         ),
       });
+      if (response.ok) break;
+      if (response.status !== 400 && response.status !== 404 && response.status !== 503) break;
     }
 
-    if (!response.ok) {
+    if (!response || !response.ok) {
       let msg = "Tive um probleminha técnico. Tenta de novo em segundos! 🔄";
-      if (response.status === 429) msg = "Muitas requisições. Aguarde um momento.";
-      if (response.status === 402 || response.status === 401)
+      if (response?.status === 429) msg = "Muitas requisições. Aguarde um momento.";
+      if (response?.status === 402 || response?.status === 401)
         msg = "Chave de IA inválida ou sem créditos. Verifique em Configurações.";
-      return json({ error: msg }, response.status);
+      return json({ error: msg }, response?.status || 500);
     }
 
     return new Response(response.body, {

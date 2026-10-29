@@ -116,7 +116,7 @@ const COGNITIVE_MODES: {
 const AI_PROVIDERS: { id: MaxAiProvider; label: string; shortLabel: string; badge: string }[] = [
   { id: "auto", label: "⚡ Auto (ChatGPT + Gemini)", shortLabel: "Auto IA", badge: "Inteligente" },
   { id: "openai", label: "🤖 ChatGPT (OpenAI)", shortLabel: "ChatGPT", badge: "GPT-4o / DALL-E" },
-  { id: "gemini", label: "✨ Google Gemini", shortLabel: "Gemini", badge: "Gemini 3.8 Flash / Imagen" },
+  { id: "gemini", label: "✨ Google Gemini", shortLabel: "Gemini", badge: "Gemini 2.5 / 3.8 Flash" },
   { id: "openrouter", label: "🔀 OpenRouter", shortLabel: "OpenRouter", badge: "Multi-Model" },
 ];
 
@@ -368,6 +368,8 @@ export default function MaxAgent() {
   const [savingQuickKey, setSavingQuickKey] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const prevMsgCountRef = useRef<number>(0);
+  const continuingRef = useRef<boolean>(false);
 
   const saveQuickKey = useCallback(async () => {
     const val = quickKeyInput.trim();
@@ -399,7 +401,7 @@ export default function MaxAgent() {
       }
       setShowZeroCostGuide(false);
       const labelMap: Record<string, string> = {
-        gemini: "✨ Google Gemini (3.8 Flash) ativado no Agente MAX!",
+        gemini: "✨ Google Gemini ativado no Agente MAX!",
         openrouter: "🔀 OpenRouter ativado no Agente MAX!",
         openai: "🤖 ChatGPT (OpenAI) ativado no Agente MAX!",
         kieai: "🎬 Kie.ai (Vídeo & Imagem) salvo com sucesso!",
@@ -444,21 +446,58 @@ export default function MaxAgent() {
     }
   }, []);
 
-  const openConversation = useCallback(async (id: string) => {
+  const continueConversation = useCallback(async (id: string) => {
+    if (continuingRef.current) return;
+    continuingRef.current = true;
     try {
-      const r = await apiFetch(`/api/max-agent?id=${encodeURIComponent(id)}`);
-      if (!r.ok) return;
-      const d = (await r.json()) as { conversation?: MaxConversation };
-      if (d.conversation) {
-        setActive(d.conversation);
-        if (d.conversation.gemId) setSelectedGemId(d.conversation.gemId);
-        if (d.conversation.cognitiveMode) setCognitiveMode(d.conversation.cognitiveMode);
-        if (d.conversation.aiProvider) setAiProvider(d.conversation.aiProvider);
+      const r = await apiFetch("/api/max-agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "continue", conversationId: id }),
+      });
+      if (r.ok) {
+        const d = (await r.json()) as { conversation?: MaxConversation };
+        if (d.conversation) setActive(d.conversation);
       }
     } catch {
-      toast({ title: "Não consegui abrir a conversa", variant: "destructive" });
+      /* ignore transient network error */
+    } finally {
+      continuingRef.current = false;
     }
   }, []);
+
+  const openConversation = useCallback(
+    async (id: string) => {
+      try {
+        const r = await apiFetch(`/api/max-agent?id=${encodeURIComponent(id)}`);
+        if (!r.ok) return;
+        const d = (await r.json()) as { conversation?: MaxConversation };
+        if (d.conversation) {
+          setActive(d.conversation);
+          if (d.conversation.gemId) setSelectedGemId(d.conversation.gemId);
+          if (d.conversation.cognitiveMode) setCognitiveMode(d.conversation.cognitiveMode);
+          if (d.conversation.aiProvider) setAiProvider(d.conversation.aiProvider);
+
+          // Se a conversa ainda está "running" e o último passo terminou uma ferramenta,
+          // avança automaticamente a próxima etapa sem deixar estourar o tempo do servidor!
+          const msgs = d.conversation.messages || [];
+          const lastMsg = msgs[msgs.length - 1];
+          const updatedAgeMs = Date.now() - new Date(d.conversation.updatedAt || 0).getTime();
+          if (
+            d.conversation.status === "running" &&
+            lastMsg &&
+            (lastMsg.role === "tool" || lastMsg.role === "user") &&
+            updatedAgeMs > 3000
+          ) {
+            void continueConversation(d.conversation.id);
+          }
+        }
+      } catch {
+        toast({ title: "Não consegui abrir a conversa", variant: "destructive" });
+      }
+    },
+    [continueConversation],
+  );
 
   useEffect(() => {
     void loadIndex();
@@ -474,9 +513,17 @@ export default function MaxAgent() {
     return () => clearInterval(t);
   }, [rodando, active, openConversation, loadIndex]);
 
+  // Só rola automaticamente para o fim quando chega mensagem NOVA (para não puxar a tela
+  // quando o usuário rolou para cima para ler algo enquanto digita no chat fixo!).
   useEffect(() => {
-    if (scrollRef.current) scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-  }, [active]);
+    const count = active?.messages.length || 0;
+    if (count !== prevMsgCountRef.current) {
+      prevMsgCountRef.current = count;
+      if (scrollRef.current) {
+        scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+      }
+    }
+  }, [active?.messages.length, active?.id]);
 
   const sendText = useCallback(
     async (rawText: string, overrideGem?: MaxGemId, overrideMode?: MaxCognitiveMode) => {
@@ -518,7 +565,18 @@ export default function MaxAgent() {
         });
         const d = (await r.json()) as { conversation?: MaxConversation; error?: string };
         if (!r.ok) throw new Error(d.error || `Erro ${r.status}`);
-        if (d.conversation) setActive(d.conversation);
+        if (d.conversation) {
+          setActive(d.conversation);
+          const msgs = d.conversation.messages || [];
+          const lastMsg = msgs[msgs.length - 1];
+          if (
+            d.conversation.status === "running" &&
+            lastMsg &&
+            (lastMsg.role === "tool" || lastMsg.role === "user")
+          ) {
+            void continueConversation(d.conversation.id);
+          }
+        }
         void loadIndex();
       } catch (e) {
         setInput(texto);
@@ -534,7 +592,7 @@ export default function MaxAgent() {
         setSending(false);
       }
     },
-    [sending, selectedGemId, cognitiveMode, aiProvider, active, loadIndex, openConversation],
+    [sending, selectedGemId, cognitiveMode, aiProvider, active, loadIndex, openConversation, continueConversation],
   );
 
   const send = useCallback(async () => {
@@ -603,9 +661,9 @@ export default function MaxAgent() {
   }, [rodando, active]);
 
   return (
-    <div className="flex h-full bg-background">
-      {/* Barra lateral de sessões no Desktop */}
-      <aside className="hidden md:flex w-68 shrink-0 flex-col border-r border-border bg-card/30">
+    <div className="flex h-[calc(100dvh-60px)] max-h-[calc(100dvh-60px)] overflow-hidden bg-background">
+      {/* Barra lateral de sessões no Desktop (Fixa na altura da tela) */}
+      <aside className="hidden md:flex w-68 shrink-0 h-full flex-col border-r border-border bg-card/30 overflow-hidden">
         <ListaConversas
           conversations={conversations}
           activeId={active?.id}
@@ -641,9 +699,9 @@ export default function MaxAgent() {
         </SheetContent>
       </Sheet>
 
-      <div className="flex flex-col flex-1 min-w-0">
-        {/* Cabeçalho Profissional do MAX Brain & Gems */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3 border-b border-border bg-card/40">
+      <div className="flex flex-col flex-1 min-w-0 h-full overflow-hidden">
+        {/* Cabeçalho Profissional do MAX Brain & Gems — SEMPRE FIXO NO TOPO */}
+        <div className="shrink-0 sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2.5 px-3 sm:px-6 py-2.5 border-b border-border bg-card/95 backdrop-blur-md">
           <div className="flex items-center gap-3 min-w-0">
             <Button
               variant="ghost"
@@ -744,8 +802,8 @@ export default function MaxAgent() {
           </div>
         </div>
 
-        {/* Área central: Painel de Gems (quando sem conversa ativa) + Histórico de Mensagens */}
-        <div className="flex-1 overflow-y-auto" ref={scrollRef}>
+        {/* Área central: Painel de Gems + Histórico de Mensagens (Rola de forma independente) */}
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain" ref={scrollRef}>
           <div className="max-w-4xl mx-auto px-4 sm:px-6 py-5 space-y-5">
             {showZeroCostGuide && (
               <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/5 p-4 sm:p-5 space-y-4">
@@ -1446,9 +1504,9 @@ export default function MaxAgent() {
           </div>
         </div>
 
-        {/* Barra Inferior: Seletor de Modo Cognitivo + Entrada de Comando */}
-        <div className="border-t border-border bg-card/40 p-3 sm:p-4">
-          <div className="max-w-4xl mx-auto space-y-2.5">
+        {/* Barra Inferior: Seletor de Modo Cognitivo + Entrada de Comando — SEMPRE FIXA NO RODAPÉ */}
+        <div className="shrink-0 sticky bottom-0 z-20 border-t border-border bg-card/95 backdrop-blur-md p-2.5 sm:p-3.5">
+          <div className="max-w-4xl mx-auto space-y-2">
             {/* Indicador Ao Vivo de Personas de Especialista Detectadas */}
             {detectedPersonas.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-primary/35 bg-primary/10 text-[11px]">
@@ -1469,6 +1527,20 @@ export default function MaxAgent() {
 
             {/* Barra de Ações Diretas de Execução + Personas por Rede Social */}
             <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedGemId("creative");
+                  setInput(
+                    "Crie um vídeo completo de 60 segundos no HyperFrames Studio com voz, legendas sincronizadas e 6 imagens geradas em paralelo no Seedream com movimento contínuo de câmera (panLeft, panRight, panUp, panDown, kenBurns) sobre: ",
+                  );
+                  textareaRef.current?.focus();
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-purple-500/50 bg-purple-500/15 hover:border-purple-400 text-[11px] font-semibold text-purple-300 transition shrink-0"
+              >
+                <Clapperboard className="w-3 h-3 text-purple-400" />
+                <span>🎬 Vídeo 60s (Várias Imagens em Movimento)</span>
+              </button>
               {MAX_SPECIALIST_PERSONAS.slice(0, 5).map((persona) => {
                 const isDetected = detectedPersonas.some((p) => p.id === persona.id);
                 return (

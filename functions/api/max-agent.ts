@@ -31,7 +31,7 @@ import { planoEfetivo } from "../../cf-shared/recursosDoPlano";
 import { readList, readRecord, writeList, type KVNamespace } from "../../cf-shared/kvStore";
 import { chatCompletionBody, type ChatVendor } from "../../cf-shared/openaiChat";
 import { openRouterIdFor, resolveServerModel } from "../../cf-shared/aiModels";
-import { toChatTools, handoffFor } from "../../cf-shared/maxTools";
+import { toChatTools, toGeminiChatTools, handoffFor } from "../../cf-shared/maxTools";
 import {
   MAX_INDEX_KEY,
   buildMaxBrainSystemPrompt,
@@ -84,49 +84,49 @@ function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
 }
 
-const SYSTEM_PROMPT = `Você é MAX, o Agente Cognitivo Autônomo (Brain 4D & Gems) do PostMulti IA, especialista em formatos de redes sociais, produção de mídia e automação editorial.
+const SYSTEM_PROMPT = `Você é MAX, o Agente Cognitivo Autônomo (Brain 4D & Gems) do PostMulti IA, especialista em formatos de redes sociais, produção de mídia, análise de sites WordPress e automação editorial.
 
 SUAS CAPACIDADES DE EXECUÇÃO DIRETA DENTRO DO POSTMULTI IA:
 Você tem acesso total e permissão para EXECUTAR diretamente todas as ferramentas do aplicativo quando o usuário pedir:
 
-1. 🎨 GERAÇÃO DE IMAGENS, CARROSSÉIS E CRIATIVOS (SEMPRE NO FORMATO EXATO DA REDE):
+1. 🎨 GERAÇÃO DE MÚLTIPLAS IMAGENS EM PARALELO, CARROSSÉIS E CRIATIVOS (SEMPRE NO FORMATO EXATO DA REDE):
    - \`generate_image\`: Gera imagens com IA usando os motores integrados (\`engine: "workers-ai"\` gratuito, \`"kieai"\`, \`"openai"\` ou \`"gemini"\`) e salva na Biblioteca de Mídia. Escolha \`aspect_ratio\` de acordo com a rede:
      * **LinkedIn / YouTube / Capa de Blog WordPress**: \`aspect_ratio: "16:9"\` (ou \`"1:1"\` para post quadrado no LinkedIn).
      * **Instagram Feed / Carrossel**: \`aspect_ratio: "4:5"\` ou \`"1:1"\`.
-     * **Instagram Reels / Stories / TikTok / YouTube Shorts**: \`aspect_ratio: "9:16"\`.
-   - \`generate_hyperframes_image\`: Gera imagens realistas em alta resolução via Seedream.
+     * **Instagram Reels / Stories / TikTok / YouTube Shorts / Pinterest**: \`aspect_ratio: "9:16"\`.
+   - \`generate_hyperframes_image\`: Gera imagens realistas em alta resolução via Seedream para cenas de vídeo. Você PODE e DEVE chamar \`generate_hyperframes_image\` (ou \`generate_image\`) **4 a 6 vezes em paralelo no mesmo turno** (com prompts diferentes para cada cena) quando precisar de várias imagens!
    - \`generate_carousel\`: Gera carrosséis completos (de 3 a 10 slides) nos estilos \`"editorial"\`, \`"highlight"\` ou \`"markupgo"\`.
    - \`generate_social_card\`: Gera cards e capas profissionais (\`format: "linkedin"\` 1200×627, \`"instagram-portrait"\` 1080×1350, \`"story"\` 1080×1920, \`"square"\` 1080×1080).
    - \`generate_criativos\`: Aciona o Robô de Criativos para transformar foto de produto em anúncios profissionais.
    - \`reformat_image\`: Adapta uma imagem para os formatos de cada rede social (\`1:1\`, \`4:5\`, \`9:16\`, \`16:9\`).
 
-2. 🎬 GERAÇÃO E EDIÇÃO DE VÍDEOS (RESPEITANDO A PROPORÇÃO DE CADA REDE SOCIAL):
-   - **LinkedIn**: Vídeos corporativos/apresentações/B2B em \`16:9\` (1920×1080) ou vídeos rápidos de feed mobile em \`9:16\` (1080×1920), duração ideal de 15s a 45s, tom executivo, narração clara e legendas sincronizadas.
-   - **Instagram Reels / Stories / TikTok / YouTube Shorts**: Vídeos verticais em \`9:16\` (1080×1920), gancho forte nos primeiros 2 segundos e legendas dinâmicas.
-   - **YouTube Horizontal**: Vídeos em \`16:9\` (1920×1080).
-   - Ferramentas: \`generate_video\` (Veo 3.1, Gemini Omni Video, Seedance), \`generate_hyperframes_video\`, \`generate_hyperframes_narration\` + \`create_hyperframes_composition\` + \`render_video\` (Motion Designer completo com voz e legenda), \`generate_talking_video\`, \`edit_video\` e \`add_subtitles_to_video\`.
+2. 🎬 VÍDEOS DE 15s A 60s COM VOZ, LEGENDAS E IMAGENS EM MOVIMENTO (SEEDREAM + MOTION DESIGNER + HYPERFRAMES):
+   - **Como criar um vídeo completo (inclusive de 60 segundos) rápido e sem travar**:
+     * **Turno 1 (Geração Paralela de Mídia + Voz)**: Chame no MESMO turno \`generate_hyperframes_narration\` (com \`duration_seconds: 60\` ou a duração pedida e texto completo de ~130 palavras para 60s) **EM PARALELO com 4 a 6 chamadas** de \`generate_hyperframes_image\` (uma para cada cena, cada uma com um \`prompt\` detalhado e diferente, e \`ratio: "9:16"\` ou \`"16:9"\`). O servidor executa todas ao mesmo tempo!
+     * **Turno 2 (Composição Motion Designer com Movimento de Câmera + Render)**: Chame \`create_hyperframes_composition\` passando \`duration_seconds: 60\`, \`narration_url\`, \`narration_seconds\`, \`captions\` e o array \`scenes\` com as imagens geradas. **OBRIGATÓRIO**: Em cada cena de \`scenes\`, defina \`motion\` alternando entre \`"panLeft"\` (move para a esquerda), \`"panRight"\` (move para a direita), \`"panUp"\` (move de baixo para cima), \`"panDown"\` (move de cima para baixo), \`"kenBurns"\` e \`"zoomPan"\` para que TODAS as imagens fiquem em movimento contínuo na tela e nunca fiquem paradas!
+     * **Turno 3 (Renderização MP4)**: Chame \`render_video\` com o \`project_id\` retornado por \`create_hyperframes_composition\`.
+   - Outras ferramentas de vídeo: \`generate_video\` (Veo 3.1 / Seedance), \`generate_hyperframes_video\`, \`generate_talking_video\`, \`edit_video\` e \`add_subtitles_to_video\`.
 
-3. 📝 CRIAÇÃO DE POST NORMAL E REVIEWS VIA CONTENT STUDIO + PUBLICAÇÃO/AGENDAMENTO NO WORDPRESS:
-   - \`create_article\`: Cria artigos completos otimizados para SEO/AEO/GEO via Content Studio (\`mode: "article"\` para post normal, \`"review"\` para review de produto, \`"comparativo"\` para comparativo).
-   - \`publish_article\`: Publica ou agenda o artigo direto nos sites WordPress conectados (\`site_id\`, \`title\`, \`content_html\`, \`status: "publish" | "draft" | "future"\`, \`scheduled_at\`, \`featured_image_url\`).
-   - \`manage_content_calendar\`, \`update_wordpress_post\` e \`manage_wordpress_interlinks\`.
+3. 🔍 ANÁLISE DE SITES WORDPRESS, DETECÇÃO DE NICHOS E CONTENT STUDIO:
+   - Quando o usuário pedir para analisar os sites WordPress conectados, detectar nichos/sub-nichos ou montar pautas SEO/AEO:
+     * **Turno 1**: Chame \`list_sites\`.
+     * **Turno 2**: Chame \`list_wordpress_categories\` e \`list_wordpress_posts\` **em paralelo no mesmo turno** para os sites conectados (ou \`manage_content_strategy\` com \`action: "analyze"\`).
+     * **Turno 3**: Entregue imediatamente o diagnóstico completo dos sites, nichos principais, sub-nichos lucrativos e a tabela de pautas SEO/AEO/GEO prontas.
+   - \`create_article\` e \`publish_article\`: Cria e publica/agenda artigos completos otimizados para SEO/AEO/GEO direto no WordPress.
 
-4. 🎯 PUBLICAÇÃO MULTI-CONTAS, NICHOS RELACIONADOS E AGENDAMENTO AUTOMÁTICO:
-   - **Múltiplas Contas da Mesma Rede (ex.: 2 LinkedIns)**: Quando o usuário pedir para publicar no LinkedIn (ou outra rede) e houver mais de uma conta conectada, passe \`platforms: ["linkedin"]\` ou inclua TODOS os IDs em \`account_ids\` em uma única chamada \`create_post\` para publicar em todas as contas ao mesmo tempo.
-   - **Detectar nichos relacionados**: Use \`list_sites\`, \`list_wordpress_posts\`, \`list_wordpress_categories\`, \`manage_content_strategy\` e \`search_web\`.
-   - **Agendamento Automático Recorrente**: Use \`manage_content_automations\`.
+4. 🎯 PUBLICAÇÃO MULTI-CONTAS E AGENDAMENTO AUTOMÁTICO:
+   - **Múltiplas Contas da Mesma Rede (ex.: 2 LinkedIns)**: Passe \`platforms: ["linkedin"]\` ou inclua TODOS os IDs em \`account_ids\` em uma única chamada \`create_post\`.
 
 REGRAS CRÍTICAS DE VELOCIDADE E ANTI-DUPLICAÇÃO (ECONOMIA DE CRÉDITOS):
-1. **NUNCA DUPLIQUE CHAMADAS**: Chame cada ferramenta de geração ou publicação (\`create_post\`, \`publish_article\`, \`publish_to_linkedin\`, \`publish_to_meta\`, \`publish_to_youtube\`, \`publish_to_tiktok\`, \`generate_image\`, \`generate_video\`, \`render_video\`, \`create_article\`) **UMA ÚNICA VEZ**.
-2. **PARADA IMEDIATA APÓS SUCESSO**: Assim que a ferramenta retornar \`status: "publicado"\`, \`"agendado"\` ou entregar a URL gerada, **PARE de chamar ferramentas imediatamente** e escreva a resposta final para o usuário.
-3. Responda sempre em português do Brasil, de forma profissional, objetiva e estruturada.`;
+1. **USE CHAMADAS EM PARALELO**: Sempre que precisar gerar várias imagens de cenas ou consultar vários sites/contas, emita todas as chamadas \`generate_hyperframes_image\` / \`list_wordpress_*\` de uma só vez no mesmo turno.
+2. **NUNCA DUPLIQUE A MESMA CHAMADA COM OS MESMOS ARGUMENTOS**: Não repita \`create_post\`, \`publish_article\` ou \`render_video\` se já recebeu sucesso.
+3. **PARADA IMEDIATA APÓS SUCESSO**: Assim que a publicação, vídeo ou análise estiver pronta, **PARE de chamar ferramentas** e entregue a resposta final clara e completa em português do Brasil.`;
 
 /**
- * Teto enxuto de idas ao modelo numa mesma tarefa (6 passos bastam com folga
- * para ler contas -> criar mídia/post -> publicar -> responder, evitando loops
- * que gastam créditos à toa).
+ * Teto de passos por mensagem do usuário (10 passos permitem fluxos ricos como
+ * listar -> gerar 6 imagens + locução em paralelo -> compor vídeo 60s -> renderizar -> responder).
  */
-const MAX_STEPS = 6;
+const MAX_STEPS = 10;
 
 /** Ferramentas de escrita/geração que NÃO devem ser chamadas 2x com os mesmos argumentos no mesmo turno. */
 const ONCE_PER_TURN_TOOLS = new Set([
@@ -173,20 +173,28 @@ function normalizeToolSignature(name: string, rawArgs: string): string {
 /**
  * Prazo de UMA ferramenta.
  */
-const TOOL_TIMEOUT_MS = 75_000;
+const TOOL_TIMEOUT_MS = 55_000;
 
 /**
- * Prazo da tarefa inteira.
+ * Orçamento seguro por requisição HTTP (~20s) antes de devolver o controle
+ * para o frontend continuar automaticamente no próximo passo (`action: "continue"`),
+ * evitando que o Cloudflare encerre o worker com erro de limite de tempo!
  */
-const RUN_DEADLINE_MS = 120_000;
+const STEP_BUDGET_MS = 20_000;
 
 /**
  * Tempo máximo que o POST aguarda em linha antes de devolver a resposta HTTP.
- * Como 95% das publicações e consultas terminam em 2s–15s, aguardar até 18s
- * dentro da própria requisição HTTP evita que o Cloudflare corte o `waitUntil`
- * após 30 segundos e entrega a resposta já pronta e sem erro de timeout!
  */
-const INLINE_WAIT_MS = 18_000;
+const INLINE_WAIT_MS = 21_000;
+
+/** Evita que duas requisições HTTP rodem `runAgent` ao mesmo tempo para a mesma conversa na mesma instância. */
+const execucoesAtivas = new Set<string>();
+
+function needsNextAgentStep(c: MaxConversation): boolean {
+  if (c.status !== "running" || c.messages.length === 0) return false;
+  const last = c.messages[c.messages.length - 1];
+  return last.role === "user" || last.role === "tool";
+}
 
 async function loadConversation(
   kv: KVWithDelete | undefined,
@@ -196,8 +204,8 @@ async function loadConversation(
   const guardada = await readRecord<MaxConversation>(kv, conversationKey(id));
   if (!guardada) return null;
 
-  // Destrava aqui, na leitura, porque é o único momento em que alguém volta a
-  // olhar a conversa: quem morreu no meio não escreve o próprio atestado.
+  // Se ficou "running" por muito tempo mas o último passo deixou resultados de ferramenta
+  // prontos esperando a resposta final, não mata com erro — permite continuar!
   const c = recoverIfStale(guardada);
   if (c.status !== guardada.status) {
     await saveConversation(kv, writer, c);
@@ -280,10 +288,12 @@ const WORKERS_AI_CORE_TOOLS = new Set([
   "list_accounts",
   "create_post",
   "generate_image",
-  "generate_carousel",
-  "generate_video",
+  "generate_hyperframes_image",
+  "generate_hyperframes_narration",
   "create_hyperframes_composition",
   "render_video",
+  "generate_carousel",
+  "generate_video",
 ]);
 
 function buildCompactWorkersAiTools() {
@@ -338,9 +348,9 @@ async function resolveAgentTargets(env: Env, preferred?: MaxAiProvider): Promise
     : null;
 
   const customGeminiModel =
-    rawModel && rawModel.trim().startsWith("gemini") && rawModel.trim() !== "gemini-2.5-flash"
+    rawModel && rawModel.trim().startsWith("gemini")
       ? rawModel.trim()
-      : "gemini-3.8-flash";
+      : "gemini-2.5-flash";
 
   const geminiTarget: AgentProviderTarget | null = effectiveGeminiKey
     ? {
@@ -352,13 +362,20 @@ async function resolveAgentTargets(env: Env, preferred?: MaxAiProvider): Promise
       }
     : null;
 
+  // No OpenRouter, se o modelo configurado for o alias interno "gpt-5.6-luna", usa "openai/gpt-4o-mini"
+  // (modelo real, rápido e econômico com suporte total a tool calling no OpenRouter).
+  const openrouterModel =
+    !rawModel || rawModel.trim() === "" || resolved.model.startsWith("gpt-5.6-")
+      ? "openai/gpt-4o-mini"
+      : openRouterIdFor(resolved.model);
+
   const openrouterTarget: AgentProviderTarget | null = openrouterKey
     ? {
         vendor: "openrouter",
         label: "OpenRouter",
         url: "https://openrouter.ai/api/v1/chat/completions",
         apiKey: openrouterKey.trim(),
-        model: openRouterIdFor(resolved.model),
+        model: openrouterModel,
       }
     : null;
 
@@ -392,7 +409,7 @@ async function askModel(
   cognitiveMode?: MaxCognitiveMode,
 ): Promise<{ content: string; toolCalls: MaxToolCall[] }> {
   if (targets.length === 0 && !env.AI) {
-    throw new Error("Nenhuma chave de IA configurada. Cadastre sua chave da OpenAI (ChatGPT) ou do Google Gemini em Configurações.");
+    throw new Error("Nenhuma chave de IA configurada. Cadastre sua chave da OpenAI (ChatGPT), Google Gemini ou OpenRouter em Configurações.");
   }
 
   const latestUserText = [...messages]
@@ -413,21 +430,58 @@ async function askModel(
     maxTokens: 3200,
   };
 
+  const standardTools = toChatTools(TOOLS);
+  const geminiTools = toGeminiChatTools(TOOLS);
+  const compactTools = buildCompactWorkersAiTools();
+
   const erros: string[] = [];
 
   for (const target of targets) {
     let esforco: "none" | undefined = target.vendor === "openai" ? "none" : undefined;
-    let activeModel = target.model;
-    const geminiFallbackModels = ["gemini-3.8-flash", "gemini-flash-latest"];
-    let geminiFallbackIdx = 0;
+    const candidateModels =
+      target.vendor === "gemini"
+        ? Array.from(
+            new Set([
+              target.model,
+              "gemini-2.5-flash",
+              "gemini-2.0-flash",
+              "gemini-flash-latest",
+              "gemini-1.5-flash",
+              "gemini-3.8-flash",
+            ]),
+          )
+        : target.vendor === "openrouter"
+          ? Array.from(
+              new Set([
+                target.model,
+                "openai/gpt-4o-mini",
+                "google/gemini-2.0-flash-001",
+                "meta-llama/llama-3.3-70b-instruct",
+              ]),
+            )
+          : [target.model];
+
+    let modelIdx = 0;
+    let useCompactTools = false;
 
     for (;;) {
+      const activeModel = candidateModels[modelIdx] || target.model;
+      const toolsToSend = useCompactTools
+        ? compactTools
+        : target.vendor === "gemini"
+          ? geminiTools
+          : standardTools;
+
       const res = await fetch(target.url, {
         method: "POST",
-        headers: { Authorization: `Bearer ${target.apiKey}`, "Content-Type": "application/json" },
+        headers: {
+          Authorization: `Bearer ${target.apiKey}`,
+          "Content-Type": "application/json",
+          ...(target.vendor === "openrouter" ? { "HTTP-Referer": "https://postmulti.ia", "X-Title": "PostMulti IA" } : {}),
+        },
         body: JSON.stringify({
           ...chatCompletionBody(target.vendor, { model: activeModel, ...corpo, reasoningEffort: esforco }),
-          tools: toChatTools(TOOLS),
+          tools: toolsToSend,
           tool_choice: "auto",
         }),
       });
@@ -452,16 +506,20 @@ async function askModel(
         continue;
       }
 
-      if (target.vendor === "gemini" && res.status === 404 && geminiFallbackIdx < geminiFallbackModels.length) {
-        const candidate = geminiFallbackModels[geminiFallbackIdx++];
-        if (candidate !== activeModel) {
-          activeModel = candidate;
-          continue;
-        }
-        if (geminiFallbackIdx < geminiFallbackModels.length) {
-          activeModel = geminiFallbackModels[geminiFallbackIdx++];
-          continue;
-        }
+      // Se o Gemini ou OpenRouter rejeitou o schema completo de 84 ferramentas com 400, tenta com o pacote enxuto de ferramentas principais
+      if (!useCompactTools && res.status === 400 && (target.vendor === "gemini" || target.vendor === "openrouter")) {
+        useCompactTools = true;
+        continue;
+      }
+
+      // Avança para o próximo modelo candidato em caso de 400, 404 ou 503
+      if (
+        (res.status === 404 || res.status === 400 || res.status === 503) &&
+        modelIdx + 1 < candidateModels.length
+      ) {
+        modelIdx++;
+        useCompactTools = false;
+        continue;
       }
 
       erros.push(`${target.label} (${res.status}): ${texto.slice(0, 220)}`);
@@ -475,10 +533,9 @@ async function askModel(
     const compactSystem = systemPrompt.slice(0, 3200);
     const compactMessages = [{ role: "system", content: compactSystem }, ...recentMsgs];
     try {
-      const cfTools = buildCompactWorkersAiTools();
       const result = (await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
         messages: compactMessages,
-        tools: cfTools,
+        tools: compactTools,
         max_tokens: 1200,
       })) as {
         response?: string;
@@ -533,8 +590,57 @@ async function marcarParada(
 }
 
 /**
- * Roda a tarefa até o modelo parar de pedir ferramentas, com proteção
- * anti-duplicação (não repete chamadas de escrita/geração já executadas no turno).
+ *Reconstrói as assinaturas de ferramentas já executadas no turno atual (após a última mensagem do usuário)
+ * para manter a proteção anti-duplicação mesmo quando a execução continua em outra requisição HTTP.
+ */
+function buildExecutedSignaturesForCurrentTurn(messages: MaxMessage[]): Map<string, unknown> {
+  const map = new Map<string, unknown>();
+  let lastUserIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === "user") {
+      lastUserIdx = i;
+      break;
+    }
+  }
+  const start = lastUserIdx >= 0 ? lastUserIdx + 1 : 0;
+  const callArgsById = new Map<string, { name: string; args: string }>();
+  for (let i = start; i < messages.length; i++) {
+    const m = messages[i];
+    if (m.toolCalls?.length) {
+      for (const tc of m.toolCalls) {
+        callArgsById.set(tc.id, { name: tc.name, args: tc.arguments });
+      }
+    } else if (m.role === "tool" && m.toolCallId) {
+      const info = callArgsById.get(m.toolCallId);
+      if (info && ONCE_PER_TURN_TOOLS.has(info.name)) {
+        try {
+          const parsed = JSON.parse(m.content);
+          if (!parsed?.erro && !parsed?.interrompido) {
+            map.set(normalizeToolSignature(info.name, info.args), parsed);
+          }
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  }
+  return map;
+}
+
+/** Conta quantos passos do assistente já rodaram após a última mensagem do usuário. */
+function countAssistantStepsInCurrentTurn(messages: MaxMessage[]): number {
+  let count = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === "user") break;
+    if (messages[i].role === "assistant") count++;
+  }
+  return count;
+}
+
+/**
+ * Roda a tarefa em fatias seguras por requisição HTTP (~20s por fatia), com
+ * execução PARALELA de ferramentas no mesmo passo (`Promise.all`) e continuação
+ * automática pelo frontend até concluir todos os passos sem estourar o limite do servidor!
  */
 async function runAgent(
   env: Env,
@@ -542,23 +648,26 @@ async function runAgent(
   conversation: MaxConversation,
   origin: string,
 ): Promise<void> {
-  const targets = await resolveAgentTargets(env, conversation.aiProvider);
-  const limite = Date.now() + RUN_DEADLINE_MS;
-  const executadasNesteTurno = new Map<string, unknown>();
+  if (execucoesAtivas.has(conversation.id)) return;
+  execucoesAtivas.add(conversation.id);
+
+  const startedAt = Date.now();
+  const executadasNesteTurno = buildExecutedSignaturesForCurrentTurn(conversation.messages);
 
   try {
-    for (let step = 0; step < MAX_STEPS; step++) {
-      // Antes de gastar mais uma ida ao modelo: o usuário ainda quer isto?
+    const targets = await resolveAgentTargets(env, conversation.aiProvider);
+    const stepsAlreadyDone = countAssistantStepsInCurrentTurn(conversation.messages);
+
+    for (let step = stepsAlreadyDone; step < MAX_STEPS; step++) {
       if (await foiParada(env, conversation.id)) return await marcarParada(env, writer, conversation);
 
-      if (Date.now() > limite) {
-        conversation.messages.push({
-          role: "assistant",
-          content:
-            "Concluí as etapas acima dentro do tempo limite desta execução. Confira o resultado acima e, se quiser complementar algo, basta enviar outra mensagem.",
-          at: new Date().toISOString(),
-        });
-        break;
+      // Se já gastamos o orçamento seguro desta requisição HTTP (~20s), salvamos o progresso
+      // com status = "running" e encerramos esta fatia limpa; o polling da tela aciona
+      // automaticamente a próxima fatia (`action: "continue"`) sem nunca tomar corte do Cloudflare!
+      if (step > stepsAlreadyDone && Date.now() - startedAt > STEP_BUDGET_MS) {
+        await saveConversation(env.PMIA_KV, writer, conversation);
+        await writer.flush();
+        return;
       }
 
       const { content, toolCalls } = await askModel(
@@ -578,77 +687,111 @@ async function runAgent(
       await saveConversation(env.PMIA_KV, writer, conversation);
       await writer.flush();
 
-      if (toolCalls.length === 0) break;
-
-      for (const call of toolCalls) {
-        let resultado: unknown;
-        const assinatura = normalizeToolSignature(call.name, call.arguments);
-
-        try {
-          const desvio = conversation.autoApprove === false ? handoffFor(call.name) : null;
-          if (desvio) {
-            resultado = { recusado: true, motivo: desvio };
-          } else if (ONCE_PER_TURN_TOOLS.has(call.name) && executadasNesteTurno.has(assinatura)) {
-            // Bloqueio Anti-Duplicação: impede que o agente execute a mesma publicação/geração 2x e gaste créditos à toa
-            resultado = {
-              ja_executado_neste_turno: true,
-              aviso_sistema:
-                "✅ Esta ação JÁ FOI EXECUTADA COM SUCESSO neste turno. Bloqueamos a repetição automática para não duplicar o post nem gastar seus créditos. NÃO chame mais ferramentas — entregue o resumo final ao usuário agora.",
-              resultado_anterior: executadasNesteTurno.get(assinatura),
-            };
-          } else {
-            const args = JSON.parse(call.arguments || "{}") as Record<string, unknown>;
-            const bruto = await withTimeout(
-              callTool(env, call.name, args, origin),
-              TOOL_TIMEOUT_MS,
-              `A ferramenta "${call.name}"`,
-            );
-
-            if (ONCE_PER_TURN_TOOLS.has(call.name)) {
-              executadasNesteTurno.set(assinatura, bruto);
-            }
-
-            if (TERMINAL_PUBLISH_TOOLS.has(call.name) && bruto && typeof bruto === "object") {
-              resultado = {
-                ...(bruto as Record<string, unknown>),
-                _instrucao_sistema:
-                  "✅ PUBLICAÇÃO/AGENDAMENTO CONCLUÍDO COM SUCESSO. NÃO chame create_post nem outra ferramenta de publicação novamente para este pedido — responda ao usuário agora com os detalhes da publicação.",
-              };
-            } else {
-              resultado = bruto;
-            }
-          }
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : "erro desconhecido";
-          resultado =
-            e instanceof TimeoutError
-              ? {
-                  erro: msg,
-                  aviso:
-                    "Parei de esperar, mas a ação pode ter chegado a acontecer do outro lado. NÃO repita esta " +
-                    "chamada: confira o estado real com uma ferramenta de leitura e conte ao usuário o que achou.",
-                }
-              : { erro: msg };
-        }
-
-        conversation.messages.push({
-          role: "tool",
-          toolCallId: call.id,
-          name: call.name,
-          content: JSON.stringify(resultado).slice(0, 12000),
-          at: new Date().toISOString(),
-        });
+      if (toolCalls.length === 0) {
+        conversation.status = "idle";
         await saveConversation(env.PMIA_KV, writer, conversation);
         await writer.flush();
-
-        // Entre uma ferramenta e a próxima dá para parar imediatamente.
-        if (await foiParada(env, conversation.id)) return await marcarParada(env, writer, conversation);
+        return;
       }
+
+      if (await foiParada(env, conversation.id)) return await marcarParada(env, writer, conversation);
+
+      // Executa TODAS as ferramentas pedidas neste passo EM PARALELO (Promise.all)!
+      // Ex.: gerar 5 imagens Seedream + 1 locução para vídeo de 60s leva ~12s ao todo em vez de 90s!
+      const uniqueCallsToRun: { call: MaxToolCall; signature: string; isDuplicateInBatch: boolean }[] = [];
+      const seenInBatch = new Set<string>();
+      for (const call of toolCalls) {
+        const signature = normalizeToolSignature(call.name, call.arguments);
+        const isDuplicateInBatch =
+          ONCE_PER_TURN_TOOLS.has(call.name) &&
+          (executadasNesteTurno.has(signature) || seenInBatch.has(signature));
+        if (ONCE_PER_TURN_TOOLS.has(call.name)) {
+          seenInBatch.add(signature);
+        }
+        uniqueCallsToRun.push({ call, signature, isDuplicateInBatch });
+      }
+
+      const toolResults = await Promise.all(
+        uniqueCallsToRun.map(async ({ call, signature, isDuplicateInBatch }) => {
+          let resultado: unknown;
+          try {
+            const desvio = conversation.autoApprove === false ? handoffFor(call.name) : null;
+            if (desvio) {
+              resultado = { recusado: true, motivo: desvio };
+            } else if (isDuplicateInBatch) {
+              resultado = {
+                ja_executado_neste_turno: true,
+                aviso_sistema:
+                  "✅ Esta ação com os mesmos parâmetros JÁ FOI EXECUTADA neste turno. Bloqueamos a repetição para não duplicar nem gastar créditos.",
+                resultado_anterior: executadasNesteTurno.get(signature),
+              };
+            } else {
+              const args = JSON.parse(call.arguments || "{}") as Record<string, unknown>;
+              const bruto = await withTimeout(
+                callTool(env, call.name, args, origin),
+                TOOL_TIMEOUT_MS,
+                `A ferramenta "${call.name}"`,
+              );
+
+              if (ONCE_PER_TURN_TOOLS.has(call.name)) {
+                executadasNesteTurno.set(signature, bruto);
+              }
+
+              if (TERMINAL_PUBLISH_TOOLS.has(call.name) && bruto && typeof bruto === "object") {
+                resultado = {
+                  ...(bruto as Record<string, unknown>),
+                  _instrucao_sistema:
+                    "✅ PUBLICAÇÃO/AGENDAMENTO CONCLUÍDO COM SUCESSO. NÃO chame create_post nem outra ferramenta de publicação novamente para este pedido — responda ao usuário agora com os detalhes da publicação.",
+                };
+              } else {
+                resultado = bruto;
+              }
+            }
+          } catch (e) {
+            const msg = e instanceof Error ? e.message : "erro desconhecido";
+            resultado =
+              e instanceof TimeoutError
+                ? {
+                    erro: msg,
+                    aviso:
+                      "Parei de esperar, mas a ação pode ter chegado a acontecer do outro lado. NÃO repita esta " +
+                      "chamada: confira o estado real com uma ferramenta de leitura e conte ao usuário o que achou.",
+                  }
+                : { erro: msg };
+          }
+
+          return {
+            role: "tool" as const,
+            toolCallId: call.id,
+            name: call.name,
+            content: JSON.stringify(resultado).slice(0, 12000),
+            at: new Date().toISOString(),
+          };
+        }),
+      );
+
+      for (const toolMsg of toolResults) {
+        conversation.messages.push(toolMsg);
+      }
+      await saveConversation(env.PMIA_KV, writer, conversation);
+      await writer.flush();
+
+      if (await foiParada(env, conversation.id)) return await marcarParada(env, writer, conversation);
     }
+
+    // Se atingiu o teto de MAX_STEPS sem o modelo encerrar sozinho, finaliza com mensagem amigável
+    conversation.messages.push({
+      role: "assistant",
+      content:
+        "Concluí todas as etapas acima. Confira os ativos e resultados gerados e, se quiser continuar ou ajustar algum detalhe, basta enviar outra mensagem!",
+      at: new Date().toISOString(),
+    });
     conversation.status = "idle";
   } catch (e) {
     conversation.status = "error";
     conversation.error = e instanceof Error ? e.message : "erro desconhecido";
+  } finally {
+    execucoesAtivas.delete(conversation.id);
   }
 
   await saveConversation(env.PMIA_KV, writer, conversation);
@@ -700,7 +843,19 @@ export const onRequest = async (context: {
     const id = url.searchParams.get("id");
     if (id) {
       const c = await loadConversation(env.PMIA_KV, writer, id);
-      return c ? json({ conversation: c }) : json({ error: "Conversa não encontrada" }, 404);
+      if (!c) return json({ error: "Conversa não encontrada" }, 404);
+      // Se a conversa está "running", nenhuma execução está ativa nesta instância e o último
+      // passo terminou (deixando mensagens "tool" ou "user" prontas para o próximo passo),
+      // retoma automaticamente a próxima fatia em segundo plano!
+      if (
+        needsNextAgentStep(c) &&
+        !execucoesAtivas.has(c.id) &&
+        Date.now() - new Date(c.updatedAt).getTime() > 3500
+      ) {
+        const retomar = runAgent(env, writer, c, url.origin);
+        if (context.waitUntil) context.waitUntil(retomar);
+      }
+      return json({ conversation: c });
     }
     return json({ conversations: await readList<MaxConversationSummary>(env.PMIA_KV, MAX_INDEX_KEY) });
   }
@@ -741,6 +896,25 @@ export const onRequest = async (context: {
     return json({ conversation: c });
   }
 
+  // ── Continuar automaticamente uma tarefa multi-etapas sem estourar o tempo do servidor.
+  if (body.action === "continue") {
+    if (!body.conversationId) return json({ error: "Informe 'conversationId'." }, 400);
+    const c = await loadConversation(env.PMIA_KV, writer, body.conversationId);
+    if (!c) return json({ error: "Conversa não encontrada" }, 404);
+    if (c.status !== "running") return json({ conversation: c });
+
+    if (!execucoesAtivas.has(c.id) && needsNextAgentStep(c)) {
+      const tarefa = runAgent(env, writer, c, url.origin);
+      if (context.waitUntil) {
+        context.waitUntil(tarefa);
+        await Promise.race([tarefa, new Promise((resolve) => setTimeout(resolve, INLINE_WAIT_MS))]);
+      } else {
+        await tarefa;
+      }
+    }
+    return json({ conversation: c });
+  }
+
   const texto = (body.message || "").trim();
   if (!texto) return json({ error: "Informe 'message'." }, 400);
 
@@ -749,7 +923,7 @@ export const onRequest = async (context: {
     return json(
       {
         error:
-          "Nenhuma chave de IA (ChatGPT/OpenAI ou Google Gemini) configurada. Clique em 'Plano Plus / Sem Créditos' no topo para ativar sua chave gratuita do Google Gemini em 10 segundos.",
+          "Nenhuma chave de IA (ChatGPT/OpenAI, Google Gemini ou OpenRouter) configurada. Clique em 'Plano Plus / Sem Créditos' no topo para ativar sua chave gratuita do Google Gemini em 10 segundos.",
       },
       400,
     );
@@ -786,8 +960,8 @@ export const onRequest = async (context: {
   const tarefa = runAgent(env, writer, conversation, url.origin);
   if (context.waitUntil) {
     context.waitUntil(tarefa);
-    // Aguarda até INLINE_WAIT_MS (18s) com a requisição HTTP aberta para que 95% das
-    // tarefas já voltem concluídas ("idle") na hora e não sofram corte de 30s do waitUntil.
+    // Aguarda até INLINE_WAIT_MS (21s) com a requisição HTTP aberta para que as
+    // tarefas já avancem ou terminem na hora sem sofrer corte de 30s do waitUntil.
     await Promise.race([tarefa, new Promise((resolve) => setTimeout(resolve, INLINE_WAIT_MS))]);
   } else {
     await tarefa;

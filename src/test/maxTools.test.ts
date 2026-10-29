@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { DESCRIPTION_MAX, firstSentence, handoffFor, isHeavyTool, isWriteTool, toChatTools } from "../../cf-shared/maxTools";
+import { DESCRIPTION_MAX, firstSentence, handoffFor, isHeavyTool, isWriteTool, toChatTools, toGeminiChatTools } from "../../cf-shared/maxTools";
 import { TOOLS } from "../../functions/_middleware";
 
 describe("firstSentence", () => {
@@ -55,6 +55,15 @@ describe("toChatTools", () => {
       const fn = t.function as { description: string };
       expect(fn.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX + 1);
     }
+  });
+
+  it("higieniza os schemas para o Google Gemini removendo additionalProperties, minimum e maximum", () => {
+    const geminiTools = toGeminiChatTools(TOOLS);
+    expect(geminiTools).toHaveLength(TOOLS.length);
+    const serialized = JSON.stringify(geminiTools);
+    expect(serialized).not.toContain('"additionalProperties"');
+    expect(serialized).not.toContain('"minimum"');
+    expect(serialized).not.toContain('"maximum"');
   });
 });
 

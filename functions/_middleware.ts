@@ -4989,7 +4989,32 @@ export const TOOLS = [
               media_type: { type: "string", enum: ["image", "video"] },
               media_fit: { type: "string", enum: ["cover", "contain"] },
               layout: { type: "string", enum: ["media-fullscreen", "media-top", "split-media-text", "headline-overlay", "breaking-news", "closing-card"] },
-              motion: { type: "string", enum: ["fadeIn", "fadeOut", "slideUp", "slideLeft", "slideRight", "scaleIn", "zoomSlow", "panLeft", "panRight"] },
+              motion: {
+                type: "string",
+                enum: [
+                  "panLeft",
+                  "panRight",
+                  "panUp",
+                  "panDown",
+                  "kenBurns",
+                  "zoomPan",
+                  "pushIn",
+                  "pullOut",
+                  "zoomIn",
+                  "zoomOut",
+                  "drift",
+                  "parallax",
+                  "cinematicoAleatorio",
+                  "fadeIn",
+                  "fadeOut",
+                  "slideUp",
+                  "slideLeft",
+                  "slideRight",
+                  "scaleIn",
+                  "zoomSlow",
+                ],
+                description: "Movimento de câmera da imagem na cena (panLeft, panRight, panUp, panDown, kenBurns, zoomPan, pushIn, pullOut).",
+              },
               transition: { type: "string", enum: ["fade", "crossfade", "slide", "zoom"] },
             },
             additionalProperties: false,
@@ -5100,7 +5125,38 @@ async function toolHyperframesNarration(env: Env, origin: string, body: Record<s
 }
 
 const MCP_HYPERFRAMES_LAYOUTS = new Set(["media-fullscreen", "media-top", "split-media-text", "headline-overlay", "breaking-news", "closing-card"]);
-const MCP_HYPERFRAMES_MOTIONS = new Set(["fadeIn", "fadeOut", "slideUp", "slideLeft", "slideRight", "scaleIn", "zoomSlow", "panLeft", "panRight"]);
+const MCP_HYPERFRAMES_MOTIONS = new Set([
+  "fadeIn",
+  "fadeOut",
+  "slideUp",
+  "slideLeft",
+  "slideRight",
+  "scaleIn",
+  "zoomSlow",
+  "panLeft",
+  "panRight",
+  "panUp",
+  "panDown",
+  "kenBurns",
+  "zoomPan",
+  "pushIn",
+  "pullOut",
+  "zoomIn",
+  "zoomOut",
+  "drift",
+  "parallax",
+  "cinematicoAleatorio",
+]);
+const DEFAULT_SCENE_CAMERA_MOTIONS: NonNullable<TemplateSceneInput["motion"]>[] = [
+  "kenBurns",
+  "panRight",
+  "panUp",
+  "panLeft",
+  "panDown",
+  "zoomPan",
+  "pushIn",
+  "pullOut",
+];
 const MCP_HYPERFRAMES_TRANSITIONS = new Set(["fade", "crossfade", "slide", "zoom"]);
 
 function mcpText(value: unknown, max = 300): string | undefined {
@@ -5108,19 +5164,27 @@ function mcpText(value: unknown, max = 300): string | undefined {
   return text ? text.slice(0, max) : undefined;
 }
 
-function mcpScene(raw: unknown): TemplateSceneInput {
+function mcpScene(raw: unknown, index = 0): TemplateSceneInput {
   const source = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const layout = mcpText(source.layout, 40);
   const motion = mcpText(source.motion, 40);
   const transition = mcpText(source.transition, 40);
+  const mediaUrl = mcpText(source.media_url, 2000);
+  const mediaType = source.media_type === "video" ? "video" : "image";
+  const resolvedMotion =
+    motion && MCP_HYPERFRAMES_MOTIONS.has(motion)
+      ? (motion as TemplateSceneInput["motion"])
+      : mediaUrl && mediaType === "image"
+        ? DEFAULT_SCENE_CAMERA_MOTIONS[index % DEFAULT_SCENE_CAMERA_MOTIONS.length]
+        : undefined;
   return {
     headline: mcpText(source.headline),
     body: mcpText(source.body, 1000),
-    mediaUrl: mcpText(source.media_url, 2000),
-    mediaType: source.media_type === "video" ? "video" : "image",
+    mediaUrl,
+    mediaType,
     mediaFit: source.media_fit === "contain" ? "contain" : "cover",
     layout: layout && MCP_HYPERFRAMES_LAYOUTS.has(layout) ? (layout as TemplateSceneInput["layout"]) : undefined,
-    motion: motion && MCP_HYPERFRAMES_MOTIONS.has(motion) ? (motion as TemplateSceneInput["motion"]) : undefined,
+    motion: resolvedMotion,
     transition: transition && MCP_HYPERFRAMES_TRANSITIONS.has(transition) ? (transition as TemplateSceneInput["transition"]) : undefined,
   };
 }
@@ -5207,7 +5271,7 @@ async function toolCreateHyperframesComposition(env: Env, origin: string, args: 
     narrationSeconds: Number.isFinite(narrationSeconds) && narrationSeconds > 0 ? narrationSeconds : undefined,
     musicUrl: mcpText(args.music_url, 2000),
     timedCaptions: mcpTimedCaptions(args.captions),
-    scenes: args.scenes.slice(0, 10).map(mcpScene),
+    scenes: args.scenes.slice(0, 12).map((s, idx) => mcpScene(s, idx)),
     width: dimensions.width,
     height: dimensions.height,
     durationSeconds: Math.round(durationSeconds * 10) / 10,

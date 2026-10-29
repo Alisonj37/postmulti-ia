@@ -1,4 +1,4 @@
-import { Link, NavLink, Outlet } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import { useContaContext } from "@/contexts/ContaContext";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import SeletorDeIdioma from "@/components/SeletorDeIdioma";
@@ -257,6 +257,8 @@ export default function AppLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const navigate = useNavigate();
+  const location = useLocation();
+  const isMaxPage = location.pathname.startsWith("/max");
   const { signOut, required } = useAuthContext();
   const estadoDaConta = useContaContext();
   const { t } = useIdioma();
@@ -466,15 +468,19 @@ export default function AppLayout() {
           </div>
         )}
 
-        <main className="flex-1 md:ml-[72px] lg:ml-[240px] overflow-y-auto">
-          <div className="max-w-[1400px] mx-auto">
+        <main
+          className={`flex-1 md:ml-[72px] lg:ml-[240px] ${
+            isMaxPage ? "h-[calc(100dvh-60px)] overflow-hidden" : "overflow-y-auto"
+          }`}
+        >
+          <div className={isMaxPage ? "max-w-[1400px] mx-auto h-full" : "max-w-[1400px] mx-auto"}>
             <Outlet />
           </div>
         </main>
       </div>
 
-      <MaxFloatingChat />
-      <BotaoWhatsapp origem="aplicativo" acimaDoChat />
+      {!isMaxPage && <MaxFloatingChat />}
+      {!isMaxPage && <BotaoWhatsapp origem="aplicativo" acimaDoChat />}
     </div>
   );
 }

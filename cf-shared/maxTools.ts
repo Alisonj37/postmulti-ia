@@ -64,6 +64,69 @@ export function toChatTools(tools: ToolSchema[]): Record<string, unknown>[] {
   }));
 }
 
+const GEMINI_UNSUPPORTED_SCHEMA_KEYS = new Set([
+  "additionalProperties",
+  "minItems",
+  "maxItems",
+  "minimum",
+  "maximum",
+  "default",
+  "$schema",
+  "examples",
+]);
+
+/**
+ * Remove propriedades de JSON Schema que o endpoint compatível com OpenAI do
+ * Google Gemini rejeita com HTTP 400 (como additionalProperties, minimum, maximum).
+ */
+export function sanitizeSchemaForGemini(schema: unknown): Record<string, unknown> {
+  if (!schema || typeof schema !== "object" || Array.isArray(schema)) {
+    return { type: "object", properties: {} };
+  }
+  const src = schema as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+
+  for (const [k, v] of Object.entries(src)) {
+    if (GEMINI_UNSUPPORTED_SCHEMA_KEYS.has(k)) continue;
+    if (k === "properties" && v && typeof v === "object" && !Array.isArray(v)) {
+      const props: Record<string, unknown> = {};
+      for (const [pk, pv] of Object.entries(v as Record<string, unknown>)) {
+        props[pk] = sanitizeSchemaForGemini(pv);
+      }
+      out.properties = props;
+    } else if (k === "items" && v && typeof v === "object") {
+      out.items = Array.isArray(v) ? v.map((item) => sanitizeSchemaForGemini(item)) : sanitizeSchemaForGemini(v);
+    } else if ((k === "anyOf" || k === "oneOf") && Array.isArray(v)) {
+      const firstObj = v.find((item) => item && typeof item === "object") as Record<string, unknown> | undefined;
+      if (firstObj) {
+        Object.assign(out, sanitizeSchemaForGemini(firstObj));
+      }
+    } else {
+      out[k] = v;
+    }
+  }
+
+  if (!out.type) {
+    out.type = out.properties ? "object" : "string";
+  }
+  if (out.type === "object" && !out.properties) {
+    out.properties = {};
+  }
+  return out;
+}
+
+/** Ferramentas higienizadas especificamente para o Google Gemini (evita erro 400 em schemas complexos). */
+export function toGeminiChatTools(tools: ToolSchema[]): Record<string, unknown>[] {
+  return tools.map((t) => ({
+    type: "function",
+    function: {
+      name: t.name,
+      description: firstSentence(t.description),
+      parameters: sanitizeSchemaForGemini(t.inputSchema),
+    },
+  }));
+}
+
 /**
  * Ferramentas que MUDAM alguma coisa fora do aplicativo.
  *
