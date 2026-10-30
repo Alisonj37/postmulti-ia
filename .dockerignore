@@ -1,0 +1,10 @@
+.git
+node_modules
+dist
+.env*
+*.sqlite*
+vps-data
+backups
+audit-input
+scripts-vps-original.mjs
+*-original.ts

@@ -7,6 +7,7 @@
 export { VideoJob } from "./VideoJob.js";
 
 export interface Env {
+  PMIA_READ_ONLY?: string;
   VIDEO_JOB: DurableObjectNamespace;
   PMIA_KV: KVNamespace;
   VIDEO_EDITOR_SECRET?: string;
@@ -40,6 +41,7 @@ export default {
     }
 
     const url = new URL(request.url);
+    if(env.PMIA_READ_ONLY === "true" && request.method === "POST" && ["/render", "/jobs", "/tts"].includes(url.pathname)) return json({ error: "Manutenção para migração" }, 503);
 
     if (request.method === "POST" && url.pathname === "/jobs") {
       const body = await request.json<{ sourceUrl?: string; operations?: unknown[]; openaiKey?: string }>();
@@ -124,3 +126,4 @@ export default {
     return json({ error: "not found" }, 404);
   },
 };
+

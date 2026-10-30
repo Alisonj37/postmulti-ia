@@ -32,6 +32,7 @@ export const VIDEO_OPERATION_TYPES = [
 export interface VideoEditorConfig {
   videoEditorUrl: string;
   videoEditorSecret: string;
+  tenantId?: string;
   /** Only needed if any operation is `burn_captions` without pre-supplied `words` — used to extract audio for Whisper. */
   cloudinaryCloud?: string | null;
   cloudinaryPreset?: string | null;
@@ -119,6 +120,7 @@ export async function startVideoEditJob(
     headers: { "content-type": "application/json", authorization: `Bearer ${config.videoEditorSecret}` },
     body: JSON.stringify({
       sourceUrl: videoUrl,
+      tenantId: config.tenantId,
       operations,
       ...(needsTranscription && config.openaiKey ? { openaiKey: config.openaiKey } : {}),
     }),
@@ -178,3 +180,4 @@ export async function runVideoEditJobAndWait(
   if (result.status === "error") throw new Error(`A edição de vídeo falhou: ${result.error}`);
   return { videoUrl: `${origin.replace(/\/$/, "")}/media/${result.resultKey}`, transcription: result.transcription };
 }
+

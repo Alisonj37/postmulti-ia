@@ -75,6 +75,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       {
         videoEditorUrl: env.VIDEO_EDITOR_URL || "",
         videoEditorSecret: env.VIDEO_EDITOR_SECRET || "",
+        tenantId: identidade.conta?.id,
         cloudinaryCloud,
         cloudinaryPreset,
         openaiKey,
@@ -88,3 +89,4 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     return json({ error: e instanceof Error ? e.message : "Erro desconhecido" }, 500);
   }
 };
+

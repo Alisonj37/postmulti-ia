@@ -75,3 +75,7 @@ token como exposto: rotacione-o com frequência.
 
 > Ao migrar a hospedagem (ex.: para a Hostinger), reimplemente
 > `functions/_middleware.ts` no novo ambiente e redefina `MCP_ACCESS_TOKEN` lá.
+
+## Migração para VPS com OpenBot
+
+A configuração para hospedar os dois serviços está em `docker-compose.vps.yml`. Siga [o procedimento de cópia, validação e corte](docs/migracao-vps.md). O instalador mantém os agendamentos desativados até a validação.

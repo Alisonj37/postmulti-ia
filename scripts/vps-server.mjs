@@ -1,388 +1,192 @@
-// ==============================================================================
-// Servidor Nativo para VPS do PostMulti IA (100% Independente do Cloudflare)
-// ==============================================================================
-// Executa TODAS as rotas de /functions/_middleware.ts, /functions/api/**,
-// /functions/media/[[path]].ts, /functions/story/[id].ts e serve o frontend
-// compilado (dist/) diretamente no Node.js.
-//
-// Substitui automaticamente:
-//   - Cloudflare KV (PMIA_KV)     -> arquivo persistente em disco (vps-data/kv-store.json)
-//   - Cloudflare R2 (PMIA_MEDIA)  -> pasta persistente em disco (vps-data/media/)
-//   - Cloudflare Cron Triggers    -> agendador interno 24/7 a cada 60 segundos
-//
-// Como rodar na VPS:
-//   npx tsx scripts/vps-server.mjs
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { pathToFileURL, fileURLToPath } from 'node:url';
+import { openStorage } from './vps/storage.mjs';
+import { createJobQueue } from './vps/jobs.mjs';
 
-import http from "node:http";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const ROOT_DIR = path.resolve(__dirname, "..");
-
-// Carrega variáveis do arquivo .env se existir
-const envFilePath = path.join(ROOT_DIR, ".env");
-if (fs.existsSync(envFilePath)) {
-  const lines = fs.readFileSync(envFilePath, "utf8").split(/\r?\n/);
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const eqIdx = trimmed.indexOf("=");
-    if (eqIdx > 0) {
-      const key = trimmed.slice(0, eqIdx).trim();
-      const val = trimmed.slice(eqIdx + 1).trim().replace(/^['"]|['"]$/g, "");
-      if (process.env[key] === undefined) {
-        process.env[key] = val;
-      }
-    }
-  }
-}
-
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT || 3000);
-const DATA_DIR = path.resolve(process.env.VPS_DATA_DIR || path.join(ROOT_DIR, "vps-data"));
-const KV_FILE = path.join(DATA_DIR, "kv-store.json");
-const MEDIA_DIR = path.join(DATA_DIR, "media");
-const DIST_DIR = path.join(ROOT_DIR, "dist");
-
-fs.mkdirSync(MEDIA_DIR, { recursive: true });
-
-// ==============================================================================
-// 1. Motor KV Persistente em Disco (Substituto 1:1 do Cloudflare KV)
-// ==============================================================================
-function createDiskKv(filePath) {
-  let memory = {};
-  if (fs.existsSync(filePath)) {
-    try {
-      memory = JSON.parse(fs.readFileSync(filePath, "utf8"));
-    } catch {
-      memory = {};
-    }
-  }
-
-  const flushToDisk = () => {
-    const tmpFile = `${filePath}.tmp`;
-    fs.writeFileSync(tmpFile, JSON.stringify(memory, null, 2), "utf8");
-    fs.renameSync(tmpFile, filePath);
-  };
-
-  return {
-    async get(key) {
-      return Object.prototype.hasOwnProperty.call(memory, key) ? memory[key] : null;
-    },
-    async put(key, value) {
-      memory[String(key)] = String(value);
-      flushToDisk();
-    },
-    async delete(key) {
-      delete memory[String(key)];
-      flushToDisk();
-    },
-    async list(options = {}) {
-      const prefix = String(options?.prefix || "");
-      const keys = Object.keys(memory)
-        .filter((k) => k.startsWith(prefix))
-        .map((name) => ({ name }));
-      return { keys, list_complete: true };
-    },
-  };
+const publicOrigin = (process.env.APP_PUBLIC_URL || '').replace(/\/+$/, '');
+for (const key of ['APP_PASSWORD','MCP_ACCESS_TOKEN','CRON_SECRET','HYPERFRAMES_SECRET','VIDEO_EDITOR_SECRET']) {
+  if ((process.env[key] || '').length < 32) throw new Error('Configure ' + key + ' com pelo menos 32 caracteres.');
 }
-
-// ==============================================================================
-// 2. Motor de Mídia Persistente em Disco (Substituto 1:1 do Cloudflare R2)
-// ==============================================================================
-function createDiskMediaBucket(baseDir) {
-  const safePath = (key) => {
-    const normalized = path.normalize(String(key)).replace(/^(\.\.(\/|\\|$))+/, "");
-    return path.join(baseDir, normalized);
-  };
-
-  return {
-    async put(key, value, options) {
-      const target = safePath(key);
-      fs.mkdirSync(path.dirname(target), { recursive: true });
-
-      let buffer;
-      if (value instanceof ArrayBuffer) {
-        buffer = Buffer.from(value);
-      } else if (ArrayBuffer.isView(value)) {
-        buffer = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
-      } else if (value && typeof value.getReader === "function") {
-        const reader = value.getReader();
-        const chunks = [];
-        while (true) {
-          const { done, value: chunk } = await reader.read();
-          if (done) break;
-          if (chunk) chunks.push(Buffer.from(chunk));
-        }
-        buffer = Buffer.concat(chunks);
-      } else {
-        buffer = Buffer.from(String(value || ""));
-      }
-
-      fs.writeFileSync(target, buffer);
-      const meta = {
-        size: buffer.byteLength,
-        contentType: options?.httpMetadata?.contentType || "application/octet-stream",
-      };
-      fs.writeFileSync(`${target}.meta.json`, JSON.stringify(meta), "utf8");
-      return { key, size: buffer.byteLength };
-    },
-    async get(key) {
-      const target = safePath(key);
-      if (!fs.existsSync(target)) return null;
-      const bytes = fs.readFileSync(target);
-      let contentType = "application/octet-stream";
-      if (fs.existsSync(`${target}.meta.json`)) {
-        try {
-          const meta = JSON.parse(fs.readFileSync(`${target}.meta.json`, "utf8"));
-          if (meta.contentType) contentType = meta.contentType;
-        } catch {
-          // ignore
-        }
-      }
-      return {
-        body: new ReadableStream({
-          start(controller) {
-            controller.enqueue(new Uint8Array(bytes));
-            controller.close();
-          },
-        }),
-        size: bytes.byteLength,
-        httpMetadata: { contentType },
-        writeHttpMetadata(headers) {
-          headers.set("Content-Type", contentType);
-        },
-      };
-    },
-    async delete(keys) {
-      const list = Array.isArray(keys) ? keys : [keys];
-      for (const k of list) {
-        const target = safePath(k);
-        if (fs.existsSync(target)) fs.unlinkSync(target);
-        if (fs.existsSync(`${target}.meta.json`)) fs.unlinkSync(`${target}.meta.json`);
-      }
-    },
-  };
-}
-
-const PMIA_KV = createDiskKv(KV_FILE);
-const PMIA_MEDIA = createDiskMediaBucket(MEDIA_DIR);
-
-function buildEnv() {
-  return {
-    ...process.env,
-    PMIA_KV,
-    PMIA_MEDIA,
-  };
-}
-
-// ==============================================================================
-// 3. Roteador Dinâmico compatível com /functions/** e Arquivos Estáticos (dist/)
-// ==============================================================================
-const MIME_TYPES = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "application/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".webp": "image/webp",
-  ".ico": "image/x-icon",
-  ".woff2": "font/woff2",
-  ".mp4": "video/mp4",
-  ".txt": "text/plain; charset=utf-8",
+if (!/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(publicOrigin)) throw new Error('APP_PUBLIC_URL deve ser a origem HTTPS pública.');
+const storage = openStorage(process.env.VPS_DATA_DIR || path.join(ROOT,'vps-data'));
+const internalOrigin = 'http://127.0.0.1:' + PORT;
+const jobs = createJobQueue(storage, {
+  internalOrigin, publicOrigin,
+  renderEngine: process.env.VPS_RENDER_ENGINE || 'http://hyperframes:8080',
+  videoEngine: process.env.VPS_VIDEO_ENGINE || 'http://video-editor:8080',
+  renderSecret: process.env.HYPERFRAMES_SECRET, videoSecret: process.env.VIDEO_EDITOR_SECRET,
+});
+const env = {
+  ...process.env, PMIA_KV: storage.kv, PMIA_MEDIA: storage.bucket,
+  HYPERFRAMES_ENABLED: 'true',
+  HYPERFRAMES_WORKER_URL: internalOrigin + '/_vps/render',
+  VIDEO_EDITOR_URL: internalOrigin + '/_vps/video',
+  HYPERFRAMES_QUEUE: { send: payload => jobs.enqueue('render',payload) },
+  MCP_URL: internalOrigin + '/mcp-server', APP_URL: publicOrigin,
 };
-
-const moduleCache = new Map();
-async function loadFunctionModule(relPath) {
-  const fullPath = path.join(ROOT_DIR, relPath);
-  if (!fs.existsSync(fullPath)) return null;
-  if (!moduleCache.has(fullPath)) {
-    const mod = await import(pathToFileURL(fullPath).href);
-    moduleCache.set(fullPath, mod);
-  }
-  return moduleCache.get(fullPath);
+// Optional provider: Workers AI is external inference, not a local GPU.
+// It can be retained through its HTTP API or omitted in favor of existing providers.
+if (process.env.CF_AI_ACCOUNT_ID && process.env.CF_AI_API_TOKEN) {
+  env.AI = { async run(model, inputs) {
+    const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' +
+      encodeURIComponent(process.env.CF_AI_ACCOUNT_ID) + '/ai/run/' + model, {
+      method:'POST', headers:{authorization:'Bearer '+process.env.CF_AI_API_TOKEN,'content-type':'application/json'},
+      body:JSON.stringify(inputs), signal:AbortSignal.timeout(120000),
+    });
+    if(!response.ok) throw new Error('Provedor de imagens respondeu '+response.status);
+    if((response.headers.get('content-type')||'').includes('json')) {
+      const value=await response.json();
+      if(value.success===false) throw new Error('Provedor de imagens recusou a geração.');
+      return value.result ?? value;
+    }
+    return response.body;
+  } };
 }
-
-async function resolveRouteHandler(pathname, request, env) {
-  // 1. /media/<path>
-  if (pathname.startsWith("/media/")) {
-    const mod = await loadFunctionModule("functions/media/[[path]].ts");
-    if (mod?.onRequest) {
-      const rest = pathname.slice("/media/".length).split("/").filter(Boolean);
-      return mod.onRequest({ request, env, params: { path: rest } });
-    }
-  }
-
-  // 2. /story/<id>
-  if (pathname.startsWith("/story/")) {
-    const mod = await loadFunctionModule("functions/story/[id].ts");
-    const id = pathname.slice("/story/".length).split("/")[0] || "";
-    const handler = mod?.onRequest || mod?.onRequestGet;
-    if (handler) {
-      return handler({ request, env, params: { id } });
-    }
-  }
-
-  // 3. /api/hyperframes/<path>
-  if (pathname === "/api/hyperframes" || pathname.startsWith("/api/hyperframes/")) {
-    const mod = await loadFunctionModule("functions/api/hyperframes/[[path]].ts");
-    if (mod?.onRequest) {
-      const rest = pathname
-        .replace(/^\/api\/hyperframes\/?/, "")
-        .split("/")
-        .filter(Boolean);
-      return mod.onRequest({ request, env, params: { path: rest } });
-    }
-  }
-
-  // 4. Qualquer rota exata em /functions/api/**
-  if (pathname.startsWith("/api/")) {
-    const cleanRel = pathname.replace(/^\/+/, "");
-    const mod = await loadFunctionModule(`functions/${cleanRel}.ts`);
-    if (mod) {
-      const methodKey = `onRequest${request.method.charAt(0).toUpperCase()}${request.method.slice(1).toLowerCase()}`;
-      const fn = mod[methodKey] || mod.onRequest;
-      if (typeof fn === "function") {
-        return fn({ request, env, params: {} });
-      }
-    }
-    return new Response(JSON.stringify({ error: `Rota não encontrada: ${pathname}` }), {
-      status: 404,
-      headers: { "Content-Type": "application/json" },
-    });
-  }
-
-  // 5. Arquivos estáticos do frontend compilado (dist/) + SPA fallback (index.html)
-  const candidate = path.join(DIST_DIR, pathname === "/" ? "index.html" : pathname);
-  if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-    const ext = path.extname(candidate).toLowerCase();
-    const bytes = fs.readFileSync(candidate);
-    return new Response(bytes, {
-      status: 200,
-      headers: { "Content-Type": MIME_TYPES[ext] || "application/octet-stream" },
-    });
-  }
-
-  const indexHtml = path.join(DIST_DIR, "index.html");
-  if (fs.existsSync(indexHtml)) {
-    return new Response(fs.readFileSync(indexHtml), {
-      status: 200,
-      headers: { "Content-Type": "text/html; charset=utf-8" },
-    });
-  }
-
-  return new Response("Execute 'npm run build' antes de iniciar o servidor VPS.", { status: 404 });
+const cache = new Map();
+async function moduleAt(relative) {
+  const file = path.resolve(ROOT,relative);
+  if (!file.startsWith(ROOT+path.sep) || !fs.existsSync(file)) return null;
+  if (!cache.has(file)) cache.set(file,await import(pathToFileURL(file).href));
+  return cache.get(file);
 }
-
-// ==============================================================================
-// 4. Servidor HTTP Principal + Middleware Global (/mcp-server, /hermes-agent, etc.)
-// ==============================================================================
-const server = http.createServer(async (req, res) => {
+const mime = {'.html':'text/html; charset=utf-8','.js':'application/javascript','.css':'text/css',
+  '.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg',
+  '.webp':'image/webp','.ico':'image/x-icon','.woff2':'font/woff2','.txt':'text/plain'};
+async function route(request) {
+  const pathname = new URL(request.url).pathname;
+  if (pathname.startsWith('/media/')) {
+    return (await moduleAt('functions/media/[[path]].ts')).onRequest({
+      request,env,params:{path:decodeURIComponent(pathname.slice(7)).split('/')} });
+  }
+  if (pathname.startsWith('/story/')) {
+    const mod=await moduleAt('functions/story/[id].ts');
+    return (mod.onRequest||mod.onRequestGet)({request,env,params:{id:pathname.slice(7).split('/')[0]}});
+  }
+  if(pathname.startsWith('/api/')) {
+    let mod,params={};
+    if(pathname==='/api/hyperframes'||pathname.startsWith('/api/hyperframes/')) {
+      mod=await moduleAt('functions/api/hyperframes/[[path]].ts');
+      params={path:pathname.replace(/^\/api\/hyperframes\/?/,'').split('/').filter(Boolean)};
+    } else if(/^\/api\/[a-zA-Z0-9_/-]+$/.test(pathname)) mod=await moduleAt('functions'+pathname+'.ts');
+    const handler=mod?.['onRequest'+request.method[0]+request.method.slice(1).toLowerCase()]||mod?.onRequest;
+    return handler ? handler({request,env,params}) : new Response('Rota não encontrada',{status:404});
+  }
+  if(!['GET','HEAD'].includes(request.method)) return new Response(null,{status:405});
+  const dist=path.join(ROOT,'dist');
+  const file=path.resolve(dist,'.'+decodeURIComponent(pathname));
+  if(!file.startsWith(dist+path.sep)&&file!==dist) return new Response(null,{status:404});
+  const target=fs.existsSync(file)&&fs.statSync(file).isFile()?file:path.join(dist,'index.html');
+  if(!fs.existsSync(target)) return new Response('Frontend não compilado',{status:503});
+  const bytes=fs.statSync(target).size;
+  return new Response(request.method==='HEAD'?null:Readable.toWeb(fs.createReadStream(target)),{
+    headers:{'content-type':mime[path.extname(target)]||'application/octet-stream','content-length':String(bytes)}});
+}
+let shuttingDown=false, cronBusy=false, cronLastSuccess=null;
+const server=http.createServer(async (req,res)=>{
+  const controller=new AbortController();
+  res.on('close',()=>{if(!res.writableEnded) controller.abort();});
   try {
-    const publicBase = (process.env.APP_PUBLIC_URL || "").trim().replace(/\/+$/, "");
-    let fullUrl;
-    if (publicBase && /^https?:\/\//i.test(publicBase)) {
-      fullUrl = `${publicBase}${req.url || "/"}`;
-    } else {
-      const rawProto = String(req.headers["x-forwarded-proto"] || "http").split(",")[0].trim();
-      const rawHost = String(
-        req.headers["x-forwarded-host"] || req.headers.host || `127.0.0.1:${PORT}`,
-      )
-        .split(",")[0]
-        .trim();
-      fullUrl = `${rawProto}://${rawHost}${req.url || "/"}`;
+    if(req.url==='/_vps/health') {
+      res.writeHead(shuttingDown?503:200,{'content-type':'application/json'});
+      return res.end(JSON.stringify({ok:!shuttingDown,queue:jobs.state(),cronBusy,cronLastSuccess}));
     }
-
-    const headers = new Headers();
-    for (const [k, v] of Object.entries(req.headers)) {
-      if (Array.isArray(v)) {
-        for (const item of v) headers.append(k, item);
-      } else if (typeof v === "string") {
-        headers.set(k, v);
-      }
+    const headers=new Headers();
+    for(const [key,value] of Object.entries(req.headers)) {
+      for(const v of Array.isArray(value)?value:[value]) if(v!==undefined) headers.append(key,v);
     }
-
-    const hasBody = req.method !== "GET" && req.method !== "HEAD";
-    const bodyChunks = [];
-    if (hasBody) {
-      for await (const chunk of req) {
-        bodyChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-      }
+    const hasBody=!['GET','HEAD'].includes(req.method);
+    let size=0;
+    const limiter=new Transform({transform(chunk,encoding,done){
+      size+=chunk.length;
+      if(size>Number(process.env.VPS_MAX_REQUEST_BYTES||134217728)) return done(new Error('Requisição grande demais.'));
+      done(null,chunk);
+    }});
+    if(hasBody) req.pipe(limiter);
+    const request=new Request(publicOrigin+(req.url||'/'),{method:req.method,headers,
+      ...(hasBody?{body:Readable.toWeb(limiter),duplex:'half'}:{}),signal:controller.signal});
+    let response=await jobs.handle(request);
+    if(!response) {
+      const middleware=await moduleAt('functions/_middleware.ts');
+      response=await middleware.onRequest({request,env,next:()=>route(request)});
     }
-
-    const webReq = new Request(fullUrl, {
-      method: req.method || "GET",
-      headers,
-      body: hasBody && bodyChunks.length > 0 ? Buffer.concat(bodyChunks) : undefined,
-    });
-
-    const env = buildEnv();
-    const middlewareMod = await loadFunctionModule("functions/_middleware.ts");
-    const urlObj = new URL(fullUrl);
-
-    const webRes = await middlewareMod.onRequest({
-      request: webReq,
-      env,
-      next: () => resolveRouteHandler(urlObj.pathname, webReq, env),
-    });
-
-    res.statusCode = webRes.status;
-    webRes.headers.forEach((val, key) => {
-      res.setHeader(key, val);
-    });
-
-    if (webRes.body) {
-      const arrayBuf = await webRes.arrayBuffer();
-      res.end(Buffer.from(arrayBuf));
-    } else {
-      res.end();
-    }
-  } catch (err) {
-    console.error("[VPS Server Error]", err);
-    res.statusCode = 500;
-    res.setHeader("Content-Type", "application/json");
-    res.end(
-      JSON.stringify({
-        error: err instanceof Error ? err.message : "Erro interno no servidor VPS",
-      }),
-    );
+    res.statusCode=response.status;
+    response.headers.forEach((value,key)=>{if(key!=='set-cookie')res.setHeader(key,value);});
+    const cookies=response.headers.getSetCookie();
+    if(cookies.length)res.setHeader('set-cookie',cookies);
+    if(response.body && req.method!=='HEAD') await pipeline(Readable.fromWeb(response.body),res);
+    else res.end();
+  } catch(error) {
+    if(!res.headersSent){res.writeHead(500,{'content-type':'application/json'});res.end(JSON.stringify({error:'Falha no servidor. Consulte o diagnóstico da VPS.'}));}
+    else res.destroy();
+    console.error('[vps-request]',error?.name || 'Error',error?.message?.replace(/Bearer\s+\S+/g,'Bearer [redacted]'));
   }
 });
-
-server.listen(PORT, "0.0.0.0", () => {
-  console.log(`==================================================================`);
-  console.log(` PostMulti IA — Servidor VPS Nativo (Zero Cloudflare) Ativo!`);
-  console.log(` URL Web / API : http://0.0.0.0:${PORT}`);
-  console.log(` MCP Server    : http://0.0.0.0:${PORT}/mcp-server`);
-  console.log(` Agente Hermes : http://0.0.0.0:${PORT}/hermes-agent`);
-  console.log(` Dados KV/Mídia: ${DATA_DIR}`);
-  console.log(`==================================================================`);
-});
-
-// Agendador interno 24/7 na VPS (substitui Cloudflare Cron Triggers)
-const cronSeconds = Number(process.env.VPS_CRON_INTERVAL_SECONDS || 60);
-if (cronSeconds > 0) {
-  setInterval(async () => {
-    try {
-      const cronSecret = process.env.CRON_SECRET || "";
-      if (!cronSecret) return;
-      const mod = await loadFunctionModule("functions/api/process-comment-queue.ts");
-      if (mod?.onRequest) {
-        await mod.onRequest({
-          request: new Request(`http://127.0.0.1:${PORT}/api/process-comment-queue`, {
-            method: "POST",
-            headers: { "X-Cron-Secret": cronSecret },
-          }),
-          env: buildEnv(),
-        });
-      }
-    } catch {
-      // Ignora falhas silenciosas no ciclo de background
+server.requestTimeout=300000;
+server.headersTimeout=30000;
+async function cron() {
+  if(cronBusy||shuttingDown||env.PMIA_READ_ONLY==='true') return;
+  cronBusy=true;
+  try {
+    const {runContentAutomationTick}=await moduleAt('workers/content-automation/src/index.ts');
+    const {varrerEAvisar}=await moduleAt('cf-shared/avisoDeVencimento.ts');
+    const {baterOTick}=await moduleAt('cf-shared/tickAgendado.ts');
+    const errors=[];
+    const auxiliary=await Promise.allSettled([varrerEAvisar(storage.kv,env),baterOTick(env)]);
+    for(const result of auxiliary)if(result.status==='rejected')errors.push('Rotina auxiliar falhou.');
+    const {passadasPorConta}=await moduleAt('cf-shared/varredura.ts');
+    const {gerarToken,impressaoDo}=await moduleAt('cf-shared/mcpDaConta.ts');
+    const {ehDono,lerConta}=await moduleAt('cf-shared/contas.ts');
+    const {kvDaConta}=await moduleAt('cf-shared/kvDaConta.ts');
+    const passes=await passadasPorConta(env);
+    let ownerIncluded=false;
+    for(const pass of passes) {
+      let scoped=pass.kv, token=env.MCP_ACCESS_TOKEN, fingerprint;
+      if(pass.contaId) {
+        const account=await lerConta(storage.kv,pass.contaId);
+        if(!account) continue;
+        const owner=ehDono(account,env);
+        if(owner) {ownerIncluded=true;scoped=kvDaConta(storage.kv,pass.contaId,{herdarGlobais:true});}
+        token=gerarToken(); fingerprint=await impressaoDo(token);
+        await storage.kv.put('mcp_token:'+fingerprint,JSON.stringify({contaId:pass.contaId,criadoEm:Date.now(),prefixo:'scheduler'}),{expirationTtl:3600});
+      } else ownerIncluded=true;
+      try {
+        await runContentAutomationTick({...env,PMIA_KV:scoped,MCP_ACCESS_TOKEN:token});
+      } catch(error) {errors.push('Conta '+(pass.contaId||'owner')+': '+error.message);}
+      finally { if(fingerprint) await storage.kv.delete('mcp_token:'+fingerprint); }
     }
-  }, cronSeconds * 1000);
+    // Before the owner's account is created, global automations must still run.
+    if(!ownerIncluded) {
+      try {await runContentAutomationTick(env);}catch(error){errors.push(error.message);}
+    }
+    if(errors.length)throw new Error(errors.join('; '));
+    cronLastSuccess=new Date().toISOString();
+  } catch(error) {console.error('[vps-cron]',error.message);}
+  finally {cronBusy=false;}
 }
+const interval=Math.max(15,Number(process.env.VPS_CRON_INTERVAL_SECONDS)||60)*1000;
+let timer;
+await moduleAt('functions/_middleware.ts');
+await moduleAt('workers/content-automation/src/index.ts');
+server.listen(PORT,'0.0.0.0',async ()=>{
+  await jobs.recover();
+  timer=setInterval(()=>void cron(),interval);
+  if(process.env.VPS_CRON_ENABLED!=='false') void cron();
+  else clearInterval(timer);
+  console.log('PostMulti IA VPS ativo na porta '+PORT);
+});
+async function shutdown() {
+  if(shuttingDown)return;
+  shuttingDown=true;clearInterval(timer);server.close();server.closeIdleConnections();
+  await jobs.stop();
+  // Leave storage open until background work settles; Docker has a finite grace period.
+  while(cronBusy) await new Promise(r=>setTimeout(r,50));
+  storage.close();process.exit(0);
+}
+process.on('SIGTERM',()=>void shutdown());
+process.on('SIGINT',()=>void shutdown());

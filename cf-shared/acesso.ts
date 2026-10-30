@@ -31,6 +31,7 @@ export interface KVDoAcesso extends KVNamespace {
 }
 
 export interface AcessoEnv {
+  PMIA_READ_ONLY?: string;
   APP_PASSWORD?: string;
   /** Liga o regime de contas. Ausente = aplicativo de dono único, como sempre foi. */
   PMIA_CONTAS?: string;
@@ -110,3 +111,4 @@ export function kvDoPedido(env: AcessoEnv, identidade: Identidade | null): KVDoA
   if (!contasHabilitadas(env) || !identidade?.conta) return env.PMIA_KV;
   return kvDaConta(env.PMIA_KV, identidade.conta.id, { herdarGlobais: identidade.dono });
 }
+

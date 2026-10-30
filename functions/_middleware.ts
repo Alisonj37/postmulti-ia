@@ -426,6 +426,7 @@ async function verifyPayload(secret: string, token: string): Promise<Record<stri
 // ==================================================================
 
 interface ZernioAccount {
+  displayName?: string;
   _id?: string;
   id?: string;
   platform?: string;
@@ -1009,7 +1010,7 @@ async function toolRemixPublish(env: Env, args: Record<string, unknown>, origin:
         maxWords: args.subtitle_words_per_burst !== undefined ? Number(args.subtitle_words_per_burst) : undefined,
       };
       const editResult = await runVideoEditJobAndWait(
-        { videoEditorUrl: env.VIDEO_EDITOR_URL || "", videoEditorSecret: env.VIDEO_EDITOR_SECRET || "", cloudinaryCloud: cloud, cloudinaryPreset: preset, openaiKey },
+        { videoEditorUrl: env.VIDEO_EDITOR_URL || "", videoEditorSecret: env.VIDEO_EDITOR_SECRET || "", tenantId: env.PMIA_ACCOUNT_SCOPE, cloudinaryCloud: cloud, cloudinaryPreset: preset, openaiKey },
         env.PMIA_KV,
         origin,
         remixUrl,
@@ -3192,7 +3193,7 @@ async function toolAddSubtitlesToVideo(env: Env, args: Record<string, unknown>, 
   }
 
   const result = await runVideoEditJobAndWait(
-    { videoEditorUrl: env.VIDEO_EDITOR_URL || "", videoEditorSecret: env.VIDEO_EDITOR_SECRET || "", cloudinaryCloud, cloudinaryPreset, openaiKey },
+    { videoEditorUrl: env.VIDEO_EDITOR_URL || "", videoEditorSecret: env.VIDEO_EDITOR_SECRET || "", tenantId: env.PMIA_ACCOUNT_SCOPE, cloudinaryCloud, cloudinaryPreset, openaiKey },
     env.PMIA_KV,
     origin,
     videoUrl,
@@ -3226,7 +3227,7 @@ async function toolEditVideo(env: Env, args: Record<string, unknown>): Promise<u
   const { jobId } = await startVideoEditJob(
     {
       videoEditorUrl: env.VIDEO_EDITOR_URL || "",
-      videoEditorSecret: env.VIDEO_EDITOR_SECRET || "",
+      videoEditorSecret: env.VIDEO_EDITOR_SECRET || "", tenantId: env.PMIA_ACCOUNT_SCOPE,
       cloudinaryCloud,
       cloudinaryPreset,
       openaiKey,
@@ -6519,6 +6520,9 @@ export const onRequest = async (context: Ctx): Promise<Response> => {
   const url = new URL(request.url);
   const path = url.pathname;
   const origin = url.origin;
+  if (env.PMIA_READ_ONLY === "true" && !["GET", "HEAD", "OPTIONS"].includes(request.method) && !["/api/login", "/api/entrar"].includes(path)) {
+    return new Response(JSON.stringify({ error: "Aplicativo em manutenção para migração. Tente novamente depois." }), { status: 503, headers: { "content-type": "application/json", "retry-after": "300" } });
+  }
 
   const isApi =
     path === "/mcp-server" ||
@@ -6569,3 +6573,4 @@ export const onRequest = async (context: Ctx): Promise<Response> => {
     return jsonResponse({ error: "server_error", error_description: msg }, 500);
   }
 };
+

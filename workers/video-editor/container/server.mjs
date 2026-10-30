@@ -1,3 +1,4 @@
+import { controlled, executionSignal } from "./executionControl.mjs";
 // The Container's own HTTP server. Cloudflare routes requests from the
 // Durable Object (see ../src/VideoJob.ts) to whatever port this listens on.
 // Stays a stateless executor on purpose: it has no KV/R2 access of its own
@@ -83,7 +84,9 @@ const FFPROBE_TIMEOUT_MS = 30 * 1000;
 
 async function runFfmpeg(args, label) {
   try {
-    return await execFileAsync("ffmpeg", args, { maxBuffer: 1024 * 1024 * 64, timeout: FFMPEG_TIMEOUT_MS, killSignal: "SIGKILL" });
+    const threadLimit=process.env.VPS_FFMPEG_THREADS;
+    const boundedArgs=threadLimit ? ["-filter_threads", threadLimit, "-filter_complex_threads", threadLimit, ...args.slice(0,-1), "-threads", threadLimit, args.at(-1)] : args;
+    return await execFileAsync("ffmpeg", boundedArgs, { signal: executionSignal(), maxBuffer: 1024 * 1024 * 64, timeout: FFMPEG_TIMEOUT_MS, killSignal: "SIGKILL" });
   } catch (e) {
     if (e && e.killed) {
       throw new Error(`ffmpeg travou (${label}) e foi encerrado após ${FFMPEG_TIMEOUT_MS / 1000}s sem terminar. Tente clipes menores ou uma transição mais simples (corte seco).`);
@@ -94,7 +97,7 @@ async function runFfmpeg(args, label) {
 
 async function runFfprobe(args, label) {
   try {
-    return await execFileAsync("ffprobe", args, { timeout: FFPROBE_TIMEOUT_MS, killSignal: "SIGKILL" });
+    return await execFileAsync("ffprobe", args, { signal: executionSignal(), timeout: FFPROBE_TIMEOUT_MS, killSignal: "SIGKILL" });
   } catch (e) {
     if (e && e.killed) {
       throw new Error(`ffprobe travou (${label}) e foi encerrado após ${FFPROBE_TIMEOUT_MS / 1000}s sem terminar — o arquivo pode estar corrompido.`);
@@ -355,7 +358,7 @@ async function runJob(body, onStep, onTranscription) {
   }
 }
 
-const server = createServer(async (req, res) => {
+const server = createServer(controlled(async (req, res) => {
   if (req.method === "GET" && req.url === "/health") {
     res.writeHead(200, { "content-type": "text/plain" });
     res.end("ok");
@@ -409,6 +412,7 @@ const server = createServer(async (req, res) => {
       await pipeline(createReadStream(resultPath), res);
       await rm(workDir, { recursive: true, force: true }).catch(() => {});
     } catch (e) {
+      if(res.headersSent || res.destroyed) {res.destroy();return;}
       res.writeHead(500, { "content-type": "application/json" });
       res.end(JSON.stringify({ error: e instanceof Error ? e.message : "Erro desconhecido", jobId: body.jobId ?? randomUUID() }));
     }
@@ -417,8 +421,9 @@ const server = createServer(async (req, res) => {
 
   res.writeHead(404, { "content-type": "application/json" });
   res.end(JSON.stringify({ error: "not found" }));
-});
+}));
 
 server.listen(PORT, () => {
   console.log(`video-editor container listening on :${PORT}`);
 });
+

@@ -140,7 +140,6 @@ export function HermesAuthAndWebhooksManager({
   const [creatingWebhook, setCreatingWebhook] = useState(false);
   const [testingWebhookId, setTestingWebhookId] = useState<string | null>(null);
   const [exportingVps, setExportingVps] = useState(false);
-  const [importingVps, setImportingVps] = useState(false);
 
   const loadHermesState = useCallback(async (silent = false) => {
     if (!silent) setRefreshing(true);
@@ -344,8 +343,7 @@ export function HermesAuthAndWebhooksManager({
   const handleDownloadVpsAsset = async (kind: "backup" | "install_sh" | "docker_compose") => {
     setExportingVps(true);
     try {
-      const qs = newPlainToken ? `?hermesToken=${encodeURIComponent(newPlainToken)}` : "";
-      const res = await apiFetch(`/api/vps-migration${qs}`);
+      const res = await apiFetch("/api/vps-migration");
       const out = (await res.json()) as {
         ok?: boolean;
         snapshot?: { totalKeys: number; entries: Record<string, string> };
@@ -364,8 +362,8 @@ export function HermesAuthAndWebhooksManager({
         );
         toast.success(`Backup exportado com ${out.snapshot.totalKeys} chave(s) do aplicativo`);
       } else if (kind === "install_sh" && out.installScriptSh) {
-        downloadTextBlob("install-vps-postmulti-hermes.sh", out.installScriptSh, "text/x-shellscript;charset=utf-8");
-        toast.success("Script install-vps-postmulti-hermes.sh baixado");
+        downloadTextBlob("install-vps-postmulti-openbot.sh", out.installScriptSh, "text/x-shellscript;charset=utf-8");
+        toast.success("Script install-vps-postmulti-openbot.sh baixado");
       } else if (kind === "docker_compose" && out.dockerComposeYaml) {
         downloadTextBlob("docker-compose.vps.yml", out.dockerComposeYaml, "text/yaml;charset=utf-8");
         toast.success("Arquivo docker-compose.vps.yml baixado");
@@ -374,29 +372,6 @@ export function HermesAuthAndWebhooksManager({
       toast.error(e instanceof Error ? e.message : "Falha ao exportar arquivo para VPS");
     } finally {
       setExportingVps(false);
-    }
-  };
-
-  const handleImportVpsBackup = async (file: File | null) => {
-    if (!file) return;
-    setImportingVps(true);
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text) as Record<string, unknown>;
-      const res = await apiFetch("/api/vps-migration", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(parsed),
-      });
-      const out = (await res.json()) as { ok?: boolean; restoredKeys?: number; error?: string };
-      if (!res.ok) throw new Error(out.error || "Falha ao restaurar backup");
-      notifyActivityRecorded();
-      await loadHermesState(true);
-      toast.success(`Backup restaurado com sucesso (${out.restoredKeys ?? 0} chaves importadas)`);
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Arquivo de backup inválido");
-    } finally {
-      setImportingVps(false);
     }
   };
 
@@ -917,11 +892,11 @@ export function HermesAuthAndWebhooksManager({
             <div className="flex items-center gap-2">
               <Server className="w-4 h-4 text-emerald-400 shrink-0" />
               <h3 className="text-sm font-bold text-foreground">
-                Migração Completa para VPS (Zero Cloudflare) &amp; Agente Hermes 24/7
+                Migração para VPS com OpenBot
               </h3>
             </div>
             <p className="text-xs text-muted-foreground">
-              Transfira todo o PostMulti IA para uma VPS própria sem depender de Cloudflare KV, R2 ou Workers pagos — mantendo todas as suas contas, sites WordPress, chaves de API e o Agente Hermes rodando 24h/7.
+              Prepare uma instalação própria do PostMulti IA e do OpenBot. Valide os dados, as mídias e as automações antes de transferir o acesso.
             </p>
           </div>
         </div>
@@ -929,10 +904,10 @@ export function HermesAuthAndWebhooksManager({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div className="rounded-lg border border-border bg-background/50 p-3.5 space-y-2.5">
             <p className="text-xs font-semibold text-foreground">
-              Passo 1: Exportar / Restaurar Seus Dados (Sem Perder Nada)
+              Passo 1: Exportar o banco
             </p>
             <p className="text-[11px] text-muted-foreground leading-relaxed">
-              Exporte todas as chaves de API, sites WordPress, contas conectadas, perfis, automações e chaves do Hermes num único arquivo JSON e restaure na sua VPS com 1 clique.
+              Este arquivo contém configurações e credenciais. Guarde-o em local privado. As imagens e os vídeos são copiados e conferidos separadamente durante a migração.
             </p>
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <Button
@@ -946,27 +921,10 @@ export function HermesAuthAndWebhooksManager({
                 ) : (
                   <Download className="w-3.5 h-3.5" />
                 )}
-                Exportar Backup Completo (.json)
+                Exportar banco (.json)
               </Button>
 
-              <label className="inline-flex items-center gap-1.5 px-3 h-8 rounded-md border border-border bg-card hover:bg-accent/30 text-xs font-medium text-foreground cursor-pointer transition">
-                {importingVps ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Upload className="w-3.5 h-3.5" />
-                )}
-                <span>Restaurar Backup (.json)</span>
-                <input
-                  type="file"
-                  accept="application/json,.json"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0] || null;
-                    void handleImportVpsBackup(file);
-                    e.currentTarget.value = "";
-                  }}
-                />
-              </label>
+              <p className="text-[11px] text-muted-foreground">A restauração é feita com o aplicativo parado, em uma pasta nova, para proteger os dados existentes.</p>
             </div>
           </div>
 
@@ -975,7 +933,7 @@ export function HermesAuthAndWebhooksManager({
               Passo 2: Baixar Instaladores Prontos 24/7 para a VPS
             </p>
             <p className="text-[11px] text-muted-foreground leading-relaxed">
-              O servidor nativo <code className="font-mono">scripts/vps-server.mjs</code> já está incluído no projeto e substitui o Cloudflare KV e R2 por armazenamento em disco local na sua VPS.
+              O pacote do projeto inclui instalação, cópia de mídias, conferência dos dados e configuração dos dois aplicativos. O OpenBot exige conexão inicial à conta e ao provedor de IA escolhido.
             </p>
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <Button
@@ -1005,3 +963,4 @@ export function HermesAuthAndWebhooksManager({
     </div>
   );
 }
+

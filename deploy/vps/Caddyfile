@@ -1,0 +1,4 @@
+{$POSTMULTI_DOMAIN} {
+  encode zstd gzip
+  reverse_proxy postmulti-app:3000
+}

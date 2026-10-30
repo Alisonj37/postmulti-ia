@@ -1,17 +1,19 @@
 // Endpoint de Migração para VPS (Zero Cloudflare) e Provisionamento 24/7 do Agente Hermes.
 // Rota: /api/vps-migration   GET (exportar snapshot KV + scripts VPS) | POST (importar snapshot KV)
 
-import { contasHabilitadas, identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
-import { recordServerActivity } from "../../cf-shared/activityLog";
+import { identificar, type AcessoEnv } from "../../cf-shared/acesso";
 import {
   buildVpsDockerComposeYaml,
   buildVpsInstallScript,
   exportKvSnapshot,
-  importKvSnapshot,
 } from "../../cf-shared/vpsMigration";
 
 interface Env extends AcessoEnv {
   MCP_ACCESS_TOKEN?: string;
+  PMIA_MEDIA?: {
+    list(o: { cursor?: string; limit?: number }): Promise<unknown>;
+    get(key: string): Promise<{ body: ReadableStream; size: number; httpMetadata?: { contentType?: string } } | null>;
+  };
 }
 
 const cors: Record<string, string> = {
@@ -30,31 +32,41 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
 
-  const multiContas = contasHabilitadas(env);
   const identidade = await identificar(request, env);
-  if (multiContas && !identidade) {
+  if (!identidade) {
     return json({ error: "Não autorizado — entre na sua conta." }, 401);
   }
 
-  const meuKv = identidade ? kvDoPedido(env, identidade) : env.PMIA_KV;
+  if (!identidade.dono) return json({ error: "Migração exclusiva do proprietário." }, 403);
+  const meuKv = env.PMIA_KV;
   const url = new URL(request.url);
   const origin = url.origin;
-  const hermesTokenParam = url.searchParams.get("hermesToken") || undefined;
 
   if (request.method === "GET") {
+    const part = url.searchParams.get("part");
+    if (part === "media-list") {
+      if (!env.PMIA_MEDIA) return json({ error: "Armazenamento de mídia indisponível" }, 503);
+      return json(await env.PMIA_MEDIA.list({ cursor: url.searchParams.get("cursor") || undefined, limit: 1000 }));
+    }
+    if (part === "media") {
+      const object = await env.PMIA_MEDIA?.get(url.searchParams.get("key") || "");
+      if (!object) return json({ error: "Arquivo não encontrado" }, 404);
+      return new Response(object.body, { headers: { "content-type": object.httpMetadata?.contentType || "application/octet-stream", "content-length": String(object.size), "cache-control": "no-store" } });
+    }
     const snapshot = await exportKvSnapshot(meuKv);
     const dockerComposeYaml = buildVpsDockerComposeYaml({
       domain: url.hostname,
-      mcpAccessToken: env.MCP_ACCESS_TOKEN,
-      hermesScopedToken: hermesTokenParam,
+
+
     });
     const installScriptSh = buildVpsInstallScript({
       appOrigin: origin,
-      hermesToken: hermesTokenParam,
+
     });
 
     return json({
       ok: true,
+      readOnly: env.PMIA_READ_ONLY === "true",
       snapshot,
       dockerComposeYaml,
       installScriptSh,
@@ -62,51 +74,9 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   }
 
   if (request.method === "POST") {
-    if (!meuKv) {
-      return json({ error: "Armazenamento (KV) não disponível neste servidor." }, 503);
-    }
-
-    let body: Record<string, unknown> = {};
-    try {
-      body = (await request.json()) as Record<string, unknown>;
-    } catch {
-      return json({ error: "Arquivo de backup JSON inválido." }, 400);
-    }
-
-    const rawEntries =
-      body.entries && typeof body.entries === "object"
-        ? (body.entries as Record<string, unknown>)
-        : body.snapshot &&
-            typeof body.snapshot === "object" &&
-            (body.snapshot as Record<string, unknown>).entries
-          ? ((body.snapshot as Record<string, unknown>).entries as Record<string, unknown>)
-          : null;
-
-    if (!rawEntries) {
-      return json(
-        { error: "O arquivo enviado não contém a estrutura 'entries' do backup do PostMulti IA." },
-        400,
-      );
-    }
-
-    const result = await importKvSnapshot(meuKv, rawEntries);
-
-    await recordServerActivity(meuKv, {
-      category: "account_connection",
-      action: "vps_backup_restored",
-      title: `Backup completo restaurado (${result.restoredKeys} chaves KV)`,
-      detail: `Chaves restauradas: ${result.keys.slice(0, 8).join(", ")}`,
-      status: "success",
-      actor: "user",
-      platform: "Servidor VPS",
-    });
-
-    return json({
-      ok: true,
-      restoredKeys: result.restoredKeys,
-      keys: result.keys,
-    });
+    return json({ error: "Restaure offline com scripts/vps-import.mjs em uma pasta vazia." }, 409);
   }
 
   return json({ error: "Método não suportado" }, 405);
 };
+

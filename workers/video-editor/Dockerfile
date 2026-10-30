@@ -26,8 +26,9 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app/dist ./dist
-COPY container/server.mjs ./container/server.mjs
+COPY container/*.mjs ./container/
 
 ENV PORT=8080
 EXPOSE 8080
 CMD ["node", "container/server.mjs"]
+
