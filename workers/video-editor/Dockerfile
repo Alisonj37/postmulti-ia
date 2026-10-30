@@ -5,9 +5,9 @@
 # silence_trim to read a clip's duration.
 FROM node:22-bookworm-slim AS build
 WORKDIR /app
-COPY package.json tsconfig.container.json ./
+COPY package.json package-lock.json tsconfig.container.json ./
 COPY src ./src
-RUN npm install --no-save typescript@^5.8.3 \
+RUN npm ci --ignore-scripts --no-audit --no-fund \
  && npx tsc -p tsconfig.container.json
 
 # Runtime stage: ffmpeg + fonts (for .ass subtitle rendering, incl. Latin
