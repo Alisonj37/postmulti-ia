@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import { DEFAULT_MOTION_DESIGN, MOTION_PRESETS, TEXT_ANIMATIONS, normalizeMotionDesign, type MotionDesign, type MotionProfile } from "../../cf-shared/motionDesign";
+import { MOTION_STYLE_COMMANDS, type MotionStyleCommand } from "../../cf-shared/motionStyleCatalog";
 import { MOVIMENTOS_DE_CAMERA } from "../../cf-shared/movimentoDeCamera";
 import { listMotionProfiles, saveMotionProfile, deleteMotionProfile, generateMotionDesign } from "@/services/motionDesignService";
 
@@ -17,6 +18,7 @@ export default function MotionDesignerPanel({ value, onChange }: { value: Motion
   const [provider, setProvider] = useState<"openai" | "openrouter">("openai");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [activeStyleCmd, setActiveStyleCmd] = useState<MotionStyleCommand | null>(null);
   const latest = useRef(value);
   latest.current = value;
   const design = value || DEFAULT_MOTION_DESIGN;
@@ -29,13 +31,55 @@ export default function MotionDesignerPanel({ value, onChange }: { value: Motion
     finally { setBusy(false); }
   }
 
+  function applyCatalogStyle(styleCmd: MotionStyleCommand) {
+    setActiveStyleCmd(styleCmd);
+    setSelected("");
+    onChange(
+      normalizeMotionDesign({
+        ...DEFAULT_MOTION_DESIGN,
+        name: `${styleCmd.name} (${styleCmd.labelPt})`,
+        background: styleCmd.palette.background,
+        primary: styleCmd.palette.primary,
+        accent: styleCmd.palette.accent,
+        text: styleCmd.palette.text,
+        font: (styleCmd.presetDesign.font as MotionDesign["font"]) || "sans",
+        pace: styleCmd.textReveal === "letters" ? "dynamic" : "balanced",
+      }),
+    );
+    setPrompt(`${styleCmd.command} — ${styleCmd.promptDirective}`);
+  }
+
   return <details className="rounded-xl border border-primary/25 bg-primary/5">
     <summary className="cursor-pointer p-4 font-semibold">Motion Designer <span className="text-xs font-normal text-muted-foreground">— {value ? design.name : label("personalize seu vídeo", "customize your video")}</span></summary>
     <div className="space-y-3 px-4 pb-4">
       <p className="text-xs text-muted-foreground">{label("O estilo atualiza a prévia e fica salvo com o projeto. Você também pode guardar estilos para usar em outros vídeos.", "The style updates the preview and is saved with the project. You can also save styles for other videos.")}</p>
       <fieldset disabled={busy} className="space-y-3 disabled:opacity-60">
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={value !== null} onChange={(e) => onChange(e.target.checked ? { ...DEFAULT_MOTION_DESIGN } : null)} />{label("Usar estilo personalizado", "Use custom style")}</label>
-        <div className="flex flex-wrap gap-2">{MOTION_PRESETS.map((preset) => <button key={preset.id} type="button" className={button} onClick={() => { onChange({ ...preset.design }); setSelected(""); }}>{en ? preset.labelEn : preset.label}</button>)}</div>
+        <div className="flex flex-wrap gap-2">{MOTION_PRESETS.map((preset) => <button key={preset.id} type="button" className={button} onClick={() => { onChange({ ...preset.design }); setSelected(""); setActiveStyleCmd(null); }}>{en ? preset.labelEn : preset.label}</button>)}</div>
+        <div className="space-y-1.5 pt-1">
+          <span className="text-xs font-semibold block">{label("🎨 28 Comandos & Estilos de Motion (20 Styles + 8 Extras Pro):", "🎨 28 Motion Style Commands (20 Styles + 8 Pro Extras):")}</span>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+            {MOTION_STYLE_COMMANDS.map((sc) => (
+              <button
+                key={sc.id}
+                type="button"
+                onClick={() => applyCatalogStyle(sc)}
+                style={{ backgroundColor: sc.pillBg, color: sc.pillText }}
+                className="rounded-lg px-2 py-1.5 text-xs font-extrabold tracking-tight shadow-sm hover:opacity-95 transition-opacity truncate"
+                title={`${sc.name} (${sc.command}): ${sc.whatItDoes}`}
+              >
+                {sc.name}
+              </button>
+            ))}
+          </div>
+          {activeStyleCmd && (
+            <div className="rounded-lg border border-primary/30 bg-background/80 p-2.5 text-xs space-y-1">
+              <div className="font-bold">{activeStyleCmd.name} — {activeStyleCmd.labelPt} <span className="font-mono text-primary">({activeStyleCmd.command})</span></div>
+              <p className="text-muted-foreground"><strong>Para que serve:</strong> {activeStyleCmd.whatItDoes}</p>
+              <p className="text-muted-foreground"><strong>Como usar:</strong> {activeStyleCmd.howToUse}</p>
+            </div>
+          )}
+        </div>
         {value && <>
           <label className="block space-y-1 text-sm"><span>{label("Nome do estilo", "Style name")}</span><input className={control} maxLength={80} value={design.name} onChange={(e) => patch({ name: e.target.value })} /></label>
           <div className="grid grid-cols-2 gap-3">{([

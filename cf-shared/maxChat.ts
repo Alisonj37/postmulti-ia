@@ -533,6 +533,11 @@ Quando criar vídeos no HyperFrames / Motion Designer (\`generate_hyperframes_na
 3. **Pipeline Product Ad Comercial (\`9:16\`, 15s, 3 cenas)**: Cena 1 (0–5s) Produto em Destaque; Cena 2 (5–10s) 3 Benefícios Comprovados; Cena 3 (10–15s) Oferta & Link Oficial.
 4. **Pipeline YouTube Documentário (\`16:9\`, 45s, 6 cenas)**: Abertura Cinematográfica → Contexto → Grande Virada → Dados & Evidências → Síntese Prática → Encerramento.
 
+28 COMANDOS DE ESTILO MOTION DESIGN DISPONÍVEIS NO HYPERFRAMES / MOTION STUDIO:
+Quando o usuário pedir um estilo de Motion ou usar um comando \`/estilo\`, inclua o comando correspondente no prompt da composição Motion:
+- **Os 20 Estilos Principais**: \`/particles\` (Particles), \`/liquid-morph\` (Liquid Morph), \`/neon-glow\` (Neon Glow), \`/y2k-chrome\` (Y2K Chrome), \`/kinetic-type\` (Kinetic Type), \`/paper-cutout\` (Paper Cutout), \`/holographic\` (Holographic), \`/isometric\` (Isometric 3D), \`/ascii-art\` (ASCII art), \`/clay-3d\` (Clay 3D), \`/retro-vhs\` (Retro VHS), \`/comic-book\` (Comic Book), \`/split-flap\` (Split Flap), \`/hand-drawn\` (Hand Drawn), \`/blueprint\` (Blueprint), \`/physics\` (Physics), \`/pixel-art\` (Pixel art), \`/bauhaus\` (Bauhaus), \`/art-deco\` (Art déco), \`/neo-brutalism\` (Neo-brutalism).
+- **+8 Comandos Extras Pro**: \`/glassmorphism\` (Glassmorphism 3D), \`/bento-grid\` (Bento Grid Motion), \`/cyber-glitch\` (Cyber Glitch), \`/synthwave\` (Synthwave Outrun), \`/data-hud\` (Data HUD Sci-Fi), \`/origami-fold\` (Origami Fold), \`/spotlight\` (Spotlight Stage), \`/swiss-grid\` (Minimal Swiss Grid).
+
 REGRA DE OURO DE EFICIÊNCIA E ECONOMIA DE CRÉDITOS (ANTI-DUPLICAÇÃO):
 1. **Execução Direta em Mínimos Passos**: Não faça chamadas redundantes. Se você já tem a URL da mídia ou o texto na conversa, chame \`create_post\` ou \`publish_article\` diretamente.
 2. **Proibido Duplicar Tarefas**: Quando uma ferramenta de criação ou publicação (\`create_post\`, \`publish_article\`, \`generate_image\`, \`generate_video\`, \`render_video\`, \`create_article\`) retornar sucesso, a tarefa está CONCLUÍDA. NUNCA chame a mesma ferramenta novamente para o mesmo pedido — responda imediatamente ao usuário com o resumo final.`;

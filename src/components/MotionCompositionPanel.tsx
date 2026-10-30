@@ -9,6 +9,7 @@ import { uploadMedia } from "@/services/cloudinaryService";
 import { rememberMedia } from "@/services/mediaLibraryService";
 import {
   MAX_MOTION_PROMPT,
+  buildMotionComposition,
   type MotionAsset,
   type MotionComposition,
   type MotionCompositionRequest,
@@ -21,6 +22,11 @@ import {
   type OpenMontagePipelineDef,
   type OpenMontagePipelineId,
 } from "../../cf-shared/openMontagePipelines";
+import {
+  MOTION_STYLE_COMMANDS,
+  buildStyledMotionComposition,
+  type MotionStyleCommand,
+} from "../../cf-shared/motionStyleCatalog";
 
 export interface MotionPromptDraft {
   prompt: string;
@@ -354,8 +360,95 @@ export default function MotionCompositionPanel({
   }
 
   const [pipelineTopic, setPipelineTopic] = useState("");
+  const [selectedStyleCmd, setSelectedStyleCmd] = useState<MotionStyleCommand>(MOTION_STYLE_COMMANDS[0]);
+  const [styleCategoryFilter, setStyleCategoryFilter] = useState<"all" | "20-styles" | "pro-extra">("all");
   const activePipeline: OpenMontagePipelineDef | null =
     OPENMONTAGE_PIPELINES.find((p) => p.id === draft.pipelineId) || null;
+
+  const filteredStyleCommands = MOTION_STYLE_COMMANDS.filter((item) =>
+    styleCategoryFilter === "all" ? true : item.category === styleCategoryFilter,
+  );
+
+  function applyStyleCommandToPrompt(styleCmd: MotionStyleCommand) {
+    setSelectedStyleCmd(styleCmd);
+    const nextVisual: MotionVisualOptions = {
+      ...visual,
+      background: styleCmd.palette.background,
+      text: styleCmd.palette.text,
+      primary: styleCmd.palette.primary,
+      accent: styleCmd.palette.accent,
+      textReveal: styleCmd.textReveal,
+      treatment: styleCmd.treatment,
+    };
+    const cleanedExisting = draft.prompt
+      .replace(/\[ESTILO MOTION:[^\]]*\]\s*/gi, "")
+      .trim();
+    const baseText =
+      cleanedExisting ||
+      pipelineTopic.trim() ||
+      `${styleCmd.name} — ${styleCmd.labelPt}: destaque sua marca com movimento profissional`;
+    const nextPrompt = `${styleCmd.command} [ESTILO MOTION: ${styleCmd.name} (${styleCmd.labelPt})]\n${baseText}\n- ${styleCmd.promptDirective}`;
+
+    onDraftChange({
+      ...draft,
+      visual: nextVisual,
+      prompt: nextPrompt.slice(0, MAX_MOTION_PROMPT),
+    });
+    setMessage(
+      label(
+        `Estilo "${styleCmd.name}" (${styleCmd.command}) aplicado com paleta e diretrizes! Clique em "Criar motion completo" ou "Gerar Cena Instantânea".`,
+        `Style "${styleCmd.name}" (${styleCmd.command}) applied with palette and directives!`,
+      ),
+    );
+  }
+
+  function applyInstantStylePreview(styleCmd: MotionStyleCommand) {
+    setSelectedStyleCmd(styleCmd);
+    const nextVisual: MotionVisualOptions = {
+      ...visual,
+      background: styleCmd.palette.background,
+      text: styleCmd.palette.text,
+      primary: styleCmd.palette.primary,
+      accent: styleCmd.palette.accent,
+      textReveal: styleCmd.textReveal,
+      treatment: styleCmd.treatment,
+    };
+    const effectivePrompt =
+      draft.prompt.trim() ||
+      pipelineTopic.trim() ||
+      `${styleCmd.command} ${styleCmd.name} — ${styleCmd.labelPt}`;
+
+    const req: MotionCompositionRequest = {
+      ...input,
+      aspectRatio,
+      durationSeconds,
+      visual: nextVisual,
+      prompt: effectivePrompt,
+      assets: draft.assets,
+    };
+    const comp = buildStyledMotionComposition(styleCmd, req);
+    const html = buildMotionComposition(comp, req);
+
+    onDraftChange({
+      ...draft,
+      visual: nextVisual,
+      prompt: effectivePrompt.includes(styleCmd.command)
+        ? effectivePrompt
+        : `${styleCmd.command} ${effectivePrompt}`.slice(0, MAX_MOTION_PROMPT),
+    });
+    onApply({
+      composition: comp,
+      html,
+      aspectRatio,
+      durationSeconds,
+    });
+    setMessage(
+      label(
+        `Prévia instantânea do estilo "${styleCmd.name}" (${styleCmd.command}) gerada! Confira no player ao lado.`,
+        `Instant preview for "${styleCmd.name}" (${styleCmd.command}) generated!`,
+      ),
+    );
+  }
 
   const qualityReport = evaluateVideoQualityGate({
     aspectRatio,
@@ -517,6 +610,134 @@ export default function MotionCompositionPanel({
               </span>
             ))}
           </div>
+        </div>
+
+        {/* Seção 0.5: Catálogo de 28 Comandos & Estilos de Motion (20 Styles + 8 Extras Pro) */}
+        <div className="rounded-xl border border-indigo-500/35 bg-[#070B16]/95 p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="text-xs font-bold text-indigo-300 block">
+                {label(
+                  "🎨 28 Comandos & Estilos de Motion Design (20 Styles + 8 Extras Pro)",
+                  "🎨 28 Motion Design Style Commands (20 Styles + 8 Pro Extras)",
+                )}
+              </span>
+              <span className="text-[11px] text-slate-400">
+                {label(
+                  "Clique em qualquer estilo (ou digite o comando /estilo no prompt) para ver para que serve, como usar e aplicar na hora.",
+                  "Click any style (or type /style in the prompt) to see what it does, how to use it, and apply immediately.",
+                )}
+              </span>
+            </div>
+            <div className="flex items-center gap-1">
+              {(
+                [
+                  ["all", "Todos (28)"],
+                  ["20-styles", "20 Styles da Imagem"],
+                  ["pro-extra", "+8 Extras Pro"],
+                ] as const
+              ).map(([catKey, catLabel]) => (
+                <button
+                  key={catKey}
+                  type="button"
+                  onClick={() => setStyleCategoryFilter(catKey)}
+                  className={`rounded-md px-2 py-1 text-[10px] font-bold transition-colors ${
+                    styleCategoryFilter === catKey
+                      ? "bg-indigo-500 text-white"
+                      : "border border-slate-800 bg-[#0D1322] text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  {catLabel}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Grade de Pílulas idêntica à referência visual dos 20 estilos + 8 extras */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+            {filteredStyleCommands.map((styleCmd) => {
+              const isSelected = selectedStyleCmd.id === styleCmd.id;
+              return (
+                <button
+                  key={styleCmd.id}
+                  type="button"
+                  onClick={() => applyStyleCommandToPrompt(styleCmd)}
+                  style={{
+                    backgroundColor: styleCmd.pillBg,
+                    color: styleCmd.pillText,
+                  }}
+                  className={`rounded-xl px-2.5 py-2 text-center font-extrabold text-xs tracking-tight shadow-sm transition-transform hover:scale-[1.02] flex flex-col items-center justify-center gap-0.5 ${
+                    isSelected ? "ring-2 ring-cyan-400 ring-offset-2 ring-offset-[#070B16]" : ""
+                  }`}
+                >
+                  <span className="truncate w-full">{styleCmd.name}</span>
+                  <span className="text-[9px] font-mono opacity-85 truncate w-full">
+                    {styleCmd.command}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Guia Interativo do Estilo Selecionado: Para que serve + Como usar + Ações Rápidas */}
+          {selectedStyleCmd && (
+            <div className="rounded-lg border border-indigo-500/30 bg-[#0B1120] p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span
+                    style={{
+                      backgroundColor: selectedStyleCmd.pillBg,
+                      color: selectedStyleCmd.pillText,
+                    }}
+                    className="rounded-md px-2 py-0.5 text-[11px] font-extrabold"
+                  >
+                    #{selectedStyleCmd.number} {selectedStyleCmd.name}
+                  </span>
+                  <span className="text-xs font-bold text-slate-100">
+                    {selectedStyleCmd.labelPt}
+                  </span>
+                </div>
+                <span className="rounded bg-indigo-500/20 border border-indigo-500/40 px-2 py-0.5 font-mono text-[11px] font-bold text-indigo-300">
+                  Comando: {selectedStyleCmd.command}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                <div className="rounded border border-slate-800 bg-[#070A12] p-2">
+                  <span className="font-bold text-cyan-300 block mb-0.5">
+                    🎯 Para que serve:
+                  </span>
+                  <p className="text-slate-300 leading-relaxed">{selectedStyleCmd.whatItDoes}</p>
+                </div>
+                <div className="rounded border border-slate-800 bg-[#070A12] p-2">
+                  <span className="font-bold text-emerald-300 block mb-0.5">
+                    🚀 Como usar:
+                  </span>
+                  <p className="text-slate-300 leading-relaxed">{selectedStyleCmd.howToUse}</p>
+                  <p className="mt-1 text-[10px] text-indigo-300 font-semibold">
+                    Ideal para: {selectedStyleCmd.bestFor}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => applyStyleCommandToPrompt(selectedStyleCmd)}
+                  className="rounded-lg border border-indigo-500/50 bg-indigo-500/20 hover:bg-indigo-500/30 px-3 py-1.5 text-xs font-bold text-indigo-200 transition-colors"
+                >
+                  ⚡ Aplicar {selectedStyleCmd.command} + Cores no Prompt
+                </button>
+                <button
+                  type="button"
+                  onClick={() => applyInstantStylePreview(selectedStyleCmd)}
+                  className="rounded-lg bg-gradient-to-r from-indigo-500 to-cyan-500 hover:from-indigo-400 hover:to-cyan-400 px-3 py-1.5 text-xs font-bold text-slate-950 shadow-sm transition-all"
+                >
+                  🎬 Gerar Cena Instantânea em {selectedStyleCmd.name}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

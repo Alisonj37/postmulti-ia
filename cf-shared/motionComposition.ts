@@ -2,6 +2,7 @@ import { FORMATOS, type AspectRatio } from "./hyperframes";
 import { mediaSegura } from "./hyperframesTemplates";
 import { normalizeMotionVisual, type MotionVisualOptions } from "./motionOptions";
 import type { MotionDesign } from "./motionDesign";
+import { detectMotionStyleCommand, buildStyledMotionComposition } from "./motionStyleCatalog";
 
 export const MOTION_COMPOSITION_FILE = "motion-composition.json";
 export const MAX_MOTION_PROMPT = 6000;
@@ -176,6 +177,10 @@ export function validateMotionComposition(raw: unknown, request: Pick<MotionComp
 }
 
 export function buildAutomaticMotionComposition(request: MotionCompositionRequest): MotionComposition {
+  const detectedStyle = detectMotionStyleCommand(request.prompt);
+  if (detectedStyle) {
+    return buildStyledMotionComposition(detectedStyle, request);
+  }
   const { width, height } = FORMATOS[request.aspectRatio];
   const duration = Math.min(60, Math.max(2, request.durationSeconds));
   const visual = normalizeMotionVisual(request.visual);
@@ -359,10 +364,14 @@ export function motionCompositionPrompt(request: MotionCompositionRequest): stri
   const assetDetails = request.assets.length > 0
     ? request.assets.map((a, idx) => `#${idx + 1} [${a.kind.toUpperCase()}] nome/função="${a.name}" url="${a.url}"`).join(" | ")
     : "Nenhuma mídia externa enviada";
+  const detectedCmd = detectMotionStyleCommand(request.prompt);
+  const styleCmdDirective = detectedCmd
+    ? `\nCOMANDO DE ESTILO MOTION ATIVO (${detectedCmd.command} — ${detectedCmd.name} / ${detectedCmd.labelPt}):\n- ${detectedCmd.promptDirective}\n- Aplique fielmente a estética ${detectedCmd.name} nas formas SVG, tipografia, bordas, sombras e curvas GSAP.`
+    : "";
   return `Você é diretor sênior de Motion Graphics Realista e designer de interfaces cinematográficas. Crie uma composição ORIGINAL completa para ${width}x${height}, ${request.durationSeconds}s, 30fps.
 Retorne apenas JSON: {"name":"nome","markup":"HTML/SVG dos elementos","css":"CSS estático","timeline":[{"method":"fromTo","target":"#md-titulo","at":0,"duration":0.7,"ease":"power2.out","from":{"y":80,"opacity":0},"to":{"y":0,"opacity":1}}]}.
 O Studio compila sua timeline em GSAP. Não retorne scripts, documento HTML completo ou funções JavaScript.
-Crie cenas distintas com hierarquia, espaços, detalhes gráficos, tipografia cinética, linhas, formas SVG, transições coordenadas e acabamento profissional. Não se limite a trocar cores de um template.
+Crie cenas distintas com hierarquia, espaços, detalhes gráficos, tipografia cinética, linhas, formas SVG, transições coordenadas e acabamento profissional. Não se limite a trocar cores de um template.${styleCmdDirective}
 Pode desenhar mockups de celular/interface em HTML/SVG, usar perspectiva CSS e animar rotationX/Y, z. Diferencie interfaces ilustrativas das capturas reais fornecidas; não invente fotos, logos ou URLs.
 OBEDIÊNCIA ESTRITA A POSIÇÕES, FOTOS PESSOAIS E VÍDEOS PRONTOS:
 - Obedeça rigorosamente as posições, trocas de lado (esquerda/direita/centro/topo/base), divisões de tela (split-screen) e ordem de cenas pedidas no BRIEFING.

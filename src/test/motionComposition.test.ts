@@ -143,3 +143,33 @@ it("preserva o relógio da fala e recorta apenas legendas que ultrapassam o víd
   expect(updated).not.toContain('>Fora<');
   expect(updated).not.toContain('data-start="6.667"');
 });
+
+describe("28 Comandos & Estilos de Motion Design (20 Styles + 8 Extras Pro)", async () => {
+  const { MOTION_STYLE_COMMANDS, detectMotionStyleCommand, buildStyledMotionComposition } = await import("../../cf-shared/motionStyleCatalog");
+
+  it("inclui os 20 estilos da imagem de referência + 8 estilos extras pro (total 28)", () => {
+    expect(MOTION_STYLE_COMMANDS.length).toBe(28);
+    const twentyStyles = MOTION_STYLE_COMMANDS.filter((s) => s.category === "20-styles");
+    const extraPro = MOTION_STYLE_COMMANDS.filter((s) => s.category === "pro-extra");
+    expect(twentyStyles.length).toBe(20);
+    expect(extraPro.length).toBe(8);
+  });
+
+  it("detecta comandos /estilo e nomes de estilo no prompt e gera composições válidas para todos os 28 estilos", () => {
+    for (const style of MOTION_STYLE_COMMANDS) {
+      const detected = detectMotionStyleCommand(`Crie um vídeo com ${style.command} para lançamento`);
+      expect(detected?.id).toBe(style.id);
+
+      const comp = buildStyledMotionComposition(style, {
+        prompt: `${style.command} Lançamento oficial da plataforma`,
+        aspectRatio: "9:16",
+        durationSeconds: 12,
+        assets: [],
+      });
+      expect(comp.version).toBe(1);
+      expect(comp.markup).toContain("md-scene-1");
+      expect(comp.timeline.length).toBeGreaterThan(2);
+    }
+  });
+});
+
