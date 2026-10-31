@@ -18,6 +18,20 @@ export interface MotionStylePalette {
   accent: string;
 }
 
+export interface MotionStylePresetConfig {
+  template?: string;
+  font?: MotionDesign["font"];
+  textAnimation?: string;
+  showParticles?: boolean;
+  showProgressBar?: boolean;
+  colors?: {
+    background: string;
+    text: string;
+    primary: string;
+    accent: string;
+  };
+}
+
 export interface MotionStyleCommand {
   id: string;
   number: number;
@@ -36,7 +50,7 @@ export interface MotionStyleCommand {
   textReveal: MotionVisualOptions["textReveal"];
   treatment: MotionVisualOptions["treatment"];
   promptDirective: string;
-  presetDesign: Partial<MotionDesign>;
+  presetDesign: MotionStylePresetConfig;
 }
 
 export const MOTION_STYLE_COMMANDS: MotionStyleCommand[] = [

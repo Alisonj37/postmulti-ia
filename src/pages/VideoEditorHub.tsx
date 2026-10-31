@@ -1,16 +1,19 @@
 import { lazy, Suspense, useState } from "react";
-import { Clapperboard, Compass, Loader2, Repeat2 } from "lucide-react";
+import { Clapperboard, Compass, Loader2, Repeat2, Scissors } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { VideoStudioOnboarding } from "@/components/video-editor/VideoStudioOnboarding";
 
 const VideoEditorPro = lazy(() => import("@/pages/VideoEditorPro"));
 const RemixVideo = lazy(() => import("@/pages/RemixVideo"));
+const VideoUseStudioPanel = lazy(() => import("@/components/video-editor/VideoUseStudioPanel"));
 
-type EditorMode = "edit" | "remix";
+type EditorMode = "edit" | "remix" | "video-use";
 
 function normalizeMode(value: string | null): EditorMode {
-  return value === "remix" ? "remix" : "edit";
+  if (value === "remix") return "remix";
+  if (value === "video-use") return "video-use";
+  return "edit";
 }
 
 function ModeFallback() {
@@ -38,10 +41,10 @@ export default function VideoEditorHub() {
         <div>
           <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
             <Clapperboard className="w-6 h-6 text-primary" />
-            Editor de Vídeo
+            Editor de Vídeo & Motor Video-Use IA
           </h1>
           <p className="text-muted-foreground text-sm">
-            Monte, ajuste ou prepare um vídeo existente para uma nova publicação.
+            Monte na timeline, remixe para republicar ou edite por transcrição e linguagem natural com o motor open-source Video-Use.
           </p>
         </div>
 
@@ -61,13 +64,20 @@ export default function VideoEditorHub() {
       />
 
       <Tabs value={mode} onValueChange={changeMode} className="space-y-5">
-        <TabsList className="grid h-auto w-full max-w-2xl grid-cols-2 gap-2 bg-transparent p-0">
+        <TabsList className="grid h-auto w-full max-w-3xl grid-cols-1 sm:grid-cols-3 gap-2 bg-transparent p-0">
           <TabsTrigger
             value="edit"
             className="h-auto gap-2 rounded-xl border border-border bg-card px-4 py-3 data-[state=active]:border-primary data-[state=active]:bg-primary/10"
           >
             <Clapperboard className="h-4 w-4" />
             Montar e editar
+          </TabsTrigger>
+          <TabsTrigger
+            value="video-use"
+            className="h-auto gap-2 rounded-xl border border-cyan-500/40 bg-card px-4 py-3 data-[state=active]:border-cyan-400 data-[state=active]:bg-cyan-500/15"
+          >
+            <Scissors className="h-4 w-4 text-cyan-400" />
+            Video-Use IA (GitHub)
           </TabsTrigger>
           <TabsTrigger
             value="remix"
@@ -83,6 +93,11 @@ export default function VideoEditorHub() {
             <VideoEditorPro />
           </Suspense>
         </TabsContent>
+        <TabsContent value="video-use" className="mt-0 [&>div]:max-w-none [&>div]:p-0">
+          <Suspense fallback={<ModeFallback />}>
+            <VideoUseStudioPanel />
+          </Suspense>
+        </TabsContent>
         <TabsContent value="remix" className="mt-0 [&>div]:max-w-none [&>div]:p-0">
           <Suspense fallback={<ModeFallback />}>
             <RemixVideo />
@@ -92,3 +107,4 @@ export default function VideoEditorHub() {
     </div>
   );
 }
+

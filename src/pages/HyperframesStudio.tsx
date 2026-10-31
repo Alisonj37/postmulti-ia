@@ -15,6 +15,7 @@ import MotionDesignerPanel from "@/components/MotionDesignerPanel";
 import MotionAudioControls from "@/components/MotionAudioControls";
 import { normalizeMotionVisual } from "../../cf-shared/motionOptions";
 import MotionCompositionPanel, { type MotionPromptDraft } from "@/components/MotionCompositionPanel";
+import VideoUseStudioPanel, { type VideoUseExportToHyperframesPayload } from "@/components/video-editor/VideoUseStudioPanel";
 import { MOTION_COMPOSITION_FILE, updateMotionAudio, validateMotionComposition, type MotionComposition, type MotionCaptionStyle } from "../../cf-shared/motionComposition";
 import type { GeneratedMotion } from "@/services/motionDesignService";
 import { rememberMedia } from "@/services/mediaLibraryService";
@@ -229,7 +230,7 @@ export default function HyperframesStudio() {
   const [videoUnicoUrl, setVideoUnicoUrl] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   const [desligado, setDesligado] = useState<string | null>(null);
-  const [painelAtivo, setPainelAtivo] = useState<"motion" | "roteiro">("motion");
+  const [painelAtivo, setPainelAtivo] = useState<"motion" | "roteiro" | "videouse">("motion");
   const completedHandledRef = useRef<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const previewStageRef = useRef<HTMLDivElement>(null);
@@ -1415,6 +1416,38 @@ export default function HyperframesStudio() {
     }
   }, []);
 
+  const aplicarHandoffVideoUse = useCallback((payload: VideoUseExportToHyperframesPayload) => {
+    const clampedDur = Math.max(4, Math.min(60, Math.round(payload.durationSeconds || 15)));
+    setDuracao(clampedDur);
+    setScript(payload.cleanTranscript);
+    setMotionDraft((prev) => ({
+      ...prev,
+      durationSeconds: clampedDur,
+      prompt: `${payload.motionStyleCommand || "/kinetic-type"} ${payload.cleanTranscript}`.slice(0, 6000),
+      assets: payload.mediaUrl
+        ? [
+            { url: payload.mediaUrl, kind: "video" as const, name: "Vídeo Editado Video-Use" },
+            ...prev.assets.filter((a) => a.url !== payload.mediaUrl),
+          ].slice(0, 12)
+        : prev.assets,
+    }));
+    setPainelAtivo("motion");
+  }, []);
+
+  useEffect(() => {
+    try {
+      const rawHandoff = sessionStorage.getItem("pmia_video_use_handoff");
+      if (!rawHandoff) return;
+      sessionStorage.removeItem("pmia_video_use_handoff");
+      const parsed = JSON.parse(rawHandoff) as VideoUseExportToHyperframesPayload;
+      if (parsed && parsed.cleanTranscript) {
+        aplicarHandoffVideoUse(parsed);
+      }
+    } catch {
+      sessionStorage.removeItem("pmia_video_use_handoff");
+    }
+  }, [aplicarHandoffVideoUse]);
+
   useEffect(() => {
     if (!job) return;
     if (VIVOS.includes(job.status)) sessionStorage.setItem(RECOVERY_KEY, JSON.stringify({ jobId: job.jobId }));
@@ -1613,29 +1646,44 @@ export default function HyperframesStudio() {
           </div>
 
           {/* Seletor organizado de modo de criação */}
-          <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-800 bg-[#070A12] p-1">
+          <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-800 bg-[#070A12] p-1">
             <button
               type="button"
               onClick={() => setPainelAtivo("motion")}
-              className={`rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
+              className={`rounded-lg px-2.5 py-2 text-xs font-semibold transition-all ${
                 painelAtivo === "motion"
                   ? "bg-gradient-to-r from-cyan-500 to-blue-600 text-slate-950 shadow-sm"
                   : "text-slate-300 hover:text-white hover:bg-slate-800/60"
               }`}
             >
-              Motion Designer Graphic
+              Motion Designer
+            </button>
+            <button
+              type="button"
+              onClick={() => setPainelAtivo("videouse")}
+              className={`rounded-lg px-2.5 py-2 text-xs font-semibold transition-all ${
+                painelAtivo === "videouse"
+                  ? "bg-gradient-to-r from-cyan-500 to-blue-600 text-slate-950 shadow-sm"
+                  : "text-cyan-300 hover:text-white hover:bg-slate-800/60"
+              }`}
+            >
+              ✂️ Video-Use IA
             </button>
             <button
               type="button"
               onClick={() => setPainelAtivo("roteiro")}
-              className={`rounded-lg px-3 py-2 text-xs font-semibold transition-all ${
+              className={`rounded-lg px-2.5 py-2 text-xs font-semibold transition-all ${
                 painelAtivo === "roteiro"
                   ? "bg-gradient-to-r from-cyan-500 to-blue-600 text-slate-950 shadow-sm"
                   : "text-slate-300 hover:text-white hover:bg-slate-800/60"
               }`}
             >
-              Roteiro & Cenas IA
+              Roteiro & Cenas
             </button>
+          </div>
+
+          <div className={painelAtivo === "videouse" ? "space-y-4" : "hidden"}>
+            <VideoUseStudioPanel onExportToHyperframes={aplicarHandoffVideoUse} />
           </div>
 
           <div className={painelAtivo === "motion" ? "space-y-4" : "hidden"}>

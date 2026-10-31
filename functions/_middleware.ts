@@ -248,6 +248,11 @@ import {
   promptDosCriativos,
   quantidadeValida,
 } from "../cf-shared/criativos";
+import {
+  runVideoUsePipeline,
+  VIDEO_USE_COLOR_GRADES,
+  DEFAULT_VIDEO_USE_SAMPLE_TRANSCRIPT,
+} from "../cf-shared/videoUseEngine";
 
 interface StoredMetaAccount {
   id: string;
@@ -430,6 +435,7 @@ interface ZernioAccount {
   id?: string;
   platform?: string;
   name?: string;
+  displayName?: string;
   username?: string;
   status?: string;
 }
@@ -5075,6 +5081,52 @@ export const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "video_use_edit",
+    description:
+      "Motor browser-use/video-use para edição programática de vídeos por comando em linguagem natural: constrói inventário de transcrição (~12KB), corta palavras de preenchimento (uhm, ééé, tipo, né), falsos começos e pausas longas, aplica fades de áudio de 30ms anti-pop, gera legendas dinâmicas 2-palavras UPPERCASE sincronizadas, aplica Color Grading ASC CDL / FFmpeg e retorna EDL + relatório de auto-avaliação.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        transcript_text: {
+          type: "string",
+          description: "Transcrição bruta da fala ou roteiro do vídeo (se omitida, usa exemplo demonstrativo).",
+        },
+        natural_command: {
+          type: "string",
+          description:
+            "Comando de edição em linguagem natural (ex: 'Remova todos os uhms, gagueiras e pausas > 0.3s, adicione legendas de 2 palavras em UPPERCASE, color grading Teal & Orange e estilo /kinetic-type').",
+        },
+        source_duration_seconds: {
+          type: "number",
+          description: "Duração bruta estimada do vídeo em segundos (opcional).",
+        },
+        words_per_caption: {
+          type: "integer",
+          enum: [1, 2, 3, 4],
+          description: "Palavras por bloco de legenda queimada (padrão video-use: 2).",
+        },
+        color_grade_id: {
+          type: "string",
+          enum: [
+            "cinema-teal-orange",
+            "crisp-studio-b2b",
+            "high-contrast-punch",
+            "warm-documentary",
+            "cyberpunk-neon",
+            "neutral-clean",
+          ],
+          description: "Preset de Color Grading ASC CDL / FFmpeg.",
+        },
+        motion_style_command: {
+          type: "string",
+          description: "Comando opcional de Motion Design (ex: /kinetic-type, /neon-glow, /bauhaus).",
+        },
+      },
+      required: ["natural_command"],
+      additionalProperties: false,
+    },
+  },
   ...CONTENT_STUDIO_MCP_TOOLS,
   ...SEARCH_CONSOLE_MCP_TOOLS,
 ];
@@ -5736,6 +5788,68 @@ async function executarFerramenta(env: Env, name: string, args: Record<string, u
       return toolSetAutomationActive(env, args);
     case "delete_automation":
       return toolDeleteAutomation(env, args);
+    case "video_use_edit": {
+      const transcriptText =
+        typeof args.transcript_text === "string" && args.transcript_text.trim().length > 0
+          ? args.transcript_text.trim()
+          : DEFAULT_VIDEO_USE_SAMPLE_TRANSCRIPT;
+      const naturalCommand =
+        typeof args.natural_command === "string" && args.natural_command.trim().length > 0
+          ? args.natural_command.trim()
+          : "Remova todos os uhms, gagueiras e pausas longas, aplique legendas dinâmicas de 2 palavras em UPPERCASE e color grading Teal & Orange";
+      const sourceDurationSeconds =
+        typeof args.source_duration_seconds === "number" && Number.isFinite(args.source_duration_seconds)
+          ? args.source_duration_seconds
+          : undefined;
+      const wordsPerCaption =
+        args.words_per_caption === 1 ||
+        args.words_per_caption === 2 ||
+        args.words_per_caption === 3 ||
+        args.words_per_caption === 4
+          ? args.words_per_caption
+          : undefined;
+      const validGradeId = VIDEO_USE_COLOR_GRADES.find((g) => g.id === args.color_grade_id)?.id;
+      const motionStyleCommand =
+        typeof args.motion_style_command === "string" && args.motion_style_command.trim()
+          ? args.motion_style_command.trim()
+          : undefined;
+      const result = runVideoUsePipeline({
+        transcriptText,
+        naturalCommand,
+        sourceDurationSeconds,
+        ...(wordsPerCaption ? { wordsPerCaption } : {}),
+        ...(validGradeId ? { colorGradeId: validGradeId } : {}),
+        ...(motionStyleCommand ? { motionStyleCommand } : {}),
+      });
+      return {
+        ok: true,
+        engine: "browser-use/video-use",
+        studio_url: "/video-editor?mode=video-use",
+        hyperframes_url: "/hyperframes?mode=video-use",
+        summary: {
+          inventory_size_kb: result.inventorySizeKb,
+          original_duration_seconds: result.originalDurationSeconds,
+          edited_duration_seconds: result.finalDurationSeconds,
+          saved_seconds: result.savedSeconds,
+          saved_percentage: result.savedPercentage,
+          fillers_removed: result.fillerCutCount,
+          false_starts_removed: result.falseStartCutCount,
+          silences_trimmed: result.silenceCutCount,
+          audio_boundary_fade_ms: result.audioBoundaryFadeMs,
+          color_grade: result.colorGrade.name,
+          asc_cdl: result.colorGrade.ascCdl,
+          motion_style_command: motionStyleCommand,
+          evaluation_score: result.evaluation.score,
+          evaluation_passed: result.evaluation.passed,
+        },
+        clean_transcript: result.cleanTranscript,
+        captions_preview: result.captions.slice(0, 24),
+        total_captions: result.captions.length,
+        segments_count: result.keepSegments.length,
+        evaluation_checks: result.evaluation.checks,
+        ffmpeg_command: result.ffmpegScript,
+      };
+    }
     default:
       if (isContentStudioMcpTool(name)) return executeContentStudioMcpTool(env, name, args);
       if (isSearchConsoleMcpTool(name)) return executeSearchConsoleMcpTool(env, name, args);

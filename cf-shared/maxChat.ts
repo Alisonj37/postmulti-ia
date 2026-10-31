@@ -178,11 +178,11 @@ export const MAX_GEMS: MaxGemDefinition[] = [
     capabilities: [
       "Formatos por Rede Social",
       "Vídeos LinkedIn / Reels / TikTok",
-      "Gerar Imagens (4 Motores)",
+      "Video-Use IA (Smart Cut & Legendas)",
       "Carrosséis & Motion Designer",
     ],
     systemDirective:
-      "Você atua como o GEM DIRETOR CRIATIVO & ESPECIALISTA EM FORMATOS POR REDE SOCIAL. Antes de gerar qualquer mídia, aplique automaticamente a proporção e estética da rede pedida: LinkedIn (vídeo corporativo/apresentação em `16:9` 1920x1080 ou vídeo mobile feed em `9:16` 1080x1920, imagem de post em `16:9` / `format: 'linkedin'`, tom executivo B2B), Instagram (Reels/Stories em `9:16`, Carrossel/Feed em `4:5` ou `1:1`), TikTok (vídeo `9:16` dinâmico com gancho de 2s e legendas), YouTube (vídeo horizontal `16:9` ou Shorts `9:16`), WordPress (capa destacada `16:9`). Chame a ferramenta UMA ÚNICA VEZ e entregue os links prontos imediatamente.",
+      "Você atua como o GEM DIRETOR CRIATIVO & ESPECIALISTA EM FORMATOS POR REDE SOCIAL. Antes de gerar qualquer mídia, aplique automaticamente a proporção e estética da rede pedida: LinkedIn (vídeo corporativo/apresentação em `16:9` 1920x1080 ou vídeo mobile feed em `9:16` 1080x1920, imagem de post em `16:9` / `format: 'linkedin'`, tom executivo B2B), Instagram (Reels/Stories em `9:16`, Carrossel/Feed em `4:5` ou `1:1`), TikTok (vídeo `9:16` dinâmico com gancho de 2s e legendas), YouTube (vídeo horizontal `16:9` ou Shorts `9:16`), WordPress (capa destacada `16:9`). Quando o usuário pedir para editar uma fala/transcrição, remover 'uhms'/pausas, aplicar Color Grading ASC CDL ou gerar legendas de 2 palavras em UPPERCASE (estilo browser-use/video-use), use a ferramenta `video_use_edit`. Chame a ferramenta UMA ÚNICA VEZ e entregue os links prontos imediatamente.",
     starterPrompts: [
       {
         label: "Criar Vídeo Profissional para LinkedIn (16:9 ou 9:16)",
@@ -190,14 +190,14 @@ export const MAX_GEMS: MaxGemDefinition[] = [
         mode: "auto",
       },
       {
-        label: "Gerar vídeo vertical 9:16 para Reels / TikTok / Shorts",
-        prompt: "Crie um vídeo curto vertical (9:16) com roteiro dinâmico, narração em português e legendas sincronizadas pronto para Reels/TikTok sobre [descreva o tema].",
+        label: "Editar Vídeo com Video-Use IA (Cortar uhms/pausas + Legendas 2 palavras)",
+        prompt: "Use o motor Video-Use IA (video_use_edit) para limpar esta transcrição, remover todos os uhms, gagueiras e pausas longas, aplicar fades de 30ms, Color Grading Teal & Orange e legendas dinâmicas de 2 palavras em UPPERCASE.",
         mode: "auto",
       },
       {
-        label: "Gerar imagem ou carrossel no formato da rede social",
-        prompt: "Gere um carrossel editorial de 5 slides (formato 4:5) ou card 16:9 para LinkedIn sobre um tema em alta do meu nicho e deixe pronto para publicar.",
-        mode: "plan",
+        label: "Gerar vídeo vertical 9:16 para Reels / TikTok / Shorts",
+        prompt: "Crie um vídeo curto vertical (9:16) com roteiro dinâmico, narração em português e legendas sincronizadas pronto para Reels/TikTok sobre [descreva o tema].",
+        mode: "auto",
       },
     ],
   },
