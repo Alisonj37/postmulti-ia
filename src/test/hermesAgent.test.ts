@@ -339,47 +339,21 @@ describe("Hermes Agent — Integração e Paridade Total com MCP", () => {
     }
   });
 
-  it("exporta e restaura backup completo do KV para migração VPS (sem Cloudflare) via /api/vps-migration", async () => {
-    const { onRequest: vpsMigrationEndpoint } = await import("../../functions/api/vps-migration");
-    const sourceKv = createFakeKv();
-    await sourceKv.put("api_keys", JSON.stringify({ openai: "sk-test-vps" }));
-    await sourceKv.put("wp_sites", JSON.stringify([{ id: "s1", name: "Meu Blog", url: "https://blog.test" }]));
-
-    const resExport = await vpsMigrationEndpoint({
-      request: new Request("https://app.test/api/vps-migration?hermesToken=pmia_hermes_xyz"),
-      env: { MCP_ACCESS_TOKEN: SECRET, PMIA_KV: sourceKv } as unknown as Env,
-    });
-    expect(resExport.status).toBe(200);
-    const exported = (await resExport.json()) as {
-      ok: boolean;
-      snapshot: { totalKeys: number; entries: Record<string, string> };
-      dockerComposeYaml: string;
-      installScriptSh: string;
-    };
-    expect(exported.ok).toBe(true);
-    expect(exported.snapshot.totalKeys).toBeGreaterThanOrEqual(2);
-    expect(exported.snapshot.entries.api_keys).toContain("sk-test-vps");
-    expect(exported.dockerComposeYaml).toContain("postmulti-app:");
-    expect(exported.dockerComposeYaml).toContain("hermes-agent-24x7:");
-    expect(exported.installScriptSh).toContain("scripts/vps-server.mjs");
-
-    // Restaura numa nova instância KV (simulando a VPS nova)
-    const targetVpsKv = createFakeKv();
-    const resImport = await vpsMigrationEndpoint({
-      request: new Request("https://vps.test/api/vps-migration", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(exported.snapshot),
-      }),
-      env: { MCP_ACCESS_TOKEN: SECRET, PMIA_KV: targetVpsKv } as unknown as Env,
-    });
-    expect(resImport.status).toBe(200);
-    const imported = (await resImport.json()) as { ok: boolean; restoredKeys: number };
-    expect(imported.ok).toBe(true);
-    expect(imported.restoredKeys).toBeGreaterThanOrEqual(2);
-    expect(await targetVpsKv.get("api_keys")).toContain("sk-test-vps");
-    expect(await targetVpsKv.get("wp_sites")).toContain("Meu Blog");
+  it("exige proprietário na exportação e impede restauração online", async () => {
+    const { onRequest: endpoint } = await import("../../functions/api/vps-migration");
+    const { signSession } = await import("../../cf-shared/session");
+    const kv = createFakeKv();
+    await kv.put("api_keys", JSON.stringify({ provider: "synthetic" }));
+    const env = { APP_PASSWORD: SECRET, MCP_ACCESS_TOKEN: SECRET, PMIA_KV: kv };
+    expect((await endpoint({ request: new Request("https://app.test/api/vps-migration"), env })).status).toBe(401);
+    const token = await signSession(SECRET, 60);
+    const headers = { authorization: `Bearer ${token}` };
+    const response = await endpoint({ request: new Request("https://app.test/api/vps-migration", { headers }), env });
+    expect(response.status).toBe(200);
+    const exported = await response.json();
+    expect(exported.snapshot.entries.api_keys).toContain("synthetic");
+    expect(exported.dockerComposeYaml).toContain("openbot:");
+    expect(exported.dockerComposeYaml).not.toContain(SECRET);
+    expect((await endpoint({ request: new Request("https://app.test/api/vps-migration", { method: "POST", headers, body: "{}" }), env })).status).toBe(409);
   });
 });
-
-

@@ -1,27 +1,20 @@
-# Dockerfile Oficial — PostMulti IA (Modo VPS Nativo — Sem Cloudflare)
-FROM node:22-bookworm-slim
-
-# Instala ffmpeg para edição de vídeo/legendas nativas na VPS
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    ffmpeg \
-    ca-certificates \
-    curl \
-  && rm -rf /var/lib/apt/lists/*
-
+FROM node:24-bookworm-slim AS build
 WORKDIR /app
-
-COPY package.json ./
-RUN npm install
-
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npm run build
 
-# Diretório persistente para o banco KV em disco e arquivos de mídia (substitui Cloudflare KV e R2)
-RUN mkdir -p /data/media
-ENV NODE_ENV=production
-ENV PORT=3000
-ENV VPS_DATA_DIR=/data
-
+FROM node:24-bookworm-slim
+ENV NODE_ENV=production PORT=3000 VPS_DATA_DIR=/data
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund && mkdir /data && chown node:node /data
+COPY --from=build /app/dist ./dist
+COPY functions ./functions
+COPY cf-shared ./cf-shared
+COPY scripts ./scripts
+COPY workers/content-automation/src ./workers/content-automation/src
+USER node
 EXPOSE 3000
-
-CMD ["npx", "tsx", "scripts/vps-server.mjs"]
+CMD ["node","--import","tsx","scripts/vps-server.mjs"]

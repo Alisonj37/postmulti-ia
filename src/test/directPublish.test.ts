@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const publishToMeta = vi.fn();
 const publishToYouTube = vi.fn();
@@ -29,7 +29,11 @@ const rodar = (extra: Partial<Input> = {}) =>
     ...extra,
   });
 
+afterEach(() => vi.unstubAllGlobals());
+
 beforeEach(() => {
+  // A sondagem HEAD do vídeo é parte da preparação; testes unitários não usam a rede.
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 200, headers: { "content-length": "1024" } })));
   vi.clearAllMocks();
   publishToMeta.mockResolvedValue({ results: { facebook: {}, instagram: {} } });
   publishToYouTube.mockResolvedValue({ ok: true });
@@ -130,3 +134,4 @@ describe("publishToDirectTargets", () => {
     expect(r.every((l) => !l.ok)).toBe(true);
   });
 });
+

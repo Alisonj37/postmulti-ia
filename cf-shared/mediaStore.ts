@@ -17,7 +17,8 @@ export interface R2Object {
 
 export interface R2Bucket {
   put(key: string, value: ReadableStream | ArrayBuffer, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
-  get(key: string): Promise<R2Object | null>;
+  head?(key: string): Promise<Omit<R2Object, "body"> | null>;
+  get(key: string, options?: { range?: { offset: number; length: number } }): Promise<R2Object | null>;
   delete(keys: string | string[]): Promise<void>;
 }
 
@@ -221,3 +222,4 @@ export function formatBytes(bytes?: number): string {
   const mb = bytes / 1048576;
   return `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`;
 }
+

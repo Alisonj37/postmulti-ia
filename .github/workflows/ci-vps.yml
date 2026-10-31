@@ -1,0 +1,51 @@
+name: VPS preparation
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "scripts/vps*"
+      - "scripts/vps/**"
+      - "scripts/vps-tests/**"
+      - "docker-compose.vps.yml"
+      - "Dockerfile"
+      - "cf-shared/vps*.ts"
+      - "functions/api/vps-migration.ts"
+      - "workers/**"
+      - ".github/workflows/ci-vps.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: vps-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Prepare FFmpeg tests
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm run test:vps
+      - name: Validate Compose without starting providers
+        run: |
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import crypto from "node:crypto";
+            const keys=["APP_PASSWORD","MCP_ACCESS_TOKEN","CRON_SECRET","HYPERFRAMES_SECRET","VIDEO_EDITOR_SECRET"];
+            fs.writeFileSync(".env.vps","POSTMULTI_DOMAIN=app.example.invalid\nVPS_CRON_ENABLED=false\n"+keys.map(k=>k+"="+crypto.randomBytes(32).toString("hex")).join("\n")+"\n",{mode:0o600});
+          '
+          docker compose --env-file .env.vps -f docker-compose.vps.yml config --quiet
+          bash -n scripts/vps-install.sh
+          bash -n scripts/vps-backup.sh

@@ -170,6 +170,8 @@ describe("dois clientes de verdade, pela rota das chaves", () => {
 
 /** Rotas que usam o KV global de propósito — não guardam dado de cliente. */
 const GLOBAIS_DE_PROPOSITO = [
+  "vps-migration.ts", // backup da instalação completa, restrito ao proprietário; restauração offline
+
   "admin/contas.ts", // o cadastro de contas em si
   "cadastrar.ts", // idem, mais o limite por IP
   "entrar.ts", // limite de tentativas por IP
@@ -245,3 +247,4 @@ describe("o placar da migração para contas", () => {
     }
   });
 });
+

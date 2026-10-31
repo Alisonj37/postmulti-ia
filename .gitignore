@@ -33,3 +33,10 @@ dist-ssr
 .env
 .env.local
 .env.*.local
+
+# VPS secrets and persistent data
+.env.vps
+vps-data/
+backups/
+*.sqlite*
+.vps-*

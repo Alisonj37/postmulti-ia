@@ -22,6 +22,7 @@ import { varrerEAvisar } from "../../../cf-shared/avisoDeVencimento";
 import { baterOTick } from "../../../cf-shared/tickAgendado";
 
 interface Env {
+  PMIA_READ_ONLY?: string;
   PMIA_KV: KVNamespace;
   MCP_URL: string;
   MCP_ACCESS_TOKEN: string;
@@ -369,6 +370,7 @@ export async function rodarComTrava(env: Env, rule: ContentAutomationRule, now: 
 
 export default {
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
+    if (env.PMIA_READ_ONLY === "true") return;
     // O aviso de vencimento vai por fora do bloco das automações, e nunca
     // lança: se ele quebrasse, as automações de conteúdo dos clientes parariam
     // junto — por causa de um e-mail.
@@ -379,7 +381,13 @@ export default {
     // decide se é a hora — este gatilho é de minuto em minuto.
     ctx.waitUntil(baterOTick(env));
 
-    ctx.waitUntil((async () => {
+    ctx.waitUntil(runContentAutomationTick(env));
+
+  },
+};
+
+
+export async function runContentAutomationTick(env: Env): Promise<void> {
       const now = new Date();
       const storedRules = await readList<ContentAutomationRule>(env.PMIA_KV, CONTENT_AUTOMATION_RULES_KEY);
       const controls = (await readRecord<ContentAutomationControls>(env.PMIA_KV, CONTENT_AUTOMATION_CONTROLS_KEY)) || {};
@@ -406,6 +414,5 @@ export default {
         await writeList(env.PMIA_KV, CONTENT_AUTOMATION_RUNS_KEY, [...history, ...newRuns].slice(-200));
       }
       await processContentBatches(env, now);
-    })());
-  },
-};
+
+}

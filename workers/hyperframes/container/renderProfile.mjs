@@ -74,6 +74,7 @@ export function duracaoDaComposicao(html) {
 }
 
 export function workersParaRender(attempt, durationSeconds) {
+  if(process.env.VPS_RENDER_WORKERS) return Math.max(1,Math.min(2,Number(process.env.VPS_RENDER_WORKERS)||1));
   const tentativa = Number(attempt) || 0;
   const duracao = Number(durationSeconds) || 0;
   if (tentativa > 0) return null;
@@ -207,3 +208,4 @@ export function probeWarnings(profile, probe) {
   }
   return warnings;
 }
+

@@ -1,57 +1,110 @@
-# PostMulti IA + Agente Hermes 24/7 — Stack Completa para VPS (Sem Cloudflare)
-# Como iniciar na VPS:
-#   docker compose -f docker-compose.vps.yml up -d --build
-
+name: postmulti-vps
 services:
   postmulti-app:
-    build:
-      context: .
-      dockerfile: Dockerfile
-    container_name: postmulti-ia-vps
+    build: .
     restart: unless-stopped
-    ports:
-      - "3000:3000"
+    init: true
+    env_file: .env.vps
     environment:
-      - NODE_ENV=production
-      - PORT=3000
-      - VPS_DATA_DIR=/data
-      - APP_PASSWORD=${APP_PASSWORD:-troque_sua_senha_de_acesso}
-      - MCP_ACCESS_TOKEN=${MCP_ACCESS_TOKEN:-pmia_token_mestre_vps}
-      - ZERNIO_API_KEY=${ZERNIO_API_KEY:-}
-      - CRON_SECRET=${CRON_SECRET:-cron_vps_segredo_interno}
-      - VPS_CRON_INTERVAL_SECONDS=60
+      NODE_ENV: production
+      VPS_DATA_DIR: /data/app
+      PORT: "3000"
+      NODE_OPTIONS: --max-old-space-size=1024
+      APP_PASSWORD: ${APP_PASSWORD:?Configure APP_PASSWORD}
+      MCP_ACCESS_TOKEN: ${MCP_ACCESS_TOKEN:?Configure MCP_ACCESS_TOKEN}
+      CRON_SECRET: ${CRON_SECRET:?Configure CRON_SECRET}
+      HYPERFRAMES_SECRET: ${HYPERFRAMES_SECRET:?Configure HYPERFRAMES_SECRET}
+      VIDEO_EDITOR_SECRET: ${VIDEO_EDITOR_SECRET:?Configure VIDEO_EDITOR_SECRET}
+      APP_PUBLIC_URL: https://${POSTMULTI_DOMAIN:?Configure POSTMULTI_DOMAIN}
     volumes:
-      - postmulti_vps_data:/data
-
-  hermes-agent-24x7:
-    image: node:22-bookworm-slim
-    container_name: postmulti-hermes-24x7
-    restart: unless-stopped
+      - postmulti-data:/data
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    cpus: 1.5
+    stop_grace_period: 90s
+    networks: [web, jobs]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/_vps/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
     depends_on:
-      - postmulti-app
-    environment:
-      - POSTMULTI_MCP_URL=http://postmulti-app:3000/hermes-agent
-      - POSTMULTI_HERMES_TOKEN=${POSTMULTI_HERMES_TOKEN:-pmia_token_mestre_vps}
-      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
-    volumes:
-      - hermes_home:/root/.hermes
-    entrypoint:
-      - /bin/sh
-      - -c
-      - |
-        mkdir -p /root/.hermes/skills/postmulti-ia
-        cat << EOF > /root/.hermes/config.yaml
-        mcp_servers:
-          postmulti:
-            url: "http://postmulti-app:3000/hermes-agent"
-            headers:
-              Authorization: "Bearer $${POSTMULTI_HERMES_TOKEN:-pmia_token_mestre_vps}"
-              X-Hermes-Token: "$${POSTMULTI_HERMES_TOKEN:-pmia_token_mestre_vps}"
-            timeout: 180
-        EOF
-        echo "[Hermes 24/7] Conectado ao PostMulti IA em http://postmulti-app:3000/hermes-agent"
-        tail -f /dev/null
+      hyperframes: {condition: service_healthy}
+      video-editor: {condition: service_healthy}
 
+  hyperframes:
+    build: ./workers/hyperframes
+    restart: unless-stopped
+    init: true
+    environment:
+      VPS_RENDER_WORKERS: "1"
+      VPS_FFMPEG_THREADS: "2"
+    mem_limit: 3g
+    memswap_limit: 3g
+    cpus: 2
+    shm_size: 512m
+    networks: [jobs]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 60s
+
+  video-editor:
+    build: ./workers/video-editor
+    restart: unless-stopped
+    init: true
+    environment:
+      VPS_FFMPEG_THREADS: "2"
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    cpus: 2
+    networks: [jobs]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  openbot:
+    image: ghcr.io/nightly-labs/openbot:0.54.0
+    restart: unless-stopped
+    security_opt:
+      - seccomp=./deploy/vps/openbot-seccomp.json
+      - no-new-privileges:true
+    shm_size: 1g
+    mem_limit: 3g
+    memswap_limit: 3g
+    cpus: 1.5
+    stop_grace_period: 60s
+    volumes:
+      - openbot-data:/data
+    networks: [web]
+    # No host folder, app database, provider secret file or Docker socket is mounted.
+
+  proxy:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    environment:
+      POSTMULTI_DOMAIN: ${POSTMULTI_DOMAIN:?Configure POSTMULTI_DOMAIN}
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./deploy/vps/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.5
+    networks: [web]
+    depends_on:
+      postmulti-app: {condition: service_healthy}
+
+networks:
+  web: {}
+  jobs: {}
 volumes:
-  postmulti_vps_data:
-  hermes_home:
+  postmulti-data:
+  openbot-data:
+  caddy-data:
+  caddy-config:

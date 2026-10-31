@@ -1,3 +1,4 @@
+import { controlled, executionSignal } from "./executionControl.mjs";
 // Servidor do container do HyperFrames.
 //
 // Mesmo contrato do workers/video-editor/container/server.mjs, que já roda em
@@ -87,7 +88,12 @@ async function shellPathFromImage() {
 /** Roda um comando e devolve saída + código, sem nunca deixar processo órfão. */
 function run(cmd, args, { cwd, env, timeoutMs, onOutput } = {}) {
   return new Promise((resolve) => {
-    const filho = spawn(cmd, args, { cwd, env: { ...process.env, ...env } });
+    const signal=executionSignal();
+    if(signal?.aborted) return resolve({code:-1,stdout:"",stderr:"Cancelado",matouPorTempo:false});
+    const filho = spawn(cmd, args, { cwd, env: { ...process.env, ...env }, detached: true });
+    const kill=()=>{try {process.kill(-filho.pid,"SIGKILL");} catch {filho.kill("SIGKILL");}};
+    signal?.addEventListener("abort",kill,{once:true});
+    filho.once("close",()=>signal?.removeEventListener("abort",kill));
     let stdout = "";
     let stderr = "";
     let matouPorTempo = false;
@@ -97,7 +103,7 @@ function run(cmd, args, { cwd, env, timeoutMs, onOutput } = {}) {
           matouPorTempo = true;
           // SIGKILL e não SIGTERM: Chrome e ffmpeg travados ignoram o pedido
           // educado, e é justamente o travado que precisamos matar.
-          filho.kill("SIGKILL");
+          kill();
         }, timeoutMs)
       : null;
 
@@ -484,7 +490,7 @@ async function renderJob(body, aoProgredir) {
   }
 }
 
-const server = createServer(async (req, res) => {
+const server = createServer(controlled(async (req, res) => {
   const json = (status, corpo) => {
     // Depois que o streaming do vídeo começou, o cabeçalho já foi. Escrever de
     // novo lança ERR_HTTP_HEADERS_SENT de dentro do catch — e um erro lançado
@@ -662,7 +668,7 @@ const server = createServer(async (req, res) => {
   }
 
   json(404, { error: "not found" });
-});
+}));
 
 // Nada morre em silêncio.
 //
@@ -688,3 +694,4 @@ process.on("exit", (code) => {
 server.listen(PORT, () => {
   console.log(JSON.stringify({ level: "info", event: "renderer_listening", port: PORT }));
 });
+

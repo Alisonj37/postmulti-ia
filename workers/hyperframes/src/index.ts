@@ -13,6 +13,7 @@ export { RenderJob } from "./RenderJob.js";
 import { PROGRESS, scopedJobKey, scopedKey, VERSAO_DO_SERVIDOR_DE_RENDER, type RenderJobRecord } from "./types.js";
 
 export interface Env {
+  PMIA_READ_ONLY?: string;
   RENDER_JOB: DurableObjectNamespace;
   PMIA_KV: KVNamespace;
   HYPERFRAMES_SECRET?: string;
@@ -44,6 +45,7 @@ function autorizado(request: Request, env: Env): boolean {
 const worker = {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if(env.PMIA_READ_ONLY === "true" && request.method === "POST" && ["/render", "/jobs", "/tts"].includes(url.pathname)) return json({ error: "Manutenção para migração" }, 503);
 
     // /health é a única rota aberta: serve para o deploy saber que o Worker
     // subiu, e não expõe nem revela nada.
@@ -225,3 +227,4 @@ const worker = {
 };
 
 export default worker;
+
