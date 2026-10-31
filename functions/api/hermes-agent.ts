@@ -9,7 +9,6 @@ import { planoEfetivo } from "../../cf-shared/recursosDoPlano";
 import {
   HERMES_CATEGORIES,
   buildHermesConfigYaml,
-  buildHermesSkillMarkdown,
   categorizeMcpTool,
   filterHermesTools,
   formatHermesToolResponseXml,
@@ -17,6 +16,7 @@ import {
   toHermesXmlToolsPrompt,
   toOpenAiFunctionTools,
 } from "../../cf-shared/hermesAgent";
+import { buildUniversalPostMultiSkillMarkdown } from "../../cf-shared/universalSkillPack";
 import { callTool, ferramentasDoPlano, type Env as McpEnv } from "../_middleware";
 
 type Env = McpEnv & AcessoEnv;
@@ -102,13 +102,13 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
         hermesGateway: `${origin}/hermes-agent`,
         hermesTools: `${origin}/hermes-agent/tools`,
         hermesCall: `${origin}/hermes-agent/call`,
-        hermesSkillMd: `${origin}/hermes-agent/skill.md`,
+        hermesSkillMd: `${origin}/hermes-agent/universal-skill.md`,
         hermesConfigYaml: `${origin}/hermes-agent/config.yaml`,
         hermesOpenApi: `${origin}/hermes-agent/openapi.json`,
         mcpServer: `${origin}/mcp-server`,
       },
       configYamlTemplate: buildHermesConfigYaml(origin, "SEU_TOKEN"),
-      skillMarkdownTemplate: buildHermesSkillMarkdown(origin, availableTools, "SEU_TOKEN"),
+      skillMarkdownTemplate: buildUniversalPostMultiSkillMarkdown(origin, availableTools, "SEU_TOKEN", "universal"),
       ...(format === "hermes_xml"
         ? { systemPromptXml: toHermesXmlToolsPrompt(filtered) }
         : {}),

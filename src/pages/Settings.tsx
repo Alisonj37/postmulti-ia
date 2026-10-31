@@ -21,6 +21,7 @@ import MeuWhatsapp from "@/components/MeuWhatsapp";
 import { ContentStudioControlPanel } from "@/components/ContentStudioControlPanel";
 import { ActivityLogPanel } from "@/components/ActivityLogPanel";
 import { HermesAgentPanel } from "@/components/HermesAgentPanel";
+import { UniversalSkillStudioPanel } from "@/components/UniversalSkillStudioPanel";
 import { logUserActivity } from "@/services/activityLogService";
 import { podeTestar } from "../../cf-shared/testarChave";
 
@@ -696,9 +697,9 @@ export default function Settings() {
         >
           <Bot className={`w-5 h-5 shrink-0 ${activeSection === "hermes" ? "text-primary" : "text-muted-foreground"}`} />
           <div className="min-w-0">
-            <span className="block text-sm font-semibold leading-tight truncate">Agente Hermes &amp; MCP</span>
+            <span className="block text-sm font-semibold leading-tight truncate">Skill Universal &amp; MCP</span>
             <span className="block text-[11px] text-muted-foreground truncate">
-              Conectar IAs e WordPress
+              Claude, Codex, Gemini (Zero Crédito)
             </span>
           </div>
         </button>
@@ -1126,9 +1127,11 @@ export default function Settings() {
         </div>
       )}
 
-      {/* ABA 2: AGENTE HERMES, MCP & CONECTOR WORDPRESS */}
+      {/* ABA 2: SKILL UNIVERSAL (ZERO CRÉDITO), AGENTE HERMES, MCP & CONECTOR WORDPRESS */}
       {activeSection === "hermes" && (
         <div className="space-y-5">
+          <UniversalSkillStudioPanel activeToken={mcpToken} />
+
           <HermesAgentPanel activeToken={mcpToken} />
 
           <div className="glass rounded-xl p-5 space-y-4">

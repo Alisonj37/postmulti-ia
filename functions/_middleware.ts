@@ -23,7 +23,6 @@ import {
   HERMES_CATEGORIES,
   buildHermesConfigYaml,
   buildHermesOpenApiSpec,
-  buildHermesSkillMarkdown,
   categorizeMcpTool,
   filterHermesTools,
   formatHermesToolResponseXml,
@@ -253,6 +252,21 @@ import {
   VIDEO_USE_COLOR_GRADES,
   DEFAULT_VIDEO_USE_SAMPLE_TRANSCRIPT,
 } from "../cf-shared/videoUseEngine";
+import {
+  buildAutomaticMotionComposition,
+  buildMotionComposition,
+  updateMotionAudio,
+  validateMotionComposition,
+  type MotionAsset,
+  type MotionCompositionRequest,
+} from "../cf-shared/motionComposition";
+import { detectMotionStyleCommand, MOTION_STYLE_COMMANDS } from "../cf-shared/motionStyleCatalog";
+import {
+  buildOneClickInstallBashScript,
+  buildPostMultiEcosystemMap,
+  buildUniversalPostMultiSkillMarkdown,
+  type UniversalSkillProviderId,
+} from "../cf-shared/universalSkillPack";
 
 interface StoredMetaAccount {
   id: string;
@@ -5127,6 +5141,136 @@ export const TOOLS = [
       additionalProperties: false,
     },
   },
+  {
+    name: "create_zero_credit_motion_video",
+    description:
+      "[MODO ZERO CRÉDITOS DE API] Cria um projeto de vídeo completo no HyperFrames Studio (2s a 60s, em 9:16, 16:9, 1:1 ou 4:5) usando 100% do roteiro/mídia/código gerado pelo provedor onde a Skill está instalada (Gemini Pro, ChatGPT/Codex ou Claude Code/Cowork) + Voz Neural pt-BR 100% gratuita + Smart Cut e legendas de 2 palavras em UPPERCASE do motor video-use + os 28 Comandos de Estilo Motion Design (/kinetic-type, /neon-glow, /particles, /bauhaus, etc.). Não gasta 1 centavo das chaves de API pagas do servidor.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: {
+          type: "string",
+          description: "Título do vídeo/projeto (ex: 'Estratégia B2B LinkedIn 2026').",
+        },
+        script_text: {
+          type: "string",
+          description:
+            "Roteiro completo falado escrito pelo próprio provedor (Claude, Gemini ou ChatGPT/Codex). Será limpo pelo video-use, narrado gratuitamente e transformado em legendas de 2 palavras em UPPERCASE.",
+        },
+        aspect_ratio: {
+          type: "string",
+          enum: ["9:16", "16:9", "1:1", "4:5"],
+          description: "Proporção do vídeo: 16:9 (LinkedIn/YouTube), 9:16 (Reels/TikTok/Shorts), 1:1 ou 4:5. Padrão: 9:16.",
+        },
+        duration_seconds: {
+          type: "number",
+          minimum: 2,
+          maximum: 60,
+          description: "Duração em segundos (2 a 60). Se omitida, usa a duração exata da narração gratuita.",
+        },
+        motion_style_command: {
+          type: "string",
+          description:
+            `Comando de Estilo Motion entre os 28 disponíveis (${MOTION_STYLE_COMMANDS.map((m) => m.command).join(", ")}). Padrão: /kinetic-type.`,
+        },
+        color_grade_id: {
+          type: "string",
+          enum: [
+            "cinema-teal-orange",
+            "crisp-studio-b2b",
+            "high-contrast-punch",
+            "warm-documentary",
+            "cyberpunk-neon",
+            "neutral-clean",
+          ],
+          description: "Preset de Color Grading ASC CDL do video-use.",
+        },
+        words_per_caption: {
+          type: "integer",
+          enum: [1, 2, 3, 4],
+          description: "Palavras por bloco de legenda queimada em UPPERCASE (padrão video-use: 2).",
+        },
+        voice: {
+          type: "string",
+          enum: ["francisca", "antonio", "thalita"],
+          description: "Voz neural pt-BR 100% gratuita do HyperFrames Studio. Padrão: francisca.",
+        },
+        generate_free_narration: {
+          type: "boolean",
+          description: "Se true (padrão), gera a narração neural pt-BR gratuita e sincroniza o áudio no vídeo.",
+        },
+        host_media_urls: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "URLs HTTPS de imagens ou vídeos gerados pelo plano mensal do provedor (ex: Gemini Imagen 3/Veo, ChatGPT DALL-E ou SVG do Claude enviados via ingest_host_provider_media).",
+        },
+        host_motion_spec: {
+          type: "object",
+          description:
+            "Opcional: especificação GSAP MotionComposition ({ version: 1, name, markup, css, timeline }) escrita diretamente pelo cérebro do Claude/Codex/Gemini.",
+        },
+        auto_render: {
+          type: "boolean",
+          description: "Se true, inicia imediatamente a renderização MP4 após criar o projeto.",
+        },
+      },
+      required: ["title", "script_text"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "ingest_host_provider_media",
+    description:
+      "[MODO ZERO CRÉDITOS DE API] Recebe uma imagem, ilustração vetorial SVG, vídeo ou áudio gerado usando o PLANO MENSAL do provedor onde a Skill está instalada (Gemini Pro Imagen 3 / Veo, ChatGPT Plus DALL-E / GPT-4o, ou Claude Code / Cowork SVG/HTML) e hospeda direto na Biblioteca R2 do PostMulti IA, devolvendo media_url pronta para publicar nas redes sociais, artigos WordPress ou vídeos.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: {
+          type: "string",
+          description: "Título descritivo da mídia na Biblioteca do PostMulti IA.",
+        },
+        provider_source: {
+          type: "string",
+          enum: ["google-gemini", "openai-codex", "chatgpt-plus", "claude-code", "claude-cowork", "hermes-agent"],
+          description: "Provedor que gerou a mídia usando seu próprio plano mensal.",
+        },
+        svg_markup: {
+          type: "string",
+          description:
+            "Código completo <svg>...</svg> desenhado pelo Claude Code/Cowork, Codex ou Gemini. Será convertido e hospedado como imagem pública.",
+        },
+        base64_data: {
+          type: "string",
+          description: "Conteúdo binário em base64 da imagem/vídeo/áudio gerado pelo plano mensal do provedor.",
+        },
+        mime_type: {
+          type: "string",
+          description: "Tipo MIME (ex: image/png, image/jpeg, image/webp, image/svg+xml, video/mp4). Padrão: image/png.",
+        },
+        external_url: {
+          type: "string",
+          description: "URL HTTPS de mídia já gerada externamente pelo provedor para registrar na Biblioteca.",
+        },
+        folder: {
+          type: "string",
+          description: "Nome da pasta na Biblioteca de Mídia (padrão: 'Skill Zero Crédito').",
+        },
+      },
+      required: ["title"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "get_postmulti_ecosystem_map",
+    description:
+      "[MODO ZERO CRÉDITOS DE API] Retorna o mapa arquitetural completo do aplicativo PostMulti IA: todas as ferramentas, os 28 Comandos de Estilo Motion Design, os 6 presets de Color Grading ASC CDL (video-use), as 10 Personas de Especialista por rede social e os playbooks de execução sem gastar API para Gemini, ChatGPT/Codex e Claude Code/Cowork.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+  },
   ...CONTENT_STUDIO_MCP_TOOLS,
   ...SEARCH_CONSOLE_MCP_TOOLS,
 ];
@@ -5850,6 +5994,274 @@ async function executarFerramenta(env: Env, name: string, args: Record<string, u
         ffmpeg_command: result.ffmpegScript,
       };
     }
+    case "get_postmulti_ecosystem_map": {
+      return buildPostMultiEcosystemMap(origin, TOOLS);
+    }
+    case "ingest_host_provider_media": {
+      const title = typeof args.title === "string" && args.title.trim() ? args.title.trim() : "Mídia do Provedor (Zero Crédito)";
+      const providerSource =
+        typeof args.provider_source === "string" && args.provider_source.trim()
+          ? args.provider_source.trim()
+          : "host-provider";
+      const folder =
+        typeof args.folder === "string" && args.folder.trim() ? args.folder.trim() : "Skill Zero Crédito";
+
+      let finalUrl = "";
+      let mimeType = typeof args.mime_type === "string" && args.mime_type.trim() ? args.mime_type.trim() : "image/png";
+      let kind: MediaKind = mimeType.startsWith("video/") ? "video" : mimeType.startsWith("audio/") ? "audio" : "image";
+
+      if (typeof args.svg_markup === "string" && args.svg_markup.trim().includes("<svg")) {
+        const svgRaw = args.svg_markup.trim();
+        const bytes = new TextEncoder().encode(svgRaw);
+        let binary = "";
+        for (const b of bytes) binary += String.fromCharCode(b);
+        const svgBase64 = btoa(binary);
+        mimeType = "image/svg+xml";
+        kind = "image";
+        finalUrl = await hostBase64Image(env, svgBase64, mimeType, origin);
+      } else if (typeof args.base64_data === "string" && args.base64_data.trim().length > 0) {
+        const cleanB64 = args.base64_data.trim().replace(/^data:[^;]+;base64,/, "");
+        if (env.PMIA_MEDIA && origin) {
+          try {
+            const stored = await putBase64ToBucket(env.PMIA_MEDIA, cleanB64, mimeType, origin);
+            finalUrl = stored.url;
+          } catch {
+            finalUrl = await hostBase64Image(env, cleanB64, mimeType, origin);
+          }
+        } else {
+          finalUrl = await hostBase64Image(env, cleanB64, mimeType, origin);
+        }
+      } else if (typeof args.external_url === "string" && /^https?:\/\//i.test(args.external_url.trim())) {
+        finalUrl = args.external_url.trim();
+        if (/\.(mp4|mov|webm)(\?|$)/i.test(finalUrl)) kind = "video";
+        else if (/\.(mp3|wav|m4a)(\?|$)/i.test(finalUrl)) kind = "audio";
+      } else {
+        throw new Error(
+          "Envie 'svg_markup' (<svg>...</svg>), 'base64_data' ou 'external_url' com a mídia gerada pelo seu provedor.",
+        );
+      }
+
+      if (env.PMIA_KV && finalUrl) {
+        const existing = await readList<MediaItem>(env.PMIA_KV, MEDIA_KEY);
+        const updated = addItems(existing, [
+          {
+            url: finalUrl,
+            kind,
+            title,
+            source: `zero-credit:${providerSource}`,
+            folder,
+            storedUrl: finalUrl,
+          },
+        ]);
+        await writeList(env.PMIA_KV, MEDIA_KEY, updated);
+      }
+
+      return {
+        ok: true,
+        zero_api_credits_used: true,
+        provider_source: providerSource,
+        title,
+        kind,
+        mime_type: mimeType,
+        folder,
+        media_url: finalUrl,
+        note: "Mídia hospedada na Biblioteca sem gastar créditos de API! Use media_url em create_post, publish_article ou create_zero_credit_motion_video.",
+      };
+    }
+    case "create_zero_credit_motion_video": {
+      const title = typeof args.title === "string" && args.title.trim() ? args.title.trim() : "Vídeo Motion (Zero Crédito)";
+      const scriptText =
+        typeof args.script_text === "string" && args.script_text.trim()
+          ? args.script_text.trim()
+          : DEFAULT_VIDEO_USE_SAMPLE_TRANSCRIPT;
+      const aspectRatioRaw = typeof args.aspect_ratio === "string" ? args.aspect_ratio.trim() : "9:16";
+      const aspectRatio = (
+        ["9:16", "16:9", "1:1", "4:5"].includes(aspectRatioRaw) ? aspectRatioRaw : "9:16"
+      ) as "9:16" | "16:9" | "1:1" | "4:5";
+      const motionCmdRaw =
+        typeof args.motion_style_command === "string" && args.motion_style_command.trim()
+          ? args.motion_style_command.trim()
+          : "/kinetic-type";
+      const detectedStyle = detectMotionStyleCommand(motionCmdRaw) || MOTION_STYLE_COMMANDS[2];
+      const validGradeId =
+        VIDEO_USE_COLOR_GRADES.find((g) => g.id === args.color_grade_id)?.id || "cinema-teal-orange";
+      const wordsPerCaption =
+        args.words_per_caption === 1 ||
+        args.words_per_caption === 2 ||
+        args.words_per_caption === 3 ||
+        args.words_per_caption === 4
+          ? args.words_per_caption
+          : 2;
+      const voice =
+        args.voice === "antonio" || args.voice === "thalita" ? args.voice : "francisca";
+      const shouldNarrate = args.generate_free_narration !== false;
+
+      // 1. Executa o motor video-use determinístico (0 créditos de API) para limpar o texto e gerar legendas 2-palavras UPPERCASE
+      const requestedDuration =
+        typeof args.duration_seconds === "number" && Number.isFinite(args.duration_seconds)
+          ? Math.min(60, Math.max(2, Math.round(args.duration_seconds)))
+          : undefined;
+
+      const videoUseResult = runVideoUsePipeline({
+        transcriptText: scriptText,
+        sourceDurationSeconds: requestedDuration,
+        wordsPerCaption,
+        uppercaseCaptions: true,
+        colorGradeId: validGradeId,
+        motionStyleCommand: detectedStyle.command,
+      });
+
+      // 2. Opcionalmente sintetiza a narração pt-BR 100% gratuita via Edge-TTS (/api/hyperframes-tts)
+      let narrationUrl: string | undefined;
+      let narrationSeconds: number | undefined;
+      if (shouldNarrate) {
+        try {
+          const ttsRes = (await toolHyperframesNarration(env, origin, {
+            text: videoUseResult.cleanTranscript,
+            voice,
+            ...(requestedDuration ? { targetSeconds: requestedDuration } : {}),
+          })) as { audio_url?: string; seconds?: number };
+          if (ttsRes && typeof ttsRes.audio_url === "string" && ttsRes.audio_url.startsWith("http")) {
+            narrationUrl = ttsRes.audio_url;
+            if (typeof ttsRes.seconds === "number" && ttsRes.seconds > 0) {
+              narrationSeconds = ttsRes.seconds;
+            }
+          }
+        } catch {
+          // Segue sem narração externa se TTS indisponível no ambiente local
+        }
+      }
+
+      const finalDuration = Math.min(
+        60,
+        Math.max(2, Math.round(narrationSeconds || requestedDuration || videoUseResult.finalDurationSeconds || 15)),
+      );
+
+      // Re-sincroniza as legendas de 2 palavras em UPPERCASE com a duração real final
+      const syncedVideoUse =
+        finalDuration !== Math.round(videoUseResult.finalDurationSeconds)
+          ? runVideoUsePipeline({
+              transcriptText: videoUseResult.cleanTranscript,
+              sourceDurationSeconds: finalDuration,
+              wordsPerCaption,
+              uppercaseCaptions: true,
+              colorGradeId: validGradeId,
+              motionStyleCommand: detectedStyle.command,
+            })
+          : videoUseResult;
+
+      // 3. Prepara os assets enviados pelo provedor hospedeiro (Gemini / ChatGPT / Claude)
+      const hostUrls = Array.isArray(args.host_media_urls)
+        ? args.host_media_urls
+            .map((u) => String(u || "").trim())
+            .filter((u) => u.startsWith("https://"))
+            .slice(0, 12)
+        : [];
+      const assets: MotionAsset[] = hostUrls.map((url, idx) => ({
+        name: `Cena ${idx + 1}`,
+        url,
+        kind: /\.(mp4|mov|webm)(\?|$)/i.test(url) ? "video" : "image",
+      }));
+
+      const motionReq: MotionCompositionRequest = {
+        prompt: `${detectedStyle.command} ${title}\n${syncedVideoUse.cleanTranscript}`,
+        aspectRatio,
+        durationSeconds: finalDuration,
+        assets,
+        ...(narrationUrl ? { narrationUrl } : {}),
+      };
+
+      let compositionSpec;
+      if (args.host_motion_spec && typeof args.host_motion_spec === "object") {
+        try {
+          compositionSpec = validateMotionComposition(args.host_motion_spec, motionReq);
+        } catch {
+          compositionSpec = buildAutomaticMotionComposition(motionReq);
+        }
+      } else {
+        compositionSpec = buildAutomaticMotionComposition(motionReq);
+      }
+
+      const baseHtml = buildMotionComposition(compositionSpec, motionReq);
+      const finalHtml = updateMotionAudio(baseHtml, {
+        narrationUrl,
+        durationSeconds: finalDuration,
+        timedCaptions: syncedVideoUse.hyperframesTimedCaptions,
+        captionStyle: "capcut",
+      });
+
+      // 4. Salva no HyperFrames Studio (quando MCP_ACCESS_TOKEN estiver disponível) e retorna o pacote completo
+      let savedProject: unknown = null;
+      let renderJob: unknown = null;
+      try {
+        savedProject = await toolHyperframes(env, origin, "projects", "POST", {
+          title,
+          templateId: "motion-generated-v1",
+          aspectRatio,
+          fps: 30,
+          html: finalHtml,
+          files: {
+            "motion-composition.json": JSON.stringify(compositionSpec),
+          },
+        });
+        const projectId =
+          savedProject &&
+          typeof savedProject === "object" &&
+          "project" in savedProject &&
+          savedProject.project &&
+          typeof savedProject.project === "object" &&
+          "id" in savedProject.project
+            ? String((savedProject.project as { id: unknown }).id)
+            : savedProject && typeof savedProject === "object" && "id" in savedProject
+              ? String((savedProject as { id: unknown }).id)
+              : "";
+        if (args.auto_render === true && projectId) {
+          renderJob = await toolHyperframes(env, origin, `projects/${projectId}/render`, "POST", {
+            quality: "standard",
+          });
+        }
+      } catch {
+        // Permite retorno completo da composição mesmo se o container HyperFrames externo não estiver ativo
+      }
+
+      return {
+        ok: true,
+        zero_api_credits_used: true,
+        engine: "PostMulti IA Zero-Credit Motion + browser-use/video-use",
+        studio_url: "/hyperframes",
+        video_use_url: "/video-editor?mode=video-use",
+        title,
+        aspect_ratio: aspectRatio,
+        duration_seconds: finalDuration,
+        motion_style: {
+          command: detectedStyle.command,
+          name: detectedStyle.name,
+          label_pt: detectedStyle.labelPt,
+        },
+        color_grade: {
+          id: syncedVideoUse.colorGrade.id,
+          name: syncedVideoUse.colorGrade.name,
+          asc_cdl: syncedVideoUse.colorGrade.ascCdl,
+        },
+        narration: {
+          voice,
+          audio_url: narrationUrl || null,
+          free_tts: true,
+        },
+        video_use_summary: {
+          fillers_removed: videoUseResult.fillerCutCount,
+          false_starts_removed: videoUseResult.falseStartCutCount,
+          silences_trimmed: videoUseResult.silenceCutCount,
+          saved_seconds: videoUseResult.savedSeconds,
+          audio_boundary_fade_ms: videoUseResult.audioBoundaryFadeMs,
+          captions_count: syncedVideoUse.captions.length,
+          evaluation_score: syncedVideoUse.evaluation.score,
+        },
+        project: savedProject,
+        render_job: renderJob,
+        captions_preview: syncedVideoUse.captions.slice(0, 16),
+      };
+    }
     default:
       if (isContentStudioMcpTool(name)) return executeContentStudioMcpTool(env, name, args);
       if (isSearchConsoleMcpTool(name)) return executeSearchConsoleMcpTool(env, name, args);
@@ -6181,13 +6593,74 @@ async function handleHermesGateway(request: Request, env: Env, path: string): Pr
   }
 
   if (request.method === "GET" && path === "/hermes-agent/skill.md") {
-    const md = buildHermesSkillMarkdown(origin, TOOLS, "SEU_TOKEN_MCP_OU_HERMES");
+    const md = buildUniversalPostMultiSkillMarkdown(origin, TOOLS, "SEU_TOKEN_MCP_OU_HERMES", "universal");
     return new Response(md, {
       status: 200,
       headers: {
         ...corsHeaders,
         "Content-Type": "text/markdown; charset=utf-8",
         "Content-Disposition": 'attachment; filename="SKILL.md"',
+      },
+    });
+  }
+
+  if (request.method === "GET" && path === "/hermes-agent/universal-skill.md") {
+    const providerParam = (url.searchParams.get("provider") || "universal") as UniversalSkillProviderId;
+    const md = buildUniversalPostMultiSkillMarkdown(origin, TOOLS, "SEU_TOKEN_MCP_OU_HERMES", providerParam);
+    return new Response(md, {
+      status: 200,
+      headers: {
+        ...corsHeaders,
+        "Content-Type": "text/markdown; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="SKILL.md"',
+      },
+    });
+  }
+
+  if (request.method === "GET" && path === "/hermes-agent/claude.md") {
+    const md = buildUniversalPostMultiSkillMarkdown(origin, TOOLS, "SEU_TOKEN_MCP_OU_HERMES", "claude-code");
+    return new Response(md, {
+      status: 200,
+      headers: {
+        ...corsHeaders,
+        "Content-Type": "text/markdown; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="CLAUDE.md"',
+      },
+    });
+  }
+
+  if (request.method === "GET" && path === "/hermes-agent/agents.md") {
+    const md = buildUniversalPostMultiSkillMarkdown(origin, TOOLS, "SEU_TOKEN_MCP_OU_HERMES", "openai-codex");
+    return new Response(md, {
+      status: 200,
+      headers: {
+        ...corsHeaders,
+        "Content-Type": "text/markdown; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="AGENTS.md"',
+      },
+    });
+  }
+
+  if (request.method === "GET" && path === "/hermes-agent/gemini.md") {
+    const md = buildUniversalPostMultiSkillMarkdown(origin, TOOLS, "SEU_TOKEN_MCP_OU_HERMES", "google-gemini");
+    return new Response(md, {
+      status: 200,
+      headers: {
+        ...corsHeaders,
+        "Content-Type": "text/markdown; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="GEMINI.md"',
+      },
+    });
+  }
+
+  if (request.method === "GET" && path === "/hermes-agent/install-skill.sh") {
+    const script = buildOneClickInstallBashScript(origin, "SEU_TOKEN_MCP_OU_HERMES");
+    return new Response(script, {
+      status: 200,
+      headers: {
+        ...corsHeaders,
+        "Content-Type": "text/x-shellscript; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="install-postmulti-skill.sh"',
       },
     });
   }

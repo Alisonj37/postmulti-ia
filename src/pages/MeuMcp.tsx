@@ -12,6 +12,7 @@ import { useContaContext } from "@/contexts/ContaContext";
 import { apiFetch } from "@/lib/apiClient";
 import { emData } from "@/lib/contasClient";
 import { HermesAuthAndWebhooksManager } from "@/components/HermesAuthAndWebhooksManager";
+import { UniversalSkillStudioPanel } from "@/components/UniversalSkillStudioPanel";
 
 interface Estado {
   contas?: boolean;
@@ -119,6 +120,8 @@ export default function MeuMcp() {
         </div>
       ) : (
         <>
+          <UniversalSkillStudioPanel activeToken={novoToken || undefined} />
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="p-4 space-y-2" style={caixa}>
               <p className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>
