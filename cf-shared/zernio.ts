@@ -7,15 +7,21 @@
 // user_settings table; here we simply list-or-create it on each call, so no
 // database is needed.
 
-import { fetchWithTimeout, MEDIA_TIMEOUT_MS } from "./timeout";
+import { DEFAULT_FETCH_TIMEOUT_MS, fetchWithTimeout, MEDIA_TIMEOUT_MS } from "./timeout";
 export const ZERNIO_BASE = "https://zernio.com/api/v1";
+
+/** Cache em memória por chave de API para evitar round-trip repetido em /profiles. */
+const profileIdCache = new Map<string, string>();
 
 export function zernioHeaders(apiKey: string): Record<string, string> {
   return { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
 }
 
-/** Ensure a Zernio profile exists and return its id (no persistence). */
+/** Ensure a Zernio profile exists and return its id (cached in memory per worker instance). */
 export async function getProfileId(apiKey: string): Promise<string> {
+  const cached = profileIdCache.get(apiKey);
+  if (cached) return cached;
+
   const listRes = await fetchWithTimeout(`${ZERNIO_BASE}/profiles`, {
     headers: { Authorization: `Bearer ${apiKey}` },
   });
@@ -25,7 +31,10 @@ export async function getProfileId(apiKey: string): Promise<string> {
       listData.profiles || listData.data || (Array.isArray(listData) ? listData : []);
     if (profiles.length > 0) {
       const existing = profiles[0]._id || profiles[0].id;
-      if (existing) return existing;
+      if (existing) {
+        profileIdCache.set(apiKey, existing);
+        return existing;
+      }
     }
   }
 
@@ -40,12 +49,15 @@ export async function getProfileId(apiKey: string): Promise<string> {
   const profile = await res.json();
   const id = profile._id || profile.id;
   if (!id) throw new Error("Zernio não retornou o ID do profile");
+  profileIdCache.set(apiKey, id);
   return id;
 }
 
 /**
- * Generic passthrough to the Zernio API (mirrors the old late-proxy). Ensures a
- * profile exists first, then forwards the request to ZERNIO_BASE/<path>.
+ * Generic passthrough to the Zernio API (mirrors the old late-proxy).
+ * Skips redundant /profiles round-trip on POST /posts and media/presign, and
+ * uses MEDIA_TIMEOUT_MS (120s) for publishing/media endpoints so video
+ * transcoding and publishing never abort prematurely at 30s.
  */
 export async function zernioProxy(
   apiKey: string,
@@ -53,10 +65,32 @@ export async function zernioProxy(
   method: "GET" | "POST" | "PUT" | "DELETE" = "GET",
   body?: string
 ): Promise<{ status: number; body: string }> {
-  await getProfileId(apiKey);
+  const cleanPath = path.replace(/^\/+/, "");
+  const isPostOrMedia =
+    cleanPath.startsWith("posts") || cleanPath.startsWith("media");
+
+  // Only ensure a workspace profile when listing accounts (first-time setup),
+  // never block an active post publication or media presign on /profiles.
+  if (!isPostOrMedia && !profileIdCache.has(apiKey)) {
+    try {
+      await getProfileId(apiKey);
+    } catch {
+      // Non-fatal for passthrough calls; let the target endpoint respond.
+    }
+  }
+
   const options: RequestInit = { method, headers: zernioHeaders(apiKey) };
   if (body !== undefined && method !== "GET") options.body = body;
-  const res = await fetchWithTimeout(`${ZERNIO_BASE}/${path}`, options);
+
+  const timeoutMs =
+    method !== "GET" || isPostOrMedia ? MEDIA_TIMEOUT_MS : DEFAULT_FETCH_TIMEOUT_MS;
+
+  let res = await fetchWithTimeout(`${ZERNIO_BASE}/${cleanPath}`, options, timeoutMs);
+  // Retry once on transient gateway errors (502/503/504) for idempotent GETs or presign
+  if ((res.status === 502 || res.status === 503 || res.status === 504) && (method === "GET" || cleanPath.startsWith("media/presign"))) {
+    await new Promise((r) => setTimeout(r, 600));
+    res = await fetchWithTimeout(`${ZERNIO_BASE}/${cleanPath}`, options, timeoutMs);
+  }
   return { status: res.status, body: await res.text() };
 }
 

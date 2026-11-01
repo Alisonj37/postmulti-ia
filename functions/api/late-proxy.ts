@@ -63,7 +63,7 @@ async function filterZernioAccounts(kv: KVDoPedido, requestedProfile: string | n
   }
 }
 
-export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
+export const onRequest = async (context: { request: Request; env: Env; waitUntil?: (p: Promise<unknown>) => void }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
 
@@ -89,36 +89,45 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const body = method !== "GET" ? await request.text() : undefined;
     const { status, body: respBody } = await zernioProxy(zernio, path, method, body);
 
-    // Fire automations for a successful post creation — runs here (not in the
-    // browser) so it works reliably for every publish made through the app's
-    // own UI (Compose, VideoActions, etc.), regardless of whether a tab stays
-    // open. The MCP server's create_post tool has its own equivalent call
-    // (functions/_middleware.ts), since it never reaches this route.
+    // Fire automations for a successful post creation — runs in background
+    // (or bounded) so webhook/repost automations never delay or time out the
+    // main publish response to Compose.tsx.
     if (path === "posts" && method === "POST" && status >= 200 && status < 300 && body) {
-      try {
-        const parsed = JSON.parse(body) as PostRequestBody;
-        const platforms = parsed.platforms || [];
-        const platNames = platforms.map((p) => p.platform).filter(Boolean);
-        await recordServerActivity(kv, {
-          category: "post_creation",
-          action: parsed.scheduledFor ? "post_scheduled" : "post_published",
-          title: parsed.scheduledFor
-            ? `Post agendado (${platNames.join(", ") || "redes conectadas"})`
-            : `Post publicado (${platNames.join(", ") || "redes conectadas"})`,
-          detail: (parsed.content || "").slice(0, 120) || "Publicação enviada via Zernio",
-          status: "success",
-          actor: "user",
-          platform: platNames.join(", ") || "Zernio",
-        });
-        await triggerAutomations(kv, zernio, parsed.scheduledFor ? "post_scheduled" : "post_published", {
-          content: parsed.content || "",
-          platforms: platNames,
-          sourceAccountIds: platforms.map((p) => p.accountId),
-          mediaUrls: (parsed.mediaItems || []).map((m) => m.url),
-          scheduledFor: parsed.scheduledFor,
-        });
-      } catch (err) {
-        console.warn("[late-proxy] Falha ao disparar automações:", err);
+      const sideEffects = (async () => {
+        try {
+          const parsed = JSON.parse(body) as PostRequestBody;
+          const platforms = parsed.platforms || [];
+          const platNames = platforms.map((p) => p.platform).filter(Boolean);
+          await recordServerActivity(kv, {
+            category: "post_creation",
+            action: parsed.scheduledFor ? "post_scheduled" : "post_published",
+            title: parsed.scheduledFor
+              ? `Post agendado (${platNames.join(", ") || "redes conectadas"})`
+              : `Post publicado (${platNames.join(", ") || "redes conectadas"})`,
+            detail: (parsed.content || "").slice(0, 120) || "Publicação enviada via Zernio",
+            status: "success",
+            actor: "user",
+            platform: platNames.join(", ") || "Zernio",
+          });
+          await triggerAutomations(kv, zernio, parsed.scheduledFor ? "post_scheduled" : "post_published", {
+            content: parsed.content || "",
+            platforms: platNames,
+            sourceAccountIds: platforms.map((p) => p.accountId),
+            mediaUrls: (parsed.mediaItems || []).map((m) => m.url),
+            scheduledFor: parsed.scheduledFor,
+          });
+        } catch (err) {
+          console.warn("[late-proxy] Falha ao disparar automações:", err);
+        }
+      })();
+
+      if (typeof context.waitUntil === "function") {
+        context.waitUntil(sideEffects);
+      } else {
+        await Promise.race([
+          sideEffects,
+          new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+        ]);
       }
     }
 

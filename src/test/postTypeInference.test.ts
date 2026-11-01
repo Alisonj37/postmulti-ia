@@ -9,11 +9,19 @@ import {
 import { hasVideoRequirement, hasStoryType } from "@/components/PostTypeSelector";
 import { isCarouselPost } from "@/services/lateService";
 
+import { cleanExternalMediaUrl } from "@/services/lateService";
+
 describe("looksLikeVideoUrl", () => {
   it("reconhece vídeo pela extensão, com ou sem query", () => {
     expect(looksLikeVideoUrl("https://cdn/x.mp4")).toBe(true);
     expect(looksLikeVideoUrl("https://cdn/x.mov?token=abc")).toBe(true);
     expect(looksLikeVideoUrl("https://cdn/x.webm#t=1")).toBe(true);
+  });
+
+  it("reconhece vídeo marcado com #video ou #pmia-video quando a URL não tem extensão", () => {
+    expect(looksLikeVideoUrl("https://cdn.kie.ai/render/abc123#video")).toBe(true);
+    expect(looksLikeVideoUrl("https://app/api/media/vid_999#pmia-video")).toBe(true);
+    expect(cleanExternalMediaUrl("https://cdn.kie.ai/render/abc123#video")).toBe("https://cdn.kie.ai/render/abc123");
   });
 
   it("não confunde imagem com vídeo", () => {

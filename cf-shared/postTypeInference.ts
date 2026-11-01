@@ -28,14 +28,17 @@ export type MediaKind = "none" | "image" | "images" | "video";
 export const SHORTS_MAX_SECONDS = 180;
 
 const VIDEO_EXTENSIONS = /\.(mp4|mov|webm|m4v|avi|mkv)(\?|#|$)/i;
+const VIDEO_HINT_PATTERN = /(?:[?&#](?:video|pmia-video|mime=video|content_type=video|type=video)\b|\/video\/upload\/)/i;
 
-/** Uma URL de vídeo vinda da IA não vem com MIME type — sobra a extensão. */
+/** Uma URL de vídeo vinda da IA não vem com MIME type — sobra a extensão ou dica explícita de vídeo na URL. */
 export function looksLikeVideoUrl(url: string | undefined): boolean {
   if (!url) return false;
   // `data:video/...` não tem extensão nenhuma. Sem esta linha, o vídeo lido do
   // aparelho era desenhado dentro de um <img> — que não toca vídeo e fica preto.
   if (/^data:video\//i.test(url)) return true;
-  return VIDEO_EXTENSIONS.test(url);
+  if (VIDEO_EXTENSIONS.test(url)) return true;
+  if (VIDEO_HINT_PATTERN.test(url)) return true;
+  return false;
 }
 
 export interface MediaState {

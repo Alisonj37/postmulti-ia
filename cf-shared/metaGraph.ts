@@ -48,12 +48,22 @@ export interface MetaPublishBody {
 
 export type MetaPostType = "feed" | "reel" | "story";
 
-async function graphPost(path: string, params: Record<string, string>): Promise<Record<string, unknown>> {
-  const res = await fetchWithTimeout(`${GRAPH}/${path}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(params),
-  });
+async function graphPost(path: string, params: Record<string, string>, timeoutMs?: number): Promise<Record<string, unknown>> {
+  const isVideoOrPublishCall =
+    Boolean(params.file_url || params.video_url) ||
+    path.endsWith("/videos") ||
+    path.endsWith("/media_publish") ||
+    path.endsWith("/video_stories");
+  const effectiveTimeout = timeoutMs ?? (isVideoOrPublishCall ? VIDEO_TIMEOUT_MS : undefined);
+  const res = await fetchWithTimeout(
+    `${GRAPH}/${path}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(params),
+    },
+    effectiveTimeout,
+  );
   const data = (await res.json()) as Record<string, unknown>;
   if (!res.ok || data.error) {
     const err = data.error as { message?: string } | undefined;
@@ -322,18 +332,32 @@ export async function publishFacebook(body: MetaPublishBody): Promise<Record<str
   return graphPost(`${pageId}/feed`, params);
 }
 
-async function waitForContainer(containerId: string, accessToken: string, maxAttempts = 30): Promise<void> {
+async function waitForContainer(containerId: string, accessToken: string, maxAttempts = 45): Promise<void> {
+  let transientFailures = 0;
   for (let i = 0; i < maxAttempts; i++) {
-    const res = await fetchWithTimeout(
-      `${GRAPH}/${containerId}?fields=status_code&access_token=${encodeURIComponent(accessToken)}`,
-      {},
-      15_000,
-    );
-    const data = (await res.json()) as { status_code?: string; error?: { message?: string } };
-    if (data.error) throw new Error(data.error.message || "Erro ao verificar status da mídia");
-    if (data.status_code === "FINISHED") return;
-    if (data.status_code === "ERROR") throw new Error("O Instagram falhou ao processar a mídia.");
-    await new Promise((r) => setTimeout(r, 2000));
+    try {
+      const res = await fetchWithTimeout(
+        `${GRAPH}/${containerId}?fields=status_code&access_token=${encodeURIComponent(accessToken)}`,
+        {},
+        15_000,
+      );
+      const data = (await res.json()) as { status_code?: string; error?: { message?: string } };
+      if (data.error) throw new Error(data.error.message || "Erro ao verificar status da mídia");
+      if (data.status_code === "FINISHED" || data.status_code === "PUBLISHED") return;
+      if (data.status_code === "ERROR" || data.status_code === "EXPIRED") {
+        throw new Error("O Instagram falhou ao processar a mídia.");
+      }
+      transientFailures = 0;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "";
+      if (msg.includes("falhou ao processar") || msg.includes("Erro ao verificar status")) {
+        throw err;
+      }
+      transientFailures++;
+      if (transientFailures > 2) throw err;
+    }
+    const pollDelayMs = i < 6 ? 1200 : 2000;
+    await new Promise((r) => setTimeout(r, pollDelayMs));
   }
   throw new Error("Tempo esgotado processando a mídia no Instagram.");
 }

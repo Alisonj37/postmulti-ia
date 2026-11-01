@@ -1,9 +1,19 @@
 import { apiFetch } from "@/lib/apiClient";
 import { enviarEmPartes, SemArmazenamentoDoApp } from "@/lib/envioEmPartes";
 import { logUserActivity } from "@/services/activityLogService";
+import { looksLikeVideoUrl } from "../../cf-shared/postTypeInference";
 
 // Backend now runs on Cloudflare (same origin), not Supabase.
 const API_BASE = "/api";
+
+/** Cache de arquivos já enviados ou em envio para nunca subir o mesmo vídeo duas vezes. */
+const uploadedFileUrls = new WeakMap<File, string>();
+const inFlightFileUploads = new WeakMap<File, Promise<string>>();
+
+/** Remove âncoras internas (#video / #pmia-video) antes de enviar a URL para APIs externas. */
+export function cleanExternalMediaUrl(url: string): string {
+  return url.replace(/#(?:pmia-)?video$/i, "");
+}
 
 /** Call the late-proxy Cloudflare function (Zernio passthrough) */
 async function lateProxy(path: string, method: "GET" | "POST" = "GET", body?: unknown, profileId?: string): Promise<Response> {
@@ -11,16 +21,29 @@ async function lateProxy(path: string, method: "GET" | "POST" = "GET", body?: un
     `${API_BASE}/late-proxy?path=${encodeURIComponent(path)}` +
     (profileId ? `&profile_id=${encodeURIComponent(profileId)}` : "");
   console.log(`[API] Chamando "late-proxy" path=${path} method=${method}`, body);
+  const controller = new AbortController();
+  const timeoutMs = method === "POST" && path.startsWith("posts") ? 125_000 : 35_000;
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   const options: RequestInit = {
     method,
     headers: { "Content-Type": "application/json" },
+    signal: controller.signal,
   };
   if (body) options.body = JSON.stringify(body);
-  const res = await apiFetch(url, options);
-  if (!res.ok) {
-    console.error(`[API ERROR] late-proxy path=${path} | Status: ${res.status}`);
+  try {
+    const res = await apiFetch(url, options);
+    if (!res.ok) {
+      console.error(`[API ERROR] late-proxy path=${path} | Status: ${res.status}`);
+    }
+    return res;
+  } catch (err) {
+    if (controller.signal.aborted) {
+      throw new Error("O servidor de publicação demorou demais para responder. Verifique na rede social se o post já entrou antes de tentar novamente.");
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
   }
-  return res;
 }
 
 // ---------- Accounts ----------
@@ -69,40 +92,72 @@ async function getPresignedUrl(
   return res.json();
 }
 
+/** Retorna a URL pública se o arquivo já tiver sido hospedado em segundo plano nesta sessão. */
+export function getPreUploadedMediaUrl(file: File | null | undefined): string | undefined {
+  if (!file) return undefined;
+  return uploadedFileUrls.get(file);
+}
+
 /**
  * Hospeda o arquivo e devolve o link público.
  *
- * Primeiro no bucket do próprio app, em pedaços que se reenviam sozinhos. O
- * envio de uma vez só para o armazenamento do Zernio caía com "Failed to
- * fetch" na primeira oscilação da rede do celular. O Zernio continua como
- * reserva para instalações sem o bucket.
+ * Se o mesmo File já foi enviado (ou já está subindo em segundo plano logo após
+ * ser escolhido na tela Criar Post), reaproveita a mesma promessa/URL — zero
+ * espera duplicada na hora de clicar em Publicar.
  */
 export async function uploadMedia(file: File, aoProgredir?: (fracao: number) => void): Promise<string> {
+  const alreadyUploaded = uploadedFileUrls.get(file);
+  if (alreadyUploaded) {
+    aoProgredir?.(1);
+    return alreadyUploaded;
+  }
+
+  const existingPromise = inFlightFileUploads.get(file);
+  if (existingPromise) {
+    const url = await existingPromise;
+    aoProgredir?.(1);
+    return url;
+  }
+
+  const uploadTask = (async (): Promise<string> => {
+    try {
+      const r2Url = await enviarEmPartes(file, { aoProgredir });
+      const finalUrl = file.type.startsWith("video/") && !looksLikeVideoUrl(r2Url) ? `${r2Url}#video` : r2Url;
+      uploadedFileUrls.set(file, finalUrl);
+      return finalUrl;
+    } catch (err) {
+      if (!(err instanceof SemArmazenamentoDoApp)) throw err;
+    }
+
+    const { uploadUrl, publicUrl } = await getPresignedUrl(file.name, file.type);
+
+    let putRes: Response;
+    try {
+      putRes = await fetch(uploadUrl, {
+        method: "PUT",
+        headers: { "Content-Type": file.type },
+        body: file,
+      });
+    } catch (err) {
+      const motivo = err instanceof Error ? err.message : String(err);
+      throw new Error(`A conexão caiu ao enviar a mídia para o Zernio (${motivo}). Confira a internet e tente de novo.`);
+    }
+
+    if (!putRes.ok) {
+      throw new Error(`Erro ao enviar mídia: ${putRes.status}`);
+    }
+
+    const finalUrl = file.type.startsWith("video/") && !looksLikeVideoUrl(publicUrl) ? `${publicUrl}#video` : publicUrl;
+    uploadedFileUrls.set(file, finalUrl);
+    return finalUrl;
+  })();
+
+  inFlightFileUploads.set(file, uploadTask);
   try {
-    return await enviarEmPartes(file, { aoProgredir });
-  } catch (err) {
-    if (!(err instanceof SemArmazenamentoDoApp)) throw err;
+    return await uploadTask;
+  } finally {
+    inFlightFileUploads.delete(file);
   }
-
-  const { uploadUrl, publicUrl } = await getPresignedUrl(file.name, file.type);
-
-  let putRes: Response;
-  try {
-    putRes = await fetch(uploadUrl, {
-      method: "PUT",
-      headers: { "Content-Type": file.type },
-      body: file,
-    });
-  } catch (err) {
-    const motivo = err instanceof Error ? err.message : String(err);
-    throw new Error(`A conexão caiu ao enviar a mídia para o Zernio (${motivo}). Confira a internet e tente de novo.`);
-  }
-
-  if (!putRes.ok) {
-    throw new Error(`Erro ao enviar mídia: ${putRes.status}`);
-  }
-
-  return publicUrl;
 }
 
 // ---------- Posts ----------
@@ -175,20 +230,28 @@ export async function createPost(params: CreatePostParams) {
   }
 
   let mediaItems: { url: string; type: string }[] | undefined;
+  const safeMediaUrl = mediaUrl && !mediaUrl.startsWith("blob:") ? mediaUrl : undefined;
 
   // Carousel: multiple images
   if (carouselImageUrls && carouselImageUrls.length > 0) {
-    mediaItems = carouselImageUrls.map((url) => ({ url, type: "image" }));
+    mediaItems = carouselImageUrls.map((url) => ({ url: cleanExternalMediaUrl(url), type: "image" }));
   } else if (coverUrl) {
-    mediaItems = [{ url: coverUrl, type: "image" }];
+    mediaItems = [{ url: cleanExternalMediaUrl(coverUrl), type: "image" }];
+  } else if (safeMediaUrl) {
+    const resolvedType = mediaType || (looksLikeVideoUrl(safeMediaUrl) ? "video" : "image");
+    mediaItems = [{ url: cleanExternalMediaUrl(safeMediaUrl), type: resolvedType }];
   } else if (mediaFile) {
     const publicUrl = await uploadMedia(mediaFile);
     const type = mediaFile.type.startsWith("video/") ? "video" : "image";
-    mediaItems = [{ url: publicUrl, type }];
+    mediaItems = [{ url: cleanExternalMediaUrl(publicUrl), type }];
   } else if (mediaUrls && mediaUrls.length > 0) {
-    mediaItems = mediaUrls.map((url) => ({ url, type: "image" }));
-  } else if (mediaUrl) {
-    mediaItems = [{ url: mediaUrl, type: mediaType || "image" }];
+    const remoteUrls = mediaUrls.filter((u) => !u.startsWith("blob:"));
+    if (remoteUrls.length > 0) {
+      mediaItems = remoteUrls.map((url) => ({
+        url: cleanExternalMediaUrl(url),
+        type: looksLikeVideoUrl(url) ? "video" : "image",
+      }));
+    }
   }
 
   const body: Record<string, unknown> = {

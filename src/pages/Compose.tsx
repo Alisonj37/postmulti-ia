@@ -19,7 +19,7 @@ import { CHANNEL_CTA, CHANNEL_LABEL, checkChannelRules, trimToChannel, type Soci
 import { stripMarkdown, hasMarkdown } from "../../cf-shared/plainText";
 import { useAiHistory } from "@/hooks/useAiHistory";
 import AiHistoryPanel from "@/components/AiHistoryPanel";
-import { fetchAccounts, createPost, uploadMedia, isLateConfigured, isCarouselPost, type ZernioAccount, type CarouselProgress } from "@/services/lateService";
+import { fetchAccounts, createPost, uploadMedia, cleanExternalMediaUrl, getPreUploadedMediaUrl, isLateConfigured, isCarouselPost, type ZernioAccount, type CarouselProgress } from "@/services/lateService";
 import { getApiKey } from "@/services/apiKeyService";
 import { Progress } from "@/components/ui/progress";
 import { invokeEdgeFunction, type GenerateHashtagsResponse } from "@/services/edgeFunctionDebug";
@@ -210,6 +210,22 @@ export default function Compose() {
       if (imageFile) URL.revokeObjectURL(src);
     };
   }, [mediaKind, imageFile, images]);
+
+  // Pré-envia vídeo local em segundo plano assim que o arquivo é anexado (exceto
+  // quando o único destino é YouTube direto, que sobe em pedaços direto ao Google).
+  // Assim, quando a pessoa clica em "Publicar Agora", o link já está pronto!
+  useEffect(() => {
+    if (!imageFile) return;
+    const soYouTubeDireto =
+      selectedAccountIds.length === 0 &&
+      directSelected.length > 0 &&
+      directSelected.every((k) => k.startsWith("youtube:"));
+    if (soYouTubeDireto && imageFile.type.startsWith("video/")) return;
+
+    uploadMedia(imageFile).catch(() => {
+      // Falha silenciosa no pré-envio; handlePublish tentará novamente e mostrará o erro se necessário.
+    });
+  }, [imageFile, selectedAccountIds.length, directSelected]);
 
   // O formato de cada rede sai da mídia. Escolha feita à mão fica de pé: a
   // dedução só preenche as plataformas em que ninguém mexeu.
@@ -442,15 +458,26 @@ export default function Compose() {
       }
 
       // Non-carousel, multiple hosted images (gallery post) — uploaded by the
-      // user without AI generation.
-      const isMultiImage = !isCarousel && !imageFile && images.length > 1;
+      // user without AI generation. Ignore local blob: preview URLs.
+      const remoteImages = images.filter((u) => !u.startsWith("blob:"));
+      const isMultiImage = !isCarousel && !imageFile && remoteImages.length > 1;
 
       setPublishStatus(isCarousel ? t("compose.status.publicandoCarrossel") : isStory ? t("compose.status.publicandoStory") : t("compose.status.publicando"));
 
-      // Só busca perfis do Zernio se algum foi escolhido: quem publica apenas
-      // nas contas diretas não deveria depender do Zernio estar configurado.
-      const freshAccounts = selectedAccountIds.length > 0 ? await fetchAccounts() : accounts;
-      if (selectedAccountIds.length > 0) setAccounts(freshAccounts);
+      // Só busca perfis do Zernio se algum ID selecionado ainda não estiver em `accounts`:
+      // evita uma chamada de rede inteira antes de publicar quando as contas já estão carregadas!
+      const hasAllSelectedAccounts =
+        selectedAccountIds.length === 0 ||
+        selectedAccountIds.every((id) => accounts.some((a) => a._id === id));
+      const freshAccounts =
+        selectedAccountIds.length === 0
+          ? accounts
+          : hasAllSelectedAccounts
+            ? accounts
+            : await fetchAccounts().catch(() => accounts);
+      if (selectedAccountIds.length > 0 && freshAccounts !== accounts) {
+        setAccounts(freshAccounts);
+      }
 
       const finalContent = [content, ctaLine, hashtags.length > 0 ? hashtags.join(" ") : ""]
         .filter(Boolean)
@@ -460,29 +487,42 @@ export default function Compose() {
       // uma só, exatamente como sempre foi.
       const batches = splitPublishBatches(freshAccounts, selectedAccountIds, variants);
 
-      // A mídia sobe uma vez só. Passar o mesmo File para vários lotes faria o
-      // upload se repetir a cada rede.
+      // A mídia sobe uma vez só. Se o vídeo local já terminou de subir em
+      // segundo plano (getPreUploadedMediaUrl), usamos o link na hora (0ms de espera!).
       let sharedFile = isCarousel || isMultiImage ? null : imageFile;
-      let sharedUrl = !isCarousel && !isMultiImage && !imageFile && images.length > 0 ? images[0] : undefined;
-      // Um vídeo gerado pela IA chega como URL, sem MIME type: sem olhar a
-      // extensão ele ia rotulado como imagem para o Zernio.
-      let sharedType: "image" | "video" | undefined = looksLikeVideoUrl(sharedUrl) ? "video" : undefined;
-      // O arquivo local vira URL quando há mais de um lote — e também quando
-      // há destino direto: a API oficial da Meta e do YouTube busca a mídia por
-      // link, não recebe o arquivo daqui.
-      //
-      // A EXCEÇÃO É O YOUTUBE COM VÍDEO DO APARELHO: ele recebe o arquivo
-      // direto do navegador. Hospedar o vídeo antes só para ter um link fazia a
-      // publicação "sem Zernio" passar pelo armazenamento do Zernio — e um
-      // vídeo grande morria ali com "Failed to fetch", antes de chegar ao YouTube.
+      const preUploadedUrl = getPreUploadedMediaUrl(sharedFile);
+      let sharedUrl =
+        !isCarousel && !isMultiImage && !imageFile && remoteImages.length > 0
+          ? remoteImages[0]
+          : preUploadedUrl;
+
+      let sharedType: "image" | "video" | undefined =
+        mediaIsVideo ||
+        (sharedFile && sharedFile.type.startsWith("video/")) ||
+        looksLikeVideoUrl(sharedUrl)
+          ? "video"
+          : sharedUrl || sharedFile
+            ? "image"
+            : undefined;
+
+      // O arquivo local vira URL quando há lote Zernio ou destino direto
+      // (exceto quando o único destino é YouTube direto com vídeo local).
       const videoLocal = sharedFile && sharedFile.type.startsWith("video/") ? sharedFile : null;
       const temYouTubeDireto = directSelected.some((k) => k.startsWith("youtube:"));
-      const precisaDeLink = precisaHospedar({
-        temArquivo: !!sharedFile,
-        arquivoEhVideo: !!videoLocal,
-        lotesZernio: batches.length,
-        diretos: directSelected,
-      });
+      const precisaDeLink =
+        !sharedUrl &&
+        (batches.length > 0 ||
+          precisaHospedar({
+            temArquivo: !!sharedFile,
+            arquivoEhVideo: !!videoLocal,
+            lotesZernio: batches.length,
+            diretos: directSelected,
+          }));
+
+      if (sharedUrl && sharedFile) {
+        sharedFile = null;
+      }
+
       let falhaAoHospedar: string | null = null;
       if (sharedFile && precisaDeLink) {
         setPublishStatus(t("compose.status.enviandoMidia"));
@@ -501,6 +541,8 @@ export default function Compose() {
         }
       }
 
+      setPublishStatus(isCarousel ? t("compose.status.publicandoCarrossel") : isStory ? t("compose.status.publicandoStory") : t("compose.status.publicando"));
+
       const publishBatch = (batch: (typeof batches)[number]) =>
         createPost({
           content: batch.channel ? (variants[batch.channel] || "").trim() : finalContent,
@@ -508,28 +550,30 @@ export default function Compose() {
           accounts: freshAccounts,
           selectedAccountIds: batch.accountIds,
           mediaFile: sharedFile,
-          mediaUrl: sharedUrl,
+          mediaUrl: sharedUrl ? cleanExternalMediaUrl(sharedUrl) : undefined,
           mediaType: sharedType,
-          mediaUrls: isMultiImage ? images : undefined,
+          mediaUrls: isMultiImage ? remoteImages.map(cleanExternalMediaUrl) : undefined,
           scheduledAt,
           publishNow: !schedule,
           carouselImageUrls: publishCarouselUrls,
           postType: zernioPostType,
         });
 
-      // ── Destinos diretos, antes do Zernio.
-      //
-      // Vão primeiro porque devolvem o resultado de cada rede na hora: se o
-      // token do Instagram expirou, o usuário vê a linha vermelha em vez de um
-      // "publicado" genérico. Uma rede que cai aqui não impede o resto.
-      let falhouDireto = 0;
-      if (directSelected.length > 0) {
-        const midiaDireta = sharedUrl
-          ? [{ url: sharedUrl, type: (sharedType || (looksLikeVideoUrl(sharedUrl) ? "video" : "image")) as "image" | "video" }]
-          : images.map((u) => ({ url: u, type: (looksLikeVideoUrl(u) ? "video" : "image") as "image" | "video" }));
+      // Os perfis do Zernio também precisavam do link. Se o envio da mídia falhou
+      // e não há YouTube direto, encerra aqui com mensagem clara.
+      if (falhaAoHospedar && batches.length > 0 && !temYouTubeDireto) {
+        toast.error(t("compose.erro.zernioSemVideo", { motivo: falhaAoHospedar }), { duration: 12000 });
+        return;
+      }
 
-        // Com a hospedagem falha, só o YouTube segue: as outras redes diretas
-        // publicariam o texto SEM o vídeo, o que é pior que uma linha de erro.
+      // ── Executa destinos Diretos e lotes Zernio em PARALELO para não somar tempos de espera!
+      let falhouDireto = 0;
+      const directTask = (async () => {
+        if (directSelected.length === 0) return;
+        const midiaDireta = sharedUrl
+          ? [{ url: cleanExternalMediaUrl(sharedUrl), type: (sharedType || (looksLikeVideoUrl(sharedUrl) ? "video" : "image")) as "image" | "video" }]
+          : remoteImages.map((u) => ({ url: cleanExternalMediaUrl(u), type: (mediaIsVideo || looksLikeVideoUrl(u) ? "video" : "image") as "image" | "video" }));
+
         const alvosDiretos = falhaAoHospedar ? directSelected.filter((k) => k.startsWith("youtube:")) : directSelected;
         const linhas = await publishToDirectTargets({
           selected: alvosDiretos,
@@ -553,49 +597,54 @@ export default function Compose() {
           });
         setDirectResults([...linhas, ...puladas]);
         falhouDireto = linhas.filter((l) => !l.ok).length + puladas.length;
-      }
-
-      // Os perfis do Zernio também precisavam do link. Tentar de novo com o
-      // arquivo repetiria o mesmo envio que acabou de falhar.
-      if (falhaAoHospedar && batches.length > 0) {
-        toast.error(t("compose.erro.zernioSemVideo", { motivo: falhaAoHospedar }), { duration: 12000 });
-        return;
-      }
+      })();
 
       let partial = false;
-
-      if (batches.length === 0) {
-        // Nenhum perfil do Zernio escolhido: o post era só para os diretos.
-        if (falhouDireto > 0) {
-          toast.warning(t("compose.toast.comFalhas"));
+      const zernioTask = (async () => {
+        if (falhaAoHospedar && batches.length > 0) {
+          toast.error(t("compose.erro.zernioSemVideo", { motivo: falhaAoHospedar }), { duration: 12000 });
+          partial = true;
           return;
         }
-        toast.success(schedule ? t("compose.toast.agendado") : t("compose.toast.publicado"));
-      } else if (batches.length === 1) {
-        await publishBatch(batches[0]);
-      } else {
-        const falhas: string[] = [];
-        let enviados = 0;
-
-        for (const batch of batches) {
-          setPublishStatus(batch.channel ? t("compose.status.publicandoNa", { rede: batch.channel }) : t("compose.status.publicandoDemais"));
-          try {
-            await publishBatch(batch);
-            enviados++;
-          } catch (err) {
-            const onde = batch.channel || t("compose.demaisPerfis");
-            falhas.push(`${onde}: ${err instanceof Error ? err.message : t("comum.falhou")}`);
-          }
+        if (batches.length === 0) return;
+        if (batches.length === 1) {
+          await publishBatch(batches[0]);
+          return;
         }
 
+        // Vários lotes Zernio rodam em paralelo com Promise.allSettled para não somar latências
+        const results = await Promise.allSettled(
+          batches.map((batch) => publishBatch(batch))
+        );
+        const falhas: string[] = [];
+        let enviados = 0;
+        results.forEach((res, idx) => {
+          if (res.status === "fulfilled") {
+            enviados++;
+          } else {
+            const batch = batches[idx];
+            const onde = batch.channel || t("compose.demaisPerfis");
+            const reason = res.reason;
+            falhas.push(`${onde}: ${reason instanceof Error ? reason.message : t("comum.falhou")}`);
+          }
+        });
+
         if (falhas.length > 0) {
-          // Uma rede que caiu não pode virar "publicado com sucesso" na tela —
-          // e o texto tem que continuar ali para reenviar o que faltou.
           toast.error(falhas.join(" · "), { duration: 12000 });
           if (enviados === 0) throw new Error(t("compose.erro.nenhumaRede"));
           partial = true;
           toast.warning(t("compose.toast.parcial", { enviados, total: batches.length }));
         }
+      })();
+
+      await Promise.all([directTask, zernioTask]);
+
+      if (batches.length === 0) {
+        if (falhouDireto > 0) {
+          toast.warning(t("compose.toast.comFalhas"));
+          return;
+        }
+        toast.success(schedule ? t("compose.toast.agendado") : t("compose.toast.publicado"));
       }
 
       if (partial) return;
@@ -1020,6 +1069,7 @@ export default function Compose() {
               activePlatformKeys={activePlatformKeys}
               postTypes={postTypes}
               onMediaReady={(url) => {
+                setImageFile(null);
                 setImages([url]);
               }}
             />

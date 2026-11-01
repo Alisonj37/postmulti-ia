@@ -125,8 +125,12 @@ export default function KieAiComposeSection({ activePlatformKeys, postTypes, onM
     }
   };
 
-  const handleUseMedia = (url: string) => {
-    onMediaReady(url);
+  const handleUseMedia = (url: string, kind: "image" | "video" = "image") => {
+    const taggedUrl =
+      kind === "video" && !/\.(mp4|mov|webm|m4v|avi|mkv)(\?|#|$)/i.test(url) && !/#(?:pmia-)?video$/i.test(url)
+        ? `${url}#video`
+        : url;
+    onMediaReady(taggedUrl);
     setOpen(false);
     toast.success("✅ Mídia adicionada ao post");
   };
@@ -331,7 +335,7 @@ export default function KieAiComposeSection({ activePlatformKeys, postTypes, onM
                   <div className="rounded-lg overflow-hidden border border-border bg-black aspect-video">
                     <video src={vidResult} controls className="w-full h-full object-contain" />
                   </div>
-                  <Button onClick={() => handleUseMedia(vidResult)} className="w-full gap-2 bg-accent text-foreground hover:bg-accent/80">
+                  <Button onClick={() => handleUseMedia(vidResult, "video")} className="w-full gap-2 bg-accent text-foreground hover:bg-accent/80">
                     <Check className="w-4 h-4" /> Usar este vídeo no post
                   </Button>
                 </div>

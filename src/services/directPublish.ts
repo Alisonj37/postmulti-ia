@@ -107,113 +107,111 @@ const erro = (e: unknown): string => (e instanceof Error ? e.message : "Erro des
  */
 export async function publishToDirectTargets(input: DirectPublishInput): Promise<DirectResultRow[]> {
   const { selected, accounts, metaTargets, message, media, onProgress } = input;
-  const rows: DirectResultRow[] = [];
 
   const video = media.find((m) => m.type === "video");
   // O filtro precisa do predicado de tipo: o LinkedIn só aceita imagem, e sem
   // isto o compilador deixaria passar um vídeo por ali.
   const imagens = media.filter((m): m is { url: string; type: "image" } => m.type === "image");
 
-  for (let i = 0; i < selected.length; i++) {
-    const [plataforma, id] = selected[i].split(":") as [DirectPlatform, string];
-    const passo = `(${i + 1}/${selected.length})`;
+  const perTargetRows = await Promise.all(
+    selected.map(async (selKey, i): Promise<DirectResultRow[]> => {
+      const [plataforma, id] = selKey.split(":") as [DirectPlatform, string];
+      const passo = `(${i + 1}/${selected.length})`;
 
-    if (plataforma === "meta") {
-      const conta = accounts.meta.find((a) => a.id === id);
-      if (!conta) continue;
-      onProgress?.(`Publicando em ${conta.label} ${passo}...`);
+      if (plataforma === "meta") {
+        const conta = accounts.meta.find((a) => a.id === id);
+        if (!conta) return [];
+        onProgress?.(`Publicando em ${conta.label} ${passo}...`);
 
-      // Sem escolha explícita, só o Facebook: o Instagram exige mídia e
-      // recusaria um post de texto, virando erro numa rede que o usuário nem
-      // pediu.
-      const alvos = metaTargets[id]?.length ? metaTargets[id] : (["facebook"] as MetaTarget[]);
-      const formato = FORMAT_LABEL[input.postFormat || "feed"];
+        // Sem escolha explícita, só o Facebook: o Instagram exige mídia e
+        // recusaria um post de texto, virando erro numa rede que o usuário nem
+        // pediu.
+        const alvos = metaTargets[id]?.length ? metaTargets[id] : (["facebook"] as MetaTarget[]);
+        const formato = FORMAT_LABEL[input.postFormat || "feed"];
 
+        try {
+          const r = await publishToMeta({
+            accountId: id,
+            message,
+            mediaUrls: media.length > 0 ? media : undefined,
+            targets: alvos,
+            postType: input.postFormat,
+            scheduledAt: input.scheduledAt,
+          });
+          return alvos.map((alvo) => {
+            const label = `${conta.label} (${alvo === "facebook" ? "Facebook" : "Instagram"} · ${formato})`;
+            return r.results?.[alvo]
+              ? { label, ok: true, detail: input.scheduledAt ? "Agendado" : "Publicado" }
+              : { label, ok: false, detail: r.errors?.[alvo] || "Erro desconhecido" };
+          });
+        } catch (e) {
+          return [{ label: conta.label, ok: false, detail: erro(e) }];
+        }
+      }
+
+      if (plataforma === "youtube") {
+        const conta = accounts.youtube.find((a) => a.id === id);
+        if (!conta) return [];
+
+        // O YouTube é o único que não aceita post sem vídeo. Recusar aqui, com a
+        // linha dizendo o porquê, é melhor que deixar a API devolver um erro
+        // técnico depois de o usuário ter esperado o upload.
+        let arquivo = input.videoFile && input.videoFile.type.startsWith("video/") ? input.videoFile : null;
+        if (!video && !arquivo) {
+          return [{ label: conta.label, ok: false, detail: "O YouTube precisa de um vídeo — este post não tem." }];
+        }
+
+        // VÍDEO JÁ HOSPEDADO (Biblioteca, gerado por IA) E GRANDE. Sem arquivo
+        // em mãos, o caminho era sempre o do servidor, que recusa acima de
+        // ~95 MB. Tamanho desconhecido também vai pelo navegador: é o lado
+        // seguro, e se a origem não deixar baixar, cai no servidor como antes.
+        if (!arquivo && video) {
+          const tamanho = await tamanhoDoLink(video.url);
+          if (tamanho === null || tamanho > LIMITE_PELO_SERVIDOR) {
+            onProgress?.(`Preparando o vídeo para o YouTube: ${conta.label} ${passo}...`);
+            arquivo = await baixarComoArquivo(video.url);
+          }
+        }
+
+        onProgress?.(`Enviando ao YouTube: ${conta.label} ${passo}...`);
+        const dados = {
+          accountId: id,
+          title: (input.title || message.split("\n")[0] || "").trim().slice(0, 100),
+          description: message,
+          tags: input.tags,
+          scheduledAt: input.scheduledAt,
+        };
+        try {
+          // O arquivo do aparelho vai direto ao Google; o link só é usado quando
+          // não há arquivo (vídeo gerado por IA, vindo da biblioteca).
+          const r = arquivo
+            ? await enviarVideoAoYouTube(arquivo, dados, (f) =>
+                onProgress?.(`Enviando ao YouTube: ${conta.label} ${passo} — ${Math.round(f * 100)}%`),
+              )
+            : await publishToYouTube({ ...dados, videoUrl: video!.url });
+          return [{ label: conta.label, ok: r.ok, detail: r.ok ? (input.scheduledAt ? "Agendado" : "Publicado") : r.error || "Erro desconhecido" }];
+        } catch (e) {
+          return [{ label: conta.label, ok: false, detail: erro(e) }];
+        }
+      }
+
+      const conta = accounts.linkedin.find((a) => a.id === id);
+      if (!conta) return [];
+      onProgress?.(`Publicando no LinkedIn: ${conta.label} ${passo}...`);
       try {
-        const r = await publishToMeta({
+        const r = await publishToLinkedIn({
           accountId: id,
           message,
-          mediaUrls: media.length > 0 ? media : undefined,
-          targets: alvos,
-          postType: input.postFormat,
-          scheduledAt: input.scheduledAt,
+          mediaUrls: imagens.length > 0 ? imagens : undefined,
         });
-        for (const alvo of alvos) {
-          const label = `${conta.label} (${alvo === "facebook" ? "Facebook" : "Instagram"} · ${formato})`;
-          rows.push(
-            r.results?.[alvo]
-              ? { label, ok: true, detail: input.scheduledAt ? "Agendado" : "Publicado" }
-              : { label, ok: false, detail: r.errors?.[alvo] || "Erro desconhecido" },
-          );
-        }
+        return [{ label: conta.label, ok: r.ok, detail: r.ok ? "Publicado" : r.error || "Erro desconhecido" }];
       } catch (e) {
-        rows.push({ label: conta.label, ok: false, detail: erro(e) });
+        return [{ label: conta.label, ok: false, detail: erro(e) }];
       }
-      continue;
-    }
+    }),
+  );
 
-    if (plataforma === "youtube") {
-      const conta = accounts.youtube.find((a) => a.id === id);
-      if (!conta) continue;
-
-      // O YouTube é o único que não aceita post sem vídeo. Recusar aqui, com a
-      // linha dizendo o porquê, é melhor que deixar a API devolver um erro
-      // técnico depois de o usuário ter esperado o upload.
-      let arquivo = input.videoFile && input.videoFile.type.startsWith("video/") ? input.videoFile : null;
-      if (!video && !arquivo) {
-        rows.push({ label: conta.label, ok: false, detail: "O YouTube precisa de um vídeo — este post não tem." });
-        continue;
-      }
-
-      // VÍDEO JÁ HOSPEDADO (Biblioteca, gerado por IA) E GRANDE. Sem arquivo
-      // em mãos, o caminho era sempre o do servidor, que recusa acima de
-      // ~95 MB. Tamanho desconhecido também vai pelo navegador: é o lado
-      // seguro, e se a origem não deixar baixar, cai no servidor como antes.
-      if (!arquivo && video) {
-        const tamanho = await tamanhoDoLink(video.url);
-        if (tamanho === null || tamanho > LIMITE_PELO_SERVIDOR) {
-          onProgress?.(`Preparando o vídeo para o YouTube: ${conta.label} ${passo}...`);
-          arquivo = await baixarComoArquivo(video.url);
-        }
-      }
-
-      onProgress?.(`Enviando ao YouTube: ${conta.label} ${passo}...`);
-      const dados = {
-        accountId: id,
-        title: (input.title || message.split("\n")[0] || "").trim().slice(0, 100),
-        description: message,
-        tags: input.tags,
-        scheduledAt: input.scheduledAt,
-      };
-      try {
-        // O arquivo do aparelho vai direto ao Google; o link só é usado quando
-        // não há arquivo (vídeo gerado por IA, vindo da biblioteca).
-        const r = arquivo
-          ? await enviarVideoAoYouTube(arquivo, dados, (f) =>
-              onProgress?.(`Enviando ao YouTube: ${conta.label} ${passo} — ${Math.round(f * 100)}%`),
-            )
-          : await publishToYouTube({ ...dados, videoUrl: video!.url });
-        rows.push({ label: conta.label, ok: r.ok, detail: r.ok ? (input.scheduledAt ? "Agendado" : "Publicado") : r.error || "Erro desconhecido" });
-      } catch (e) {
-        rows.push({ label: conta.label, ok: false, detail: erro(e) });
-      }
-      continue;
-    }
-
-    const conta = accounts.linkedin.find((a) => a.id === id);
-    if (!conta) continue;
-    onProgress?.(`Publicando no LinkedIn: ${conta.label} ${passo}...`);
-    try {
-      const r = await publishToLinkedIn({
-        accountId: id,
-        message,
-        mediaUrls: imagens.length > 0 ? imagens : undefined,
-      });
-      rows.push({ label: conta.label, ok: r.ok, detail: r.ok ? "Publicado" : r.error || "Erro desconhecido" });
-    } catch (e) {
-      rows.push({ label: conta.label, ok: false, detail: erro(e) });
-    }
-  }
+  const rows = perTargetRows.flat();
 
   for (const row of rows) {
     logUserActivity({
