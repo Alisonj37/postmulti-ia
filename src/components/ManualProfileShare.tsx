@@ -31,6 +31,7 @@ import {
   downloadManualShareMedia,
   manualShareHasContent,
   openFacebook,
+  openLocalMedia,
   shareManualShareMedia,
   type ManualShareMedia,
 } from "@/services/manualProfileShare";
@@ -130,18 +131,32 @@ export default function ManualProfileShare({ message, media, scheduledAt }: Manu
                   <Download className="w-4 h-4" />
                   {downloaded ? t("direto.perfilManualBaixado") : t("direto.perfilManualBaixarMidia")}
                 </Button>
-                {media.map((item, i) => (
-                  <a
-                    key={`${item.url}-${i}`}
-                    href={item.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-border text-xs text-muted-foreground hover:border-primary/50"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" />
-                    {t("direto.perfilManualAbrirMidia")} {media.length > 1 ? `${i + 1}` : ""}
-                  </a>
-                ))}
+                {media.map((item, i) =>
+                  // Arquivo local: nunca link para um blob antigo (morre e
+                  // abre a página de erro). O botão cria o blob na hora.
+                  item.file ? (
+                    <button
+                      key={`${item.file.name}-${i}`}
+                      type="button"
+                      onClick={() => openLocalMedia(item.file!)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-border text-xs text-muted-foreground hover:border-primary/50"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      {t("direto.perfilManualAbrirMidia")} {media.length > 1 ? `${i + 1}` : ""}
+                    </button>
+                  ) : (
+                    <a
+                      key={`${item.url}-${i}`}
+                      href={item.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-border text-xs text-muted-foreground hover:border-primary/50"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      {t("direto.perfilManualAbrirMidia")} {media.length > 1 ? `${i + 1}` : ""}
+                    </a>
+                  ),
+                )}
               </li>
             )}
 

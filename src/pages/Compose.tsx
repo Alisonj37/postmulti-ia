@@ -116,23 +116,28 @@ export default function Compose() {
   const { history, addEntry, removeEntry, clearHistory } = useAiHistory();
 
   // Mídia para o compartilhamento manual no perfil pessoal: as imagens
-  // hospedadas, as do carrossel e, se houver um arquivo local ainda não
-  // enviado, ele próprio (via blob URL válida nesta aba, para abrir/baixar
-  // no passo manual). Sem mídia hospedada nem arquivo, o card mostra o
-  // estado vazio, como no Publicar Direto.
+  // hospedadas e as do carrossel, mais o arquivo local ORIGINAL quando
+  // houver. NUNCA um link blob: o vídeo do aparelho chega ao `images`
+  // como blob de prévia, que morre (revogado / aba nova) e abria a página
+  // "Não foi possível acessar seu arquivo". Por isso os blobs são
+  // filtrados aqui e o File é passado direto — baixar e compartilhar
+  // usam o File, não o link.
   const manualMedia = useMemo(() => {
     const seen = new Set<string>();
-    const out: { url: string; type: "image" | "video" }[] = [];
+    const out: { url: string; type: "image" | "video"; file?: File }[] = [];
     const push = (url: string) => {
-      if (!url || seen.has(url)) return;
+      if (!url || url.startsWith("blob:") || seen.has(url)) return;
       seen.add(url);
       out.push({ url, type: looksLikeVideoUrl(url) ? "video" : "image" });
     };
     images.forEach(push);
     carouselImageUrls.forEach(push);
     if (imageFile) {
-      const blobUrl = URL.createObjectURL(imageFile);
-      out.push({ url: blobUrl, type: imageFile.type.startsWith("video") ? "video" : "image" });
+      out.push({
+        url: imageFile.name,
+        type: imageFile.type.startsWith("video") ? "video" : "image",
+        file: imageFile,
+      });
     }
     return out;
   }, [images, carouselImageUrls, imageFile]);

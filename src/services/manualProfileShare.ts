@@ -18,6 +18,26 @@ export const FACEBOOK_URL = "https://www.facebook.com/";
 export interface ManualShareMedia {
   url: string;
   type: "image" | "video";
+  /**
+   * Arquivo original do dispositivo, quando a mídia veio dele. É OBRIGATÓRIO
+   * usar este File para baixar/compartilhar, e NÃO a URL: no Criar Post, um
+   * vídeo do aparelho chega como link `blob:` de prévia, que pode já estar
+   * revogado (ou ser inacessível na aba nova) na hora do clique — o erro
+   * "Não foi possível acessar seu arquivo" / ERR_UPLOAD_FILE_CHANGED que a
+   * usuária viu. O File, em memória, não morre assim.
+   */
+  file?: File;
+}
+
+/**
+ * Abre uma mídia local (File) numa aba nova, criando o link blob NA HORA
+ * do clique — nunca guardando um blob antigo para abrir depois.
+ */
+export function openLocalMedia(file: File): void {
+  if (typeof window === "undefined") return;
+  const objectUrl = URL.createObjectURL(file);
+  window.open(objectUrl, "_blank", "noopener,noreferrer");
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
 }
 
 /**
@@ -122,16 +142,22 @@ export async function downloadManualShareMedia(
   index: number,
 ): Promise<boolean> {
   if (typeof document === "undefined") return false;
-  const blob = await fetchMediaBlob(media.url);
+  // Arquivo local: baixa direto dele, sem fetch — fetch de um blob antigo
+  // é justamente o que falhava e abria a página de erro.
+  const blob = media.file ?? (await fetchMediaBlob(media.url));
   if (!blob) {
-    if (typeof window !== "undefined") window.open(media.url, "_blank", "noopener,noreferrer");
+    // Só abre o link quando ele é remoto de verdade. Abrir um blob morto
+    // numa aba nova só mostra a página "Não foi possível acessar seu arquivo".
+    if (typeof window !== "undefined" && !media.url.startsWith("blob:")) {
+      window.open(media.url, "_blank", "noopener,noreferrer");
+    }
     return false;
   }
   const objectUrl = URL.createObjectURL(blob);
   try {
     const a = document.createElement("a");
     a.href = objectUrl;
-    a.download = mediaFileName(media.url, media.type, index);
+    a.download = media.file?.name || mediaFileName(media.url, media.type, index);
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -160,10 +186,19 @@ export async function shareManualShareMedia(
   try {
     const files: File[] = [];
     for (let i = 0; i < media.length; i++) {
-      const blob = await fetchMediaBlob(media[i].url);
-      if (!blob) return "failed";
-      files.push(new File([blob], mediaFileName(media[i].url, media[i].type, i), { type: blob.type }));
+      const item = media[i];
+      if (item.file) {
+        files.push(item.file);
+        continue;
+      }
+      const blob = await fetchMediaBlob(item.url);
+      // Uma mídia que não baixa não pode cancelar as outras: compartilha
+      // o que conseguiu, em vez de falhar tudo (era o comportamento
+      // anterior, que mostrava só o erro).
+      if (!blob) continue;
+      files.push(new File([blob], mediaFileName(item.url, item.type, i), { type: blob.type }));
     }
+    if (media.length > 0 && files.length === 0) return "failed";
     const nav = navigator as Navigator & {
       canShare?: (data: { files?: File[] }) => boolean;
     };
