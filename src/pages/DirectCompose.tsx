@@ -13,6 +13,7 @@ import { fetchMetaAccounts, type MetaAccount, type PostFormat } from "@/services
 import { fetchYouTubeAccounts, type YouTubeAccount } from "@/services/youtubeService";
 import { fetchLinkedInAccounts, type LinkedInAccount } from "@/services/linkedinService";
 import { publishToDirectTargets, type DirectKey, type MetaTarget } from "@/services/directPublish";
+import ManualProfileShare from "@/components/ManualProfileShare";
 import { uploadMedia, getCloudinaryConfig, toDirectUrl } from "@/services/cloudinaryService";
 import { apiFetch } from "@/lib/apiClient";
 import AiMediaToolbar from "@/components/AiMediaToolbar";
@@ -457,6 +458,8 @@ export default function DirectCompose() {
               {publishing ? progress || t("direto.publicando") : t("direto.publicarEm", { quantas: selected.size || "" })}
             </Button>
           </div>
+
+          <ManualProfileShare message={message} media={mediaItems} scheduledAt={scheduleAt || undefined} />
 
           {results && (
             <div className="glass rounded-xl p-5 space-y-2">
