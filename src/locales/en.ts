@@ -2089,8 +2089,6 @@ export const en: Dicionario = {
   "compose.toast.comFalhas": "Published with errors — see the result for each account below.",
   "compose.toast.agendado": "Scheduled! 🗓️",
   "compose.toast.publicado": "Published! 🚀",
-  "compose.status.publicandoNa": "Publishing to {rede}...",
-  "compose.status.publicandoDemais": "Publishing to the other profiles...",
   "compose.demaisPerfis": "other profiles",
   "compose.erro.nenhumaRede": "No network received the post.",
   "compose.toast.parcial": "Published to {enviados} of {total} destinations. The text stays here so you can resend what's missing.",

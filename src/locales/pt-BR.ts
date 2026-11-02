@@ -2101,8 +2101,6 @@ export const pt = {
   "compose.toast.comFalhas": "Publicado com falhas — veja o resultado de cada conta abaixo.",
   "compose.toast.agendado": "Agendado! 🗓️",
   "compose.toast.publicado": "Publicado! 🚀",
-  "compose.status.publicandoNa": "Publicando no {rede}...",
-  "compose.status.publicandoDemais": "Publicando nos demais perfis...",
   "compose.demaisPerfis": "demais perfis",
   "compose.erro.nenhumaRede": "Nenhuma rede recebeu o post.",
   "compose.toast.parcial": "Publicado em {enviados} de {total} destinos. O texto continua aqui para reenviar o que faltou.",
