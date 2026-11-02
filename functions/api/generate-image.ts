@@ -6,11 +6,13 @@
 // Route: /api/generate-image
 
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
-import { type KVNamespace } from "../../cf-shared/kvStore";
+import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
 import { generateKieImage, type KieAspectRatio } from "../../cf-shared/kieai";
 import { generateFreeImage, FREE_ENGINE, type WorkersAiBinding } from "../../cf-shared/workersAi";
 import { chatCompletionBody } from "../../cf-shared/openaiChat";
 import { DEFAULT_SERVER_MODEL } from "../../cf-shared/aiModels";
+import { copyToBucket, type R2Bucket } from "../../cf-shared/mediaStore";
+import { mediaSegura } from "../../cf-shared/hyperframesTemplates";
 
 /** O KV já no escopo da conta — é o que estas funções auxiliares recebem. */
 type KVDoPedido =
@@ -23,6 +25,13 @@ type KVDoPedido =
 interface Env extends AcessoEnv {
   /** Workers AI binding — free image engine. Absent until it's added in the Pages dashboard. */
   AI?: WorkersAiBinding;
+  BYTEPLUS_API_KEY?: string;
+  BYTEPLUS_API_BASE_URL?: string;
+  BYTEPLUS_IMAGE_MODEL?: string;
+  GEMINI_API_KEY?: string;
+  OPENAI_API_KEY?: string;
+  OPENROUTER_API_KEY?: string;
+  PMIA_MEDIA?: R2Bucket;
 }
 
 const cors: Record<string, string> = {
@@ -39,14 +48,76 @@ const ASPECT_TO_KIE: Record<string, KieAspectRatio> = {
   "1.91:1": "16:9",
 };
 
+const SEEDREAM_MODEL_IDS: Record<string, string> = {
+  "seedream": "seedream-4-5-251128",
+  "seedream-4.5": "seedream-4-5-251128",
+  "bytedance-seedream-4.5": "seedream-4-5-251128",
+  "seedream-4.0": "seedream-4-0-250828",
+  "bytedance-seedream-4.0": "seedream-4-0-250828",
+};
+
+function resolveSeedreamModelId(model: string | undefined, fallback?: string): string {
+  const key = (model || "").trim().toLowerCase();
+  if (SEEDREAM_MODEL_IDS[key]) return SEEDREAM_MODEL_IDS[key];
+  if (fallback && SEEDREAM_MODEL_IDS[fallback.trim().toLowerCase()]) {
+    return SEEDREAM_MODEL_IDS[fallback.trim().toLowerCase()];
+  }
+  if (key.startsWith("seedream-") || key.startsWith("ep-")) return model!.trim();
+  return fallback?.trim() || "seedream-4-5-251128";
+}
+
+function seedreamSizeForAspect(aspectRatio: string): string {
+  if (aspectRatio === "16:9" || aspectRatio === "1.91:1") return "2560x1440";
+  if (aspectRatio === "9:16") return "1440x2560";
+  if (aspectRatio === "4:5") return "1728x2160";
+  return "1920x1920";
+}
+
+function extractSeedreamUrl(payload: Record<string, unknown>): string | undefined {
+  const seen = new Set<unknown>();
+  const visit = (value: unknown): string | undefined => {
+    if (!value || typeof value !== "object" || seen.has(value)) return undefined;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const found = visit(item);
+        if (found) return found;
+      }
+      return undefined;
+    }
+    const item = value as Record<string, unknown>;
+    for (const k of ["url", "image_url", "download_url"]) {
+      if (typeof item[k] === "string" && item[k].length > 0) return item[k] as string;
+    }
+    for (const child of Object.values(item)) {
+      const found = visit(child);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  return visit(payload.data) || visit(payload);
+}
+
 function json(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
 }
 
-type Keys = { openai: string | null; openrouter: string | null; kieai: string | null };
+type Keys = {
+  openai: string | null;
+  openrouter: string | null;
+  gemini: string | null;
+  kieai: string | null;
+  byteplus: string | null;
+  byteplusBaseUrl: string | null;
+  byteplusImageModel: string | null;
+};
 
 async function chat(url: string, key: string, model: string, system: string, user: string, extraHeaders?: Record<string, string>): Promise<string> {
-  const vendor = url.includes("openrouter.ai") ? "openrouter" : "openai";
+  const vendor = url.includes("openrouter.ai")
+    ? "openrouter"
+    : url.includes("googleapis.com")
+      ? "gemini"
+      : "openai";
   const res = await fetch(url, {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...extraHeaders },
@@ -58,7 +129,7 @@ async function chat(url: string, key: string, model: string, system: string, use
         messages: [{ role: "system", content: system }, { role: "user", content: user }],
         maxTokens: 500,
         temperature: 0.7,
-        reasoningEffort: "low",
+        reasoningEffort: vendor === "openai" ? "low" : undefined,
       })
     ),
   });
@@ -71,11 +142,6 @@ async function chat(url: string, key: string, model: string, system: string, use
 
 /** Best-effort: turn the raw post text into a richer image prompt. Never throws — falls back to the raw text if no text-model key is configured or the call fails. */
 async function generateImagePrompt(postText: string, keys: Keys, ctx?: string): Promise<string> {
-  // Written as explicit rules rather than a one-line brief. The two failures
-  // this addresses are images that ignore what the post is about, and images
-  // that look amateurish: the first comes from prompts that echo the post's
-  // wording instead of naming a subject, the second from prompts that never
-  // state a lens, a light or a composition.
   const base = [
     "You are a professional art director writing prompts for a text-to-image model.",
     "Read the social media post and identify its concrete SUBJECT — the product, person, place, object or concept it is really about. The image must show that subject. Never illustrate the post's wording, hashtags, links or call to action.",
@@ -96,6 +162,15 @@ async function generateImagePrompt(postText: string, keys: Keys, ctx?: string): 
     if (keys.openai) {
       return await chat("https://api.openai.com/v1/chat/completions", keys.openai, DEFAULT_SERVER_MODEL, system, user);
     }
+    if (keys.gemini) {
+      return await chat(
+        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
+        keys.gemini,
+        "gemini-2.5-flash",
+        system,
+        user,
+      );
+    }
     if (keys.openrouter) {
       return await chat("https://openrouter.ai/api/v1/chat/completions", keys.openrouter, "openrouter/auto", system, user, {
         "HTTP-Referer": "https://multipost-ai-suite.pages.dev",
@@ -105,15 +180,65 @@ async function generateImagePrompt(postText: string, keys: Keys, ctx?: string): 
   } catch (err) {
     console.warn("[generate-image] Prompt enrichment failed, using raw text:", err);
   }
-  // Fallback (no key configured, or the enrichment call failed): send the
-  // clean post text — never the instruction wrapper built for the LLM call,
-  // which would otherwise leak into the image prompt itself.
   return postText;
 }
 
 async function generateImage(prompt: string, aspectRatio: string, keys: Keys): Promise<string> {
   if (!keys.kieai) throw new Error("Chave Kie.ai não configurada. Adicione em Configurações para gerar imagens com IA.");
   return generateKieImage(keys.kieai, { prompt, aspectRatio: ASPECT_TO_KIE[aspectRatio] || "1:1" });
+}
+
+async function generateSeedreamImage(
+  prompt: string,
+  aspectRatio: string,
+  model: string | undefined,
+  keys: Keys,
+  env: Env,
+  origin: string,
+): Promise<string> {
+  if (!keys.byteplus) {
+    throw new Error("Adicione sua chave do BytePlus (Seedream) em Configurações → APIs de IA para gerar imagens com o Seedream.");
+  }
+  const baseUrl = (keys.byteplusBaseUrl || "https://ark.ap-southeast.bytepluses.com/api/v3").replace(/\/$/, "");
+  const selectedModel = resolveSeedreamModelId(model, keys.byteplusImageModel || undefined);
+  const size = seedreamSizeForAspect(aspectRatio);
+
+  const response = await fetch(`${baseUrl}/images/generations`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${keys.byteplus}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: selectedModel,
+      prompt,
+      size,
+      response_format: "url",
+    }),
+  });
+
+  const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) {
+    const raw = payload.message || payload.error || payload.detail || payload;
+    const msg = typeof raw === "string" ? raw : JSON.stringify(raw);
+    throw new Error(`BytePlus Seedream (${response.status}): ${msg}`);
+  }
+
+  const remoteUrl = extractSeedreamUrl(payload);
+  if (!remoteUrl) {
+    throw new Error("BytePlus Seedream não devolveu a URL da imagem gerada.");
+  }
+
+  const safeUrl = mediaSegura(remoteUrl) || remoteUrl;
+  if (env.PMIA_MEDIA && safeUrl) {
+    try {
+      const copied = await copyToBucket(env.PMIA_MEDIA, safeUrl, origin);
+      if (copied?.url) return copied.url;
+    } catch (err) {
+      console.warn("[generate-image] Could not copy Seedream image to R2, returning remote URL:", err);
+    }
+  }
+  return safeUrl;
 }
 
 /** The app stores every provider key in one KV blob under "api_keys". */
@@ -136,6 +261,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
   // A geração usa a chave de API do cliente.
   const kv = kvDoPedido(env, identidade);
+  const herdarEnv = podeHerdarChaveDoDono(env, identidade);
 
   try {
     const b = await request.json();
@@ -144,41 +270,45 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       return json({ error: "Escreva o conteúdo do post primeiro" }, 400);
     }
     const keys: Keys = {
-      openai: await getStoredKey(kv, "openai"),
-      openrouter: await getStoredKey(kv, "openrouter"),
+      openai: (await getStoredKey(kv, "openai")) || (herdarEnv ? env.OPENAI_API_KEY || null : null),
+      openrouter: (await getStoredKey(kv, "openrouter")) || (herdarEnv ? env.OPENROUTER_API_KEY || null : null),
+      gemini: (await getStoredKey(kv, "gemini")) || (herdarEnv ? env.GEMINI_API_KEY || null : null),
       kieai: await getStoredKey(kv, "kieai"),
+      byteplus: (await getStoredKey(kv, "byteplus")) || (herdarEnv ? env.BYTEPLUS_API_KEY || null : null),
+      byteplusBaseUrl:
+        (await getStoredKey(kv, "byteplus_base_url")) || (herdarEnv ? env.BYTEPLUS_API_BASE_URL || null : null),
+      byteplusImageModel:
+        (await getStoredKey(kv, "byteplus_image_model")) || (herdarEnv ? env.BYTEPLUS_IMAGE_MODEL || null : null),
     };
     const aspectRatio = b.aspectRatio || "1:1";
     const count = Math.min(Math.max(b.quantity || 1, 1), 10);
-    // Some callers (carousel cover/CTA slides, Talking Objects character art)
-    // already send a complete, hand-written image-generation prompt — not
-    // raw post text. Running that through the "turn this post into a prompt"
-    // enrichment step would misinterpret the finished prompt as the post
-    // being described. Those callers set rawPrompt to skip enrichment.
     const rawPrompt = b.rawPrompt === true;
 
-    // "workers-ai" renders on Cloudflare's free daily allocation instead of
-    // Kie.ai. Prompt enrichment is unchanged — only the renderer differs.
     const free = b.engine === FREE_ENGINE;
+    const isSeedream =
+      b.engine === "seedream" ||
+      (typeof b.model === "string" && b.model.trim().toLowerCase().startsWith("seedream"));
     const freeModel = typeof b.model === "string" && b.model.startsWith("@cf/") ? b.model : undefined;
+    const seedreamModel = typeof b.model === "string" ? b.model : undefined;
     const cloudinary = free
       ? {
           cloud: await getStoredKey(kv, "cloudinary_cloud"),
           preset: await getStoredKey(kv, "cloudinary_preset"),
         }
       : null;
+    const origin = new URL(request.url).origin;
 
-    // Run every slide's prompt-write + create-and-poll concurrently —
-    // sequentially, up to 10 slides each waiting up to ~72s for Kie.ai would
-    // add up to 12 minutes on one request, which real browsers/proxies can
-    // time out on well before Cloudflare itself would.
     const imageUrls = await Promise.all(
       Array.from({ length: count }, async (_, i) => {
         const ctx = count > 1 ? `This is slide ${i + 1} of ${count}. Unique focus per slide, consistent style.` : undefined;
         const imagePrompt = rawPrompt ? prompt.trim() : await generateImagePrompt(prompt.trim(), keys, ctx);
-        return cloudinary
-          ? generateFreeImage(env.AI, cloudinary, { prompt: imagePrompt, aspectRatio, model: freeModel })
-          : generateImage(imagePrompt, aspectRatio, keys);
+        if (cloudinary) {
+          return generateFreeImage(env.AI, cloudinary, { prompt: imagePrompt, aspectRatio, model: freeModel });
+        }
+        if (isSeedream) {
+          return generateSeedreamImage(imagePrompt, aspectRatio, seedreamModel, keys, env, origin);
+        }
+        return generateImage(imagePrompt, aspectRatio, keys);
       })
     );
     return json(count === 1 ? { imageUrl: imageUrls[0], imageUrls } : { imageUrls });

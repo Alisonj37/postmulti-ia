@@ -28,10 +28,17 @@ const ENGINES = [
   { value: "@cf/black-forest-labs/flux-1-schnell", label: "Grátis — FLUX.1 schnell (rápido)" },
   { value: "@cf/leonardo/lucid-origin", label: "Grátis — Lucid Origin (melhor qualidade)" },
   { value: "@cf/leonardo/phoenix-1.0", label: "Grátis — Phoenix 1.0 (segue o prompt)" },
+  { value: "seedream-4.5", label: "Seedream 4.5 (BytePlus — 2K Ultra HD)" },
+  { value: "seedream-4.0", label: "Seedream 4.0 (BytePlus — Rápido)" },
   { value: "kieai", label: "Kie.ai — pago" },
 ];
 
 const isFree = (value: string) => value.startsWith("@cf/");
+const isSeedream = (value: string) => value.startsWith("seedream");
+const resolveEngineParam = (value: string) =>
+  isFree(value) ? "workers-ai" : isSeedream(value) ? "seedream" : "kieai";
+const resolveModelParam = (value: string) =>
+  isFree(value) || isSeedream(value) ? value : undefined;
 
 const ASPECT_RATIOS: { value: string; label: string }[] = [
   { value: "1:1", label: "1:1 — Quadrado" },
@@ -120,8 +127,8 @@ export default function ImageGeneratorPanel({
           prompt: content.trim().slice(0, 500),
           quantity: effectiveQuantity,
           aspectRatio: effectiveRatio,
-          engine: isFree(engine) ? "workers-ai" : "kieai",
-          model: isFree(engine) ? engine : undefined,
+          engine: resolveEngineParam(engine),
+          model: resolveModelParam(engine),
           ...apiKeys,
       });
       if (error) throw new Error(edgeErrorMessage(error, "Erro ao gerar imagem"));
@@ -162,8 +169,8 @@ export default function ImageGeneratorPanel({
           aspectRatio: effectiveRatio,
           carouselIndex: idx,
           carouselTotal: images.length,
-          engine: isFree(engine) ? "workers-ai" : "kieai",
-          model: isFree(engine) ? engine : undefined,
+          engine: resolveEngineParam(engine),
+          model: resolveModelParam(engine),
           ...apiKeys,
       });
       if (error) throw new Error(edgeErrorMessage(error, "Erro ao regenerar imagem"));

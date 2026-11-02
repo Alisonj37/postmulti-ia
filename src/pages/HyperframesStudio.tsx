@@ -145,7 +145,7 @@ type StudioScene = TemplateSceneInput & {
 };
 
 export default function HyperframesStudio() {
-  const { t, preco } = useIdioma();
+  const { t, preco, idioma } = useIdioma();
   const [motionDesign, setMotionDesign] = useState<MotionDesign | null>(null);
   const [templateId, setTemplateId] = useState(TEMPLATES[0].id);
   const [aspectRatio, setAspectRatio] = useState<AspectRatio>("9:16");
@@ -829,6 +829,7 @@ export default function HyperframesStudio() {
         durationSeconds: duracao,
         provider: scriptProvider,
         research: researchScript,
+        language: idioma,
       });
       setScript(generated.script);
       setTitle(generated.title);
@@ -843,7 +844,7 @@ export default function HyperframesStudio() {
     } finally {
       setGeneratingScript(false);
     }
-  }, [scriptTopic, duracao, scriptProvider, researchScript, setScenes, t]);
+  }, [scriptTopic, duracao, scriptProvider, researchScript, idioma, setScenes, t]);
 
   const montarMinhasCenas = useCallback(() => {
     setJob(null);
@@ -966,6 +967,7 @@ export default function HyperframesStudio() {
             durationSeconds: duracao,
             provider: scriptProvider,
             research: researchScript,
+            language: idioma,
           });
           if (epoch !== projectEpochRef.current) return;
           currentScript = generated.script;
@@ -1072,6 +1074,7 @@ export default function HyperframesStudio() {
     setScenes,
     narration.enabled,
     generateStudioNarration,
+    idioma,
     t,
   ]);
 

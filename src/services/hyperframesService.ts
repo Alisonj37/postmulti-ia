@@ -117,6 +117,7 @@ export async function generateVideoScript(options: {
   durationSeconds: number;
   provider: "openai" | "openrouter";
   research: boolean;
+  language?: string;
 }): Promise<GeneratedVideoScript> {
   const response = await apiFetch("/api/hyperframes-script", {
     method: "POST",

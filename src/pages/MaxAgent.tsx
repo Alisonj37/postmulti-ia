@@ -36,6 +36,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { toast } from "@/hooks/use-toast";
 import { apiFetch } from "@/lib/apiClient";
+import { useIdioma } from "@/contexts/IdiomaContext";
+import SeletorDeIdioma from "@/components/SeletorDeIdioma";
 import ReactMarkdown from "react-markdown";
 import {
   MAX_GEMS,
@@ -350,6 +352,7 @@ function ListaConversas({
 }
 
 export default function MaxAgent() {
+  const { idioma } = useIdioma();
   const [conversations, setConversations] = useState<MaxConversationSummary[]>([]);
   const [active, setActive] = useState<MaxConversation | null>(null);
   const [selectedGemId, setSelectedGemId] = useState<MaxGemId>("brain");
@@ -561,6 +564,7 @@ export default function MaxAgent() {
             cognitiveMode: modeToUse,
             aiProvider,
             autoApprove: true,
+            language: idioma,
           }),
         });
         const d = (await r.json()) as { conversation?: MaxConversation; error?: string };
@@ -592,7 +596,7 @@ export default function MaxAgent() {
         setSending(false);
       }
     },
-    [sending, selectedGemId, cognitiveMode, aiProvider, active, loadIndex, openConversation, continueConversation],
+    [sending, selectedGemId, cognitiveMode, aiProvider, idioma, active, loadIndex, openConversation, continueConversation],
   );
 
   const send = useCallback(async () => {
@@ -744,6 +748,9 @@ export default function MaxAgent() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {/* Seletor de Idioma Global do Agente MAX */}
+            <SeletorDeIdioma compacto />
+
             {/* Seletor de Motor de IA: ChatGPT (OpenAI) / Google Gemini / Auto */}
             <div className="flex items-center gap-1 rounded-xl border border-border bg-background/70 p-1">
               {AI_PROVIDERS.map((p) => {

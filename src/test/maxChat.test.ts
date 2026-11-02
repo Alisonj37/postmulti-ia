@@ -3,6 +3,7 @@ import {
   MAX_CONVERSATIONS,
   MAX_GEMS,
   MAX_SPECIALIST_PERSONAS,
+  buildLanguageInstruction,
   buildMaxBrainSystemPrompt,
   closeDanglingToolCalls,
   conversationKey,
@@ -323,6 +324,40 @@ describe("MAX Brain 4D & Gems", () => {
     expect(promptWithPersonas).toContain("PERSONA ESPECIALISTA PINTEREST");
     expect(promptWithPersonas).toContain("Tom de Voz da Persona");
     expect(promptWithPersonas).toContain("Diretrizes de Formatação da Plataforma");
+  });
+
+  it("adapta o prompt do Agente Max para cada idioma selecionado (Crioulo Haitiano, Francês, Espanhol, Inglês, etc.)", () => {
+    // Kreyòl Ayisyen (Crioulo Haitiano)
+    const htInstruction = buildLanguageInstruction("ht");
+    expect(htInstruction).toContain("KREYÒL AYISYEN (🇭🇹)");
+    expect(htInstruction).toContain("Pa janm melanje ak franse oswa anglè");
+
+    const htPrompt = buildMaxBrainSystemPrompt("BASE_PROMPT", "brain", "auto", "kreyol post", "ht");
+    expect(htPrompt).toContain("KREYÒL AYISYEN (🇭🇹)");
+
+    // Français
+    const frPrompt = buildMaxBrainSystemPrompt("BASE_PROMPT", "brain", "auto", "post", "fr");
+    expect(frPrompt).toContain("FRANÇAIS (🇫🇷)");
+
+    // Español
+    const esPrompt = buildMaxBrainSystemPrompt("BASE_PROMPT", "brain", "auto", "post", "es");
+    expect(esPrompt).toContain("ESPAÑOL (🇪🇸)");
+
+    // English
+    const enPrompt = buildMaxBrainSystemPrompt("BASE_PROMPT", "brain", "auto", "post", "en");
+    expect(enPrompt).toContain("ENGLISH (🇺🇸 / 🇬🇧)");
+
+    // Italiano
+    const itPrompt = buildMaxBrainSystemPrompt("BASE_PROMPT", "brain", "auto", "post", "it");
+    expect(itPrompt).toContain("ITALIANO (🇮🇹)");
+
+    // Deutsch
+    const dePrompt = buildMaxBrainSystemPrompt("BASE_PROMPT", "brain", "auto", "post", "de");
+    expect(dePrompt).toContain("DEUTSCH (🇩🇪)");
+
+    // Português (padrão)
+    const ptPrompt = buildMaxBrainSystemPrompt("BASE_PROMPT", "brain", "auto", "post", "pt-BR");
+    expect(ptPrompt).toContain("PORTUGUÊS DO BRASIL (🇧🇷)");
   });
 });
 

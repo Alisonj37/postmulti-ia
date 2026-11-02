@@ -142,6 +142,15 @@ describe("buildAdaptPrompt", () => {
   it("proíbe inventar dado que não está no original", () => {
     expect(buildAdaptPrompt({ baseText: base, channel: "facebook" })).toMatch(/não invente/i);
   });
+
+  it("respeita o idioma escolhido quando languagePromptName é informado", () => {
+    const promptHt = buildAdaptPrompt({
+      baseText: base,
+      channel: "instagram",
+      languagePromptName: "Kreyòl Ayisyen (Haitian Creole)",
+    });
+    expect(promptHt).toContain("em Kreyòl Ayisyen (Haitian Creole)");
+  });
 });
 
 describe("cleanVariantText", () => {

@@ -120,6 +120,8 @@ export interface AdaptOptions {
   channel: SocialChannel;
   /** Link a incluir, quando o canal aceita link no corpo. */
   linkUrl?: string;
+  /** Idioma de saída desejado (ex: "Français (French)", "Kreyòl Ayisyen (Haitian Creole)"). Quando omitido, preserva o idioma do texto original. */
+  languagePromptName?: string;
 }
 
 /**
@@ -132,6 +134,9 @@ export interface AdaptOptions {
 export function buildAdaptPrompt(options: AdaptOptions): string {
   const rules = CHANNEL_CTA[options.channel];
   const canLink = rules.linkInBody && !!options.linkUrl;
+  const langClause = options.languagePromptName?.trim()
+    ? `em ${options.languagePromptName.trim()}`
+    : "no mesmo idioma do texto original";
 
   return [
     `Adapte o texto abaixo para publicar no ${options.channel}. Mantenha a mensagem e as informações — mude o formato, o tamanho e a chamada.`,
@@ -143,7 +148,7 @@ export function buildAdaptPrompt(options: AdaptOptions): string {
     canLink ? `Inclua este link, exatamente como está: ${options.linkUrl}` : "Não inclua nenhuma URL no texto.",
     `LIMITE: ${rules.maxChars} caracteres.`,
     "",
-    "Responda apenas com o texto final do post, no mesmo idioma do texto original, sem Markdown, sem aspas em volta e sem comentários.",
+    `Responda apenas com o texto final do post, ${langClause}, sem Markdown, sem aspas em volta e sem comentários.`,
     "Não invente dado que não esteja no texto original — nem preço, nem número, nem promessa.",
   ]
     .filter(Boolean)

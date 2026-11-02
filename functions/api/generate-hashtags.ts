@@ -2,14 +2,17 @@
 // Generates 5 hashtags for a post via OpenAI, using the key saved in Settings (or sent in the body)
 // (managed in Settings). Route: /api/generate-hashtags
 
-import { chaveOpenaiDoPedido } from "../../cf-shared/chavesDaConta";
-import { type AcessoEnv } from "../../cf-shared/acesso";
+import { chaveOpenaiDoPedido, podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
+import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { requireSession } from "../../cf-shared/session";
 import { chatCompletionBody } from "../../cf-shared/openaiChat";
 import { DEFAULT_SERVER_MODEL } from "../../cf-shared/aiModels";
 
 interface Env extends AcessoEnv {
   APP_PASSWORD?: string;
+  GEMINI_API_KEY?: string;
+  OPENAI_API_KEY?: string;
+  OPENROUTER_API_KEY?: string;
 }
 
 const cors: Record<string, string> = {
@@ -30,28 +33,72 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   try {
     const b = await request.json();
     const content: string = b.content;
+    const language: string | undefined = typeof b.language === "string" ? b.language.trim() : undefined;
     if (!content || typeof content !== "string" || content.trim().length < 10) {
       return json({ hashtags: [] });
     }
-    const openaiKey = await chaveOpenaiDoPedido(request, env, b.openaiApiKey);
-    if (!openaiKey) return json({ error: "Chave OpenAI não configurada. Adicione em Configurações.", hashtags: [] }, 400);
 
-    const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    const identidade = await identificar(request, env);
+    const kv = kvDoPedido(env, identidade);
+    const rawKeys = await kv?.get("api_keys");
+    const keysMap = rawKeys ? (JSON.parse(rawKeys) as Record<string, string>) : {};
+    const herdarEnv = podeHerdarChaveDoDono(env, identidade);
+
+    const openaiKey =
+      (await chaveOpenaiDoPedido(request, env, b.openaiApiKey)) ||
+      (herdarEnv ? env.OPENAI_API_KEY || "" : "").trim();
+    const geminiKey = (keysMap.gemini || (herdarEnv ? env.GEMINI_API_KEY : "") || "").trim();
+    const openrouterKey = (keysMap.openrouter || (herdarEnv ? env.OPENROUTER_API_KEY : "") || "").trim();
+
+    let apiUrl = "https://api.openai.com/v1/chat/completions";
+    let apiKey = openaiKey;
+    let vendor: "openai" | "gemini" | "openrouter" = "openai";
+    let model = DEFAULT_SERVER_MODEL;
+
+    const isGoogleKey = (k: string) => k.startsWith("AIza") || k.startsWith("AQ.");
+
+    if (apiKey && isGoogleKey(apiKey)) {
+      apiKey = geminiKey || apiKey;
+      apiUrl = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+      vendor = "gemini";
+      model = "gemini-2.5-flash";
+    } else if (!apiKey && geminiKey) {
+      apiKey = geminiKey;
+      apiUrl = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+      vendor = "gemini";
+      model = "gemini-2.5-flash";
+    } else if (!apiKey && openrouterKey) {
+      apiKey = openrouterKey;
+      apiUrl = "https://openrouter.ai/api/v1/chat/completions";
+      vendor = "openrouter";
+      model = "openrouter/free";
+    }
+
+    if (!apiKey) {
+      return json(
+        { error: "Nenhuma chave de IA (OpenAI, Gemini ou OpenRouter) configurada em Configurações.", hashtags: [] },
+        400,
+      );
+    }
+
+    const langHint = language
+      ? `Generate the hashtags in the same language as the post (target language code: ${language}).`
+      : "Generate the hashtags in the exact same language as the user's post.";
+
+    const response = await fetch(apiUrl, {
       method: "POST",
-      headers: { Authorization: `Bearer ${openaiKey}`, "Content-Type": "application/json" },
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify(
-        chatCompletionBody("openai", {
-          model: DEFAULT_SERVER_MODEL,
+        chatCompletionBody(vendor, {
+          model,
           messages: [
             {
               role: "system",
               content:
-                "You generate exactly 5 relevant hashtags for social media posts. Return ONLY the hashtags separated by spaces. Example: #marketing #socialmedia #growth #content #strategy",
+                `You generate exactly 5 relevant hashtags for social media posts. ${langHint} Return ONLY the hashtags separated by spaces. Example: #marketing #socialmedia #growth #content #strategy`,
             },
             { role: "user", content },
           ],
-          // Five hashtags need almost nothing, but reasoning tokens share
-          // this budget — 100 was being spent before any output appeared.
           maxTokens: 800,
           temperature: 0.7,
         })
@@ -59,7 +106,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     });
 
     if (!response.ok) {
-      if (response.status === 429) return json({ error: "Limite de uso atingido (OpenAI)", hashtags: [] }, 429);
+      if (response.status === 429) return json({ error: "Limite de uso atingido", hashtags: [] }, 429);
       return json({ hashtags: [] });
     }
 

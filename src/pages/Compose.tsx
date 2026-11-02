@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { useIdioma } from "@/contexts/IdiomaContext";
-import { Sparkles, Send, Clock, CalendarIcon, Loader2, AlertTriangle, FileText, Link2, Wand2, X, ChevronDown, ShieldAlert } from "lucide-react";
+import { Sparkles, Send, Clock, CalendarIcon, Loader2, AlertTriangle, FileText, Link2, Wand2, X, ChevronDown, ShieldAlert, Languages } from "lucide-react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,7 +13,18 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { toast } from "sonner";
 import ModelSelector, { getStoredModel } from "@/components/ModelSelector";
-import { generateContent, generateArticlePost, generateRaw, AI_MODELS } from "@/services/aiService";
+import {
+  generateContent,
+  generateArticlePost,
+  generateRaw,
+  translatePostContent,
+  AI_MODELS,
+  POST_LANGUAGES,
+  getStoredPostLanguage,
+  setStoredPostLanguage,
+  getPostLanguageOption,
+  type PostLanguageCode,
+} from "@/services/aiService";
 import { buildAdaptPrompt, cleanVariantText, groupAccountsByChannel, splitPublishBatches } from "../../cf-shared/postVariants";
 import { CHANNEL_CTA, CHANNEL_LABEL, checkChannelRules, trimToChannel, type SocialChannel } from "../../cf-shared/socialPost";
 import { stripMarkdown, hasMarkdown } from "../../cf-shared/plainText";
@@ -69,6 +80,8 @@ export default function Compose() {
   const [carouselProgress, setCarouselProgress] = useState<CarouselProgress | null>(null);
   const [publishStatus, setPublishStatus] = useState("");
   const [modelId, setModelId] = useState(getStoredModel);
+  const [postLanguage, setPostLanguage] = useState<PostLanguageCode>(getStoredPostLanguage);
+  const [translating, setTranslating] = useState(false);
   // Uma versão do texto por rede. Vazio = comportamento de sempre (um texto
   // só para todo mundo), então nada muda para quem não usar o recurso.
   const [variants, setVariants] = useState<Partial<Record<SocialChannel, string>>>({});
@@ -135,7 +148,10 @@ export default function Compose() {
     hashtagTimeout.current = setTimeout(async () => {
       setLoadingHashtags(true);
       try {
-        const { data, error } = await invokeEdgeFunction<GenerateHashtagsResponse>("generate-hashtags", { content });
+        const { data, error } = await invokeEdgeFunction<GenerateHashtagsResponse>("generate-hashtags", {
+          content,
+          language: postLanguage,
+        });
         if (!error && data?.hashtags?.length) {
           setHashtags(data.hashtags);
         }
@@ -146,7 +162,7 @@ export default function Compose() {
       }
     }, 1500);
     return () => { if (hashtagTimeout.current) clearTimeout(hashtagTimeout.current); };
-  }, [content, autoHashtags]);
+  }, [content, autoHashtags, postLanguage]);
 
   // Derive selected platform names from selected account IDs
   const selectedPlatformNames = Array.from(
@@ -258,9 +274,39 @@ export default function Compose() {
 
   const currentModelLabel =
     AI_MODELS.find((m) => m.id === modelId)?.label ?? t("compose.ia");
+  const currentLangOption = getPostLanguageOption(postLanguage);
+
+  const handlePostLanguageChange = (code: PostLanguageCode) => {
+    setPostLanguage(code);
+    setStoredPostLanguage(code);
+  };
+
+  const handleTranslateContent = async () => {
+    if (!content.trim()) {
+      toast.error("Escreva ou gere um texto primeiro para traduzir.");
+      return;
+    }
+    setTranslating(true);
+    setLastModel(null);
+    const mainPlatform = selectedPlatformNames[0] || "Instagram";
+    try {
+      const result = await translatePostContent(content, postLanguage, mainPlatform, modelId);
+      setContent(result.content);
+      setLastModel(result.model_used);
+      setVariants({});
+      setActiveVariant(null);
+      addEntry(result.content, result.model_used, `${mainPlatform} (${currentLangOption.shortLabel})`);
+      toast.success(`Post traduzido para ${currentLangOption.flag} ${currentLangOption.label}!`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : t("comum.erroDesconhecido");
+      toast.error(msg);
+    } finally {
+      setTranslating(false);
+    }
+  };
 
   const handleAiGenerate = async () => {
-    if (selectedAccountIds.length === 0) {
+    if (selectedAccountIds.length === 0 && directSelected.length === 0 && manualPlatforms.length === 0) {
       toast.error(t("compose.erro.semPerfil"));
       return;
     }
@@ -268,17 +314,19 @@ export default function Compose() {
     setGenerating(true);
     setLastModel(null);
 
-    const mainPlatform = selectedPlatformNames[0] || "Instagram";
+    const mainPlatform = selectedPlatformNames[0] || PLATFORM_MAP[activePlatformKeys[0] || ""] || "Instagram";
     const promptText =
       content.trim() ||
-      t("compose.promptPadrao", { redes: selectedPlatformNames.join(", ") });
+      t("compose.promptPadrao", { redes: selectedPlatformNames.join(", ") || mainPlatform });
 
     try {
-      const result = await generateContent(promptText, mainPlatform, modelId);
+      const result = await generateContent(promptText, mainPlatform, modelId, postLanguage);
       setContent(result.content);
       setLastModel(result.model_used);
-      addEntry(result.content, result.model_used, mainPlatform);
-      toast.success(t("compose.toast.geradoCom", { modelo: result.model_used }));
+      addEntry(result.content, result.model_used, `${mainPlatform} (${currentLangOption.shortLabel})`);
+      toast.success(
+        `${t("compose.toast.geradoCom", { modelo: result.model_used })} · ${currentLangOption.flag} ${currentLangOption.shortLabel}`,
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : t("comum.erroDesconhecido");
       toast.error(msg);
@@ -292,7 +340,7 @@ export default function Compose() {
       toast.error(t("compose.erro.semPalavraChave"));
       return;
     }
-    if (selectedAccountIds.length === 0 && selectedPlatformNames.length === 0) {
+    if (selectedAccountIds.length === 0 && selectedPlatformNames.length === 0 && directSelected.length === 0 && manualPlatforms.length === 0) {
       toast.error(t("compose.erro.semPlataforma"));
       return;
     }
@@ -300,14 +348,16 @@ export default function Compose() {
     setGeneratingArticle(true);
     setLastModel(null);
 
-    const mainPlatform = selectedPlatformNames[0] || "Instagram";
+    const mainPlatform = selectedPlatformNames[0] || PLATFORM_MAP[activePlatformKeys[0] || ""] || "Instagram";
 
     try {
-      const result = await generateArticlePost(keyword.trim(), mainPlatform, modelId);
+      const result = await generateArticlePost(keyword.trim(), mainPlatform, modelId, postLanguage);
       setContent(result.content);
       setLastModel(result.model_used);
-      addEntry(result.content, result.model_used, mainPlatform);
-      toast.success(t("compose.toast.artigoGerado", { modelo: result.model_used }));
+      addEntry(result.content, result.model_used, `${mainPlatform} (${currentLangOption.shortLabel})`);
+      toast.success(
+        `${t("compose.toast.artigoGerado", { modelo: result.model_used })} · ${currentLangOption.flag} ${currentLangOption.shortLabel}`,
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : t("comum.erroDesconhecido");
       toast.error(msg);
@@ -352,7 +402,12 @@ export default function Compose() {
     for (const group of channelGroups) {
       try {
         const { content: raw } = await generateRaw(
-          buildAdaptPrompt({ baseText: composedText, channel: group.channel, linkUrl: ctaLine || undefined }),
+          buildAdaptPrompt({
+            baseText: composedText,
+            channel: group.channel,
+            linkUrl: ctaLine || undefined,
+            languagePromptName: currentLangOption.promptName,
+          }),
           modelId,
         );
         next[group.channel] = trimToChannel(cleanVariantText(raw), group.channel);
@@ -800,8 +855,65 @@ export default function Compose() {
           )}
 
           <div className="glass rounded-xl p-5">
-            <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
               <h2 className="font-semibold text-foreground">{t("compose.conteudo")}</h2>
+              <span className="text-xs text-muted-foreground flex items-center gap-1.5">
+                <Languages className="w-3.5 h-3.5 text-primary" />
+                Idioma de geração:{" "}
+                <strong className="text-foreground">
+                  {currentLangOption.flag} {currentLangOption.label}
+                </strong>
+              </span>
+            </div>
+
+            {/* Seletor de idioma do post + tradução em 1 clique */}
+            <div className="mb-3 rounded-lg border border-border/70 bg-accent/20 p-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
+                <span className="text-xs font-medium text-muted-foreground">
+                  🌍 Escolha o idioma do post (Português, Francês, Espanhol, Crioulo Haitiano, Inglês...):
+                </span>
+                {content.trim().length > 0 && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={handleTranslateContent}
+                    disabled={translating || generating || generatingArticle}
+                    className="h-7 text-xs border-primary/40 text-primary hover:bg-primary/10 gap-1.5"
+                  >
+                    {translating ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Languages className="w-3.5 h-3.5" />
+                    )}
+                    {translating
+                      ? `Traduzindo para ${currentLangOption.shortLabel}...`
+                      : `Traduzir post atual para ${currentLangOption.flag} ${currentLangOption.shortLabel}`}
+                  </Button>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {POST_LANGUAGES.map((lang) => {
+                  const active = postLanguage === lang.code;
+                  return (
+                    <button
+                      key={lang.code}
+                      type="button"
+                      onClick={() => handlePostLanguageChange(lang.code)}
+                      className={cn(
+                        "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors border",
+                        active
+                          ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                          : "bg-background/60 text-muted-foreground border-border hover:text-foreground hover:bg-accent/50",
+                      )}
+                      title={lang.label}
+                    >
+                      <span>{lang.flag}</span>
+                      <span>{lang.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Model selector + quick generate button */}
@@ -811,11 +923,13 @@ export default function Compose() {
               </div>
               <Button
                 onClick={handleAiGenerate}
-                disabled={generating || generatingArticle}
+                disabled={generating || generatingArticle || translating}
                 className="bg-primary text-primary-foreground hover:bg-primary/90 shrink-0"
               >
                 <Sparkles className="w-4 h-4 mr-1" />
-                {generating ? t("compose.gerando", { modelo: currentModelLabel }) : t("compose.gerarIa")}
+                {generating
+                  ? t("compose.gerando", { modelo: currentModelLabel })
+                  : `${t("compose.gerarIa")} (${currentLangOption.shortLabel})`}
               </Button>
             </div>
 

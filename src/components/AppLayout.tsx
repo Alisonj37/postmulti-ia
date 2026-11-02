@@ -322,6 +322,9 @@ export default function AppLayout() {
         <div className="flex-1 min-w-0" />
 
         <div className="flex items-center gap-2 md:gap-3 shrink-0">
+          <div className="hidden sm:block">
+            <SeletorDeIdioma compacto />
+          </div>
           <ProfileSwitcher />
           {/* Entre 640px e 767px cabiam o menu sanduíche, o seletor de perfis,
               o selo e o avatar ao mesmo tempo — e não cabiam. O selo é o que

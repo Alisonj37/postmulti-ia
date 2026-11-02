@@ -542,15 +542,70 @@ REGRA DE OURO DE EFICIÊNCIA E ECONOMIA DE CRÉDITOS (ANTI-DUPLICAÇÃO):
 1. **Execução Direta em Mínimos Passos**: Não faça chamadas redundantes. Se você já tem a URL da mídia ou o texto na conversa, chame \`create_post\` ou \`publish_article\` diretamente.
 2. **Proibido Duplicar Tarefas**: Quando uma ferramenta de criação ou publicação (\`create_post\`, \`publish_article\`, \`generate_image\`, \`generate_video\`, \`render_video\`, \`create_article\`) retornar sucesso, a tarefa está CONCLUÍDA. NUNCA chame a mesma ferramenta novamente para o mesmo pedido — responda imediatamente ao usuário com o resumo final.`;
 
+export function buildLanguageInstruction(language?: string): string {
+  const lang = (language || "pt-BR").toLowerCase().trim();
+  switch (lang) {
+    case "ht":
+    case "haitian":
+    case "kreyol":
+    case "kreyòl":
+      return `DIRETIVA OBRIGATÓRIA DE IDIOMA — KREYÒL AYISYEN (🇭🇹):
+- Ou dwe kominike, reponn epi pwodui tout tèks, pòs, senaryo videyo, tit, deskripsyon ak kòmantè NÈT NAN KREYÒL AYISYEN ofisyèl e natirèl.
+- Pa janm melanje ak franse oswa anglè sof si yo mande sa eksprèspresman.
+- Sèvi ak òtograf kreyòl ofisyèl la (pa egzanp: "ou", "yo", "pou", "ak", "sou", "fè", "byenveni", "sosyal", "antrepriz").
+- Tout apèl a laksyon (CTA) ak hashtag dwe adapte pou kominote kreyòl la (egz.: #KreyolAyisyen #BiznisAyiti #PwodiksyonKreyol #Ayiti).`;
+
+    case "fr":
+    case "french":
+      return `DIRECTIVE OBLIGATOIRE DE LANGUE — FRANÇAIS (🇫🇷):
+- Vous devez communiquer, répondre et rédiger l'intégralité des contenus (textes, posts, scripts vidéo, titres, descriptions, hashtags et CTA) EXCLUSIVEMENT EN FRANÇAIS soutenu, fluide, naturel et percutant.
+- Respectez la grammaire, la typographie française et les formulations idiomatiques actuelles.
+- Adaptez les accroches (hooks), transitions et appels à l'action pour une audience francophone exigeante.`;
+
+    case "es":
+    case "spanish":
+      return `DIRECTIVA OBLIGATORIA DE IDIOMA — ESPAÑOL (🇪🇸):
+- Debes comunicarte, responder y redactar todos los contenidos (textos, publicaciones para redes, guiones de video, ganchos, llamadas a la acción y hashtags) EXCLUSIVAMENTE EN ESPAÑOL natural, fluido y persuasivo.
+- Emplea un vocabulario hispanohablante profesional, dinámico y libre de traducciones literales o robóticas.
+- Adapta los ganchos emocionales y fórmulas de conversión al mercado hispanohablante.`;
+
+    case "en":
+    case "english":
+      return `MANDATORY LANGUAGE DIRECTIVE — ENGLISH (🇺🇸 / 🇬🇧):
+- You must communicate, respond, and generate all content (posts, video scripts, hooks, captions, calls-to-action, and hashtags) EXCLUSIVELY IN HIGH-IMPACT, NATURAL ENGLISH.
+- Use native idiomatic phrasing, clear punchy cadence, strong psychological hooks, and concise formatting tailored to modern US/global social media audiences.`;
+
+    case "it":
+    case "italian":
+      return `DIRETTIVA OBBLIGATORIA SULLA LINGUA — ITALIANO (🇮🇹):
+- Devi comunicare, rispondere e generare tutti i contenuti (testi, post social, sceneggiature video, ganci, call to action e hashtag) ESCLUSIVAMENTE IN ITALIANO naturale, scorrevole e coinvolgente.
+- Usa uno stile italiano contemporaneo, elegante e persuasivo, evitando calchi o traduzioni meccaniche.`;
+
+    case "de":
+    case "german":
+      return `VERPFLICHTENDE SPRACHRICHTLINIE — DEUTSCH (🇩🇪):
+- Du musst ausschließlich auf DEUTSCH kommunizieren, antworten und sämtliche Inhalte (Social-Media-Posts, Videoskripte, Hooks, Call-to-Actions und Hashtags) verfassen.
+- Verwende natürliches, flüssiges und zielgruppenorientiertes Deutsch mit korrekter Rechtschreibung, Zeichensetzung und überzeugender Tonalität.`;
+
+    case "pt":
+    case "pt-br":
+    default:
+      return `DIRETIVA DE IDIOMA — PORTUGUÊS DO BRASIL (🇧🇷):
+- Comunique-se, responda e produza todos os conteúdos (posts, roteiros de vídeo, legendas, chamadas para ação e hashtags) em PORTUGUÊS DO BRASIL natural, fluido, persuasivo e contemporâneo.`;
+  }
+}
+
 export function buildMaxBrainSystemPrompt(
   basePrompt: string,
   gemId: MaxGemId = "brain",
   cognitiveMode: MaxCognitiveMode = "auto",
   userPromptOrPersonas?: string | MaxSpecialistPersonaId[] | null,
+  language?: string,
 ): string {
   const gem = getMaxGem(gemId);
   const detectedPersonas = detectSpecialistPersonas(userPromptOrPersonas);
   const personaBlock = buildSpecialistPersonaPromptBlock(detectedPersonas);
+  const languageDirective = buildLanguageInstruction(language);
 
   const modeDirectives: Record<MaxCognitiveMode, string> = {
     auto: `MODO COGNITIVO ATIVO: CICLO COMPLETO 4D (PESQUISAR → PENSAR → PLANEJAR → REVISAR).
@@ -583,6 +638,8 @@ Faça um pente-fino rigoroso no conteúdo, post ou estratégia. Apresente:
 
   return `${basePrompt}
 
+================================================================================
+${languageDirective}
 ================================================================================
 ESPECIALISTA ATIVO (GEM): ${gem.name} — ${gem.badge}
 ${gem.systemDirective}
@@ -636,6 +693,8 @@ export interface MaxConversation {
   cognitiveMode?: MaxCognitiveMode;
   /** Provedor de IA preferido para esta conversa (auto, openai/ChatGPT, gemini ou openrouter). */
   aiProvider?: MaxAiProvider;
+  /** Idioma da conversa e dos conteúdos gerados (ex: pt-BR, fr, es, ht, en, it, de). */
+  language?: string;
   /** Quando true (padrão), executa todas as ferramentas diretamente sem bloqueio. */
   autoApprove?: boolean;
   /** Motivo, quando status = "error". */
@@ -659,6 +718,7 @@ export interface MaxConversationSummary {
   status: MaxStatus;
   gemId?: MaxGemId;
   aiProvider?: MaxAiProvider;
+  language?: string;
 }
 
 export const MAX_INDEX_KEY = "max_conversations";
@@ -803,6 +863,8 @@ export function summarize(c: MaxConversation): MaxConversationSummary {
     updatedAt: c.updatedAt,
     status: c.status,
     ...(c.gemId ? { gemId: c.gemId } : {}),
+    ...(c.aiProvider ? { aiProvider: c.aiProvider } : {}),
+    ...(c.language ? { language: c.language } : {}),
   };
 }
 

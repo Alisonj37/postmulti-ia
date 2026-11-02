@@ -43,11 +43,12 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
   try {
-    const { messages, gemId, cognitiveMode, aiProvider } = (await request.json()) as {
+    const { messages, gemId, cognitiveMode, aiProvider, language } = (await request.json()) as {
       messages?: { role: string; content: string }[];
       gemId?: MaxGemId;
       cognitiveMode?: MaxCognitiveMode;
       aiProvider?: MaxAiProvider;
+      language?: string;
     };
     if (!messages || !Array.isArray(messages) || messages.length === 0) {
       return json({ error: "Mensagens são obrigatórias" }, 400);
@@ -114,6 +115,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       gemId || "brain",
       cognitiveMode || "auto",
       latestUserPrompt,
+      language,
     );
 
     const candidateModels =

@@ -5,6 +5,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/hooks/use-toast";
 import MarkdownSobDemanda from "@/components/MarkdownSobDemanda";
 import { useLocation, useNavigate } from "react-router-dom";
+import { useIdioma } from "@/contexts/IdiomaContext";
 import type { MaxAiProvider, MaxCognitiveMode } from "../../cf-shared/maxChat";
 
 interface Message {
@@ -14,6 +15,7 @@ interface Message {
 }
 
 export default function MaxFloatingChat() {
+  const { idioma } = useIdioma();
   const [open, setOpen] = useState(false);
   const [cognitiveMode, setCognitiveMode] = useState<MaxCognitiveMode>("auto");
   const [aiProvider, setAiProvider] = useState<MaxAiProvider>("auto");
@@ -61,6 +63,7 @@ export default function MaxFloatingChat() {
           gemId: "brain",
           cognitiveMode,
           aiProvider,
+          language: idioma,
         }),
       });
 
@@ -118,7 +121,7 @@ export default function MaxFloatingChat() {
     } finally {
       setIsLoading(false);
     }
-  }, [input, isLoading, messages, cognitiveMode, aiProvider]);
+  }, [input, isLoading, messages, cognitiveMode, aiProvider, idioma]);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {

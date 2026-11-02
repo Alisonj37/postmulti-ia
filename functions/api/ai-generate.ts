@@ -3,6 +3,7 @@
 // Suporta cache determinístico por prompt+modelo e telemetria de créditos/latência
 // do Content Studio em tempo real.
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
 import {
   CONTENT_STUDIO_METRICS_KEY,
   MAX_METRIC_EVENTS,
@@ -15,8 +16,12 @@ import {
 import { chatCompletionBody } from "../../cf-shared/openaiChat";
 import type { KVNamespace } from "../../cf-shared/kvStore";
 
-type Provider = "openai" | "openrouter";
-type Env = AcessoEnv;
+type Provider = "openai" | "openrouter" | "gemini";
+interface Env extends AcessoEnv {
+  GEMINI_API_KEY?: string;
+  OPENAI_API_KEY?: string;
+  OPENROUTER_API_KEY?: string;
+}
 
 interface StudioMetaPayload {
   stage?: ContentStudioStage;
@@ -32,6 +37,7 @@ interface StudioMetaPayload {
 const PROVIDERS: Record<Provider, { url: string; key: string }> = {
   openai: { url: "https://api.openai.com/v1/chat/completions", key: "openai" },
   openrouter: { url: "https://openrouter.ai/api/v1/chat/completions", key: "openrouter" },
+  gemini: { url: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", key: "gemini" },
 };
 const cors = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
@@ -120,7 +126,12 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   const startedAt = Date.now();
   try {
     const body = (await request.json()) as Record<string, unknown>;
-    const provider: Provider = body.provider === "openrouter" ? "openrouter" : "openai";
+    const provider: Provider =
+      body.provider === "openrouter"
+        ? "openrouter"
+        : body.provider === "gemini"
+          ? "gemini"
+          : "openai";
     const model = String(body.model || "").trim();
     const prompt = String(body.prompt || "").trim();
     if (!model || !prompt) return json({ error: "Modelo e prompt são obrigatórios" }, 400);
@@ -175,27 +186,63 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
 
     const raw = await kv?.get("api_keys");
     const keysMap = raw ? (JSON.parse(raw) as Record<string, string>) : {};
-    let key = String(keysMap[PROVIDERS[provider].key] || "").trim();
+    const herdarEnv = podeHerdarChaveDoDono(env, identidade);
+    const geminiKey = (keysMap.gemini || (herdarEnv ? env.GEMINI_API_KEY : "") || "").trim();
+    const openaiKey = (keysMap.openai || (herdarEnv ? env.OPENAI_API_KEY : "") || "").trim();
+    const openrouterKey = (keysMap.openrouter || (herdarEnv ? env.OPENROUTER_API_KEY : "") || "").trim();
+
+    const keyByProvider: Record<Provider, string> = {
+      gemini: geminiKey,
+      openai: openaiKey,
+      openrouter: openrouterKey,
+    };
+
+    let key = keyByProvider[provider];
     let targetUrl = PROVIDERS[provider].url;
-    let targetVendor: "openai" | "openrouter" | "gemini" = provider;
+    let targetVendor: Provider = provider;
     let targetModel = model;
 
     const isGoogleKey = (k: string) => k.startsWith("AIza") || k.startsWith("AQ.");
 
     if (targetVendor === "openai" && isGoogleKey(key)) {
-      key = keysMap.gemini?.trim() || key;
-      targetUrl = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+      key = geminiKey || key;
+      targetUrl = PROVIDERS.gemini.url;
       targetVendor = "gemini";
-      targetModel =
-        model.startsWith("gemini") && model !== "gemini-2.5-flash" ? model : "gemini-3.8-flash";
-    } else if (!key && keysMap.gemini?.trim()) {
-      key = keysMap.gemini.trim();
-      targetUrl = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+      targetModel = model.startsWith("gemini") ? model : "gemini-2.5-flash";
+    } else if (targetVendor === "gemini" && key) {
+      targetUrl = PROVIDERS.gemini.url;
+      targetModel = model.replace(/^google\//, "").startsWith("gemini")
+        ? model.replace(/^google\//, "")
+        : "gemini-2.5-flash";
+    } else if (!key && geminiKey) {
+      key = geminiKey;
+      targetUrl = PROVIDERS.gemini.url;
       targetVendor = "gemini";
-      targetModel =
-        model.startsWith("gemini") && model !== "gemini-2.5-flash" ? model : "gemini-3.8-flash";
+      targetModel = model.replace(/^google\//, "").startsWith("gemini")
+        ? model.replace(/^google\//, "")
+        : "gemini-2.5-flash";
+    } else if (!key && openaiKey && !isGoogleKey(openaiKey)) {
+      key = openaiKey;
+      targetUrl = PROVIDERS.openai.url;
+      targetVendor = "openai";
+      targetModel = model.startsWith("gpt-") ? model : "gpt-4o-mini";
+    } else if (!key && openrouterKey) {
+      key = openrouterKey;
+      targetUrl = PROVIDERS.openrouter.url;
+      targetVendor = "openrouter";
+      targetModel = model.includes("/") ? model : "openrouter/free";
     }
-    if (!key) return json({ error: "Chave " + provider + " não configurada." }, 400);
+
+    if (!key) {
+      return json(
+        {
+          error:
+            `Chave ${provider} não configurada. Adicione sua chave (${provider === "gemini" ? "Google Gemini" : provider === "openai" ? "OpenAI" : "OpenRouter"}) em Configurações → APIs de IA.`,
+        },
+        400,
+      );
+    }
+
     const headers: Record<string, string> = {
       authorization: "Bearer " + key,
       "content-type": "application/json",
@@ -235,8 +282,13 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
       });
       text = await response.text();
     }
-    if (!response.ok && targetVendor === "gemini" && response.status === 404) {
-      targetModel = targetModel === "gemini-3.8-flash" ? "gemini-flash-latest" : "gemini-3.8-flash";
+    if (
+      !response.ok &&
+      targetVendor === "openai" &&
+      (response.status === 404 || (response.status === 400 && /model_not_found|does not exist/i.test(text))) &&
+      targetModel !== "gpt-4o-mini"
+    ) {
+      targetModel = "gpt-4o-mini";
       response = await fetch(targetUrl, {
         method: "POST",
         headers,
@@ -250,6 +302,28 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
         ),
       });
       text = await response.text();
+    }
+    if (!response.ok && targetVendor === "gemini" && (response.status === 404 || response.status === 400)) {
+      const geminiFallbacks = ["gemini-2.5-flash", "gemini-flash-latest", "gemini-2.0-flash"].filter(
+        (m) => m !== targetModel,
+      );
+      for (const fallbackGeminiModel of geminiFallbacks) {
+        targetModel = fallbackGeminiModel;
+        response = await fetch(targetUrl, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(
+            chatCompletionBody(targetVendor, {
+              model: targetModel,
+              messages: [{ role: "user", content: prompt }],
+              maxTokens,
+              temperature,
+            }),
+          ),
+        });
+        text = await response.text();
+        if (response.ok) break;
+      }
     }
     if (!response.ok) {
       return json(

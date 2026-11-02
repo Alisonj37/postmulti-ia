@@ -29,8 +29,13 @@ export type { ChaveDeTexto };
 
 /** Os idiomas que o aplicativo fala. Acrescentar um é acrescentar uma linha. */
 export const IDIOMAS = [
-  { id: "pt-BR", nome: "Português", curto: "PT" },
-  { id: "en", nome: "English", curto: "EN" },
+  { id: "pt-BR", nome: "Português", curto: "PT", bandeira: "🇧🇷" },
+  { id: "fr", nome: "Français", curto: "FR", bandeira: "🇫🇷" },
+  { id: "es", nome: "Español", curto: "ES", bandeira: "🇪🇸" },
+  { id: "ht", nome: "Kreyòl Ayisyen", curto: "HT", bandeira: "🇭🇹" },
+  { id: "en", nome: "English", curto: "EN", bandeira: "🇺🇸" },
+  { id: "it", nome: "Italiano", curto: "IT", bandeira: "🇮🇹" },
+  { id: "de", nome: "Deutsch", curto: "DE", bandeira: "🇩🇪" },
 ] as const;
 
 export type Idioma = (typeof IDIOMAS)[number]["id"];
@@ -58,7 +63,7 @@ export const CHAVE_DO_IDIOMA = "pmia_idioma";
  */
 const DICIONARIOS: Partial<Record<Idioma, Dicionario>> = { "pt-BR": pt };
 
-const CARREGADORES: Record<Exclude<Idioma, "pt-BR">, () => Promise<Dicionario>> = {
+const CARREGADORES: Partial<Record<Exclude<Idioma, "pt-BR">, () => Promise<Dicionario>>> = {
   en: () => import("@/locales/en").then((m) => m.en),
 };
 
@@ -215,8 +220,13 @@ export const codigoDoDocumento = (idioma: Idioma): string => idioma;
  * ser acrescentar uma linha — do mesmo jeito que em IDIOMAS.
  */
 const COMO_ESCREVER: Record<Idioma, string> = {
-  "pt-BR": "Escreva todo o texto da resposta em português do Brasil.",
-  en: "Write all of the response text in English.",
+  "pt-BR": "Escreva todo o texto da resposta em português do Brasil claro, persuasivo e natural.",
+  fr: "Écrivez l'intégralité du texte en français naturel, fluide, percutant et engageant.",
+  es: "Escribe todo el texto en español natural, fluido, persuasivo y de alto impacto.",
+  ht: "Ekri tout tèks la nan Kreyòl Ayisyen natirèl, vivan ak klè selon fòmil ak òtograf ofisyèl la (pa melanje ak franse oswa anglè).",
+  en: "Write all of the response text in natural, idiomatic, high-converting English.",
+  it: "Scrivi tutto il testo in italiano naturale, fluido, accattivante e professionale.",
+  de: "Schreibe den gesamten Text auf natürlichem, flüssigem und professionellem Deutsch.",
 };
 
 export function instrucaoDeIdioma(idioma: Idioma): string {

@@ -407,6 +407,7 @@ async function askModel(
   messages: MaxMessage[],
   gemId?: MaxGemId,
   cognitiveMode?: MaxCognitiveMode,
+  language?: string,
 ): Promise<{ content: string; toolCalls: MaxToolCall[] }> {
   if (targets.length === 0 && !env.AI) {
     throw new Error("Nenhuma chave de IA configurada. Cadastre sua chave da OpenAI (ChatGPT), Google Gemini ou OpenRouter em Configurações.");
@@ -424,6 +425,7 @@ async function askModel(
     gemId || "brain",
     cognitiveMode || "auto",
     latestUserText,
+    language,
   );
   const corpo = {
     messages: [{ role: "system", content: systemPrompt }, ...toApiMessages(messages)],
@@ -676,6 +678,7 @@ async function runAgent(
         conversation.messages,
         conversation.gemId,
         conversation.cognitiveMode,
+        conversation.language,
       );
 
       conversation.messages.push({
@@ -879,6 +882,7 @@ export const onRequest = async (context: {
     cognitiveMode?: MaxCognitiveMode;
     aiProvider?: MaxAiProvider;
     autoApprove?: boolean;
+    language?: string;
   };
 
   // ── Parar a tarefa em andamento imediatamente.
@@ -945,6 +949,7 @@ export const onRequest = async (context: {
   if (body.gemId) conversation.gemId = body.gemId;
   if (body.cognitiveMode) conversation.cognitiveMode = body.cognitiveMode;
   if (body.aiProvider) conversation.aiProvider = body.aiProvider;
+  if (body.language) conversation.language = body.language;
   if (typeof body.autoApprove === "boolean") conversation.autoApprove = body.autoApprove;
   if (conversation.messages.length === 0) conversation.title = titleFrom(texto);
 

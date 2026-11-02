@@ -109,11 +109,20 @@ export function IdiomaProvider({ children }: { children: ReactNode }) {
 
   const definirIdioma = useCallback((novo: Idioma) => {
     guardarIdioma(novo);
-    // Já baixado: troca na hora, no mesmo clique. Ainda não: troca só depois
-    // do dicionário chegar — sem isto a tela piscaria em português por um
-    // instante antes de virar inglês.
-    if (idiomaCarregado(novo)) setIdioma(novo);
-    else void carregarIdioma(novo).then(() => setIdioma(novo));
+    try {
+      localStorage.setItem("pmia_post_language", novo);
+    } catch {
+      /* ignore */
+    }
+    // Já baixado ou sem arquivo de dicionário externo: troca na hora.
+    // Ainda não: troca assim que o dicionário chegar.
+    if (idiomaCarregado(novo)) {
+      setIdioma(novo);
+    } else {
+      void carregarIdioma(novo).then(() => setIdioma(novo));
+      // Se não houver carregador sob demanda, aplica imediatamente
+      if (!idiomaCarregado(novo)) setIdioma(novo);
+    }
   }, []);
 
   const valor = useMemo<EstadoDoIdioma>(

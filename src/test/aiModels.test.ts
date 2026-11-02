@@ -66,3 +66,25 @@ describe("openRouterIdFor", () => {
     expect(openRouterIdFor(DEFAULT_SERVER_MODEL)).not.toContain("auto");
   });
 });
+
+describe("AI_MODELS e POST_LANGUAGES (Criar Post)", () => {
+  it("expõe modelos diretos do Google Gemini além de OpenAI e OpenRouter", async () => {
+    const { AI_MODELS } = await import("../services/aiService");
+    const providers = new Set(AI_MODELS.map((m) => m.provider));
+    expect(providers.has("gemini")).toBe(true);
+    expect(providers.has("openai")).toBe(true);
+    expect(providers.has("openrouter")).toBe(true);
+    expect(AI_MODELS.some((m) => m.id === "gemini-2.5-flash" && m.provider === "gemini")).toBe(true);
+    expect(AI_MODELS.some((m) => m.id === "gemini-2.5-pro" && m.provider === "gemini")).toBe(true);
+  });
+
+  it("suporta Português BR, Francês, Espanhol, Crioulo Haitiano, Inglês, Italiano e Alemão", async () => {
+    const { POST_LANGUAGES, getPostLanguageOption } = await import("../services/aiService");
+    const codes = POST_LANGUAGES.map((l) => l.code);
+    expect(codes).toEqual(["pt-BR", "fr", "es", "ht", "en", "it", "de"]);
+    expect(getPostLanguageOption("ht").promptName).toContain("Kreyòl Ayisyen");
+    expect(getPostLanguageOption("fr").promptName).toContain("Français");
+    expect(getPostLanguageOption("es").promptName).toContain("Español");
+    expect(getPostLanguageOption("en").promptName).toContain("English");
+  });
+});
