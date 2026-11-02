@@ -1,9 +1,15 @@
-// Passo MANUAL para o perfil pessoal do Facebook, na tela Publicar Direto.
+// Passo MANUAL para o perfil pessoal do Facebook, na tela Publicar Direto
+// e na Criar Post.
 //
 // O que este card faz, em ordem:
 //   1. copia a legenda que já está no campo de conteúdo;
-//   2. abre cada mídia anexada, para baixar/anexar no Facebook;
-//   3. abre o Facebook, onde a própria pessoa cola, anexa e publica.
+//   2. BAIXA cada mídia para o dispositivo — sem isso, o vídeo não vai
+//      junto: abrir o Facebook só abre o feed, e o Facebook só anexa o
+//      que já está na galeria/downloads do celular;
+//   3. entrega a mídia ao compartilhamento do sistema (no celular, a
+//      folha onde aparece o app do Facebook), quando o navegador permite;
+//   4. abre o Facebook, onde a própria pessoa escolhe Feed, Reels ou
+//      Story e anexa o arquivo baixado.
 //
 // O que ele NÃO faz, de propósito: não chama a API da Meta, não usa token
 // e não publica sozinho. A API oficial só publica em Páginas; um botão
@@ -16,14 +22,16 @@
 // confirma nada no Facebook e some ao sair da página.
 
 import { useState } from "react";
-import { CheckCircle2, Copy, ExternalLink, Facebook, Info } from "lucide-react";
+import { CheckCircle2, Copy, Download, ExternalLink, Facebook, Info, Share2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import {
   copyManualShareText,
+  downloadManualShareMedia,
   manualShareHasContent,
   openFacebook,
+  shareManualShareMedia,
   type ManualShareMedia,
 } from "@/services/manualProfileShare";
 
@@ -41,6 +49,8 @@ export default function ManualProfileShare({ message, media, scheduledAt }: Manu
 
   const hasContent = manualShareHasContent(message, media);
   const hasText = message.trim().length > 0;
+  const [downloaded, setDownloaded] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
   const handleCopy = async () => {
     const ok = await copyManualShareText(message);
@@ -49,6 +59,32 @@ export default function ManualProfileShare({ message, media, scheduledAt }: Manu
       toast.success(t("direto.perfilManualCopiado"));
     } else {
       toast.error(t("direto.perfilManualCopiarFalha"));
+    }
+  };
+
+  const handleDownload = async () => {
+    setDownloading(true);
+    try {
+      const results = await Promise.all(media.map((item, i) => downloadManualShareMedia(item, i)));
+      if (results.every(Boolean)) {
+        setDownloaded(true);
+        toast.success(t("direto.perfilManualBaixado"));
+      } else {
+        toast.error(t("direto.perfilManualBaixarFalha"));
+      }
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const handleShare = async () => {
+    const result = await shareManualShareMedia(message, media);
+    if (result === "shared") {
+      toast.success(t("direto.perfilManualCompartilhado"));
+    } else if (result === "unsupported") {
+      toast.error(t("direto.perfilManualCompartilharNaoSuportado"));
+    } else if (result !== "cancelled") {
+      toast.error(t("direto.perfilManualCompartilharFalha"));
     }
   };
 
@@ -90,6 +126,10 @@ export default function ManualProfileShare({ message, media, scheduledAt }: Manu
             {media.length > 0 && (
               <li className="flex items-center gap-2 flex-wrap">
                 <span className="text-muted-foreground">2.</span>
+                <Button variant="outline" size="sm" className="gap-2" onClick={handleDownload} disabled={downloading}>
+                  <Download className="w-4 h-4" />
+                  {downloaded ? t("direto.perfilManualBaixado") : t("direto.perfilManualBaixarMidia")}
+                </Button>
                 {media.map((item, i) => (
                   <a
                     key={`${item.url}-${i}`}
@@ -105,8 +145,19 @@ export default function ManualProfileShare({ message, media, scheduledAt }: Manu
               </li>
             )}
 
+            {media.length > 0 && (
+              <li className="flex items-center gap-2 flex-wrap">
+                <span className="text-muted-foreground">3.</span>
+                <Button variant="outline" size="sm" className="gap-2" onClick={handleShare}>
+                  <Share2 className="w-4 h-4" />
+                  {t("direto.perfilManualCompartilhar")}
+                </Button>
+                <span className="text-xs text-muted-foreground">{t("direto.perfilManualCompartilharTexto")}</span>
+              </li>
+            )}
+
             <li className="flex items-center gap-2 flex-wrap">
-              <span className="text-muted-foreground">{media.length > 0 ? "3." : "2."}</span>
+              <span className="text-muted-foreground">{media.length > 0 ? "4." : "2."}</span>
               <Button variant="outline" size="sm" className="gap-2" onClick={handleOpenFacebook}>
                 <Facebook className="w-4 h-4" />
                 {t("direto.perfilManualAbrirFacebook")}
