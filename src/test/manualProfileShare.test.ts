@@ -61,9 +61,57 @@ describe("downloadManualShareMedia", () => {
     expect(open).toHaveBeenCalledWith("https://exemplo.com/video.mp4", "_blank", "noopener,noreferrer");
     vi.unstubAllGlobals();
   });
+
+  it("arquivo local baixa direto do File, sem fetch e sem abrir blob morto", async () => {
+    const open = vi.fn();
+    vi.stubGlobal("window", { open });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    // jsdom não tem URL.createObjectURL; no navegador real, tem.
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = () => "blob:mock";
+    URL.revokeObjectURL = () => {};
+    const file = new File(["video"], "meu-video.mp4", { type: "video/mp4" });
+    await expect(
+      downloadManualShareMedia({ url: "blob:https://exemplo.com/antigo", type: "video", file }, 0),
+    ).resolves.toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(open).not.toHaveBeenCalled();
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+    vi.unstubAllGlobals();
+  });
+
+  it("blob morto remoto não abre aba de erro", async () => {
+    const open = vi.fn();
+    vi.stubGlobal("window", { open });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("blob morto")));
+    await expect(
+      downloadManualShareMedia({ url: "blob:https://exemplo.com/antigo", type: "video" }, 0),
+    ).resolves.toBe(false);
+    expect(open).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
 });
 
 describe("shareManualShareMedia", () => {
+  it("arquivo local vai direto, sem fetch", async () => {
+    const share = vi.fn().mockResolvedValue(undefined);
+    const nav = navigator as Navigator & { share?: unknown; canShare?: (d: unknown) => boolean };
+    const originalShare = nav.share;
+    const originalCanShare = nav.canShare;
+    nav.share = share as Navigator["share"];
+    nav.canShare = () => true;
+    const file = new File(["video"], "meu-video.mp4", { type: "video/mp4" });
+    await expect(
+      shareManualShareMedia("", [{ url: "blob:https://exemplo.com/antigo", type: "video", file }]),
+    ).resolves.toBe("shared");
+    expect(share).toHaveBeenCalledWith(expect.objectContaining({ files: [file] }));
+    if (originalShare) nav.share = originalShare;
+    if (originalCanShare) nav.canShare = originalCanShare;
+  });
+
   it("sem navigator.share, é não suportado", async () => {
     const nav = navigator as Navigator & { share?: unknown };
     const original = nav.share;
