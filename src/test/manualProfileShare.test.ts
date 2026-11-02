@@ -67,7 +67,6 @@ describe("shareManualShareMedia", () => {
   it("sem navigator.share, é não suportado", async () => {
     const nav = navigator as Navigator & { share?: unknown };
     const original = nav.share;
-    // @ts-expect-error removendo share para o teste
     delete nav.share;
     await expect(shareManualShareMedia("oi", [])).resolves.toBe("unsupported");
     if (original) nav.share = original as Navigator["share"];
