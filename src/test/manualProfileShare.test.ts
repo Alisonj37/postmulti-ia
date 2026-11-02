@@ -2,8 +2,11 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   FACEBOOK_URL,
   copyManualShareText,
+  downloadManualShareMedia,
   manualShareHasContent,
+  mediaFileName,
   openFacebook,
+  shareManualShareMedia,
 } from "../services/manualProfileShare";
 
 afterEach(() => {
@@ -33,6 +36,41 @@ describe("openFacebook", () => {
     openFacebook();
     expect(open).toHaveBeenCalledWith(FACEBOOK_URL, "_blank", "noopener,noreferrer");
     vi.unstubAllGlobals();
+  });
+});
+
+describe("mediaFileName", () => {
+  it("usa o nome da URL quando ela tem extensão", () => {
+    expect(mediaFileName("https://exemplo.com/video.mp4?x=1", "video", 0)).toBe("video.mp4");
+  });
+
+  it("usa nome genérico para blob URL", () => {
+    expect(mediaFileName("blob:https://exemplo.com/abc", "video", 1)).toBe("video-2.mp4");
+    expect(mediaFileName("blob:https://exemplo.com/abc", "image", 0)).toBe("midia-1.jpg");
+  });
+});
+
+describe("downloadManualShareMedia", () => {
+  it("sem blob, abre o link e devolve false", async () => {
+    const open = vi.fn();
+    vi.stubGlobal("window", { open });
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("CORS")));
+    await expect(
+      downloadManualShareMedia({ url: "https://exemplo.com/video.mp4", type: "video" }, 0),
+    ).resolves.toBe(false);
+    expect(open).toHaveBeenCalledWith("https://exemplo.com/video.mp4", "_blank", "noopener,noreferrer");
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("shareManualShareMedia", () => {
+  it("sem navigator.share, é não suportado", async () => {
+    const nav = navigator as Navigator & { share?: unknown };
+    const original = nav.share;
+    // @ts-expect-error removendo share para o teste
+    delete nav.share;
+    await expect(shareManualShareMedia("oi", [])).resolves.toBe("unsupported");
+    if (original) nav.share = original as Navigator["share"];
   });
 });
 
