@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import { useLocation } from "react-router-dom";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import { Sparkles, Send, Clock, CalendarIcon, Loader2, AlertTriangle, FileText, Link2, Wand2, X, ChevronDown, ShieldAlert, Languages } from "lucide-react";
@@ -42,6 +42,7 @@ import { firstBlocker, hasBlockers, runComposePreflight } from "../../cf-shared/
 import ImageGeneratorPanel from "@/components/ImageGeneratorPanel";
 import CarouselBuilder, { type CarouselSlide } from "@/components/CarouselBuilder";
 import KieAiComposeSection from "@/components/KieAiComposeSection";
+import ManualProfileShare from "@/components/ManualProfileShare";
 import PlatformPicker from "@/components/PlatformPicker";
 import DirectAccountSelector from "@/components/DirectAccountSelector";
 import {
@@ -113,6 +114,28 @@ export default function Compose() {
   const [directResults, setDirectResults] = useState<DirectResultRow[] | null>(null);
   const hashtagTimeout = useRef<ReturnType<typeof setTimeout>>();
   const { history, addEntry, removeEntry, clearHistory } = useAiHistory();
+
+  // Mídia para o compartilhamento manual no perfil pessoal: as imagens
+  // hospedadas, as do carrossel e, se houver um arquivo local ainda não
+  // enviado, ele próprio (via blob URL válida nesta aba, para abrir/baixar
+  // no passo manual). Sem mídia hospedada nem arquivo, o card mostra o
+  // estado vazio, como no Publicar Direto.
+  const manualMedia = useMemo(() => {
+    const seen = new Set<string>();
+    const out: { url: string; type: "image" | "video" }[] = [];
+    const push = (url: string) => {
+      if (!url || seen.has(url)) return;
+      seen.add(url);
+      out.push({ url, type: looksLikeVideoUrl(url) ? "video" : "image" });
+    };
+    images.forEach(push);
+    carouselImageUrls.forEach(push);
+    if (imageFile) {
+      const blobUrl = URL.createObjectURL(imageFile);
+      out.push({ url: blobUrl, type: imageFile.type.startsWith("video") ? "video" : "image" });
+    }
+    return out;
+  }, [images, carouselImageUrls, imageFile]);
 
   // Prefill with content (and optionally ready-to-publish images — including
   // any carousel slides rendered there) brought over from the Central de
@@ -1345,6 +1368,15 @@ export default function Compose() {
               {publishing && publishStatus ? publishStatus : t("compose.agendar")}
             </Button>
           </div>
+
+          {/* Perfil pessoal (manual): o mesmo card do Publicar Direto, aqui
+              na tela Criar Post, onde o post de fato é criado — e não só
+              escondido numa tela secundária. */}
+          <ManualProfileShare
+            message={content}
+            media={manualMedia}
+            scheduledAt={scheduleDate ? scheduleDate.toISOString() : undefined}
+          />
         </div>
 
         <div className="space-y-4">
