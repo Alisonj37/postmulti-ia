@@ -6,6 +6,7 @@ import CarouselTemplateGallery from "@/components/CarouselTemplateGallery";
 import { DESIGN_THEMES } from "../../cf-shared/carouselDesign";
 
 const mocks = vi.hoisted(() => ({ publish: vi.fn(), createPost: vi.fn(), accounts: [] as { _id: string; platform: string }[] }));
+vi.mock("@/components/ManualProfileShare", () => ({ default: ({ media }: { media: { url: string }[] }) => <output data-testid="manual-media">{media.map((m) => m.url).join(",")}</output> }));
 vi.mock("@/components/ModelSelector", () => ({ default: () => null, getStoredModel: () => "test" }));
 vi.mock("@/components/AccountSelector", () => ({ default: ({ onChange }: { onChange: (ids: string[]) => void }) => <button onClick={() => onChange(["ig1"])}>Conta Zernio</button> }));
 vi.mock("@/components/DirectAccountSelector", () => ({ default: ({ onSelectedChange }: { onSelectedChange: (ids: string[]) => void }) => <button onClick={() => onSelectedChange(["meta:1"])}>Conta direta</button> }));
@@ -50,7 +51,10 @@ describe("carrossel no Criar Post", { timeout: 30000 }, () => {
     openCompose();
     openStudio();
     fireEvent.change(screen.getByLabelText("Tema do carrossel"), { target: { value: "Meu projeto" } });
+    fireEvent.click(screen.getByText("Simular slides prontos"));
+    expect(screen.getByTestId("manual-media")).toHaveTextContent("https://cdn.test/cover.png,https://cdn.test/cta.png");
     fireEvent.click(screen.getByRole("button", { name: /Post ou vídeo/ }));
+    expect(screen.getByTestId("manual-media")).toBeEmptyDOMElement();
     expect(screen.getByLabelText("Tema do carrossel")).not.toBeVisible();
     openStudio();
     expect(screen.getByLabelText("Tema do carrossel")).toHaveValue("Meu projeto");

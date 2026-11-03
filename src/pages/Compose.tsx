@@ -116,32 +116,6 @@ export default function Compose() {
   const hashtagTimeout = useRef<ReturnType<typeof setTimeout>>();
   const { history, addEntry, removeEntry, clearHistory } = useAiHistory();
 
-  // Mídia para o compartilhamento manual no perfil pessoal: as imagens
-  // hospedadas e as do carrossel, mais o arquivo local ORIGINAL quando
-  // houver. NUNCA um link blob: o vídeo do aparelho chega ao `images`
-  // como blob de prévia, que morre (revogado / aba nova) e abria a página
-  // "Não foi possível acessar seu arquivo". Por isso os blobs são
-  // filtrados aqui e o File é passado direto — baixar e compartilhar
-  // usam o File, não o link.
-  const manualMedia = useMemo(() => {
-    const seen = new Set<string>();
-    const out: { url: string; type: "image" | "video"; file?: File }[] = [];
-    const push = (url: string) => {
-      if (!url || url.startsWith("blob:") || seen.has(url)) return;
-      seen.add(url);
-      out.push({ url, type: looksLikeVideoUrl(url) ? "video" : "image" });
-    };
-    images.forEach(push);
-    carouselImageUrls.forEach(push);
-    if (imageFile) {
-      out.push({
-        url: imageFile.name,
-        type: imageFile.type.startsWith("video") ? "video" : "image",
-        file: imageFile,
-      });
-    }
-    return out;
-  }, [images, carouselImageUrls, imageFile]);
 
   // Prefill with content (and optionally ready-to-publish images — including
   // any carousel slides rendered there) brought over from the Central de
@@ -225,6 +199,32 @@ export default function Compose() {
       .map((p) => [p, p === "instagram" ? "ig-carousel" : "fb-carousel"])),
   } : basePostTypes;
   const isCarousel = carouselMode || isCarouselPost(postTypes);
+  // Mídia para o compartilhamento manual no perfil pessoal: as imagens
+  // hospedadas e as do carrossel, mais o arquivo local ORIGINAL quando
+  // houver. NUNCA um link blob: o vídeo do aparelho chega ao `images`
+  // como blob de prévia, que morre (revogado / aba nova) e abria a página
+  // "Não foi possível acessar seu arquivo". Por isso os blobs são
+  // filtrados aqui e o File é passado direto — baixar e compartilhar
+  // usam o File, não o link.
+  const manualMedia = useMemo(() => {
+    const seen = new Set<string>();
+    const out: { url: string; type: "image" | "video"; file?: File }[] = [];
+    const push = (url: string) => {
+      if (!url || url.startsWith("blob:") || seen.has(url)) return;
+      seen.add(url);
+      out.push({ url, type: looksLikeVideoUrl(url) ? "video" : "image" });
+    };
+    (isCarousel ? carouselImageUrls : images).forEach(push);
+    if (imageFile && !isCarousel) {
+      out.push({
+        url: imageFile.name,
+        type: imageFile.type.startsWith("video") ? "video" : "image",
+        file: imageFile,
+      });
+    }
+    return out;
+  }, [images, carouselImageUrls, imageFile, isCarousel]);
+
   const selectCreationMode = (carousel: boolean) => {
     setCarouselMode(carousel);
     if (carousel) {
@@ -768,7 +768,7 @@ export default function Compose() {
       }
 
       if (batches.length === 0) {
-        if (isCarousel) { setCarouselSlides([]); setCarouselImageUrls([]); setCarouselOpened(false); setCarouselMode(false); }
+        if (isCarousel) { setCarouselSlides([]); setCarouselImageUrls([]); setCarouselOpened(false); selectCreationMode(false); }
         setContent("");
         setImages([]);
         setImageFile(null);
@@ -782,7 +782,7 @@ export default function Compose() {
         setCarouselSlides([]);
         setCarouselImageUrls([]);
         setCarouselOpened(false);
-        setCarouselMode(false);
+        selectCreationMode(false);
       } else if (isStory) {
         toast.success(t("compose.toast.storyOk"));
       } else {
