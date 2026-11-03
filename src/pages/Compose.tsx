@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useLocation } from "react-router-dom";
 import { useIdioma } from "@/contexts/IdiomaContext";
-import { Sparkles, Send, Clock, CalendarIcon, Loader2, AlertTriangle, FileText, Link2, Wand2, X, ChevronDown, ShieldAlert, Languages } from "lucide-react";
+import { Sparkles, Send, Clock, CalendarIcon, Loader2, AlertTriangle, FileText, Link2, Wand2, X, ChevronDown, ShieldAlert, Languages, Layers } from "lucide-react";
 import { format } from "date-fns";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -69,8 +69,11 @@ export default function Compose() {
   const { t, idioma, definirIdioma } = useIdioma();
   const [content, setContent] = useState("");
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
-  const [postTypes, setPostTypes] = useState<Record<string, string>>({});
+  const [basePostTypes, setPostTypes] = useState<Record<string, string>>({});
   const [manualTypePlatforms, setManualTypePlatforms] = useState<string[]>([]);
+  const [carouselMode, setCarouselMode] = useState(false);
+  const [carouselOpened, setCarouselOpened] = useState(false);
+  const carouselRef = useRef<HTMLDivElement>(null);
   const [showTypePicker, setShowTypePicker] = useState(false);
   const [videoDuration, setVideoDuration] = useState<number | null>(null);
   const [manualPlatforms, setManualPlatforms] = useState<string[]>([]);
@@ -214,6 +217,26 @@ export default function Compose() {
   const activePlatformKeys =
     accounts.length === 0 ? Array.from(new Set(manualPlatforms)) : Array.from(new Set(accountPlatformKeys));
 
+  // The studio is available before connecting an account. Only supported
+  // feed formats are overridden; video-only destinations retain their checks.
+  const postTypes = carouselMode ? {
+    ...basePostTypes,
+    ...Object.fromEntries(activePlatformKeys.filter((p) => p === "instagram" || p === "facebook")
+      .map((p) => [p, p === "instagram" ? "ig-carousel" : "fb-carousel"])),
+  } : basePostTypes;
+  const isCarousel = carouselMode || isCarouselPost(postTypes);
+  const selectCreationMode = (carousel: boolean) => {
+    setCarouselMode(carousel);
+    if (carousel) {
+      setCarouselOpened(true);
+      requestAnimationFrame(() => carouselRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+    } else {
+      setPostTypes((previous) => Object.fromEntries(Object.entries(previous).map(([platform, type]) =>
+        [platform, type === "ig-carousel" ? "ig-feed" : type === "fb-carousel" ? "fb-feed" : type],
+      )));
+    }
+  };
+
   const isVideoRequired = hasVideoRequirement(activePlatformKeys, postTypes);
   const isStory = hasStoryType(activePlatformKeys, postTypes);
   const charLimit = getCharLimit(activePlatformKeys, postTypes);
@@ -286,6 +309,8 @@ export default function Compose() {
   }, [JSON.stringify(inference.types), JSON.stringify(manualTypePlatforms)]);
 
   const chooseType = (platform: string, typeId: string) => {
+    if (platform === "instagram" || platform === "facebook") setCarouselMode(typeId.endsWith("-carousel"));
+    if (typeId.endsWith("-carousel")) setCarouselOpened(true);
     setPostTypes((prev) => ({ ...prev, [platform]: typeId }));
     setManualTypePlatforms((prev) => (prev.includes(platform) ? prev : [...prev, platform]));
   };
@@ -489,10 +514,10 @@ export default function Compose() {
     // direto era barrado com "nenhum perfil selecionado".
     accountCount: selectedAccountIds.length + directSelected.length,
     channelTexts: preflightChannelTexts,
-    mediaKind,
+    mediaKind: isCarousel ? (carouselImageUrls.length > 0 ? "images" as const : "none" as const) : mediaKind,
     platformNames: selectedPlatformNames,
-    requiresVideo: isVideoRequired,
-    isCarousel: isCarouselPost(postTypes),
+    requiresVideo: isVideoRequired || (isCarousel && directSelected.some((key) => key.startsWith("youtube:"))),
+    isCarousel,
     carouselSlideCount: carouselImageUrls.length,
     hashtagCount: hashtags.length,
     scheduledAt: scheduledDateTime,
@@ -520,8 +545,6 @@ export default function Compose() {
       toast.error(blocker);
       return;
     }
-
-    const isCarousel = isCarouselPost(postTypes);
 
     let scheduledAt: string | undefined;
     if (schedule) {
@@ -658,7 +681,9 @@ export default function Compose() {
       let falhouDireto = 0;
       const directTask = (async () => {
         if (directSelected.length === 0) return;
-        const midiaDireta = sharedUrl
+        const midiaDireta = isCarousel
+          ? carouselImageUrls.map((url) => ({ url: cleanExternalMediaUrl(url), type: "image" as const }))
+          : sharedUrl
           ? [{ url: cleanExternalMediaUrl(sharedUrl), type: (sharedType || (looksLikeVideoUrl(sharedUrl) ? "video" : "image")) as "image" | "video" }]
           : remoteImages.map((u) => ({ url: cleanExternalMediaUrl(u), type: (mediaIsVideo || looksLikeVideoUrl(u) ? "video" : "image") as "image" | "video" }));
 
@@ -743,6 +768,7 @@ export default function Compose() {
       }
 
       if (batches.length === 0) {
+        if (isCarousel) { setCarouselSlides([]); setCarouselImageUrls([]); setCarouselOpened(false); setCarouselMode(false); }
         setContent("");
         setImages([]);
         setImageFile(null);
@@ -755,6 +781,8 @@ export default function Compose() {
         toast.success(t("compose.toast.carrosselOk"));
         setCarouselSlides([]);
         setCarouselImageUrls([]);
+        setCarouselOpened(false);
+        setCarouselMode(false);
       } else if (isStory) {
         toast.success(t("compose.toast.storyOk"));
       } else {
@@ -784,7 +812,17 @@ export default function Compose() {
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Editor */}
-        <div className="lg:col-span-2 space-y-4">
+        <div className="lg:col-span-2 min-w-0 space-y-4">
+          <section className="glass rounded-xl p-5 space-y-3" aria-label={t("compose.creation.title")}>
+            <h2 className="font-semibold">{t("compose.creation.title")}</h2>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {[false, true].map((carousel) => <button key={String(carousel)} type="button" disabled={publishing} aria-pressed={isCarousel === carousel} aria-controls={carousel ? "professional-carousel" : undefined} onClick={() => selectCreationMode(carousel)} className={cn("rounded-xl border-2 p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", isCarousel === carousel ? "border-primary bg-primary/10" : "border-border hover:border-primary/50")}>
+                {carousel ? <Layers className="h-5 w-5 mb-2 text-primary" /> : <FileText className="h-5 w-5 mb-2 text-primary" />}
+                <span className="block font-semibold">{t(carousel ? "compose.creation.carousel" : "compose.creation.post")}</span>
+                <span className="block text-xs text-muted-foreground mt-1">{t(carousel ? "compose.creation.carouselHelp" : "compose.creation.postHelp")}</span>
+              </button>)}
+            </div>
+          </section>
           {/* Perfis / Contas */}
           <div className="glass rounded-xl p-5">
             <h2 className="font-semibold text-foreground mb-3">{t("compose.perfis")}</h2>
@@ -1235,15 +1273,15 @@ export default function Compose() {
           />
 
           {/* Carousel Builder */}
-          {isCarouselPost(postTypes) && (
-            <div className="glass rounded-xl p-5 space-y-3">
-              <h2 className="font-semibold text-foreground">{t("compose.carrossel.titulo")}</h2>
+          {(carouselOpened || isCarousel) && (
+            <div id="professional-carousel" ref={carouselRef} hidden={!isCarousel} className="glass rounded-xl p-5 space-y-3 scroll-mt-6">
+              <h2 className="font-semibold text-foreground">{t("compose.creation.carousel")}</h2>
               <CarouselBuilder
                 content={content}
                 modelId={modelId}
                 onSlidesReady={setCarouselSlides}
                 onImageUrlsChange={setCarouselImageUrls}
-                uploadedImages={images}
+                uploadedImages={images.filter((url) => !looksLikeVideoUrl(url))}
               />
             </div>
           )}

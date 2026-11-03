@@ -1,8 +1,9 @@
 import { useState, useCallback, useEffect, useMemo } from "react";
 import {
-  Loader2, RefreshCw, Palette, Type, Hash, ImagePlus, Wand2,
+  Loader2, RefreshCw, Type, Hash, ImagePlus, Wand2,
   ChevronLeft, ChevronRight, GripVertical, Trash2, Plus, X, Images, Sparkles, ScanSearch
 } from "lucide-react";
+import CarouselTemplateGallery from "@/components/CarouselTemplateGallery";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -14,7 +15,6 @@ import { useIdioma } from "@/contexts/IdiomaContext";
 import { Destacado } from "@/components/Destacado";
 import { formatarNumero, instrucaoDeIdioma } from "@/lib/i18n";
 import {
-  CAROUSEL_TEMPLATES,
   getCarouselTemplate,
   type CarouselTemplate,
   type SlideRenderOptions,
@@ -39,7 +39,7 @@ import {
 import type { TemplateInspection } from "../../cf-shared/markupgoInspect";
 import { DESIGN_THEMES, buildDesignSlide, getDesignTheme } from "../../cf-shared/carouselDesign";
 import { temaDaMarca, type KitDeMarca } from "../../cf-shared/kitDeMarca";
-import { HIGHLIGHT_THEMES, buildHighlightSlide, getHighlightTheme, splitTakeaway } from "../../cf-shared/carouselHighlight";
+import { buildHighlightSlide, getHighlightTheme, splitTakeaway } from "../../cf-shared/carouselHighlight";
 import { SLIDE_FORMATS, getSlideFormat, buildFormatWrapper } from "../../cf-shared/carouselFormats";
 
 export interface CarouselSlide {
@@ -695,161 +695,8 @@ Responda APENAS o JSON array, sem markdown, sem explicações.`;
 
       {/* ─── STEP 1: Template selector ─── */}
       <div>
-        <h3 className="text-sm font-semibold text-foreground mb-1 flex items-center gap-2">
-          <Palette className="w-4 h-4 text-primary" />
-          Design do Carrossel
-        </h3>
-        <p className="text-xs text-muted-foreground mb-3">
-          {t("carrossel.designDescricao")}
-        </p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {temasVisiveis.map((th) => {
-            const id = `${DESIGN_PREFIX}${th.id}`;
-            const active = templateId === id;
-            return (
-              <button
-                key={th.id}
-                onClick={() => setTemplateId(id)}
-                className={cn(
-                  "relative rounded-xl p-4 border-2 text-left transition-all",
-                  active ? "border-primary bg-primary/10" : "border-border bg-accent/20 hover:border-primary/40"
-                )}
-              >
-                <div
-                  className="w-full h-16 rounded-lg mb-3 flex items-center gap-2 px-3 overflow-hidden"
-                  style={{ background: th.bg, border: `1px solid ${th.rule}` }}
-                >
-                  <span style={{ color: th.accent, fontSize: 18 }}>{th.emoji}</span>
-                  <span
-                    className="text-sm font-black uppercase tracking-tight truncate"
-                    style={{ color: th.ink, fontFamily: "var(--font-display)" }}
-                  >
-                    {t("hf.titulo")}
-                  </span>
-                  <span className="ml-auto w-8 h-1 rounded-full shrink-0" style={{ background: th.accent }} />
-                </div>
-                <p className="text-sm font-semibold text-foreground">{th.name}</p>
-                <p className="text-xs text-muted-foreground mt-0.5">{th.description}</p>
-                {active && (
-                  <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-primary flex items-center justify-center">
-                    <span className="text-primary-foreground text-xs">✓</span>
-                  </div>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        <p className="text-xs text-muted-foreground mt-5 mb-2 font-medium text-foreground">
-          {t("carrossel.didatico")}
-        </p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {HIGHLIGHT_THEMES.map((th) => {
-            const id = `${HIGHLIGHT_PREFIX}${th.id}`;
-            const active = templateId === id;
-            return (
-              <button
-                key={th.id}
-                onClick={() => setTemplateId(id)}
-                className={cn(
-                  "relative rounded-xl p-4 border-2 text-left transition-all",
-                  active ? "border-primary bg-primary/10" : "border-border bg-accent/20 hover:border-primary/40"
-                )}
-              >
-                <div className="w-full h-16 rounded-lg mb-3 flex overflow-hidden">
-                  <div className="w-1/2 flex items-center px-2.5" style={{ background: th.deep }}>
-                    <span className="text-[11px] font-black uppercase leading-tight" style={{ color: "#fff" }}>
-                      Como <span style={{ color: th.accent }}>fazer</span>
-                    </span>
-                  </div>
-                  <div className="w-1/2 flex items-center justify-center gap-1.5" style={{ background: th.light }}>
-                    <span className="w-6 h-6 rounded-full" style={{ background: th.deep }} />
-                    <span className="w-9 h-2 rounded" style={{ background: th.accent }} />
-                  </div>
-                </div>
-                <p className="text-sm font-semibold text-foreground">{th.name}</p>
-                <p className="text-xs text-muted-foreground mt-0.5">{th.description}</p>
-                {active && (
-                  <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-primary flex items-center justify-center">
-                    <span className="text-primary-foreground text-xs">✓</span>
-                  </div>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        {usingHighlight && (
-          <p className="mt-2 text-xs text-muted-foreground">
-            <Destacado texto={t("carrossel.didaticoDescricao")} />
-          </p>
-        )}
-
-        <details className="mt-4 group">
-          <summary className="text-xs text-muted-foreground cursor-pointer select-none hover:text-foreground">
-            {t("carrossel.outrosModos")}
-          </summary>
-          <div className="grid grid-cols-2 gap-3 mt-3">
-          {CAROUSEL_TEMPLATES.map((modelo) => (
-            <button
-              key={modelo.id}
-              onClick={() => setTemplateId(modelo.id)}
-              className={cn(
-                "relative rounded-xl p-4 border-2 text-left transition-all",
-                templateId === modelo.id
-                  ? "border-primary bg-primary/10"
-                  : "border-border bg-accent/20 hover:border-primary/40"
-              )}
-            >
-              {/* Mini preview */}
-              <div
-                className="w-full h-16 rounded-lg mb-3 flex items-center justify-center overflow-hidden"
-                style={{ background: modelo.previewColors.bg }}
-              >
-                <span className="text-2xl">{modelo.emoji}</span>
-                <span
-                  className="text-xs font-bold ml-2"
-                  style={{ color: modelo.previewColors.text }}
-                >
-                  {t("hf.titulo")}
-                </span>
-              </div>
-              <p className="text-sm font-semibold text-foreground">{modelo.name}</p>
-              <p className="text-xs text-muted-foreground mt-0.5">{modelo.description}</p>
-              {templateId === modelo.id && (
-                <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-primary flex items-center justify-center">
-                  <span className="text-primary-foreground text-xs">✓</span>
-                </div>
-              )}
-            </button>
-          ))}
-
-          {/* Templates hospedados na conta MarkupGo do usuário. */}
-          <button
-            onClick={() => setTemplateId(MARKUPGO_ENGINE_ID)}
-            className={cn(
-              "relative rounded-xl p-4 border-2 text-left transition-all col-span-2",
-              usingMarkupGo
-                ? "border-primary bg-primary/10"
-                : "border-border bg-accent/20 hover:border-primary/40"
-            )}
-          >
-            <div className="w-full h-16 rounded-lg mb-3 flex items-center justify-center gap-2 overflow-hidden bg-gradient-to-r from-primary/20 via-secondary/20 to-primary/20">
-              <span className="text-2xl">🎨</span>
-              <span className="text-xs font-bold text-foreground">{t("carrossel.capaConteudoCta")}</span>
-            </div>
-            <p className="text-sm font-semibold text-foreground">{t("carrossel.meusTemplates")}</p>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              {t("carrossel.meusTemplatesDescricao")}
-            </p>
-            {usingMarkupGo && (
-              <div className="absolute top-2 right-2 w-5 h-5 rounded-full bg-primary flex items-center justify-center">
-                <span className="text-primary-foreground text-xs">✓</span>
-              </div>
-            )}
-          </button>
-          </div>
-        </details>
+        <CarouselTemplateGallery value={templateId} onChange={setTemplateId} themes={temasVisiveis} accentColor={accentColor} disabled={generating || regeneratingIdx !== null} />
+        {usingHighlight && <p className="mt-2 text-xs text-muted-foreground"><Destacado texto={t("carrossel.didaticoDescricao")} /></p>}
 
         {usingMarkupGo && (
           <div className="mt-2 space-y-2">
