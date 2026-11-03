@@ -42,6 +42,8 @@ import PlatformIcon from "@/components/PlatformIcon";
 import { fetchAccounts, createPost, type ZernioAccount } from "@/services/lateService";
 import { apiFetch } from "@/lib/apiClient";
 import { invokeEdgeFunction } from "@/services/edgeFunctionDebug";
+import { notifyProviderErrorIfQuotaRelated } from "@/services/aiService";
+import { useIdioma } from "@/contexts/IdiomaContext";
 import { uploadFile, toDirectUrl } from "@/services/cloudinaryService";
 import { CapCutTimeline } from "@/components/video-editor/CapCutTimeline";
 import { VideoStudioOnboarding } from "@/components/video-editor/VideoStudioOnboarding";
@@ -107,6 +109,7 @@ function parseStepProgress(step: string): { index: number; total: number } | nul
 }
 
 export default function VideoEditorPro() {
+  const { idioma } = useIdioma();
   const inputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const videoBoxRef = useRef<HTMLDivElement>(null);
@@ -335,11 +338,18 @@ export default function VideoEditorPro() {
     }
     setPlanning(true);
     try {
-      const { data, error } = await invokeEdgeFunction<{ operations?: Record<string, unknown>[]; notes?: string; error?: string }>(
-        "video-edit-plan",
-        { description },
-      );
-      if (error || !data?.operations) throw new Error(data?.error || "Não consegui interpretar o pedido de edição");
+      const { data, error } = await invokeEdgeFunction<{
+        operations?: Record<string, unknown>[];
+        notes?: string;
+        error?: string;
+        code?: string;
+        provider?: "gemini" | "openai" | "openrouter";
+      }>("video-edit-plan", { description, language: idioma });
+      if (error || !data?.operations) {
+        const errMsg = data?.error || "Não consegui interpretar o pedido de edição";
+        notifyProviderErrorIfQuotaRelated(errMsg, data?.provider || "gemini");
+        throw new Error(errMsg);
+      }
 
       let addedChips = 0;
       for (const op of data.operations) {
@@ -377,7 +387,9 @@ export default function VideoEditorPro() {
       if (data.notes) toast.message("Aviso da IA", { description: data.notes, duration: 10000 });
       toast.success(`${addedChips} operações adicionadas pela IA! Revise na timeline.`);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Erro ao interpretar o pedido", { duration: 9000 });
+      const msg = err instanceof Error ? err.message : "Erro ao interpretar o pedido";
+      notifyProviderErrorIfQuotaRelated(msg, "gemini");
+      toast.error(msg, { duration: 9000 });
     } finally {
       setPlanning(false);
     }

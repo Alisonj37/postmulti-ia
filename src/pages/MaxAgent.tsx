@@ -38,6 +38,7 @@ import { toast } from "@/hooks/use-toast";
 import { apiFetch } from "@/lib/apiClient";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import SeletorDeIdioma from "@/components/SeletorDeIdioma";
+import { notifyProviderErrorIfQuotaRelated } from "@/services/aiService";
 import ReactMarkdown from "react-markdown";
 import {
   MAX_GEMS,
@@ -481,16 +482,17 @@ export default function MaxAgent() {
           if (d.conversation.cognitiveMode) setCognitiveMode(d.conversation.cognitiveMode);
           if (d.conversation.aiProvider) setAiProvider(d.conversation.aiProvider);
 
-          // Se a conversa ainda está "running" e o último passo terminou uma ferramenta,
-          // avança automaticamente a próxima etapa sem deixar estourar o tempo do servidor!
+          // Se a conversa ainda está "running" e uma fatia de 20s já terminou sem resposta final,
+          // avança a próxima fatia somente após 22s (evitando disparar chamadas paralelas à OpenAI!).
           const msgs = d.conversation.messages || [];
           const lastMsg = msgs[msgs.length - 1];
           const updatedAgeMs = Date.now() - new Date(d.conversation.updatedAt || 0).getTime();
           if (
+            !sending &&
             d.conversation.status === "running" &&
             lastMsg &&
             (lastMsg.role === "tool" || lastMsg.role === "user") &&
-            updatedAgeMs > 3000
+            updatedAgeMs > 22000
           ) {
             void continueConversation(d.conversation.id);
           }
@@ -499,7 +501,7 @@ export default function MaxAgent() {
         toast({ title: "Não consegui abrir a conversa", variant: "destructive" });
       }
     },
-    [continueConversation],
+    [continueConversation, sending],
   );
 
   useEffect(() => {
@@ -568,9 +570,22 @@ export default function MaxAgent() {
           }),
         });
         const d = (await r.json()) as { conversation?: MaxConversation; error?: string };
-        if (!r.ok) throw new Error(d.error || `Erro ${r.status}`);
+        if (!r.ok) {
+          notifyProviderErrorIfQuotaRelated(
+            d.error || `Erro ${r.status}`,
+            aiProvider === "auto" ? "gemini" : aiProvider,
+            r.status,
+          );
+          throw new Error(d.error || `Erro ${r.status}`);
+        }
         if (d.conversation) {
           setActive(d.conversation);
+          if (d.conversation.error) {
+            notifyProviderErrorIfQuotaRelated(
+              d.conversation.error,
+              aiProvider === "auto" ? "gemini" : aiProvider,
+            );
+          }
           const msgs = d.conversation.messages || [];
           const lastMsg = msgs[msgs.length - 1];
           if (
@@ -585,6 +600,7 @@ export default function MaxAgent() {
       } catch (e) {
         setInput(texto);
         const msg = e instanceof Error ? e.message : "Erro desconhecido";
+        notifyProviderErrorIfQuotaRelated(msg, aiProvider === "auto" ? "gemini" : aiProvider);
         if (/chave de IA/i.test(msg)) setShowZeroCostGuide(true);
         toast({
           title: "O Max não conseguiu começar",

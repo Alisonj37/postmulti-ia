@@ -1,7 +1,5 @@
-// Proxy autenticado para geração de texto. O navegador escolhe provedor/modelo,
-// mas a credencial é resolvida exclusivamente no KV da própria conta.
-// Suporta cache determinístico por prompt+modelo e telemetria de créditos/latência
-// do Content Studio em tempo real.
+// Proxy autenticado para geração de texto com Isolamento Estrito de Provedor,
+// Rate Limiter por Usuário e por Tipo de Tarefa, e System Prompts Dinâmicos Multi-Idioma.
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
 import {
@@ -13,8 +11,20 @@ import {
   type ContentStudioStage,
   type ModelTier,
 } from "../../cf-shared/contentStudioPrioritization";
-import { chatCompletionBody } from "../../cf-shared/openaiChat";
+import { chatCompletionBody, type ChatMessage } from "../../cf-shared/openaiChat";
 import type { KVNamespace } from "../../cf-shared/kvStore";
+import {
+  buildRateLimitHeaders,
+  checkAndRecordTokenQuota,
+  detectTaskKind,
+  enforceTaskBudget,
+  formatStrictProviderError,
+  type TaskComplexityKind,
+} from "../../cf-shared/tokenGuard";
+import {
+  buildDynamicSystemPrompt,
+  type PromptTaskDomain,
+} from "../../cf-shared/promptManager";
 
 type Provider = "openai" | "openrouter" | "gemini";
 interface Env extends AcessoEnv {
@@ -49,6 +59,38 @@ const json = (value: unknown, status = 200, extraHeaders?: Record<string, string
     status,
     headers: { ...cors, "content-type": "application/json", ...(extraHeaders || {}) },
   });
+
+function mapTaskKindToPromptDomain(
+  taskKind: TaskComplexityKind,
+  explicitDomain?: string,
+): PromptTaskDomain {
+  if (
+    explicitDomain === "max_agent" ||
+    explicitDomain === "max_chat" ||
+    explicitDomain === "social_post" ||
+    explicitDomain === "video_script" ||
+    explicitDomain === "video_edit" ||
+    explicitDomain === "article" ||
+    explicitDomain === "hashtags"
+  ) {
+    return explicitDomain;
+  }
+  switch (taskKind) {
+    case "video_script":
+      return "video_script";
+    case "article_outline":
+    case "article_section":
+    case "long_article":
+      return "article";
+    case "max_agent_simple":
+    case "max_agent_complex":
+      return "max_agent";
+    case "simple_chat":
+    case "social_post":
+    default:
+      return "social_post";
+  }
+}
 
 async function registrarEventoDeMetrica(
   kv: KVNamespace | undefined,
@@ -126,16 +168,22 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   const startedAt = Date.now();
   try {
     const body = (await request.json()) as Record<string, unknown>;
-    const provider: Provider =
-      body.provider === "openrouter"
-        ? "openrouter"
-        : body.provider === "gemini"
-          ? "gemini"
-          : "openai";
     const model = String(body.model || "").trim();
     const prompt = String(body.prompt || "").trim();
     if (!model || !prompt) return json({ error: "Modelo e prompt são obrigatórios" }, 400);
     if (prompt.length > 60_000) return json({ error: "Prompt muito longo" }, 413);
+
+    // Determinação estrita do provedor a partir de body.provider ou prefixo do modelo
+    const provider: Provider =
+      body.provider === "openrouter"
+        ? "openrouter"
+        : body.provider === "gemini" || /^gemini/i.test(model)
+          ? "gemini"
+          : body.provider === "openai"
+            ? "openai"
+            : model.includes("/")
+              ? "openrouter"
+              : "openai";
 
     const cacheKey = typeof body.cacheKey === "string" ? body.cacheKey.trim().slice(0, 180) : "";
     const bypassCache = body.bypassCache === true;
@@ -149,6 +197,7 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
         : undefined;
 
     const kv = kvDoPedido(env, identidade);
+    const userId = identidade.contaId || "owner";
 
     // 1. Consulta ao cache determinístico no KV antes de gastar tokens na API externa
     if (cacheKey && !bypassCache && kv) {
@@ -191,57 +240,94 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
     const openaiKey = (keysMap.openai || (herdarEnv ? env.OPENAI_API_KEY : "") || "").trim();
     const openrouterKey = (keysMap.openrouter || (herdarEnv ? env.OPENROUTER_API_KEY : "") || "").trim();
 
+    const isGoogleKey = (k: string) => k.startsWith("AIza") || k.startsWith("AQ.");
+    const effectiveGeminiKey = geminiKey || (isGoogleKey(openaiKey) ? openaiKey : "");
+    const effectiveOpenaiKey = isGoogleKey(openaiKey) ? "" : openaiKey;
+
     const keyByProvider: Record<Provider, string> = {
-      gemini: geminiKey,
-      openai: openaiKey,
+      gemini: effectiveGeminiKey,
+      openai: effectiveOpenaiKey,
       openrouter: openrouterKey,
     };
 
-    let key = keyByProvider[provider];
-    let targetUrl = PROVIDERS[provider].url;
-    let targetVendor: Provider = provider;
+    // ISOLAMENTO ESTRITO DE PROVEDOR:
+    // Se o usuário escolheu Gemini, SÓ usa Gemini. Se escolheu OpenAI, SÓ usa OpenAI.
+    // Se escolheu OpenRouter, SÓ usa OpenRouter. NUNCA troca de provedor em silêncio!
+    const key = keyByProvider[provider];
+    const targetUrl = PROVIDERS[provider].url;
+    const targetVendor: Provider = provider;
     let targetModel = model;
 
-    const isGoogleKey = (k: string) => k.startsWith("AIza") || k.startsWith("AQ.");
-
-    if (targetVendor === "openai" && isGoogleKey(key)) {
-      key = geminiKey || key;
-      targetUrl = PROVIDERS.gemini.url;
-      targetVendor = "gemini";
-      targetModel = model.startsWith("gemini") ? model : "gemini-2.5-flash";
-    } else if (targetVendor === "gemini" && key) {
-      targetUrl = PROVIDERS.gemini.url;
+    if (targetVendor === "gemini") {
       targetModel = model.replace(/^google\//, "").startsWith("gemini")
         ? model.replace(/^google\//, "")
         : "gemini-2.5-flash";
-    } else if (!key && geminiKey) {
-      key = geminiKey;
-      targetUrl = PROVIDERS.gemini.url;
-      targetVendor = "gemini";
-      targetModel = model.replace(/^google\//, "").startsWith("gemini")
-        ? model.replace(/^google\//, "")
-        : "gemini-2.5-flash";
-    } else if (!key && openaiKey && !isGoogleKey(openaiKey)) {
-      key = openaiKey;
-      targetUrl = PROVIDERS.openai.url;
-      targetVendor = "openai";
-      targetModel = model.startsWith("gpt-") ? model : "gpt-4o-mini";
-    } else if (!key && openrouterKey) {
-      key = openrouterKey;
-      targetUrl = PROVIDERS.openrouter.url;
-      targetVendor = "openrouter";
-      targetModel = model.includes("/") ? model : "openrouter/free";
     }
 
     if (!key) {
+      const providerLabel =
+        provider === "gemini" ? "Google Gemini" : provider === "openai" ? "OpenAI (ChatGPT)" : "OpenRouter";
       return json(
         {
-          error:
-            `Chave ${provider} não configurada. Adicione sua chave (${provider === "gemini" ? "Google Gemini" : provider === "openai" ? "OpenAI" : "OpenRouter"}) em Configurações → APIs de IA.`,
+          error: `Chave do provedor escolhido (${providerLabel}) não configurada. Adicione sua chave em Configurações → Central de APIs ou troque manualmente de provedor. Nenhum outro provedor foi usado para proteger seus créditos.`,
+          code: "PROVIDER_KEY_MISSING",
+          provider: targetVendor,
         },
         400,
       );
     }
+
+    // 2. Orçamento de tokens por tipo de tarefa (Post Simples vs Roteiro vs Artigo 10k-14k tokens)
+    const taskKind = detectTaskKind({
+      stage: studioMeta?.stage,
+      promptLength: prompt.length,
+      requestedMaxTokens: Number(body.maxTokens) || undefined,
+    });
+    const budgeted = enforceTaskBudget(prompt, Number(body.maxTokens) || undefined, taskKind);
+
+    // 3. Rate Limit & Quota de Tokens por Usuário e por Tipo de Tarefa (com bloqueio automático)
+    const quotaCheck = await checkAndRecordTokenQuota(
+      kv,
+      userId,
+      targetVendor,
+      budgeted.estimatedInputTokens + budgeted.maxTokens,
+      taskKind,
+    );
+    const rateHeaders = buildRateLimitHeaders(quotaCheck, taskKind);
+    if (!quotaCheck.allowed) {
+      return json(
+        {
+          error: quotaCheck.reason,
+          code: quotaCheck.code || "RATE_LIMIT_EXCEEDED",
+          provider: targetVendor,
+          taskKind,
+          retryAfterSeconds: quotaCheck.retryAfterSeconds,
+          usedTokens: quotaCheck.usedTokens,
+          maxTokens: quotaCheck.maxTokens,
+        },
+        429,
+        rateHeaders,
+      );
+    }
+
+    // 4. Adaptação Dinâmica de System Prompt conforme o idioma ativo no IdiomaProvider
+    const requestedLanguage = typeof body.language === "string" ? body.language.trim() : undefined;
+    const baseSystemPrompt = typeof body.systemPrompt === "string" ? body.systemPrompt.trim() : undefined;
+    const promptDomain = mapTaskKindToPromptDomain(
+      taskKind,
+      typeof body.taskDomain === "string" ? body.taskDomain : undefined,
+    );
+
+    const messages: ChatMessage[] = [];
+    if (requestedLanguage || baseSystemPrompt) {
+      const dynamicSystemPrompt = buildDynamicSystemPrompt({
+        task: promptDomain,
+        language: requestedLanguage,
+        baseSystemPrompt,
+      });
+      messages.push({ role: "system", content: dynamicSystemPrompt });
+    }
+    messages.push({ role: "user", content: budgeted.prompt });
 
     const headers: Record<string, string> = {
       authorization: "Bearer " + key,
@@ -251,15 +337,15 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
       headers["HTTP-Referer"] = new URL(request.url).origin;
       headers["X-Title"] = "PostMulti IA";
     }
-    const maxTokens = Math.min(Math.max(Number(body.maxTokens) || 1600, 64), 16_000);
-    const temperature = Math.min(Math.max(Number(body.temperature) || 0.8, 0), 2);
+    const maxTokens = budgeted.maxTokens;
+    const temperature = Math.min(Math.max(Number(body.temperature) || 0.75, 0), 2);
     let response = await fetch(targetUrl, {
       method: "POST",
       headers,
       body: JSON.stringify(
         chatCompletionBody(targetVendor, {
           model: targetModel,
-          messages: [{ role: "user", content: prompt }],
+          messages,
           maxTokens,
           temperature,
           reasoningEffort: targetVendor === "openai" ? "low" : undefined,
@@ -274,7 +360,7 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
         body: JSON.stringify(
           chatCompletionBody(targetVendor, {
             model: targetModel,
-            messages: [{ role: "user", content: prompt }],
+            messages,
             maxTokens,
             temperature,
           }),
@@ -282,6 +368,7 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
       });
       text = await response.text();
     }
+    // Se o alias de modelo dentro do MESMO provedor não existir (404), ajusta apenas o nome do modelo DENTRO do mesmo provedor:
     if (
       !response.ok &&
       targetVendor === "openai" &&
@@ -295,7 +382,7 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
         body: JSON.stringify(
           chatCompletionBody(targetVendor, {
             model: targetModel,
-            messages: [{ role: "user", content: prompt }],
+            messages,
             maxTokens,
             temperature,
           }),
@@ -315,7 +402,7 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
           body: JSON.stringify(
             chatCompletionBody(targetVendor, {
               model: targetModel,
-              messages: [{ role: "user", content: prompt }],
+              messages,
               maxTokens,
               temperature,
             }),
@@ -326,9 +413,17 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
       }
     }
     if (!response.ok) {
+      const statusOut =
+        response.status === 429 ? 429 : response.status === 401 || response.status === 402 ? 402 : 502;
       return json(
-        { error: "[" + targetVendor + "/" + targetModel + "] HTTP " + response.status + ": " + text.slice(0, 300) },
-        502,
+        {
+          error: formatStrictProviderError(targetVendor, response.status, text),
+          code: statusOut === 429 || statusOut === 402 ? "PROVIDER_QUOTA_EXCEEDED" : "PROVIDER_ERROR",
+          provider: targetVendor,
+          taskKind,
+        },
+        statusOut,
+        rateHeaders,
       );
     }
     const data = JSON.parse(text) as { choices?: Array<{ message?: { content?: string } }> };
@@ -363,7 +458,7 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
         metricEvent,
       },
       200,
-      { "X-PMIA-Cache": "MISS" },
+      { "X-PMIA-Cache": "MISS", ...rateHeaders },
     );
   } catch (error) {
     return json({ error: error instanceof Error ? error.message : "Erro desconhecido" }, 500);

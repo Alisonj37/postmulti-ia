@@ -1,11 +1,6 @@
 // Cloudflare replacement for the Supabase "max-chat" edge function.
-// Streams the MAX assistant using the key sent in the body (managed in
-// Settings). No DB — the frontend keeps the conversation locally.
+// Streams the MAX assistant using the key of the strictly selected provider.
 // Route: /api/max-chat
-//
-// Este é o Max de BOLSO (a bolinha de chat), que só conversa. O Max que
-// EXECUTA — com as ferramentas do MCP, memória e várias conversas — está em
-// max-agent.ts.
 
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
@@ -17,6 +12,14 @@ import {
   type MaxCognitiveMode,
   type MaxGemId,
 } from "../../cf-shared/maxChat";
+import {
+  TASK_TOKEN_BUDGETS,
+  buildRateLimitHeaders,
+  checkAndRecordTokenQuota,
+  estimateTokensFromChars,
+  formatStrictProviderError,
+} from "../../cf-shared/tokenGuard";
+import { buildDynamicSystemPrompt } from "../../cf-shared/promptManager";
 
 type Env = AcessoEnv & {
   GEMINI_API_KEY?: string;
@@ -30,10 +33,13 @@ const cors: Record<string, string> = {
   "Access-Control-Allow-Headers": "authorization, content-type",
 };
 
-const SYSTEM_PROMPT = `Você é MAX, o estrategista cognitivo e assistente de marketing do PostMulti IA conectado ao ChatGPT (OpenAI) e ao Google Gemini: especialista em detecção de nichos, estratégia de conteúdo, SEO/AEO/GEO, geração de imagens/vídeos, Content Studio e agendamento para TikTok, Instagram, YouTube, LinkedIn, Facebook e WordPress. Responda no idioma em que a pessoa escrever, com raciocínio estruturado, direto e criativo. Entregue sempre diagnósticos claros, planos passo a passo e materiais prontos para usar.`;
+const SYSTEM_PROMPT = `Você é MAX, o estrategista cognitivo e assistente de marketing do PostMulti IA: especialista em detecção de nichos, estratégia de conteúdo, SEO/AEO/GEO, geração de imagens/vídeos, Content Studio e agendamento para TikTok, Instagram, YouTube, LinkedIn, Facebook e WordPress. Responda no idioma solicitado de forma direta, prática e econômica.`;
 
-function json(payload: unknown, status = 200): Response {
-  return new Response(JSON.stringify(payload), { status, headers: { ...cors, "Content-Type": "application/json" } });
+function json(payload: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { ...cors, "Content-Type": "application/json", ...(extraHeaders || {}) },
+  });
 }
 
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
@@ -54,6 +60,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       return json({ error: "Mensagens são obrigatórias" }, 400);
     }
     const kv = kvDoPedido(env, identidade);
+    const userId = identidade.contaId || "owner";
     const blob = await kv?.get("api_keys");
     const keys = blob ? (JSON.parse(blob) as Record<string, string>) : {};
     const podeHerdar = podeHerdarChaveDoDono(env, identidade);
@@ -65,67 +72,134 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const geminiKey = rawGeminiKey || (isGoogleKey(rawOpenaiKey) ? rawOpenaiKey : "");
     const openaiKey = isGoogleKey(rawOpenaiKey) ? "" : rawOpenaiKey;
 
-    let vendor: ChatVendor = "openai";
+    // ISOLAMENTO ESTRITO DE PROVEDOR:
+    // Se o usuário escolheu Gemini, NUNCA faz fallback para OpenAI ou OpenRouter.
+    // Se escolheu OpenRouter, NUNCA faz fallback para OpenAI ou Gemini.
+    // Se escolheu OpenAI, usa apenas OpenAI.
+    const requestedProvider: MaxAiProvider =
+      aiProvider === "gemini" || aiProvider === "openrouter" || aiProvider === "openai"
+        ? aiProvider
+        : geminiKey
+          ? "gemini"
+          : openrouterKey
+            ? "openrouter"
+            : "openai";
+
+    let vendor: ChatVendor = requestedProvider;
     let url = "https://api.openai.com/v1/chat/completions";
-    let key = openaiKey;
+    let key = "";
     let model = DEFAULT_SERVER_MODEL;
 
-    if (aiProvider === "gemini" && geminiKey) {
+    if (requestedProvider === "gemini") {
       vendor = "gemini";
       url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
       key = geminiKey;
       model = "gemini-2.5-flash";
-    } else if (aiProvider === "openrouter" && openrouterKey) {
-      vendor = "openrouter";
-      url = "https://openrouter.ai/api/v1/chat/completions";
-      key = openrouterKey;
-      model = "openai/gpt-4o-mini";
-    } else if (openaiKey) {
-      vendor = "openai";
-      url = "https://api.openai.com/v1/chat/completions";
-      key = openaiKey;
-      model = DEFAULT_SERVER_MODEL;
-    } else if (geminiKey) {
-      vendor = "gemini";
-      url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
-      key = geminiKey;
-      model = "gemini-2.5-flash";
-    } else if (openrouterKey) {
+      if (!key) {
+        return json(
+          {
+            error:
+              "Você selecionou Google Gemini, mas a chave Gemini não está configurada em Configurações. Nenhum outro provedor (como OpenAI) foi acionado para proteger seus créditos.",
+            code: "PROVIDER_KEY_MISSING",
+            provider: "gemini",
+          },
+          400,
+        );
+      }
+    } else if (requestedProvider === "openrouter") {
       vendor = "openrouter";
       url = "https://openrouter.ai/api/v1/chat/completions";
       key = openrouterKey;
       model = openRouterIdFor("gpt-4o-mini");
+      if (!key) {
+        return json(
+          {
+            error:
+              "Você selecionou OpenRouter, mas a chave OpenRouter não está configurada em Configurações. Nenhum outro provedor (como OpenAI) foi acionado para proteger seus créditos.",
+            code: "PROVIDER_KEY_MISSING",
+            provider: "openrouter",
+          },
+          400,
+        );
+      }
+    } else {
+      vendor = "openai";
+      url = "https://api.openai.com/v1/chat/completions";
+      key = openaiKey;
+      model = DEFAULT_SERVER_MODEL;
+      if (!key) {
+        return json(
+          {
+            error:
+              "Você selecionou ChatGPT (OpenAI), mas a chave OpenAI não está configurada em Configurações. Cadastre sua chave ou mude o provedor para Gemini/OpenRouter.",
+            code: "PROVIDER_KEY_MISSING",
+            provider: "openai",
+          },
+          400,
+        );
+      }
     }
 
-    if (!key) {
-      return json(
-        { error: "Nenhuma chave (OpenAI/ChatGPT, Google Gemini ou OpenRouter) configurada. Vá em Configurações para cadastrar." },
-        400,
-      );
-    }
+    const budget = TASK_TOKEN_BUDGETS.simple_chat;
+    const recentMessages = messages.slice(-8).map((m) => ({
+      role: m.role,
+      content: String(m.content || "").slice(0, budget.maxInputChars),
+    }));
 
-    const latestUserPrompt = [...messages]
+    const latestUserPrompt = [...recentMessages]
       .reverse()
       .filter((m) => m.role === "user")
-      .slice(0, 2)
+      .slice(0, 1)
       .map((m) => m.content)
       .join(" ");
-    const dynamicPrompt = buildMaxBrainSystemPrompt(
+    const brainPrompt = buildMaxBrainSystemPrompt(
       SYSTEM_PROMPT,
       gemId || "brain",
       cognitiveMode || "auto",
       latestUserPrompt,
       language,
+    ).slice(0, budget.maxSystemChars);
+    const dynamicPrompt = buildDynamicSystemPrompt({
+      task: "max_chat",
+      language,
+      baseSystemPrompt: brainPrompt,
+    });
+
+    const estimatedTokens =
+      estimateTokensFromChars(dynamicPrompt.length + recentMessages.reduce((s, m) => s + m.content.length, 0)) +
+      budget.maxOutputTokens;
+
+    const quota = await checkAndRecordTokenQuota(
+      kv,
+      userId,
+      vendor,
+      estimatedTokens,
+      "simple_chat",
     );
+    const rateHeaders = buildRateLimitHeaders(quota, "simple_chat");
+    if (!quota.allowed) {
+      return json(
+        {
+          error: quota.reason,
+          code: quota.code || "RATE_LIMIT_EXCEEDED",
+          provider: vendor,
+          taskKind: "simple_chat",
+          retryAfterSeconds: quota.retryAfterSeconds,
+        },
+        429,
+        rateHeaders,
+      );
+    }
 
     const candidateModels =
       vendor === "gemini"
-        ? [model, "gemini-2.0-flash", "gemini-flash-latest", "gemini-1.5-flash", "gemini-3.8-flash"]
+        ? [model, "gemini-2.0-flash", "gemini-flash-latest"]
         : vendor === "openrouter"
-          ? [model, "google/gemini-2.0-flash-001", "meta-llama/llama-3.3-70b-instruct"]
+          ? [model, "google/gemini-2.0-flash-001"]
           : [model];
 
     let response: Response | null = null;
+    let lastErrorText = "";
     for (const candidateModel of candidateModels) {
       response = await fetch(url, {
         method: "POST",
@@ -137,28 +211,36 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
         body: JSON.stringify(
           chatCompletionBody(vendor, {
             model: candidateModel,
-            messages: [{ role: "system", content: dynamicPrompt }, ...messages.slice(-20)],
+            messages: [{ role: "system", content: dynamicPrompt }, ...recentMessages],
             stream: true,
-            maxTokens: 2200,
-            reasoningEffort: vendor === "openai" ? "low" : undefined,
-            temperature: 0.75,
+            maxTokens: budget.maxOutputTokens,
+            reasoningEffort: vendor === "openai" ? "none" : undefined,
+            temperature: 0.7,
           }),
         ),
       });
       if (response.ok) break;
+      lastErrorText = await response.text().catch(() => "");
       if (response.status !== 400 && response.status !== 404 && response.status !== 503) break;
     }
 
     if (!response || !response.ok) {
-      let msg = "Tive um probleminha técnico. Tenta de novo em segundos! 🔄";
-      if (response?.status === 429) msg = "Muitas requisições. Aguarde um momento.";
-      if (response?.status === 402 || response?.status === 401)
-        msg = "Chave de IA inválida ou sem créditos. Verifique em Configurações.";
-      return json({ error: msg }, response?.status || 500);
+      const statusOut =
+        response?.status === 429 ? 429 : response?.status === 401 || response?.status === 402 ? 402 : 502;
+      const msg = formatStrictProviderError(vendor, response?.status || 500, lastErrorText);
+      return json(
+        {
+          error: msg,
+          code: statusOut === 429 || statusOut === 402 ? "PROVIDER_QUOTA_EXCEEDED" : "PROVIDER_ERROR",
+          provider: vendor,
+        },
+        statusOut,
+        rateHeaders,
+      );
     }
 
     return new Response(response.body, {
-      headers: { ...cors, "Content-Type": "text/event-stream" },
+      headers: { ...cors, "Content-Type": "text/event-stream", ...rateHeaders },
     });
   } catch {
     return json({ error: "Tive um probleminha técnico. Tenta de novo em segundos! 🔄" }, 500);

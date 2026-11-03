@@ -43,6 +43,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import MaxFloatingChat from "@/components/MaxFloatingChat";
 import ProfileSwitcher from "@/components/ProfileSwitcher";
+import { ProviderQuotaAlert } from "@/components/ProviderQuotaAlert";
 import { useAuthContext } from "@/contexts/AuthContext";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { toast } from "sonner";
@@ -476,8 +477,11 @@ export default function AppLayout() {
             isMaxPage ? "h-[calc(100dvh-60px)] overflow-hidden" : "overflow-y-auto"
           }`}
         >
-          <div className={isMaxPage ? "max-w-[1400px] mx-auto h-full" : "max-w-[1400px] mx-auto"}>
-            <Outlet />
+          <div className={isMaxPage ? "max-w-[1400px] mx-auto h-full flex flex-col" : "max-w-[1400px] mx-auto"}>
+            <ProviderQuotaAlert />
+            <div className={isMaxPage ? "flex-1 min-h-0" : undefined}>
+              <Outlet />
+            </div>
           </div>
         </main>
       </div>

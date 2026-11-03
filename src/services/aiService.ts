@@ -1,15 +1,137 @@
 import { apiFetch } from "@/lib/apiClient";
 import { stripMarkdown, PLAIN_TEXT_RULE } from "../../cf-shared/plainText";
+import { CHAVE_DO_IDIOMA } from "@/lib/i18n";
+import {
+  buildDynamicSystemPrompt,
+  getActiveAppLanguage,
+  normalizeAppLanguage,
+  type PromptTaskDomain,
+} from "./promptManager";
+
+export type Provider = "openai" | "openrouter" | "gemini";
+
+export interface ProviderQuotaAlertPayload {
+  id: string;
+  provider: Provider;
+  providerLabel: string;
+  code: string;
+  message: string;
+  taskKind?: string;
+  retryAfterSeconds?: number;
+  timestamp: number;
+}
+
+type QuotaAlertListener = (alert: ProviderQuotaAlertPayload | null) => void;
+const quotaAlertListeners = new Set<QuotaAlertListener>();
+let latestQuotaAlert: ProviderQuotaAlertPayload | null = null;
+
+export function getProviderDisplayLabel(provider: Provider | string): string {
+  if (provider === "gemini") return "Google Gemini";
+  if (provider === "openrouter") return "OpenRouter";
+  return "OpenAI (ChatGPT)";
+}
+
+export function emitProviderQuotaAlert(
+  partial: Omit<ProviderQuotaAlertPayload, "id" | "timestamp" | "providerLabel"> & {
+    providerLabel?: string;
+  },
+): ProviderQuotaAlertPayload {
+  const alert: ProviderQuotaAlertPayload = {
+    id: `qa_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    provider: partial.provider,
+    providerLabel: partial.providerLabel || getProviderDisplayLabel(partial.provider),
+    code: partial.code,
+    message: partial.message,
+    taskKind: partial.taskKind,
+    retryAfterSeconds: partial.retryAfterSeconds,
+    timestamp: Date.now(),
+  };
+  latestQuotaAlert = alert;
+  quotaAlertListeners.forEach((listener) => {
+    try {
+      listener(alert);
+    } catch {
+      // ignore listener errors
+    }
+  });
+  return alert;
+}
+
+export function clearProviderQuotaAlert(): void {
+  latestQuotaAlert = null;
+  quotaAlertListeners.forEach((listener) => {
+    try {
+      listener(null);
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
+
+export function subscribeProviderQuotaAlert(listener: QuotaAlertListener): () => void {
+  quotaAlertListeners.add(listener);
+  if (latestQuotaAlert) {
+    listener(latestQuotaAlert);
+  }
+  return () => {
+    quotaAlertListeners.delete(listener);
+  };
+}
 
 /**
- * Os provedores, SEM endereço e SEM nome de chave.
- *
- * Os dois moravam aqui quando o navegador chamava o provedor direto. Saíram
- * junto com a migração para `/api/ai-generate`: endereço e chave são assunto do
- * servidor agora, e deixá-los aqui convidaria a próxima pessoa a chamar direto
- * de novo — que é exatamente o defeito que isto corrigiu.
+ * Inspeciona respostas ou mensagens de erro de rotas de IA e dispara o alerta visual
+ * quando a cota/rate-limit ou chave do provedor selecionado tiver se esgotado.
  */
-export type Provider = "openai" | "openrouter" | "gemini";
+export function notifyProviderErrorIfQuotaRelated(
+  errorOrMessage: unknown,
+  fallbackProvider: Provider = "gemini",
+  status?: number,
+  extra?: { code?: string; taskKind?: string; retryAfterSeconds?: number },
+): void {
+  const msg =
+    typeof errorOrMessage === "string"
+      ? errorOrMessage
+      : errorOrMessage instanceof Error
+        ? errorOrMessage.message
+        : "";
+  if (!msg) return;
+
+  const detectedProvider: Provider =
+    /gemini/i.test(msg)
+      ? "gemini"
+      : /openrouter/i.test(msg)
+        ? "openrouter"
+        : /openai|chatgpt/i.test(msg)
+          ? "openai"
+          : fallbackProvider;
+
+  const isQuotaOrLimit =
+    status === 429 ||
+    status === 402 ||
+    status === 400 ||
+    extra?.code === "PROVIDER_QUOTA_EXCEEDED" ||
+    extra?.code === "PROVIDER_KEY_MISSING" ||
+    extra?.code === "RATE_LIMIT_EXCEEDED" ||
+    extra?.code === "TASK_TOKEN_QUOTA" ||
+    extra?.code === "TASK_RATE_LIMIT" ||
+    extra?.code === "USER_TOKEN_QUOTA" ||
+    extra?.code === "USER_RATE_LIMIT" ||
+    /cota|crédito|credito|quota|rate limit|limite de proteção|nenhum outro provedor foi|chave.*não configurada/i.test(
+      msg,
+    );
+
+  if (isQuotaOrLimit) {
+    emitProviderQuotaAlert({
+      provider: detectedProvider,
+      code:
+        extra?.code ||
+        (status === 429 ? "RATE_LIMIT_EXCEEDED" : status === 402 ? "PROVIDER_QUOTA_EXCEEDED" : "PROVIDER_ALERT"),
+      message: msg,
+      taskKind: extra?.taskKind,
+      retryAfterSeconds: extra?.retryAfterSeconds,
+    });
+  }
+}
 
 export interface ModelDef {
   id: string;
@@ -19,10 +141,6 @@ export interface ModelDef {
 }
 
 export const AI_MODELS: ModelDef[] = [
-  // OpenRouter's own meta-routers — picks the best (or a free) underlying
-  // model per request. Kept as default/fallback because these two ids are
-  // guaranteed not to be deprecated/renamed as OpenRouter's catalog (300+
-  // models, changing weekly) churns — see openrouter.ai/openrouter.
   { id: "openrouter/auto", provider: "openrouter", label: "OpenRouter Auto (escolhe o melhor modelo)", free: false },
   { id: "openrouter/free", provider: "openrouter", label: "OpenRouter Grátis (roteador automático)", free: true },
   { id: "anthropic/claude-sonnet-5", provider: "openrouter", label: "Claude Sonnet 5 (OpenRouter)", free: false },
@@ -116,25 +234,22 @@ export const POST_LANGUAGES: PostLanguageOption[] = [
 const POST_LANG_STORAGE_KEY = "pmia_post_language";
 
 export function getStoredPostLanguage(): PostLanguageCode {
-  try {
-    const saved = localStorage.getItem(POST_LANG_STORAGE_KEY) as PostLanguageCode | null;
-    if (saved && POST_LANGUAGES.some((l) => l.code === saved)) return saved;
-  } catch {
-    // ignore storage errors
-  }
-  return "pt-BR";
+  return getActiveAppLanguage();
 }
 
 export function setStoredPostLanguage(lang: PostLanguageCode): void {
+  const normalized = normalizeAppLanguage(lang);
   try {
-    localStorage.setItem(POST_LANG_STORAGE_KEY, lang);
+    localStorage.setItem(POST_LANG_STORAGE_KEY, normalized);
+    localStorage.setItem(CHAVE_DO_IDIOMA, normalized);
   } catch {
     // ignore storage errors
   }
 }
 
 export function getPostLanguageOption(lang?: string): PostLanguageOption {
-  return POST_LANGUAGES.find((l) => l.code === lang) ?? POST_LANGUAGES[0];
+  const normalized = normalizeAppLanguage(lang);
+  return POST_LANGUAGES.find((l) => l.code === normalized) ?? POST_LANGUAGES[0];
 }
 
 function buildLanguageRule(lang?: PostLanguageCode): string {
@@ -142,24 +257,7 @@ function buildLanguageRule(lang?: PostLanguageCode): string {
   return `IDIOMA OBRIGATÓRIO DE SAÍDA: ${opt.promptName}. ${opt.culturalHint} Todo o post, chamadas para ação (CTA) e hashtags DEVEM estar 100% em ${opt.promptName}, mesmo que o pedido ou palavra-chave original esteja em outro idioma.`;
 }
 
-/**
- * Para onde cair quando o modelo escolhido falha.
- *
- * Só opções BARATAS, e nesta ordem de propósito: inclui OpenRouter Grátis,
- * Gemini 2.5 Flash e GPT-5.6 Luna para garantir que funcione com qualquer
- * provedor configurado (Google Gemini, OpenAI ou OpenRouter).
- */
-const FALLBACK_ORDER = ["openrouter/free", "gemini-2.5-flash", "gpt-5.6-luna"];
-
-/**
- * Orçamento de saída padrão — dimensionado para um post de rede social.
- *
- * Antes eram 4.096 para TUDO, inclusive uma legenda de Instagram. Num modelo
- * de raciocínio a folga não sobra: vira raciocínio invisível, cobrado como
- * saída (que custa várias vezes o preço da entrada). Quem gera texto longo
- * passa o próprio valor.
- */
-const DEFAULT_MAX_TOKENS = 1600;
+const DEFAULT_MAX_TOKENS = 900;
 
 const PLATFORM_HINTS: Record<string, string> = {
   instagram: "Use emojis, hashtags, short punchy sentences. Max ~2200 chars.",
@@ -171,13 +269,13 @@ const PLATFORM_HINTS: Record<string, string> = {
   pinterest: "Descriptive, keyword-rich, inspirational tone.",
 };
 
-/**
- * Gera texto PELO SERVIDOR, nunca chamando o provedor direto do navegador.
- */
 export interface GenerateRawOptions {
   cacheKey?: string;
   cacheTtlSeconds?: number;
   bypassCache?: boolean;
+  language?: PostLanguageCode | string;
+  systemPrompt?: string;
+  taskDomain?: PromptTaskDomain;
   studioMeta?: {
     stage: "outline" | "section" | "article" | "social";
     mode: "article" | "review" | "comparativo";
@@ -198,6 +296,29 @@ export interface GenerateRawResult {
   latencyMs: number;
 }
 
+export function resolveModelDef(modelId: string): ModelDef {
+  const clean = (modelId || "").trim();
+  const exact = AI_MODELS.find((m) => m.id === clean);
+  if (exact) return exact;
+  if (/^gemini/i.test(clean)) {
+    return {
+      id: clean,
+      provider: "gemini",
+      label: `${clean} (Google Gemini)`,
+      free: false,
+    };
+  }
+  if (clean.includes("/")) {
+    return {
+      id: clean,
+      provider: "openrouter",
+      label: `${clean} (OpenRouter)`,
+      free: clean.endsWith("/free"),
+    };
+  }
+  return AI_MODELS.find((m) => m.provider === "openai" && m.id === clean) ?? AI_MODELS[0];
+}
+
 async function callModel(
   modelId: string,
   provider: Provider,
@@ -206,6 +327,21 @@ async function callModel(
   options?: GenerateRawOptions,
 ): Promise<{ content: string; fromCache: boolean; latencyMs: number }> {
   const startedAt = Date.now();
+  const activeLanguage = normalizeAppLanguage(options?.language || getActiveAppLanguage());
+  const taskDomain: PromptTaskDomain =
+    options?.taskDomain ||
+    (options?.studioMeta?.stage === "social"
+      ? "social_post"
+      : options?.studioMeta?.stage
+        ? "article"
+        : "social_post");
+
+  const dynamicSystemPrompt = buildDynamicSystemPrompt({
+    task: taskDomain,
+    language: activeLanguage,
+    baseSystemPrompt: options?.systemPrompt,
+  });
+
   const res = await apiFetch("/api/ai-generate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -214,7 +350,10 @@ async function callModel(
       model: modelId,
       prompt,
       maxTokens,
-      temperature: 0.8,
+      temperature: 0.75,
+      language: activeLanguage,
+      taskDomain,
+      systemPrompt: dynamicSystemPrompt,
       ...(options?.cacheKey ? { cacheKey: options.cacheKey } : {}),
       ...(options?.cacheTtlSeconds ? { cacheTtlSeconds: options.cacheTtlSeconds } : {}),
       ...(options?.bypassCache ? { bypassCache: true } : {}),
@@ -225,11 +364,21 @@ async function callModel(
   const dados = (await res.json().catch(() => ({}))) as {
     content?: string;
     error?: string;
+    code?: string;
+    provider?: Provider;
+    taskKind?: string;
+    retryAfterSeconds?: number;
     fromCache?: boolean;
     latencyMs?: number;
   };
   if (!res.ok) {
-    throw new Error(dados.error || `[${provider}/${modelId}] HTTP ${res.status}`);
+    const errorMessage = dados.error || `[${provider}/${modelId}] HTTP ${res.status}`;
+    notifyProviderErrorIfQuotaRelated(errorMessage, dados.provider || provider, res.status, {
+      code: dados.code,
+      taskKind: dados.taskKind,
+      retryAfterSeconds: dados.retryAfterSeconds,
+    });
+    throw new Error(errorMessage);
   }
   const fromCache =
     dados.fromCache === true || res.headers.get("X-PMIA-Cache") === "HIT";
@@ -251,65 +400,46 @@ async function generateFromPrompt(
   maxTokens: number = DEFAULT_MAX_TOKENS,
   options?: GenerateRawOptions,
 ): Promise<GenerateRawResult> {
-  const model = AI_MODELS.find((m) => m.id === modelId) ?? AI_MODELS[0];
+  const model = resolveModelDef(modelId);
 
-  const failures: string[] = [];
-  const record = (id: string, err: unknown) => {
-    const msg = err instanceof Error ? err.message : String(err);
-    console.warn(`[aiService] ${id} falhou:`, err);
-    failures.push(msg);
+  // ISOLAMENTO ESTRITO DE PROVEDOR:
+  // Usa EXCLUSIVAMENTE o provedor escolhido pelo usuário (Gemini, OpenAI ou OpenRouter).
+  // NUNCA faz fallback para outro provedor pago se acabar o crédito ou der erro!
+  const res = await callModel(model.id, model.provider, fullPrompt, maxTokens, options);
+  return {
+    content: transform(res.content),
+    model_used: model.label,
+    model_id: model.id,
+    fromCache: res.fromCache,
+    latencyMs: res.latencyMs,
   };
-
-  // Try requested model first
-  try {
-    const res = await callModel(model.id, model.provider, fullPrompt, maxTokens, options);
-    return {
-      content: transform(res.content),
-      model_used: model.label,
-      model_id: model.id,
-      fromCache: res.fromCache,
-      latencyMs: res.latencyMs,
-    };
-  } catch (err) {
-    record(model.id, err);
-  }
-
-  // Fallback through configured/free models
-  for (const fallbackId of FALLBACK_ORDER) {
-    if (fallbackId === model.id) continue;
-    const fb = AI_MODELS.find((m) => m.id === fallbackId);
-    if (!fb) continue;
-    try {
-      const res = await callModel(fb.id, fb.provider, fullPrompt, maxTokens, options);
-      return {
-        content: transform(res.content),
-        model_used: `${fb.label} (fallback)`,
-        model_id: fb.id,
-        fromCache: res.fromCache,
-        latencyMs: res.latencyMs,
-      };
-    } catch (err) {
-      record(fb.id, err);
-    }
-  }
-
-  throw new Error(
-    `Todos os modelos de IA falharam:\n${failures.map((f) => `• ${f}`).join("\n")}`
-  );
 }
 
 export async function generateContent(
   prompt: string,
   platform: string,
   modelId: string,
-  language: PostLanguageCode = "pt-BR",
+  language?: PostLanguageCode,
 ): Promise<{ content: string; model_used: string }> {
+  const activeLanguage = normalizeAppLanguage(language || getActiveAppLanguage());
   const platformHint = PLATFORM_HINTS[platform.toLowerCase()] ?? "";
-  const langRule = buildLanguageRule(language);
+  const langRule = buildLanguageRule(activeLanguage);
   const fullPrompt = platformHint
-    ? `You are a social media content creator. Platform: ${platform}. ${platformHint}\n\n${langRule}\n\n${PLAIN_TEXT_RULE}\n\nUser request: ${prompt}`
-    : `${langRule}\n\n${PLAIN_TEXT_RULE}\n\n${prompt}`;
-  return generateFromPrompt(fullPrompt, modelId);
+    ? `Criador de post para ${platform}. ${platformHint}\n${langRule}\n${PLAIN_TEXT_RULE}\nPedido: ${prompt.slice(0, 1500)}`
+    : `${langRule}\n${PLAIN_TEXT_RULE}\n${prompt.slice(0, 1500)}`;
+  return generateFromPrompt(fullPrompt, modelId, stripMarkdown, 850, {
+    language: activeLanguage,
+    taskDomain: "social_post",
+    studioMeta: {
+      stage: "social",
+      mode: "article",
+      topic: prompt.slice(0, 80),
+      intent: "low",
+      seoAeoApplied: false,
+      requestedModel: modelId,
+      modelTier: "economy",
+    },
+  });
 }
 
 /**
@@ -322,25 +452,25 @@ export async function translatePostContent(
   platform: string,
   modelId: string,
 ): Promise<{ content: string; model_used: string }> {
-  const opt = getPostLanguageOption(targetLanguage);
+  const activeLanguage = normalizeAppLanguage(targetLanguage);
+  const opt = getPostLanguageOption(activeLanguage);
   const platformHint = PLATFORM_HINTS[platform.toLowerCase()] ?? "";
   const fullPrompt = [
-    `Você é um tradutor nativo e especialista em copywriting para redes sociais (${platform}).`,
-    `Traduza e adapte culturalmente o post abaixo para ${opt.promptName}.`,
+    `Traduza e adapte este post de ${platform} para ${opt.promptName}.`,
     opt.culturalHint,
-    platformHint ? `Diretriz da plataforma (${platform}): ${platformHint}` : "",
-    "Regras obrigatórias:",
-    "- Mantenha a estrutura de parágrafos, os emojis, a energia e o poder de persuasão do texto original.",
-    "- Traduza também as hashtags no final para termos equivalentes e relevantes no idioma de destino.",
-    "- Não adicione explicações, introduções nem aspas em volta. Devolva APENAS o post traduzido pronto para publicar.",
+    platformHint ? `Formato (${platform}): ${platformHint}` : "",
+    "- Mantenha parágrafos, emojis e persuasão; traduza as hashtags.",
+    "- Devolva APENAS o post traduzido.",
     PLAIN_TEXT_RULE,
     "",
-    "TEXTO ORIGINAL:",
-    content.trim(),
+    content.trim().slice(0, 3000),
   ]
     .filter(Boolean)
     .join("\n");
-  return generateFromPrompt(fullPrompt, modelId);
+  return generateFromPrompt(fullPrompt, modelId, stripMarkdown, 850, {
+    language: activeLanguage,
+    taskDomain: "social_post",
+  });
 }
 
 /**
@@ -356,17 +486,10 @@ export async function generateRaw(
   return generateFromPrompt(prompt, modelId, (t) => t.trim(), maxTokens, options);
 }
 
-const GEO_SEO_INSTRUCTIONS = `You are an expert content strategist who writes social media posts optimized simultaneously for:
-- Traditional SEO (discoverable by search engines when the post is indexed/shared).
-- GEO — Generative Engine Optimization (structured and factual enough to be cited/summarized correctly by AI answer engines like ChatGPT, Gemini and Perplexity).
-
-Rules:
-- Structure: a strong hook/headline, a short intro explaining what and why it matters, 3-6 well-organized points (short paragraphs or bullets) that genuinely answer the topic in depth, and a natural closing.
-- Naturally weave in the main keyword plus 2-4 closely related semantic terms — never keyword-stuff.
-- Prefer clear, factual, scannable writing (short paragraphs, concrete points) — this is what gets extracted and quoted by AI answer engines.
-- Match the tone, length and formatting conventions of the target platform below.
-- Always end the post with 3 to 8 relevant hashtags (in the same language as the post), regardless of platform.
-- Do not add generic disclaimers, meta-commentary about the post, or markdown code fences. Output only the finished post.
+const GEO_SEO_INSTRUCTIONS = `Escreva um post de rede social otimizado para SEO e mecanismos de resposta (GEO):
+- Gancho forte na primeira linha, 3 a 5 pontos objetivos e conclusão com chamada para ação.
+- Inclua a palavra-chave com naturalidade e finalize com 3 a 6 hashtags no idioma do post.
+- Devolva apenas o post pronto, sem comentários extras.
 ${PLAIN_TEXT_RULE}`;
 
 /** Generate a full, GEO/SEO-optimized post/article from a keyword or title. */
@@ -374,24 +497,27 @@ export async function generateArticlePost(
   keywordOrTitle: string,
   platform: string,
   modelId: string,
-  language: PostLanguageCode = "pt-BR",
+  language?: PostLanguageCode,
 ): Promise<{ content: string; model_used: string }> {
+  const activeLanguage = normalizeAppLanguage(language || getActiveAppLanguage());
   const platformHint = PLATFORM_HINTS[platform.toLowerCase()] ?? "";
-  const langRule = buildLanguageRule(language);
-  const fullPrompt = `${GEO_SEO_INSTRUCTIONS}\n\n${langRule}\n\nPlataforma: ${platform}. ${platformHint}\n\nPalavra-chave ou título: "${keywordOrTitle}"\n\nEscreva o post completo agora.`;
-  return generateFromPrompt(fullPrompt, modelId);
+  const langRule = buildLanguageRule(activeLanguage);
+  const fullPrompt = `${GEO_SEO_INSTRUCTIONS}\n\n${langRule}\n\nPlataforma: ${platform}. ${platformHint}\nTema: "${keywordOrTitle.slice(0, 300)}"`;
+  return generateFromPrompt(fullPrompt, modelId, stripMarkdown, 900, {
+    language: activeLanguage,
+    taskDomain: "social_post",
+  });
 }
 
-// Keep the prompt affordable — a full scraped article/page can be huge.
-const SOURCE_MAX_CHARS = 9000;
+const SOURCE_MAX_CHARS = 4000;
 
-/** Generate a platform-ready post using scraped/researched content (from the Central de Scraping) as source material — rewritten, not copied verbatim. Accepts one or several target platforms at once. */
 export async function generatePostFromSource(
   sourceContent: string,
   platforms: string[],
   modelId: string,
-  language: PostLanguageCode = "pt-BR",
+  language?: PostLanguageCode,
 ): Promise<{ content: string; model_used: string }> {
+  const activeLanguage = normalizeAppLanguage(language || getActiveAppLanguage());
   const list = platforms.length > 0 ? platforms : ["Instagram"];
   const platformSection = list
     .map((p) => `${p}${PLATFORM_HINTS[p.toLowerCase()] ? ` — ${PLATFORM_HINTS[p.toLowerCase()]}` : ""}`)
@@ -404,7 +530,10 @@ export async function generatePostFromSource(
     sourceContent.length > SOURCE_MAX_CHARS
       ? `${sourceContent.slice(0, SOURCE_MAX_CHARS)}\n[...conteúdo truncado...]`
       : sourceContent;
-  const langRule = buildLanguageRule(language);
+  const langRule = buildLanguageRule(activeLanguage);
   const fullPrompt = `${GEO_SEO_INSTRUCTIONS}\n\n${langRule}\n\n${multiNote}\n${platformSection}\n\nVocê recebeu abaixo um material de pesquisa (extraído de uma página ou de uma busca na web). Use-o como base factual, mas reescreva tudo com suas próprias palavras — não copie frases literais, links, menus de navegação ou anúncios que possam ter vindo junto. Produza um post original e completo para a(s) plataforma(s) indicada(s).\n\n--- MATERIAL DE PESQUISA ---\n${trimmed}\n--- FIM DO MATERIAL ---\n\nEscreva o post completo agora.`;
-  return generateFromPrompt(fullPrompt, modelId);
+  return generateFromPrompt(fullPrompt, modelId, stripMarkdown, DEFAULT_MAX_TOKENS, {
+    language: activeLanguage,
+    taskDomain: "social_post",
+  });
 }

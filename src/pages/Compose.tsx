@@ -66,12 +66,10 @@ const PLATFORM_MAP: Record<string, string> = {
 
 export default function Compose() {
   const location = useLocation();
-  const { t, idioma } = useIdioma();
+  const { t, idioma, definirIdioma } = useIdioma();
   const [content, setContent] = useState("");
   const [selectedAccountIds, setSelectedAccountIds] = useState<string[]>([]);
   const [postTypes, setPostTypes] = useState<Record<string, string>>({});
-  // Plataforma cujo formato a pessoa escolheu à mão: trocar a mídia não desfaz
-  // essa escolha.
   const [manualTypePlatforms, setManualTypePlatforms] = useState<string[]>([]);
   const [showTypePicker, setShowTypePicker] = useState(false);
   const [videoDuration, setVideoDuration] = useState<number | null>(null);
@@ -81,7 +79,7 @@ export default function Compose() {
   const [carouselProgress, setCarouselProgress] = useState<CarouselProgress | null>(null);
   const [publishStatus, setPublishStatus] = useState("");
   const [modelId, setModelId] = useState(getStoredModel);
-  const [postLanguage, setPostLanguage] = useState<PostLanguageCode>(getStoredPostLanguage);
+  const [postLanguage, setPostLanguage] = useState<PostLanguageCode>(() => idioma || getStoredPostLanguage());
   const [translating, setTranslating] = useState(false);
   // Uma versão do texto por rede. Vazio = comportamento de sempre (um texto
   // só para todo mundo), então nada muda para quem não usar o recurso.
@@ -304,9 +302,16 @@ export default function Compose() {
     AI_MODELS.find((m) => m.id === modelId)?.label ?? t("compose.ia");
   const currentLangOption = getPostLanguageOption(postLanguage);
 
+  useEffect(() => {
+    if (idioma && idioma !== postLanguage) {
+      setPostLanguage(idioma);
+    }
+  }, [idioma]);
+
   const handlePostLanguageChange = (code: PostLanguageCode) => {
     setPostLanguage(code);
     setStoredPostLanguage(code);
+    definirIdioma(code);
   };
 
   const handleTranslateContent = async () => {

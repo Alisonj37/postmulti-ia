@@ -54,6 +54,15 @@ import {
 } from "../../cf-shared/maxChat";
 import { CoalescingKvWriter } from "../../cf-shared/kvWriter";
 import { TimeoutError, withTimeout } from "../../cf-shared/timeout";
+import {
+  TASK_TOKEN_BUDGETS,
+  checkAndRecordTokenQuota,
+  estimateTokensFromChars,
+  formatStrictProviderError,
+  isSimpleMaxTask,
+  type TaskComplexityKind,
+} from "../../cf-shared/tokenGuard";
+import { buildDynamicSystemPrompt } from "../../cf-shared/promptManager";
 import { TOOLS, callTool, type Env as McpEnv } from "../_middleware";
 
 /**
@@ -67,6 +76,7 @@ interface KVWithDelete extends KVNamespace {
 
 type Env = McpEnv & {
   PMIA_KV?: KVWithDelete;
+  PMIA_USER_ID?: string;
   APP_PASSWORD?: string;
   GEMINI_API_KEY?: string;
   OPENAI_API_KEY?: string;
@@ -90,7 +100,7 @@ SUAS CAPACIDADES DE EXECUÇÃO DIRETA DENTRO DO POSTMULTI IA:
 Você tem acesso total e permissão para EXECUTAR diretamente todas as ferramentas do aplicativo quando o usuário pedir:
 
 1. 🎨 GERAÇÃO DE MÚLTIPLAS IMAGENS EM PARALELO, CARROSSÉIS E CRIATIVOS (SEMPRE NO FORMATO EXATO DA REDE):
-   - \`generate_image\`: Gera imagens com IA usando os motores integrados (\`engine: "workers-ai"\` gratuito, \`"kieai"\`, \`"openai"\` ou \`"gemini"\`) e salva na Biblioteca de Mídia. Escolha \`aspect_ratio\` de acordo com a rede:
+   - \`generate_image\`: Gera imagens com IA usando os motores integrados (\`engine: "workers-ai"\` gratuito, \`"kieai"\` ou \`"gemini"\` — NUNCA use OpenAI para imagens) e salva na Biblioteca de Mídia. Escolha \`aspect_ratio\` de acordo com a rede:
      * **LinkedIn / YouTube / Capa de Blog WordPress**: \`aspect_ratio: "16:9"\` (ou \`"1:1"\` para post quadrado no LinkedIn).
      * **Instagram Feed / Carrossel**: \`aspect_ratio: "4:5"\` ou \`"1:1"\`.
      * **Instagram Reels / Stories / TikTok / YouTube Shorts / Pinterest**: \`aspect_ratio: "9:16"\`.
@@ -103,7 +113,7 @@ Você tem acesso total e permissão para EXECUTAR diretamente todas as ferrament
 2. 🎬 VÍDEOS DE 15s A 60s COM VOZ, LEGENDAS E IMAGENS EM MOVIMENTO (SEEDREAM + MOTION DESIGNER + HYPERFRAMES):
    - **Como criar um vídeo completo (inclusive de 60 segundos) rápido e sem travar**:
      * **Turno 1 (Geração Paralela de Mídia + Voz)**: Chame no MESMO turno \`generate_hyperframes_narration\` (com \`duration_seconds: 60\` ou a duração pedida e texto completo de ~130 palavras para 60s) **EM PARALELO com 4 a 6 chamadas** de \`generate_hyperframes_image\` (uma para cada cena, cada uma com um \`prompt\` detalhado e diferente, e \`ratio: "9:16"\` ou \`"16:9"\`). O servidor executa todas ao mesmo tempo!
-     * **Turno 2 (Composição Motion Designer com Movimento de Câmera + Render)**: Chame \`create_hyperframes_composition\` passando \`duration_seconds: 60\`, \`narration_url\`, \`narration_seconds\`, \`captions\` e o array \`scenes\` com as imagens geradas. **OBRIGATÓRIO**: Em cada cena de \`scenes\`, defina \`motion\` alternando entre \`"panLeft"\` (move para a esquerda), \`"panRight"\` (move para a direita), \`"panUp"\` (move de baixo para cima), \`"panDown"\` (move de cima para baixo), \`"kenBurns"\` e \`"zoomPan"\` para que TODAS as imagens fiquem em movimento contínuo na tela e nunca fiquem paradas!
+     * **Turno 2 (Composição Motion Designer com Movimento de Câmera + Render)**: Chame \`create_hyperframes_composition\` passando \`duration_seconds: 60\`, \`narration_url\`, \`narration_seconds\`, \`captions\` e o array \`scenes\` com as imagens geradas. **OBRIGATÓRIO**: Em cada cena de \`scenes\`, defina \`motion\` alternando entre \`"panLeft"\`, \`"panRight"\`, \`"panUp"\`, \`"panDown"\`, \`"kenBurns"\` e \`"zoomPan"\` para que TODAS as imagens fiquem em movimento contínuo na tela!
      * **Turno 3 (Renderização MP4)**: Chame \`render_video\` com o \`project_id\` retornado por \`create_hyperframes_composition\`.
    - Outras ferramentas de vídeo: \`generate_video\` (Veo 3.1 / Seedance), \`generate_hyperframes_video\`, \`generate_talking_video\`, \`edit_video\` e \`add_subtitles_to_video\`.
 
@@ -120,13 +130,16 @@ Você tem acesso total e permissão para EXECUTAR diretamente todas as ferrament
 REGRAS CRÍTICAS DE VELOCIDADE E ANTI-DUPLICAÇÃO (ECONOMIA DE CRÉDITOS):
 1. **USE CHAMADAS EM PARALELO**: Sempre que precisar gerar várias imagens de cenas ou consultar vários sites/contas, emita todas as chamadas \`generate_hyperframes_image\` / \`list_wordpress_*\` de uma só vez no mesmo turno.
 2. **NUNCA DUPLIQUE A MESMA CHAMADA COM OS MESMOS ARGUMENTOS**: Não repita \`create_post\`, \`publish_article\` ou \`render_video\` se já recebeu sucesso.
-3. **PARADA IMEDIATA APÓS SUCESSO**: Assim que a publicação, vídeo ou análise estiver pronta, **PARE de chamar ferramentas** e entregue a resposta final clara e completa em português do Brasil.`;
+3. **PARADA IMEDIATA APÓS SUCESSO**: Assim que a publicação, vídeo ou análise estiver pronta, **PARE de chamar ferramentas** e entregue a resposta final clara e completa.`;
+
+/** Prompt enxuto para tarefas simples (posts rápidos, dúvidas, legendas curtas) para economizar máximo de tokens. */
+const SIMPLE_SYSTEM_PROMPT = `Você é MAX, assistente do PostMulti IA. Resolva o pedido de forma direta, enxuta e sem passos desnecessários. Se precisar publicar um post ou gerar 1 imagem (usando workers-ai, kieai ou gemini), faça em 1 única chamada e encerre imediatamente.`;
 
 /**
- * Teto de passos por mensagem do usuário (10 passos permitem fluxos ricos como
- * listar -> gerar 6 imagens + locução em paralelo -> compor vídeo 60s -> renderizar -> responder).
+ * Teto máximo de passos em fluxos complexos (ex.: vídeo 60s com múltiplas cenas).
+ * Para tarefas simples, o orçamento dinâmico reduz automaticamente para 2 passos.
  */
-const MAX_STEPS = 10;
+const MAX_STEPS = 5;
 
 /** Ferramentas de escrita/geração que NÃO devem ser chamadas 2x com os mesmos argumentos no mesmo turno. */
 const ONCE_PER_TURN_TOOLS = new Set([
@@ -379,27 +392,114 @@ async function resolveAgentTargets(env: Env, preferred?: MaxAiProvider): Promise
       }
     : null;
 
-  const targets: AgentProviderTarget[] = [];
+  // ISOLAMENTO ESTRITO DE PROVEDOR:
+  // Se o usuário escolheu Gemini, usa APENAS Gemini (se faltar chave ou acabar crédito, avisa sem gastar OpenAI).
+  // Se escolheu OpenRouter, usa APENAS OpenRouter.
+  // Se escolheu OpenAI, usa APENAS OpenAI.
   if (preferred === "gemini") {
-    if (geminiTarget) targets.push(geminiTarget);
-    if (openaiTarget) targets.push(openaiTarget);
-    if (openrouterTarget) targets.push(openrouterTarget);
-  } else if (preferred === "openrouter") {
-    if (openrouterTarget) targets.push(openrouterTarget);
-    if (openaiTarget) targets.push(openaiTarget);
-    if (geminiTarget) targets.push(geminiTarget);
-  } else {
-    if (openaiTarget) targets.push(openaiTarget);
-    if (geminiTarget) targets.push(geminiTarget);
-    if (openrouterTarget) targets.push(openrouterTarget);
+    if (!geminiTarget) {
+      throw new Error(
+        "Você selecionou Google Gemini no Agente MAX, mas a chave Gemini não está configurada em Configurações. Nenhum outro provedor (como OpenAI) foi acionado para proteger seus créditos.",
+      );
+    }
+    return [geminiTarget];
   }
 
-  return targets;
+  if (preferred === "openrouter") {
+    if (!openrouterTarget) {
+      throw new Error(
+        "Você selecionou OpenRouter no Agente MAX, mas a chave OpenRouter não está configurada em Configurações. Nenhum outro provedor (como OpenAI) foi acionado para proteger seus créditos.",
+      );
+    }
+    return [openrouterTarget];
+  }
+
+  if (preferred === "openai") {
+    if (!openaiTarget) {
+      throw new Error(
+        "Você selecionou ChatGPT (OpenAI) no Agente MAX, mas a chave OpenAI não está configurada em Configurações. Cadastre sua chave ou mude o provedor para Gemini/OpenRouter.",
+      );
+    }
+    return [openaiTarget];
+  }
+
+  // Sem provedor explícito: escolhe apenas 1 provedor configurado (priorizando Gemini ou OpenRouter antes de OpenAI)
+  if (geminiTarget) return [geminiTarget];
+  if (openrouterTarget) return [openrouterTarget];
+  if (openaiTarget) return [openaiTarget];
+
+  return [];
+}
+
+function selectToolsForConversation(messages: MaxMessage[], gemId?: MaxGemId) {
+  const recentText = messages
+    .slice(-6)
+    .map((m) => `${m.content || ""} ${(m.toolCalls || []).map((t) => t.name).join(" ")}`)
+    .join(" ")
+    .toLowerCase();
+
+  const alwaysInclude = new Set<string>([
+    ...WORKERS_AI_CORE_TOOLS,
+    "generate_social_card",
+    "generate_criativos",
+    "reformat_image",
+    "generate_talking_video",
+    "edit_video",
+    "add_subtitles_to_video",
+    "list_media_library",
+    "get_analytics",
+  ]);
+
+  const wantsWordpressAdmin = /wordpress|plugin|tema|theme|favicon|menu|p[aá]gina|page|categoria|tag|seo|indexnow|clone|site/i.test(recentText) || gemId === "seo_writer";
+  const wantsAffiliatesOrProducts = /afiliad|affiliate|produto|product|oferta|link|cat[aá]logo|shopee|amazon|mercado\s*livre/i.test(recentText);
+  const wantsAutomations = /automa|cron|agenda| coment|whatsapp|dm| inbox|regra|serie|s[eé]rie|viral|clip/i.test(recentText) || gemId === "growth_hacker";
+
+  return TOOLS.filter((t) => {
+    if (alwaysInclude.has(t.name)) return true;
+    if (wantsWordpressAdmin && /wordpress|site|seo|indexnow|article|theme/i.test(t.name)) return true;
+    if (wantsAffiliatesOrProducts && /affiliate|product|catalog/i.test(t.name)) return true;
+    if (wantsAutomations && /automation|series|viral|clip|comment|whatsapp|schedule/i.test(t.name)) return true;
+    return false;
+  });
+}
+
+function lockKey(conversationId: string): string {
+  return `max_agent_exec_lock:${conversationId}`;
+}
+
+async function acquireAgentLock(kv: KVWithDelete | undefined, id: string): Promise<boolean> {
+  if (!kv) return true;
+  try {
+    const raw = await kv.get(lockKey(id));
+    if (raw) {
+      const ts = Number(raw);
+      if (Number.isFinite(ts) && Date.now() - ts < 22_000) {
+        return false;
+      }
+    }
+    await kv.put(lockKey(id), String(Date.now()));
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+async function releaseAgentLock(kv: KVWithDelete | undefined, id: string): Promise<void> {
+  if (!kv) return;
+  try {
+    if (kv.delete) {
+      await kv.delete(lockKey(id));
+    } else {
+      await kv.put(lockKey(id), "0");
+    }
+  } catch {
+    /* ignore */
+  }
 }
 
 /**
- * Um passo: manda a conversa ao modelo (ChatGPT/OpenAI, Google Gemini, OpenRouter ou Cloudflare Workers AI)
- * e devolve o que ele decidiu.
+ * Um passo: manda a conversa APENAS ao provedor selecionado (ChatGPT/OpenAI, Google Gemini, OpenRouter ou Cloudflare Workers AI)
+ * aplicando o orçamento de tokens por tarefa e rate-limit por minuto.
  */
 async function askModel(
   env: Env,
@@ -420,25 +520,66 @@ async function askModel(
     .map((m) => m.content)
     .join(" ");
 
-  const systemPrompt = buildMaxBrainSystemPrompt(
-    SYSTEM_PROMPT,
+  const simpleTask = isSimpleMaxTask(latestUserText);
+  const taskKind: TaskComplexityKind = simpleTask ? "max_agent_simple" : "max_agent_complex";
+  const taskBudget = TASK_TOKEN_BUDGETS[taskKind];
+
+  const baseSystemPrompt = simpleTask ? SIMPLE_SYSTEM_PROMPT : SYSTEM_PROMPT;
+  const rawSystemPrompt = buildMaxBrainSystemPrompt(
+    baseSystemPrompt,
     gemId || "brain",
     cognitiveMode || "auto",
     latestUserText,
     language,
-  );
+  ).slice(0, taskBudget.maxSystemChars);
+  const systemPrompt = buildDynamicSystemPrompt({
+    task: "max_agent",
+    language,
+    baseSystemPrompt: rawSystemPrompt,
+  });
+
+  const windowSize = simpleTask ? 8 : 12;
+  const maxToolResultChars = simpleTask ? 900 : 1600;
+  const recentWindow = trimMessages(messages, windowSize).map((m, idx, arr) => {
+    if (m.role === "tool" && idx < arr.length - 2 && m.content.length > maxToolResultChars) {
+      return { ...m, content: `${m.content.slice(0, maxToolResultChars)}…[resumido]` };
+    }
+    return m;
+  });
+
+  const apiMessages = toApiMessages(recentWindow);
   const corpo = {
-    messages: [{ role: "system", content: systemPrompt }, ...toApiMessages(messages)],
-    maxTokens: 3200,
+    messages: [{ role: "system", content: systemPrompt }, ...apiMessages],
+    maxTokens: taskBudget.maxOutputTokens,
   };
 
-  const standardTools = toChatTools(TOOLS);
-  const geminiTools = toGeminiChatTools(TOOLS);
   const compactTools = buildCompactWorkersAiTools();
+  const relevantTools = simpleTask
+    ? TOOLS.filter((t) => WORKERS_AI_CORE_TOOLS.includes(t.name))
+    : selectToolsForConversation(recentWindow, gemId);
+  const standardTools = simpleTask ? compactTools : toChatTools(relevantTools);
+  const geminiTools = toGeminiChatTools(relevantTools);
 
   const erros: string[] = [];
 
   for (const target of targets) {
+    const estimatedInputChars =
+      systemPrompt.length +
+      apiMessages.reduce((sum, m) => sum + (typeof m.content === "string" ? m.content.length : 200), 0) +
+      (simpleTask ? 1400 : 3200);
+    const estimatedTotalTokens = estimateTokensFromChars(estimatedInputChars) + taskBudget.maxOutputTokens;
+
+    const quota = await checkAndRecordTokenQuota(
+      env.PMIA_KV,
+      env.PMIA_USER_ID || "owner",
+      target.vendor,
+      estimatedTotalTokens,
+      taskKind,
+    );
+    if (!quota.allowed) {
+      throw new Error(quota.reason || "Limite de proteção de créditos atingido. Aguarde alguns segundos.");
+    }
+
     let esforco: "none" | undefined = target.vendor === "openai" ? "none" : undefined;
     const candidateModels =
       target.vendor === "gemini"
@@ -448,8 +589,6 @@ async function askModel(
               "gemini-2.5-flash",
               "gemini-2.0-flash",
               "gemini-flash-latest",
-              "gemini-1.5-flash",
-              "gemini-3.8-flash",
             ]),
           )
         : target.vendor === "openrouter"
@@ -458,13 +597,12 @@ async function askModel(
                 target.model,
                 "openai/gpt-4o-mini",
                 "google/gemini-2.0-flash-001",
-                "meta-llama/llama-3.3-70b-instruct",
               ]),
             )
           : [target.model];
 
     let modelIdx = 0;
-    let useCompactTools = false;
+    let useCompactTools = simpleTask;
 
     for (;;) {
       const activeModel = candidateModels[modelIdx] || target.model;
@@ -508,37 +646,36 @@ async function askModel(
         continue;
       }
 
-      // Se o Gemini ou OpenRouter rejeitou o schema completo de 84 ferramentas com 400, tenta com o pacote enxuto de ferramentas principais
       if (!useCompactTools && res.status === 400 && (target.vendor === "gemini" || target.vendor === "openrouter")) {
         useCompactTools = true;
         continue;
       }
 
-      // Avança para o próximo modelo candidato em caso de 400, 404 ou 503
       if (
         (res.status === 404 || res.status === 400 || res.status === 503) &&
         modelIdx + 1 < candidateModels.length
       ) {
         modelIdx++;
-        useCompactTools = false;
+        useCompactTools = simpleTask;
         continue;
       }
 
-      erros.push(`${target.label} (${res.status}): ${texto.slice(0, 220)}`);
-      break;
+      // Isolamento estrito: se o provedor escolhido falhou (ex: sem créditos, chave inválida, rate limit),
+      // para imediatamente e avisa o usuário em vez de trocar de provedor em silêncio!
+      throw new Error(formatStrictProviderError(target.vendor, res.status, texto));
     }
   }
 
-  // Fallback gratuito nativo: Cloudflare Workers AI (Llama 3.3 70B Instruct — janela de 24k tokens)
-  if (env.AI) {
-    const recentMsgs = toApiMessages(messages).slice(-8);
+  // Fallback gratuito nativo APENAS quando nenhum provedor pago foi configurado
+  if (targets.length === 0 && env.AI) {
+    const recentMsgs = apiMessages.slice(-8);
     const compactSystem = systemPrompt.slice(0, 3200);
     const compactMessages = [{ role: "system", content: compactSystem }, ...recentMsgs];
     try {
       const result = (await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
         messages: compactMessages,
         tools: compactTools,
-        max_tokens: 1200,
+        max_tokens: 900,
       })) as {
         response?: string;
         tool_calls?: Array<{ id?: string; name?: string; arguments?: unknown }>;
@@ -563,7 +700,7 @@ async function askModel(
       try {
         const plainResult = (await env.AI.run("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
           messages: compactMessages,
-          max_tokens: 1200,
+          max_tokens: 900,
         })) as { response?: string };
         return {
           content: String(plainResult?.response || "").trim(),
@@ -592,7 +729,7 @@ async function marcarParada(
 }
 
 /**
- *Reconstrói as assinaturas de ferramentas já executadas no turno atual (após a última mensagem do usuário)
+ * Reconstrói as assinaturas de ferramentas já executadas no turno atual (após a última mensagem do usuário)
  * para manter a proteção anti-duplicação mesmo quando a execução continua em outra requisição HTTP.
  */
 function buildExecutedSignaturesForCurrentTurn(messages: MaxMessage[]): Map<string, unknown> {
@@ -641,8 +778,8 @@ function countAssistantStepsInCurrentTurn(messages: MaxMessage[]): number {
 
 /**
  * Roda a tarefa em fatias seguras por requisição HTTP (~20s por fatia), com
- * execução PARALELA de ferramentas no mesmo passo (`Promise.all`) e continuação
- * automática pelo frontend até concluir todos os passos sem estourar o limite do servidor!
+ * execução PARALELA de ferramentas no mesmo passo (`Promise.all`) e trava distribuída no KV
+ * para nunca permitir execuções duplicadas em paralelo entre instâncias serverless!
  */
 async function runAgent(
   env: Env,
@@ -651,6 +788,8 @@ async function runAgent(
   origin: string,
 ): Promise<void> {
   if (execucoesAtivas.has(conversation.id)) return;
+  const gotLock = await acquireAgentLock(env.PMIA_KV, conversation.id);
+  if (!gotLock) return;
   execucoesAtivas.add(conversation.id);
 
   const startedAt = Date.now();
@@ -659,13 +798,18 @@ async function runAgent(
   try {
     const targets = await resolveAgentTargets(env, conversation.aiProvider);
     const stepsAlreadyDone = countAssistantStepsInCurrentTurn(conversation.messages);
+    const latestUserPrompt =
+      [...conversation.messages].reverse().find((m) => m.role === "user")?.content || "";
+    const stepLimit = isSimpleMaxTask(latestUserPrompt)
+      ? TASK_TOKEN_BUDGETS.max_agent_simple.maxAgentSteps || 2
+      : MAX_STEPS;
 
-    for (let step = stepsAlreadyDone; step < MAX_STEPS; step++) {
+    for (let step = stepsAlreadyDone; step < stepLimit; step++) {
       if (await foiParada(env, conversation.id)) return await marcarParada(env, writer, conversation);
 
       // Se já gastamos o orçamento seguro desta requisição HTTP (~20s), salvamos o progresso
-      // com status = "running" e encerramos esta fatia limpa; o polling da tela aciona
-      // automaticamente a próxima fatia (`action: "continue"`) sem nunca tomar corte do Cloudflare!
+      // com status = "running" e encerramos esta fatia limpa; o frontend aciona
+      // a próxima fatia (`action: "continue"`) após o término desta sem concorrência!
       if (step > stepsAlreadyDone && Date.now() - startedAt > STEP_BUDGET_MS) {
         await saveConversation(env.PMIA_KV, writer, conversation);
         await writer.flush();
@@ -700,7 +844,6 @@ async function runAgent(
       if (await foiParada(env, conversation.id)) return await marcarParada(env, writer, conversation);
 
       // Executa TODAS as ferramentas pedidas neste passo EM PARALELO (Promise.all)!
-      // Ex.: gerar 5 imagens Seedream + 1 locução para vídeo de 60s leva ~12s ao todo em vez de 90s!
       const uniqueCallsToRun: { call: MaxToolCall; signature: string; isDuplicateInBatch: boolean }[] = [];
       const seenInBatch = new Set<string>();
       for (const call of toolCalls) {
@@ -767,7 +910,7 @@ async function runAgent(
             role: "tool" as const,
             toolCallId: call.id,
             name: call.name,
-            content: JSON.stringify(resultado).slice(0, 12000),
+            content: JSON.stringify(resultado).slice(0, 6000),
             at: new Date().toISOString(),
           };
         }),
@@ -795,6 +938,7 @@ async function runAgent(
     conversation.error = e instanceof Error ? e.message : "erro desconhecido";
   } finally {
     execucoesAtivas.delete(conversation.id);
+    await releaseAgentLock(env.PMIA_KV, conversation.id);
   }
 
   await saveConversation(env.PMIA_KV, writer, conversation);
@@ -834,6 +978,7 @@ export const onRequest = async (context: {
   const env = {
     ...envOriginal,
     PMIA_KV: kvDoPedido(envOriginal, identidade),
+    PMIA_USER_ID: identidade.contaId || "owner",
     PMIA_ACCOUNT_PLAN: planoEfetivo(identidade),
     CAN_INHERIT_OWNER_KEYS: podeHerdarChaveDoDono(envOriginal, identidade),
   } as Env;
@@ -847,17 +992,7 @@ export const onRequest = async (context: {
     if (id) {
       const c = await loadConversation(env.PMIA_KV, writer, id);
       if (!c) return json({ error: "Conversa não encontrada" }, 404);
-      // Se a conversa está "running", nenhuma execução está ativa nesta instância e o último
-      // passo terminou (deixando mensagens "tool" ou "user" prontas para o próximo passo),
-      // retoma automaticamente a próxima fatia em segundo plano!
-      if (
-        needsNextAgentStep(c) &&
-        !execucoesAtivas.has(c.id) &&
-        Date.now() - new Date(c.updatedAt).getTime() > 3500
-      ) {
-        const retomar = runAgent(env, writer, c, url.origin);
-        if (context.waitUntil) context.waitUntil(retomar);
-      }
+      // GET é estritamente somente-leitura para nunca disparar execuções duplicadas em paralelo no polling!
       return json({ conversation: c });
     }
     return json({ conversations: await readList<MaxConversationSummary>(env.PMIA_KV, MAX_INDEX_KEY) });

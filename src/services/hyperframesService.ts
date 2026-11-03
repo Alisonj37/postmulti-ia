@@ -7,6 +7,8 @@ import { narrationResultError } from "../../cf-shared/narration";
 // completamente diferente nos dois casos.
 
 import { apiFetch } from "@/lib/apiClient";
+import { notifyProviderErrorIfQuotaRelated } from "@/services/aiService";
+import { getActiveAppLanguage } from "@/services/promptManager";
 import type { AspectRatio, HyperframesProject, ProjectSummary, RenderQuality, RenderServerHealth } from "../../cf-shared/hyperframes";
 
 export type { HyperframesProject, ProjectSummary, RenderQuality };
@@ -101,7 +103,7 @@ export const cancelRender = (jobId: string) =>
 export interface GeneratedVideoScript {
   title: string;
   script: string;
-  provider: "openai" | "openrouter";
+  provider: "openai" | "openrouter" | "gemini";
   model: string;
   durationSeconds: number;
   targetWords: number;
@@ -115,17 +117,29 @@ export interface GeneratedVideoScript {
 export async function generateVideoScript(options: {
   topic: string;
   durationSeconds: number;
-  provider: "openai" | "openrouter";
+  provider: "openai" | "openrouter" | "gemini";
   research: boolean;
   language?: string;
 }): Promise<GeneratedVideoScript> {
+  const payload = {
+    ...options,
+    language: options.language || getActiveAppLanguage(),
+  };
   const response = await apiFetch("/api/hyperframes-script", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(options),
+    body: JSON.stringify(payload),
   });
   const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!response.ok) throw new Error((data.error as string) || `Erro ${response.status}`);
+  if (!response.ok) {
+    const errText = (data.error as string) || `Erro ${response.status}`;
+    notifyProviderErrorIfQuotaRelated(errText, options.provider, response.status, {
+      code: data.code as string | undefined,
+      taskKind: data.taskKind as string | undefined,
+      retryAfterSeconds: data.retryAfterSeconds as number | undefined,
+    });
+    throw new Error(errText);
+  }
   return data as unknown as GeneratedVideoScript;
 }
 

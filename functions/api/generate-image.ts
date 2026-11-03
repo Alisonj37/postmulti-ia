@@ -140,47 +140,27 @@ async function chat(url: string, key: string, model: string, system: string, use
   return data.choices?.[0]?.message?.content?.trim() || user;
 }
 
-/** Best-effort: turn the raw post text into a richer image prompt. Never throws — falls back to the raw text if no text-model key is configured or the call fails. */
-async function generateImagePrompt(postText: string, keys: Keys, ctx?: string): Promise<string> {
-  const base = [
-    "You are a professional art director writing prompts for a text-to-image model.",
-    "Read the social media post and identify its concrete SUBJECT — the product, person, place, object or concept it is really about. The image must show that subject. Never illustrate the post's wording, hashtags, links or call to action.",
-    "Then write ONE English prompt, 40-70 words, that specifies, in this order:",
-    "1. the subject and what it is doing;",
-    "2. the setting and the composition (camera angle, framing, depth of field);",
-    "3. the lighting (e.g. soft window light, golden hour, studio softbox, dramatic rim light);",
-    "4. the visual style and finish (e.g. editorial photography, 3D render, flat vector illustration), plus a quality cue such as sharp focus, high detail.",
-    "Hard rules: no text, letters, numbers, logos or watermarks in the image. No collages, no split screens, no borders. One clear focal point.",
-    "Output ONLY the prompt itself — no preamble, no quotes, no explanation.",
-  ].join("\n");
-  const system = ctx
-    ? `${base}\n\nIMPORTANT: this is part of a carousel set. ${ctx}. Keep the same lighting, palette and style across every image so the set looks like one series.`
-    : base;
-  const user = `Write the image prompt for this social media post:\n\n${postText}`;
+/**
+ * Constrói o prompt visual de forma direta e econômica SEM nunca chamar a OpenAI
+ * por trás dos panos (protegendo 100% os créditos da OpenAI do usuário).
+ */
+async function generateImagePrompt(postText: string, _keys: Keys, ctx?: string): Promise<string> {
+  const clean = String(postText || "")
+    .replace(/https?:\/\/\S+/g, "")
+    .replace(/#[\p{L}\p{N}_]+/gu, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 420);
 
-  try {
-    if (keys.openai) {
-      return await chat("https://api.openai.com/v1/chat/completions", keys.openai, DEFAULT_SERVER_MODEL, system, user);
-    }
-    if (keys.gemini) {
-      return await chat(
-        "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions",
-        keys.gemini,
-        "gemini-2.5-flash",
-        system,
-        user,
-      );
-    }
-    if (keys.openrouter) {
-      return await chat("https://openrouter.ai/api/v1/chat/completions", keys.openrouter, "openrouter/auto", system, user, {
-        "HTTP-Referer": "https://multipost-ai-suite.pages.dev",
-        "X-Title": "PostMulti IA",
-      });
-    }
-  } catch (err) {
-    console.warn("[generate-image] Prompt enrichment failed, using raw text:", err);
+  if (!clean) {
+    return "Professional editorial photography, vibrant lighting, sharp focus, high detail, no text or watermarks.";
   }
-  return postText;
+
+  const seriesHint = ctx
+    ? ` Consistent visual series (${ctx.slice(0, 120)}), cohesive color palette and studio lighting.`
+    : "";
+
+  return `Editorial photography illustrating: ${clean}.${seriesHint} Cinematic lighting, shallow depth of field, sharp focus, high detail, no text, no letters, no logos, no watermarks.`;
 }
 
 async function generateImage(prompt: string, aspectRatio: string, keys: Keys): Promise<string> {

@@ -2776,47 +2776,6 @@ async function hostBase64Image(env: Env, base64Raw: string, mimeType: string, or
   return `data:${mimeType};base64,${cleanBase64}`;
 }
 
-async function generateOpenAiImage(
-  env: Env,
-  openaiKey: string,
-  prompt: string,
-  aspectRatio: string,
-  origin: string,
-): Promise<string> {
-  const size =
-    aspectRatio === "9:16" || aspectRatio === "3:4" || aspectRatio === "2:3" || aspectRatio === "4:5"
-      ? "1024x1792"
-      : aspectRatio === "16:9" || aspectRatio === "4:3" || aspectRatio === "3:2"
-        ? "1792x1024"
-        : "1024x1024";
-  const res = await fetch("https://api.openai.com/v1/images/generations", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${openaiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: "dall-e-3",
-      prompt,
-      n: 1,
-      size,
-      response_format: "b64_json",
-    }),
-  });
-  const data = (await res.json().catch(() => ({}))) as {
-    data?: { b64_json?: string; url?: string }[];
-    error?: { message?: string };
-  };
-  if (!res.ok) {
-    throw new Error(`OpenAI Images (${res.status}): ${data.error?.message || "Falha ao gerar imagem"}`);
-  }
-  const first = data.data?.[0];
-  if (first?.b64_json) {
-    return hostBase64Image(env, first.b64_json, "image/png", origin);
-  }
-  if (first?.url) return first.url;
-  throw new Error("A OpenAI não retornou imagem.");
-}
 
 async function generateGeminiImage(
   env: Env,
@@ -2899,15 +2858,9 @@ async function toolGenerateImage(env: Env, args: Record<string, unknown>, origin
   }
 
   if (requestedEngine === "openai") {
-    const openaiKey = await getStoredKey(env, "openai");
-    if (!openaiKey) throw new Error("OpenAI (ChatGPT) não configurada. Adicione sua chave em Configurações > Central de APIs.");
-    const imageUrl = await generateOpenAiImage(env, openaiKey, prompt, aspectRatio, origin);
-    await saveGeneratedMediaToLibrary(env, { url: imageUrl, kind: "image", title: prompt, source: "max-openai" });
-    return {
-      imageUrl,
-      engine: "OpenAI DALL-E 3 (ChatGPT)",
-      note: "Imagem gerada via ChatGPT/OpenAI e salva na Biblioteca de Mídia. Publique com create_post usando media_urls.",
-    };
+    throw new Error(
+      "A geração de imagens via OpenAI não faz parte do PostMulti IA (bloqueada para proteger seus créditos). Use engine=\"workers-ai\" (Cloudflare Grátis), \"kieai\" ou \"gemini\".",
+    );
   }
 
   if (requestedEngine === "gemini") {
@@ -2934,46 +2887,7 @@ async function toolGenerateImage(env: Env, args: Record<string, unknown>, origin
     return { imageUrl, engine: "Kie.ai", note: "Publique com create_post usando media_urls, ou use como input_image aqui / image_url em generate_talking_video." };
   }
 
-  // Se o usuário não pediu explicitamente "kieai" (ou não tem chave Kie.ai), tenta Gemini -> OpenAI -> Workers AI automaticamente
-  if (requestedEngine !== "kieai") {
-    const [geminiKey, openaiKey] = await Promise.all([
-      getStoredKey(env, "gemini"),
-      getStoredKey(env, "openai"),
-    ]);
-    if (geminiKey) {
-      try {
-        const imageUrl = await generateGeminiImage(env, geminiKey, prompt, aspectRatio, origin);
-        await saveGeneratedMediaToLibrary(env, { url: imageUrl, kind: "image", title: prompt, source: "max-gemini" });
-        return { imageUrl, engine: "Google Gemini (Auto)", note: "Imagem salva na Biblioteca de Mídia. Publique com create_post usando media_urls." };
-      } catch {
-        /* tenta próximo motor */
-      }
-    }
-    if (openaiKey) {
-      try {
-        const imageUrl = await generateOpenAiImage(env, openaiKey, prompt, aspectRatio, origin);
-        await saveGeneratedMediaToLibrary(env, { url: imageUrl, kind: "image", title: prompt, source: "max-openai" });
-        return { imageUrl, engine: "OpenAI DALL-E 3 (Auto)", note: "Imagem salva na Biblioteca de Mídia. Publique com create_post usando media_urls." };
-      } catch {
-        /* tenta próximo motor */
-      }
-    }
-    if (env.AI) {
-      try {
-        const [cloud, preset] = await Promise.all([
-          getStoredKey(env, "cloudinary_cloud"),
-          getStoredKey(env, "cloudinary_preset"),
-        ]);
-        const imageUrl = await generateFreeImage(env.AI, { cloud, preset }, { prompt, aspectRatio });
-        await saveGeneratedMediaToLibrary(env, { url: imageUrl, kind: "image", title: prompt, source: "max-workers-ai" });
-        return { imageUrl, engine: "Cloudflare Workers AI (Auto)", note: "Imagem salva na Biblioteca de Mídia. Publique com create_post usando media_urls." };
-      } catch {
-        /* cai no erro padrão abaixo */
-      }
-    }
-  }
-
-  throw new Error("Kie.ai não configurado. Defina a chave em Configurações no app, ou chame com engine=\"workers-ai\", engine=\"gemini\" ou engine=\"openai\".");
+  throw new Error("Kie.ai não configurado. Defina a chave em Configurações no app, ou chame com engine=\"workers-ai\" (grátis Cloudflare) ou engine=\"gemini\".");
 }
 
 /**
@@ -3895,15 +3809,15 @@ export const TOOLS = [
   {
     name: "generate_image",
     description:
-      "Gera uma imagem com IA (mesmo motor da página 'Gerar Imagem com IA' do app) a partir de um prompt em texto. Devolve a URL já hospedada e salva na Biblioteca de Mídia — publique com create_post usando media_urls. Motores: engine=\"workers-ai\" (grátis Cloudflare FLUX.1), engine=\"gemini\" (Google Gemini Imagen 3), engine=\"openai\" (ChatGPT DALL-E 3) e engine=\"kieai\" (GPT Image 2, Nano Banana).",
+      "Gera uma imagem com IA (mesmo motor da página 'Gerar Imagem com IA' do app) a partir de um prompt em texto. Devolve a URL já hospedada e salva na Biblioteca de Mídia — publique com create_post usando media_urls. Motores: engine=\"workers-ai\" (grátis Cloudflare FLUX.1), engine=\"gemini\" (Google Gemini Imagen 3) e engine=\"kieai\" (GPT Image 2, Nano Banana).",
     inputSchema: {
       type: "object",
       properties: {
         prompt: { type: "string", description: "Descrição da imagem a gerar (em inglês tende a dar resultado melhor)." },
         engine: {
           type: "string",
-          enum: ["workers-ai", "kieai", "openai", "gemini"],
-          description: "Motor de renderização: \"workers-ai\" (grátis Cloudflare), \"gemini\" (Google Gemini), \"openai\" (ChatGPT DALL-E 3) ou \"kieai\" (Kie.ai).",
+          enum: ["workers-ai", "kieai", "gemini"],
+          description: "Motor de renderização: \"workers-ai\" (grátis Cloudflare), \"gemini\" (Google Gemini) ou \"kieai\" (Kie.ai).",
         },
         model: {
           type: "string",

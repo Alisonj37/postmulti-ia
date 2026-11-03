@@ -63,7 +63,7 @@ export interface IntentAnalysis {
 
 export interface ModelPricingSpec {
   id: string;
-  provider: "openai" | "openrouter";
+  provider: "openai" | "openrouter" | "gemini";
   label: string;
   tier: ModelTier;
   /** US$ por 1 milhão de tokens de entrada. */
@@ -73,6 +73,30 @@ export interface ModelPricingSpec {
 }
 
 export const MODEL_CATALOG_PRICING: Record<string, ModelPricingSpec> = {
+  "gemini-2.5-flash": {
+    id: "gemini-2.5-flash",
+    provider: "gemini",
+    label: "Gemini 2.5 Flash",
+    tier: "economy",
+    inputUsdPer1M: 0.15,
+    outputUsdPer1M: 0.6,
+  },
+  "gemini-2.5-pro": {
+    id: "gemini-2.5-pro",
+    provider: "gemini",
+    label: "Gemini 2.5 Pro",
+    tier: "premium",
+    inputUsdPer1M: 1.25,
+    outputUsdPer1M: 5.0,
+  },
+  "gemini-3.8-flash": {
+    id: "gemini-3.8-flash",
+    provider: "gemini",
+    label: "Gemini 3.8 Flash",
+    tier: "economy",
+    inputUsdPer1M: 0.15,
+    outputUsdPer1M: 0.6,
+  },
   "openrouter/free": {
     id: "openrouter/free",
     provider: "openrouter",
@@ -314,6 +338,16 @@ export function getModelPricing(modelId: string): ModelPricingSpec {
   if (MODEL_CATALOG_PRICING[clean]) return MODEL_CATALOG_PRICING[clean];
   const withoutPrefix = clean.replace(/^openai\//i, "");
   if (MODEL_CATALOG_PRICING[withoutPrefix]) return MODEL_CATALOG_PRICING[withoutPrefix];
+  if (/^gemini/i.test(clean)) {
+    return {
+      id: clean,
+      provider: "gemini",
+      label: clean,
+      tier: /pro/i.test(clean) ? "premium" : "economy",
+      inputUsdPer1M: /pro/i.test(clean) ? 1.25 : 0.15,
+      outputUsdPer1M: /pro/i.test(clean) ? 5.0 : 0.6,
+    };
+  }
   return {
     id: clean || "gpt-5.6-luna",
     provider: clean.includes("/") ? "openrouter" : "openai",
@@ -327,7 +361,7 @@ export function getModelPricing(modelId: string): ModelPricingSpec {
 export interface PrioritizedModelDecision {
   requestedModel: string;
   actualModel: string;
-  provider: "openai" | "openrouter";
+  provider: "openai" | "openrouter" | "gemini";
   tier: ModelTier;
   downgraded: boolean;
   maxTokens: number;
@@ -339,6 +373,7 @@ export interface PrioritizedModelDecision {
 /**
  * Seleciona o modelo ideal e o teto de tokens para uma etapa do Content Studio,
  * reduzindo custos sem sacrificar a qualidade onde há alta intenção.
+ * IMPORTANTE: Mantém estritamente o mesmo provedor do modelo solicitado (sem fallback entre provedores).
  */
 export function selectPrioritizedModel(params: {
   requestedModel: string;
@@ -370,16 +405,19 @@ export function selectPrioritizedModel(params: {
     };
   }
 
-  const economyForProvider = (provider: "openai" | "openrouter"): ModelPricingSpec =>
-    provider === "openai"
-      ? MODEL_CATALOG_PRICING["gpt-5.6-luna"]
-      : MODEL_CATALOG_PRICING["google/gemini-3.6-flash"];
+  const economyForProvider = (provider: "openai" | "openrouter" | "gemini"): ModelPricingSpec => {
+    if (provider === "gemini") return MODEL_CATALOG_PRICING["gemini-2.5-flash"];
+    if (provider === "openai") return MODEL_CATALOG_PRICING["gpt-5.6-luna"];
+    return MODEL_CATALOG_PRICING["google/gemini-3.6-flash"];
+  };
 
   if (policy.prioritizationMode === "max_saver") {
     const target =
       requestedSpec.provider === "openrouter"
         ? MODEL_CATALOG_PRICING["openrouter/free"]
-        : MODEL_CATALOG_PRICING["gpt-5.6-luna"];
+        : requestedSpec.provider === "gemini"
+          ? MODEL_CATALOG_PRICING["gemini-2.5-flash"]
+          : MODEL_CATALOG_PRICING["gpt-5.6-luna"];
     return {
       requestedModel: requestedSpec.id,
       actualModel: target.id,

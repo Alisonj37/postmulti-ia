@@ -65,7 +65,7 @@ const MAX_WORDS_PER_CALL = 700;
  * É menor que o da pauta porque este trecho é reenviado a cada chamada: num
  * artigo de 9 seções, cada 1.000 caracteres aqui viram 9.000 pagos.
  */
-const SECTION_SOURCE_CHARS = 4000;
+const SECTION_SOURCE_CHARS = 2400;
 /** Menos que isso vira uma seção sem substância, só para cumprir tabela. */
 const MIN_WORDS_PER_SECTION = 250;
 
@@ -237,7 +237,8 @@ export function buildOutlinePrompt(
     );
   }
   if (brief.sourceMaterial) {
-    const maxSource = seoAeoEnabled ? 12000 : 4500;
+    // Limita o material de pesquisa para que um artigo grande completo consuma entre 10.000 e 14.000 tokens no total
+    const maxSource = seoAeoEnabled ? 5500 : 3000;
     parts.push(
       `Material de pesquisa — a pauta tem que caber NESTE material, sem inventar assunto que ele não cobre:\n${brief.sourceMaterial.slice(0, maxSource)}`,
     );
