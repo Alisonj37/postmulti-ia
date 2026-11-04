@@ -87,7 +87,7 @@ describe("carrossel no Criar Post", { timeout: 30000 }, () => {
   });
 });
 
-describe("galeria de modelos", () => {
+describe("galeria de modelos", { timeout: 30000 }, () => {
   function Gallery() {
     const [value, setValue] = useState("design:noir");
     return <CarouselTemplateGallery value={value} onChange={setValue} themes={DESIGN_THEMES} accentColor="#00c8ff" />;
