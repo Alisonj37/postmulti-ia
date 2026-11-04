@@ -1,7 +1,7 @@
 // Translates a plain-language edit request into a structured operations[] list for edit_video
 // Route: /api/video-edit-plan
 
-import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { identificar, contaDaIdentidade, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
 import { chatCompletionBody, type ChatVendor } from "../../cf-shared/openaiChat";
 import { DEFAULT_SERVER_MODEL, openRouterIdFor } from "../../cf-shared/aiModels";
@@ -63,7 +63,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     if (!description) return json({ error: "Campo obrigatório: description (descreva a edição que você quer)." }, 400);
 
     const kv = kvDoPedido(env, identidade);
-    const userId = identidade.contaId || "owner";
+    const userId = contaDaIdentidade(identidade) ?? "owner";
     const rawKeys = JSON.parse((await kv?.get("api_keys")) || "{}") as Record<string, string>;
     const herdarEnv = podeHerdarChaveDoDono(env, identidade);
 

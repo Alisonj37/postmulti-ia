@@ -3,7 +3,7 @@ import { generateServerText } from "../../cf-shared/serverAi";
 import { pesquisarEconomizando } from "../../cf-shared/economiaDeScraping";
 import { type ScrapeKeys, type SearchResultItem } from "../../cf-shared/scraping";
 import { hyperframesEnabled } from "../../cf-shared/hyperframes";
-import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { identificar, contaDaIdentidade, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
 import { cortarTexto, orcamentoDePalavras } from "../../cf-shared/encaixeDaNarracao";
 import {
@@ -126,7 +126,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
   const kv = kvDoPedido(env, identidade);
-  const userId = identidade.contaId || "owner";
+  const userId = contaDaIdentidade(identidade) ?? "owner";
 
   const body = (await request.json().catch(() => ({}))) as {
     topic?: unknown;

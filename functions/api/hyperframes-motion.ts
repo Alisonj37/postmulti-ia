@@ -1,4 +1,4 @@
-import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { identificar, contaDaIdentidade, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
 import { hyperframesEnabled } from "../../cf-shared/hyperframes";
 import { generateServerText } from "../../cf-shared/serverAi";
@@ -43,7 +43,7 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   if (!identity.veredito.liberado) return json({ error: identity.veredito.texto }, 403);
   const kv = kvDoPedido(env, identity);
   if (!kv) return json({ error: "O armazenamento de estilos não está configurado." }, 503);
-  const userId = identity.contaId || "owner";
+  const userId = contaDaIdentidade(identity) ?? "owner";
 
   try {
     const rawKeys = JSON.parse((await kv.get("api_keys")) || "{}") as {
