@@ -10,6 +10,9 @@ import { CAROUSEL_TEMPLATES } from "../../cf-shared/carouselTemplates";
 import { MARKUPGO_ENGINE_ID } from "../../cf-shared/markupgoTemplates";
 
 const categories = ["all", "editorial", "educational", "classic", "custom"] as const;
+const categoryKeys = { all: "carouselGallery.category.all", editorial: "carouselGallery.category.editorial", educational: "carouselGallery.category.educational", classic: "carouselGallery.category.classic", custom: "carouselGallery.category.custom" } as const;
+const slideKeys = { cover: "carouselGallery.slide.cover", content: "carouselGallery.slide.content", cta: "carouselGallery.slide.cta" } as const;
+const sampleKeys = { cover: "carouselGallery.sample.cover", content: "carouselGallery.sample.content", cta: "carouselGallery.sample.cta" } as const;
 type Category = typeof categories[number];
 
 interface Props {
@@ -52,7 +55,7 @@ export default function CarouselTemplateGallery({ value, onChange, themes, accen
     if (value === MARKUPGO_ENGINE_ID) return [];
     return (["cover", "content", "cta"] as const).map((type, index) => {
       const opts = {
-        type, title: t(`carouselGallery.sample.${type}`), body: t("carouselGallery.sample.body"),
+        type, title: t(sampleKeys[type]), body: t("carouselGallery.sample.body"),
         slideNumber: index + 1, totalSlides: 3, ctaText: t("carouselGallery.sample.cta"), accentColor,
       };
       const theme = themes.find((item) => `design:${item.id}` === value);
@@ -76,7 +79,7 @@ export default function CarouselTemplateGallery({ value, onChange, themes, accen
         <Input className="pl-9" aria-label={t("carouselGallery.search")} placeholder={t("carouselGallery.search")} value={query} onChange={(event) => setQuery(event.target.value)} />
       </div>
       <div className="flex flex-wrap gap-2" aria-label={t("carouselGallery.categories")}>
-        {categories.map((item) => <Button key={item} type="button" size="sm" variant={category === item ? "default" : "outline"} aria-pressed={category === item} onClick={() => setCategory(item)}>{t(`carouselGallery.category.${item}`)}</Button>)}
+        {categories.map((item) => <Button key={item} type="button" size="sm" variant={category === item ? "default" : "outline"} aria-pressed={category === item} onClick={() => setCategory(item)}>{t(categoryKeys[item])}</Button>)}
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3" aria-label={t("carouselGallery.title")}>
         {filtered.map((item) => <button key={item.id} type="button" disabled={disabled} aria-pressed={value === item.id} onClick={() => onChange(item.id)} className={cn("relative rounded-xl border-2 p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50", value === item.id ? "border-primary bg-primary/5" : "border-border hover:border-primary/50")}>
@@ -97,8 +100,8 @@ export default function CarouselTemplateGallery({ value, onChange, themes, accen
           <p className="text-xs text-muted-foreground">{t("carouselGallery.previewHelp")}</p>
           <div className="flex gap-3 overflow-x-auto pb-2">
             {preview.map((slide) => <figure key={slide.type} className="shrink-0">
-              <iframe title={t(`carouselGallery.slide.${slide.type}`)} sandbox="" tabIndex={-1} srcDoc={slide.document} width={216} height={slide.height} className="border-0 rounded-lg pointer-events-none" />
-              <figcaption className="text-xs text-muted-foreground mt-2">{t(`carouselGallery.slide.${slide.type}`)}</figcaption>
+              <iframe title={t(slideKeys[slide.type])} sandbox="" tabIndex={-1} srcDoc={slide.document} width={216} height={slide.height} className="border-0 rounded-lg pointer-events-none" />
+              <figcaption className="text-xs text-muted-foreground mt-2">{t(slideKeys[slide.type])}</figcaption>
             </figure>)}
           </div>
         </> : <p className="text-xs text-muted-foreground">{t("carouselGallery.customPreview")}</p>}

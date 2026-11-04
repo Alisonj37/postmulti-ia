@@ -233,6 +233,7 @@ describe("o kit chega na peça, e não só no formulário", () => {
     expect(fonte).toContain("temaDaMarca");
     expect(fonte).toContain("temaExtra: temaDoKit");
     // E o tema da marca aparece no seletor, senão não haveria como escolhê-lo.
-    expect(fonte).toContain("temasVisiveis.map");
+    expect(fonte).toContain("themes={temasVisiveis}");
+    expect(readFileSync("src/components/CarouselTemplateGallery.tsx", "utf-8")).toContain("themes.map");
   });
 });
