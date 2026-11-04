@@ -1,6 +1,6 @@
 // Proxy autenticado para geração de texto com Isolamento Estrito de Provedor,
 // Rate Limiter por Usuário e por Tipo de Tarefa, e System Prompts Dinâmicos Multi-Idioma.
-import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { identificar, contaDaIdentidade, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
 import {
   CONTENT_STUDIO_METRICS_KEY,
@@ -197,7 +197,7 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
         : undefined;
 
     const kv = kvDoPedido(env, identidade);
-    const userId = identidade.contaId || "owner";
+    const userId = contaDaIdentidade(identidade) ?? "owner";
 
     // 1. Consulta ao cache determinístico no KV antes de gastar tokens na API externa
     if (cacheKey && !bypassCache && kv) {

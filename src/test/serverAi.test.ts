@@ -57,30 +57,31 @@ describe("generateServerText", () => {
     expect(calls[0]).toContain("api.openai.com");
   });
 
-  it("cai para a OpenAI quando o OpenRouter falha", async () => {
+  it("mantém o provedor escolhido quando falta crédito", async () => {
     const calls = stubProviders((url) =>
       url.includes("openrouter") ? { status: 402, text: "sem crédito" } : { content: "veio da OpenAI" },
     );
-    expect(await generateServerText({ openrouter: "or", openai: "oa" }, "p")).toBe("veio da OpenAI");
-    expect(calls).toHaveLength(2);
+    await expect(generateServerText({ openrouter: "or", openai: "oa" }, "p")).rejects.toThrow(/créditos|cota/);
+    expect(calls.every((url) => url.includes("openrouter"))).toBe(true);
   });
 
-  it("resposta vazia conta como falha e passa para o próximo", async () => {
+  it("resposta vazia falha sem acionar outro provedor", async () => {
     // Modelo de raciocínio pode gastar todo o orçamento no raciocínio e
     // devolver conteúdo vazio — sem isso, o texto sumiria em silêncio.
-    stubProviders((url) => (url.includes("openrouter") ? { content: "   " } : { content: "reserva" }));
-    expect(await generateServerText({ openrouter: "or", openai: "oa" }, "p")).toBe("reserva");
+    const calls = stubProviders((url) => (url.includes("openrouter") ? { content: "   " } : { content: "reserva" }));
+    await expect(generateServerText({ openrouter: "or", openai: "oa" }, "p")).rejects.toThrow(/resposta vazia/);
+    expect(calls.every((url) => url.includes("openrouter"))).toBe(true);
   });
 
   it("sem chave nenhuma, diz o que configurar", async () => {
     await expect(generateServerText({}, "p")).rejects.toThrow(/Nenhuma chave de IA/i);
   });
 
-  it("com todos falhando, devolve o motivo de cada um", async () => {
+  it("informa a falha de autenticação do provedor escolhido", async () => {
     // "todos os modelos falharam" sem motivo obriga a adivinhar entre chave
     // errada, sem crédito e modelo inexistente.
     stubProviders((url) => (url.includes("openrouter") ? { status: 401, text: "chave inválida" } : { status: 429, text: "limite" }));
-    await expect(generateServerText({ openrouter: "or", openai: "oa" }, "p")).rejects.toThrow(/401[\s\S]*429/);
+    await expect(generateServerText({ openrouter: "or", openai: "oa" }, "p")).rejects.toThrow(/401/);
   });
 
   it("só uma chave configurada tenta só aquele provedor", async () => {
@@ -97,15 +98,15 @@ describe("generateServerText", () => {
     const calls = stubProviders((url) => {
       if (!url.includes("api.openai.com")) return { content: "não deveria chamar" };
       openaiCalls++;
-      return openaiCalls < 3 ? { content: "" } : { content: "veio na 3ª tentativa" };
+      return openaiCalls < 2 ? { content: "" } : { content: "veio na 2ª tentativa" };
     });
     const out = await generateServerText({ openai: "oa" }, "p");
-    expect(out).toBe("veio na 3ª tentativa");
-    expect(calls).toHaveLength(3);
+    expect(out).toBe("veio na 2ª tentativa");
+    expect(calls).toHaveLength(2);
     expect(calls.every((u) => u.includes("api.openai.com"))).toBe(true);
   });
 
-  it("erro 401 não gera retentativa — passa direto pro próximo fornecedor", async () => {
+  it("erro 401 não gera retentativa nem troca de fornecedor", async () => {
     let openrouterCalls = 0;
     const calls = stubProviders((url) => {
       if (url.includes("openrouter")) {
@@ -114,10 +115,9 @@ describe("generateServerText", () => {
       }
       return { content: "reserva" };
     });
-    const out = await generateServerText({ openrouter: "or", openai: "oa" }, "p");
-    expect(out).toBe("reserva");
+    await expect(generateServerText({ openrouter: "or", openai: "oa" }, "p")).rejects.toThrow(/401/);
     expect(openrouterCalls).toBe(1);
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(1);
   });
 
   it("desiste do fornecedor depois do limite de tentativas em falha persistente", async () => {
@@ -128,6 +128,6 @@ describe("generateServerText", () => {
       return { content: "" };
     });
     await expect(generateServerText({ openai: "oa" }, "p")).rejects.toThrow(/resposta vazia/);
-    expect(openaiCalls).toBe(3);
+    expect(openaiCalls).toBe(2);
   });
 });

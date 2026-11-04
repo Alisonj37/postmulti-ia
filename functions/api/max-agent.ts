@@ -25,7 +25,7 @@
 //   GET             -> { conversations }  (índice da barra lateral)
 //   DELETE { id }   -> { ok }
 
-import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { identificar, contaDaIdentidade, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
 import { planoEfetivo } from "../../cf-shared/recursosDoPlano";
 import { readList, readRecord, writeList, type KVNamespace } from "../../cf-shared/kvStore";
@@ -450,9 +450,9 @@ function selectToolsForConversation(messages: MaxMessage[], gemId?: MaxGemId) {
     "get_analytics",
   ]);
 
-  const wantsWordpressAdmin = /wordpress|plugin|tema|theme|favicon|menu|p[aá]gina|page|categoria|tag|seo|indexnow|clone|site/i.test(recentText) || gemId === "seo_writer";
+  const wantsWordpressAdmin = /wordpress|plugin|tema|theme|favicon|menu|p[aá]gina|page|categoria|tag|seo|indexnow|clone|site/i.test(recentText);
   const wantsAffiliatesOrProducts = /afiliad|affiliate|produto|product|oferta|link|cat[aá]logo|shopee|amazon|mercado\s*livre/i.test(recentText);
-  const wantsAutomations = /automa|cron|agenda| coment|whatsapp|dm| inbox|regra|serie|s[eé]rie|viral|clip/i.test(recentText) || gemId === "growth_hacker";
+  const wantsAutomations = /automa|cron|agenda| coment|whatsapp|dm| inbox|regra|serie|s[eé]rie|viral|clip/i.test(recentText);
 
   return TOOLS.filter((t) => {
     if (alwaysInclude.has(t.name)) return true;
@@ -555,7 +555,7 @@ async function askModel(
 
   const compactTools = buildCompactWorkersAiTools();
   const relevantTools = simpleTask
-    ? TOOLS.filter((t) => WORKERS_AI_CORE_TOOLS.includes(t.name))
+    ? TOOLS.filter((t) => WORKERS_AI_CORE_TOOLS.has(t.name))
     : selectToolsForConversation(recentWindow, gemId);
   const standardTools = simpleTask ? compactTools : toChatTools(relevantTools);
   const geminiTools = toGeminiChatTools(relevantTools);
@@ -978,7 +978,7 @@ export const onRequest = async (context: {
   const env = {
     ...envOriginal,
     PMIA_KV: kvDoPedido(envOriginal, identidade),
-    PMIA_USER_ID: identidade.contaId || "owner",
+    PMIA_USER_ID: contaDaIdentidade(identidade) ?? "owner",
     PMIA_ACCOUNT_PLAN: planoEfetivo(identidade),
     CAN_INHERIT_OWNER_KEYS: podeHerdarChaveDoDono(envOriginal, identidade),
   } as Env;

@@ -2,7 +2,7 @@
 // Streams the MAX assistant using the key of the strictly selected provider.
 // Route: /api/max-chat
 
-import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
+import { identificar, contaDaIdentidade, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
 import { chatCompletionBody, type ChatVendor } from "../../cf-shared/openaiChat";
 import { DEFAULT_SERVER_MODEL, openRouterIdFor } from "../../cf-shared/aiModels";
@@ -60,7 +60,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       return json({ error: "Mensagens são obrigatórias" }, 400);
     }
     const kv = kvDoPedido(env, identidade);
-    const userId = identidade.contaId || "owner";
+    const userId = contaDaIdentidade(identidade) ?? "owner";
     const blob = await kv?.get("api_keys");
     const keys = blob ? (JSON.parse(blob) as Record<string, string>) : {};
     const podeHerdar = podeHerdarChaveDoDono(env, identidade);
