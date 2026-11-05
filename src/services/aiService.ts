@@ -133,6 +133,53 @@ export function notifyProviderErrorIfQuotaRelated(
   }
 }
 
+export type GeminiKeySlot = "1" | "2";
+
+const GEMINI_SLOT_STORAGE_KEY = "pmia_gemini_active_slot";
+const geminiSlotListeners = new Set<(slot: GeminiKeySlot) => void>();
+
+export function getActiveGeminiSlot(): GeminiKeySlot {
+  try {
+    const saved = localStorage.getItem(GEMINI_SLOT_STORAGE_KEY);
+    if (saved === "2") return "2";
+  } catch {
+    // ignore storage errors
+  }
+  return "1";
+}
+
+export async function setActiveGeminiSlot(slot: GeminiKeySlot): Promise<void> {
+  const normalized: GeminiKeySlot = slot === "2" ? "2" : "1";
+  try {
+    localStorage.setItem(GEMINI_SLOT_STORAGE_KEY, normalized);
+  } catch {
+    // ignore storage errors
+  }
+  geminiSlotListeners.forEach((listener) => {
+    try {
+      listener(normalized);
+    } catch {
+      // ignore listener errors
+    }
+  });
+  try {
+    await apiFetch("/api/keys", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "gemini_active_slot", value: normalized }),
+    });
+  } catch {
+    // offline or unauthenticated
+  }
+}
+
+export function subscribeGeminiSlotChange(listener: (slot: GeminiKeySlot) => void): () => void {
+  geminiSlotListeners.add(listener);
+  return () => {
+    geminiSlotListeners.delete(listener);
+  };
+}
+
 export interface ModelDef {
   id: string;
   provider: Provider;
@@ -141,23 +188,18 @@ export interface ModelDef {
 }
 
 export const AI_MODELS: ModelDef[] = [
-  { id: "openrouter/auto", provider: "openrouter", label: "OpenRouter Auto (escolhe o melhor modelo)", free: false },
-  { id: "openrouter/free", provider: "openrouter", label: "OpenRouter Grátis (roteador automático)", free: true },
+  // 1. Google Gemini Direto (usa Chave Gemini 1 ou Gemini 2 da Central de APIs)
+  { id: "gemini-3.8-flash", provider: "gemini", label: "Gemini 3.8 Flash — Rápido e Inteligente (Padrão)", free: false },
+  { id: "gemini-3.1-flash-lite", provider: "gemini", label: "Gemini 3.1 Flash Lite — Ultra Econômico", free: false },
+  { id: "gemini-4-argon", provider: "gemini", label: "Gemini 4 Pro (Argon) — Raciocínio Avançado e Artigos", free: false },
+  // 2. OpenAI Direto (usa Chave OpenAI da Central de APIs)
+  { id: "gpt-5.6-luna", provider: "openai", label: "GPT-5.6 Luna — Rápido e Econômico (OpenAI)", free: false },
+  { id: "gpt-5.6-terra", provider: "openai", label: "GPT-5.6 Terra — Equilibrado (OpenAI)", free: false },
+  { id: "gpt-5.6-sol", provider: "openai", label: "GPT-5.6 Sol — Raciocínio Avançado (OpenAI)", free: false },
+  // 3. OpenRouter Direto (usa Chave OpenRouter da Central de APIs)
+  { id: "openrouter/free", provider: "openrouter", label: "OpenRouter Grátis — Sem Custo", free: true },
   { id: "anthropic/claude-sonnet-5", provider: "openrouter", label: "Claude Sonnet 5 (OpenRouter)", free: false },
-  { id: "meta-llama/llama-4-maverick", provider: "openrouter", label: "Llama 4 Maverick (OpenRouter)", free: false },
   { id: "deepseek/deepseek-v4-pro", provider: "openrouter", label: "DeepSeek V4 Pro (OpenRouter)", free: false },
-  { id: "google/gemini-3.6-flash", provider: "openrouter", label: "Gemini 3.6 Flash (OpenRouter)", free: false },
-  // Direct Google Gemini models (uses GEMINI_API_KEY / Central de APIs -> gemini)
-  { id: "gemini-2.5-flash", provider: "gemini", label: "Gemini 2.5 Flash — Rápido e Inteligente (Google)", free: false },
-  { id: "gemini-2.5-pro", provider: "gemini", label: "Gemini 2.5 Pro — Raciocínio Avançado (Google)", free: false },
-  { id: "gemini-3.8-flash", provider: "gemini", label: "Gemini 3.8 Flash — Nova Geração (Google)", free: false },
-  // Direct OpenAI models (uses OPENAI_API_KEY / Central de APIs -> openai)
-  { id: "gpt-5.6-sol", provider: "openai", label: "GPT-5.6 Sol (OpenAI)", free: false },
-  { id: "gpt-5.6-terra", provider: "openai", label: "GPT-5.6 Terra (OpenAI)", free: false },
-  { id: "gpt-5.6-luna", provider: "openai", label: "GPT-5.6 Luna (OpenAI)", free: false },
-  { id: "gpt-5.5", provider: "openai", label: "GPT-5.5 (OpenAI)", free: false },
-  { id: "gpt-5.5-pro", provider: "openai", label: "GPT-5.5 Pro (OpenAI)", free: false },
-  { id: "gpt-5.4", provider: "openai", label: "GPT-5.4 (OpenAI)", free: false },
 ];
 
 export type PostLanguageCode = "pt-BR" | "fr" | "es" | "ht" | "en" | "it" | "de";
@@ -354,6 +396,7 @@ async function callModel(
       language: activeLanguage,
       taskDomain,
       systemPrompt: dynamicSystemPrompt,
+      ...(provider === "gemini" ? { geminiSlot: getActiveGeminiSlot() } : {}),
       ...(options?.cacheKey ? { cacheKey: options.cacheKey } : {}),
       ...(options?.cacheTtlSeconds ? { cacheTtlSeconds: options.cacheTtlSeconds } : {}),
       ...(options?.bypassCache ? { bypassCache: true } : {}),

@@ -24,6 +24,12 @@ import { HermesAgentPanel } from "@/components/HermesAgentPanel";
 import { UniversalSkillStudioPanel } from "@/components/UniversalSkillStudioPanel";
 import { logUserActivity } from "@/services/activityLogService";
 import { podeTestar } from "../../cf-shared/testarChave";
+import {
+  getActiveGeminiSlot,
+  setActiveGeminiSlot,
+  subscribeGeminiSlotChange,
+  type GeminiKeySlot,
+} from "@/services/aiService";
 
 // Rótulo e descrição são CHAVES de tradução. O `label` cru continua existindo
 // para nome próprio — "OpenAI" e "Firecrawl" não se traduzem, e criar uma chave
@@ -62,8 +68,17 @@ const API_KEYS_CONFIG: {
   },
   {
     id: "gemini",
-    label: "Google Gemini",
+    label: "Google Gemini 1 (Principal)",
     apiKeyName: "gemini",
+    icon: "✨",
+    descKey: "apis.desc.gemini",
+    placeholder: "AIzaSy...",
+    docsUrl: "https://aistudio.google.com/app/apikey",
+  },
+  {
+    id: "gemini_2",
+    label: "Google Gemini 2 (Reserva)",
+    apiKeyName: "gemini_2",
     icon: "✨",
     descKey: "apis.desc.gemini",
     placeholder: "AIzaSy...",
@@ -544,9 +559,22 @@ export default function Settings() {
   const [onlySaved, setOnlySaved] = useState(false);
   const [howItWorksOpen, setHowItWorksOpen] = useState(false);
   const [quickSelectedId, setQuickSelectedId] = useState<string>("gemini");
+  const [activeGeminiSlot, setActiveGeminiSlotState] = useState<GeminiKeySlot>(() => getActiveGeminiSlot());
+
+  useEffect(() => {
+    setActiveGeminiSlotState(getActiveGeminiSlot());
+    return subscribeGeminiSlotChange((slot) => setActiveGeminiSlotState(slot));
+  }, []);
+
+  const handleSelectGeminiSlot = (slot: GeminiKeySlot) => {
+    setActiveGeminiSlot(slot);
+    setActiveGeminiSlotState(slot);
+    setSavedKeys((prev) => ({ ...prev, gemini_active_slot: slot }));
+    toast.success(`Chave ativa do Google Gemini alterada para Gemini ${slot}!`);
+  };
 
   const getKeyCategory = (id: string): "ia" | "midia" | "redes" | "afiliados" | "pesquisa" => {
-    if (["openai", "gemini", "openrouter", "modelo_servidor"].includes(id)) return "ia";
+    if (["openai", "gemini", "gemini_2", "openrouter", "modelo_servidor"].includes(id)) return "ia";
     if (
       [
         "kieai",
@@ -749,10 +777,49 @@ export default function Settings() {
             const quickCfg = API_KEYS_CONFIG.find((c) => c.id === quickSelectedId) || API_KEYS_CONFIG[2];
             const quickHasSaved = !!savedKeys[quickCfg.apiKeyName];
             const quickValue = inputValues[quickCfg.id] || "";
-            const quickMainApis = ["gemini", "openai", "openrouter", "kieai", "byteplus", "zernio"];
+            const quickMainApis = ["gemini", "gemini_2", "openai", "openrouter", "kieai", "byteplus", "zernio"];
 
             return (
               <div className="rounded-2xl border border-primary/40 bg-gradient-to-br from-primary/10 via-card to-card p-4 sm:p-5 space-y-3.5 shadow-sm">
+                {/* Seletor 1-Clique entre Chave Gemini 1 e Gemini 2 */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5">
+                  <div className="space-y-0.5">
+                    <span className="text-xs font-bold text-emerald-400 flex items-center gap-1.5">
+                      ✨ Alternador Rápido de Chave Google Gemini (Sem Esperar Renovação)
+                    </span>
+                    <p className="text-[11px] text-muted-foreground">
+                      Cadastre duas chaves do Gemini (<strong className="text-foreground">Gemini 1</strong> e <strong className="text-foreground">Gemini 2</strong>) e escolha abaixo qual chave usar em todo o aplicativo (Posts, Vídeo Omni Flash 1.1, Áudio TTS e Max Agent).
+                    </p>
+                  </div>
+                  <div className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-background/80 p-1 shrink-0">
+                    {(["1", "2"] as GeminiKeySlot[]).map((slot) => {
+                      const active = activeGeminiSlot === slot;
+                      const keySaved = !!savedKeys[slot === "2" ? "gemini_2" : "gemini"];
+                      return (
+                        <button
+                          key={slot}
+                          type="button"
+                          onClick={() => handleSelectGeminiSlot(slot)}
+                          className={`px-3 py-1.5 rounded-md text-xs font-semibold transition flex items-center gap-1.5 ${
+                            active
+                              ? "bg-emerald-500 text-slate-950 shadow-sm"
+                              : "text-muted-foreground hover:text-foreground"
+                          }`}
+                        >
+                          <span>Usar Gemini {slot}</span>
+                          <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${
+                            keySaved
+                              ? active ? "bg-slate-950/20 text-slate-950" : "bg-emerald-500/20 text-emerald-400"
+                              : "bg-amber-500/20 text-amber-400"
+                          }`}>
+                            {keySaved ? "Salva" : "Vazia"}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-primary">
@@ -760,7 +827,7 @@ export default function Settings() {
                       Central Rápida — Colocar ou Trocar Outra Chave de API
                     </span>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      Escolha abaixo qual API você quer adicionar ou substituir (Google Gemini, ChatGPT/OpenAI, OpenRouter, Kie.ai, BytePlus ou qualquer outra), cole a chave e clique em <strong className="text-foreground">Salvar Chave</strong>.
+                      Escolha abaixo qual API você quer adicionar ou substituir (Google Gemini 1, Google Gemini 2, ChatGPT/OpenAI, OpenRouter, Kie.ai, BytePlus ou qualquer outra), cole a chave e clique em <strong className="text-foreground">Salvar Chave</strong>.
                     </p>
                   </div>
                   <a

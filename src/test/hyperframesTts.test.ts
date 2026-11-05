@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ensureWavBytes } from "../../cf-shared/geminiNarration";
 import { onRequest } from "../../functions/api/hyperframes-tts";
 import { envAutenticado, pedidoAutenticado } from "./helpers/sessao";
 type Env = Parameters<typeof onRequest>[0]["env"];
@@ -12,6 +13,43 @@ async function request(payload: Record<string,unknown>, renderer: unknown, statu
   return {response,put,body:await response.json()};
 }
 describe("TTS valida o contrato antes de gravar no R2",()=>{
+  it("prioriza o Gemini 3.8 TTS como provedor principal quando ambas as chaves existem",async()=>{
+    const put=vi.fn().mockResolvedValue(undefined);
+    // 1.5s of 24kHz 16-bit mono PCM (72000 bytes)
+    const pcm=new Uint8Array(72000);
+    const wavBytes=ensureWavBytes(pcm,24000,1,16);
+    let binary="";
+    for(let i=0;i<wavBytes.length;i++) binary+=String.fromCharCode(wavBytes[i]);
+    const wavBase64=btoa(binary);
+    const fetcher=vi.fn(async(url:unknown)=>{
+      if(String(url).includes("generativelanguage.googleapis.com")) {
+        return new Response(JSON.stringify({
+          candidates:[{content:{parts:[{inlineData:{mimeType:"audio/wav",data:wavBase64}}]}}]
+        }),{status:200,headers:{"Content-Type":"application/json"}});
+      }
+      return new Response(JSON.stringify({error:"Should not call OpenAI or Edge"}),{status:500});
+    });
+    vi.stubGlobal("fetch",fetcher);
+    const kv={get:vi.fn(async()=>JSON.stringify({gemini:"AIzaSyTestKey1234567890",openai:"sk-test-openai-key"})),put:vi.fn(),delete:vi.fn()};
+    const response=await onRequest({request:await pedidoAutenticado("https://app.example/api/hyperframes-tts",{method:"POST",body:JSON.stringify({text:"Olá mundo com Gemini TTS",targetSeconds:3})}),
+      env:envAutenticado({HYPERFRAMES_ENABLED:"true",HYPERFRAMES_WORKER_URL:"https://renderer.example",HYPERFRAMES_SECRET:"test",PMIA_MEDIA:{put},PMIA_KV:kv}) as Env});
+    const data=await response.json();
+    expect(response.status).toBe(200);
+    expect(data).toMatchObject({provider:"gemini",model:"gemini-3.8-flash-lite-tts",voice:"kore"});
+    expect(data.url).toMatch(/\.wav$/);
+    expect(data.captions.length).toBeGreaterThan(0);
+    expect(put).toHaveBeenCalledOnce();
+    expect(fetcher.mock.calls.filter(([url])=>String(url).includes("api.openai.com"))).toHaveLength(0);
+  });
+  it("bloqueia fallback silencioso quando Gemini é escolhido explicitamente sem chave",async()=>{
+    const put=vi.fn().mockResolvedValue(undefined);
+    const kv={get:vi.fn(async()=>JSON.stringify({openai:"sk-test-openai-key"})),put:vi.fn(),delete:vi.fn()};
+    const response=await onRequest({request:await pedidoAutenticado("https://app.example/api/hyperframes-tts",{method:"POST",body:JSON.stringify({text:"Olá",provider:"gemini",targetSeconds:3})}),
+      env:envAutenticado({HYPERFRAMES_ENABLED:"true",HYPERFRAMES_WORKER_URL:"https://renderer.example",HYPERFRAMES_SECRET:"test",GEMINI_API_KEY:"",PMIA_MEDIA:{put},PMIA_KV:kv}) as Env});
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({code:"PROVIDER_KEY_MISSING",provider:"gemini"});
+    expect(put).not.toHaveBeenCalled();
+  });
   it("prioriza a OpenAI configurada sem ocupar o container do Edge",async()=>{
     const put=vi.fn().mockResolvedValue(undefined);
     const fetcher=vi.fn(async(url:unknown)=>{

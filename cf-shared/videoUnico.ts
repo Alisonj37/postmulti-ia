@@ -21,8 +21,23 @@
 
 /** O máximo que o Seedance gera numa chamada. Limite da BytePlus, não nosso. */
 export const MAXIMO_DE_SEGUNDOS = 12;
+/** O máximo que o Google Gemini Omni Flash 1.1 gera numa chamada (até 10s). */
+export const MAXIMO_DE_SEGUNDOS_OMNI = 10;
 /** Menos que isto não vira vídeo, vira piscada. */
 export const MINIMO_DE_SEGUNDOS = 2;
+
+export function maximoDeSegundosPorModelo(modelo?: string): number {
+  const m = String(modelo || "").trim().toLowerCase();
+  if (
+    m === "gemini-omni-1.1-flash" ||
+    m === "google/gemini-omni-flash-1-1" ||
+    m === "gemini-omni-video" ||
+    m.startsWith("gemini-omni")
+  ) {
+    return MAXIMO_DE_SEGUNDOS_OMNI;
+  }
+  return MAXIMO_DE_SEGUNDOS;
+}
 
 export interface VeredictoDeDuracao {
   /** A duração que será pedida de fato. */
@@ -35,17 +50,17 @@ export interface VeredictoDeDuracao {
  * O que fazer com a duração pedida.
  *
  * Não corrige em silêncio o que não cabe: devolve `precisaDeCenas` para a tela
- * dizer à pessoa que, acima de doze segundos, o caminho é a montagem por
- * cenas. Cortar calado entregaria um vídeo mais curto que o pedido e deixaria
- * a pessoa achando que o aplicativo errou.
+ * dizer à pessoa que, acima do limite do modelo (10s no Omni Flash 1.1 ou 12s
+ * no Seedance), o caminho é a montagem por cenas.
  */
-export function avaliarDuracao(pedida: unknown): VeredictoDeDuracao {
+export function avaliarDuracao(pedida: unknown, modelo?: string): VeredictoDeDuracao {
+  const teto = maximoDeSegundosPorModelo(modelo);
   const bruto = Number(pedida);
   if (!Number.isFinite(bruto) || bruto <= 0) {
     return { segundos: MINIMO_DE_SEGUNDOS, precisaDeCenas: false };
   }
   const inteiro = Math.round(bruto);
-  if (inteiro > MAXIMO_DE_SEGUNDOS) return { segundos: MAXIMO_DE_SEGUNDOS, precisaDeCenas: true };
+  if (inteiro > teto) return { segundos: teto, precisaDeCenas: true };
   return { segundos: Math.max(MINIMO_DE_SEGUNDOS, inteiro), precisaDeCenas: false };
 }
 

@@ -6,13 +6,14 @@
 // Route: /api/generate-image
 
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
-import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
+import { podeHerdarChaveDoDono, resolverChaveGeminiDoMapa } from "../../cf-shared/chavesDaConta";
 import { generateKieImage, type KieAspectRatio } from "../../cf-shared/kieai";
 import { generateFreeImage, FREE_ENGINE, type WorkersAiBinding } from "../../cf-shared/workersAi";
 import { chatCompletionBody } from "../../cf-shared/openaiChat";
 import { DEFAULT_SERVER_MODEL } from "../../cf-shared/aiModels";
 import { copyToBucket, type R2Bucket } from "../../cf-shared/mediaStore";
 import { mediaSegura } from "../../cf-shared/hyperframesTemplates";
+import { generateGeminiImageBytes, isGeminiImageModel } from "../../cf-shared/geminiOmniVideo";
 
 /** O KV já no escopo da conta — é o que estas funções auxiliares recebem. */
 type KVDoPedido =
@@ -106,6 +107,7 @@ type Keys = {
   openai: string | null;
   openrouter: string | null;
   gemini: string | null;
+  geminiSlotLabel: string;
   kieai: string | null;
   byteplus: string | null;
   byteplusBaseUrl: string | null;
@@ -121,8 +123,6 @@ async function chat(url: string, key: string, model: string, system: string, use
   const res = await fetch(url, {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", ...extraHeaders },
-    // Com reasoningEffort: "low", o modelo não desperdiça milhares de tokens
-    // em raciocínio oculto para escrever um prompt visual de 40-70 palavras.
     body: JSON.stringify(
       chatCompletionBody(vendor, {
         model,
@@ -166,6 +166,37 @@ async function generateImagePrompt(postText: string, _keys: Keys, ctx?: string):
 async function generateImage(prompt: string, aspectRatio: string, keys: Keys): Promise<string> {
   if (!keys.kieai) throw new Error("Chave Kie.ai não configurada. Adicione em Configurações para gerar imagens com IA.");
   return generateKieImage(keys.kieai, { prompt, aspectRatio: ASPECT_TO_KIE[aspectRatio] || "1:1" });
+}
+
+async function generateGeminiImageUrl(
+  prompt: string,
+  aspectRatio: string,
+  model: string | undefined,
+  keys: Keys,
+  env: Env,
+  origin: string,
+): Promise<string> {
+  if (!keys.gemini) {
+    throw new Error(
+      `Adicione sua chave do ${keys.geminiSlotLabel} em Configurações → Central de APIs (ou alterne entre Gemini 1 e Gemini 2) para gerar imagens com o Google Gemini.`,
+    );
+  }
+  const result = await generateGeminiImageBytes({
+    prompt,
+    key: keys.gemini,
+    slotLabel: keys.geminiSlotLabel,
+    model,
+    aspectRatio,
+  });
+  if (env.PMIA_MEDIA) {
+    const ext = result.mimeType.includes("jpeg") ? "jpg" : "png";
+    const storageKey = `compose/gemini-img/${crypto.randomUUID()}.${ext}`;
+    await env.PMIA_MEDIA.put(storageKey, result.bytes.buffer as ArrayBuffer, {
+      httpMetadata: { contentType: result.mimeType || "image/png" },
+    });
+    return `${origin}/media/${storageKey}`;
+  }
+  return `data:${result.mimeType || "image/png"};base64,${result.base64}`;
 }
 
 async function generateSeedreamImage(
@@ -222,14 +253,14 @@ async function generateSeedreamImage(
 }
 
 /** The app stores every provider key in one KV blob under "api_keys". */
-async function getStoredKey(kv: KVDoPedido, name: string): Promise<string | null> {
-  if (!kv) return null;
+async function getStoredKeysMap(kv: KVDoPedido): Promise<Record<string, string>> {
+  if (!kv) return {};
   try {
     const blob = await kv.get("api_keys");
-    if (!blob) return null;
-    return (JSON.parse(blob) as Record<string, string>)[name] || null;
+    if (!blob) return {};
+    return JSON.parse(blob) as Record<string, string>;
   } catch {
-    return null;
+    return {};
   }
 }
 
@@ -249,31 +280,38 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     if (!prompt || typeof prompt !== "string" || !prompt.trim()) {
       return json({ error: "Escreva o conteúdo do post primeiro" }, 400);
     }
+    const keysMap = await getStoredKeysMap(kv);
+    const geminiResolved = resolverChaveGeminiDoMapa(keysMap, env, herdarEnv, b.geminiSlot);
     const keys: Keys = {
-      openai: (await getStoredKey(kv, "openai")) || (herdarEnv ? env.OPENAI_API_KEY || null : null),
-      openrouter: (await getStoredKey(kv, "openrouter")) || (herdarEnv ? env.OPENROUTER_API_KEY || null : null),
-      gemini: (await getStoredKey(kv, "gemini")) || (herdarEnv ? env.GEMINI_API_KEY || null : null),
-      kieai: await getStoredKey(kv, "kieai"),
-      byteplus: (await getStoredKey(kv, "byteplus")) || (herdarEnv ? env.BYTEPLUS_API_KEY || null : null),
+      openai: keysMap.openai || (herdarEnv ? env.OPENAI_API_KEY || null : null),
+      openrouter: keysMap.openrouter || (herdarEnv ? env.OPENROUTER_API_KEY || null : null),
+      gemini: geminiResolved.key || null,
+      geminiSlotLabel: geminiResolved.slotLabel,
+      kieai: keysMap.kieai || null,
+      byteplus: keysMap.byteplus || (herdarEnv ? env.BYTEPLUS_API_KEY || null : null),
       byteplusBaseUrl:
-        (await getStoredKey(kv, "byteplus_base_url")) || (herdarEnv ? env.BYTEPLUS_API_BASE_URL || null : null),
+        keysMap.byteplus_base_url || (herdarEnv ? env.BYTEPLUS_API_BASE_URL || null : null),
       byteplusImageModel:
-        (await getStoredKey(kv, "byteplus_image_model")) || (herdarEnv ? env.BYTEPLUS_IMAGE_MODEL || null : null),
+        keysMap.byteplus_image_model || (herdarEnv ? env.BYTEPLUS_IMAGE_MODEL || null : null),
     };
     const aspectRatio = b.aspectRatio || "1:1";
     const count = Math.min(Math.max(b.quantity || 1, 1), 10);
     const rawPrompt = b.rawPrompt === true;
 
     const free = b.engine === FREE_ENGINE;
+    const isGeminiImg =
+      b.engine === "gemini" ||
+      (typeof b.model === "string" && isGeminiImageModel(b.model));
     const isSeedream =
       b.engine === "seedream" ||
       (typeof b.model === "string" && b.model.trim().toLowerCase().startsWith("seedream"));
     const freeModel = typeof b.model === "string" && b.model.startsWith("@cf/") ? b.model : undefined;
     const seedreamModel = typeof b.model === "string" ? b.model : undefined;
+    const geminiModel = typeof b.model === "string" ? b.model : undefined;
     const cloudinary = free
       ? {
-          cloud: await getStoredKey(kv, "cloudinary_cloud"),
-          preset: await getStoredKey(kv, "cloudinary_preset"),
+          cloud: keysMap.cloudinary_cloud || null,
+          preset: keysMap.cloudinary_preset || null,
         }
       : null;
     const origin = new URL(request.url).origin;
@@ -284,6 +322,9 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
         const imagePrompt = rawPrompt ? prompt.trim() : await generateImagePrompt(prompt.trim(), keys, ctx);
         if (cloudinary) {
           return generateFreeImage(env.AI, cloudinary, { prompt: imagePrompt, aspectRatio, model: freeModel });
+        }
+        if (isGeminiImg) {
+          return generateGeminiImageUrl(imagePrompt, aspectRatio, geminiModel, keys, env, origin);
         }
         if (isSeedream) {
           return generateSeedreamImage(imagePrompt, aspectRatio, seedreamModel, keys, env, origin);

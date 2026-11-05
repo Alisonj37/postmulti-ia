@@ -1,7 +1,7 @@
 // Proxy autenticado para geração de texto com Isolamento Estrito de Provedor,
 // Rate Limiter por Usuário e por Tipo de Tarefa, e System Prompts Dinâmicos Multi-Idioma.
 import { identificar, contaDaIdentidade, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
-import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
+import { podeHerdarChaveDoDono, resolverChaveGeminiDoMapa } from "../../cf-shared/chavesDaConta";
 import {
   CONTENT_STUDIO_METRICS_KEY,
   MAX_METRIC_EVENTS,
@@ -236,12 +236,12 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
     const raw = await kv?.get("api_keys");
     const keysMap = raw ? (JSON.parse(raw) as Record<string, string>) : {};
     const herdarEnv = podeHerdarChaveDoDono(env, identidade);
-    const geminiKey = (keysMap.gemini || (herdarEnv ? env.GEMINI_API_KEY : "") || "").trim();
+    const geminiResolved = resolverChaveGeminiDoMapa(keysMap, env, herdarEnv, body.geminiSlot);
     const openaiKey = (keysMap.openai || (herdarEnv ? env.OPENAI_API_KEY : "") || "").trim();
     const openrouterKey = (keysMap.openrouter || (herdarEnv ? env.OPENROUTER_API_KEY : "") || "").trim();
 
     const isGoogleKey = (k: string) => k.startsWith("AIza") || k.startsWith("AQ.");
-    const effectiveGeminiKey = geminiKey || (isGoogleKey(openaiKey) ? openaiKey : "");
+    const effectiveGeminiKey = geminiResolved.key;
     const effectiveOpenaiKey = isGoogleKey(openaiKey) ? "" : openaiKey;
 
     const keyByProvider: Record<Provider, string> = {
@@ -261,15 +261,19 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
     if (targetVendor === "gemini") {
       targetModel = model.replace(/^google\//, "").startsWith("gemini")
         ? model.replace(/^google\//, "")
-        : "gemini-2.5-flash";
+        : "gemini-3.8-flash";
     }
 
     if (!key) {
       const providerLabel =
-        provider === "gemini" ? "Google Gemini" : provider === "openai" ? "OpenAI (ChatGPT)" : "OpenRouter";
+        provider === "gemini"
+          ? geminiResolved.slotLabel
+          : provider === "openai"
+            ? "OpenAI (ChatGPT)"
+            : "OpenRouter";
       return json(
         {
-          error: `Chave do provedor escolhido (${providerLabel}) não configurada. Adicione sua chave em Configurações → Central de APIs ou troque manualmente de provedor. Nenhum outro provedor foi usado para proteger seus créditos.`,
+          error: `Chave do provedor escolhido (${providerLabel}) não configurada. Adicione sua chave em Configurações → Central de APIs (ou alterne entre Gemini 1 e Gemini 2). Nenhum outro provedor foi usado para proteger seus créditos.`,
           code: "PROVIDER_KEY_MISSING",
           provider: targetVendor,
         },

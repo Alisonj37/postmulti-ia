@@ -59,6 +59,114 @@ export async function chaveOpenaiDoPedido(request: Request, env: AcessoEnv, doCo
   return (await chaveGuardada(kvDoPedido(env, identidade), "openai")).trim();
 }
 
+function pareceChaveGoogle(valor: string): boolean {
+  const v = valor.trim();
+  return v.startsWith("AIza") || v.startsWith("AQ.");
+}
+
+export type GeminiSlot = "1" | "2";
+
+export interface GeminiEnv extends AcessoEnv {
+  GEMINI_API_KEY?: string;
+}
+
+export function normalizarSlotGemini(slot?: unknown): GeminiSlot {
+  return String(slot || "").trim() === "2" ? "2" : "1";
+}
+
+/**
+ * Resolve estritamente a chave do Google Gemini (Gemini 1 ou Gemini 2) a partir
+ * do mapa `api_keys` da conta:
+ * - Se o slot ativo/pedido for `"2"`, usa EXCLUSIVAMENTE `gemini_2` (sem cair na chave 1).
+ * - Se o slot ativo/pedido for `"1"`, usa `gemini` (ou chave Google colada em `openai`, ou `GEMINI_API_KEY` do ambiente quando permitido).
+ */
+export function resolverChaveGeminiDoMapa(
+  keysMap: Record<string, string | undefined>,
+  env: GeminiEnv,
+  podeHerdar: boolean,
+  requestedSlot?: unknown,
+): { key: string; slot: GeminiSlot; slotLabel: string } {
+  const slot = requestedSlot !== undefined && requestedSlot !== null && String(requestedSlot).trim() !== ""
+    ? normalizarSlotGemini(requestedSlot)
+    : normalizarSlotGemini(keysMap.gemini_active_slot);
+
+  if (slot === "2") {
+    const key2 = String(keysMap.gemini_2 || "").trim();
+    return {
+      key: key2,
+      slot: "2",
+      slotLabel: "Google Gemini 2 (Chave 2)",
+    };
+  }
+
+  const direta = String(keysMap.gemini || "").trim();
+  if (direta) {
+    return { key: direta, slot: "1", slotLabel: "Google Gemini 1 (Chave 1)" };
+  }
+
+  const openaiSalva = String(keysMap.openai || "").trim();
+  if (pareceChaveGoogle(openaiSalva)) {
+    return { key: openaiSalva, slot: "1", slotLabel: "Google Gemini 1 (Chave 1)" };
+  }
+
+  if (podeHerdar) {
+    const doEnv = (env.GEMINI_API_KEY || "").trim();
+    if (doEnv) {
+      return { key: doEnv, slot: "1", slotLabel: "Google Gemini 1 (Chave 1)" };
+    }
+    if (!("GEMINI_API_KEY" in env)) {
+      const doProcesso = (
+        (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env?.GEMINI_API_KEY || ""
+      ).trim();
+      if (doProcesso) {
+        return { key: doProcesso, slot: "1", slotLabel: "Google Gemini 1 (Chave 1)" };
+      }
+    }
+  }
+
+  return { key: "", slot: "1", slotLabel: "Google Gemini 1 (Chave 1)" };
+}
+
+/**
+ * Resolve a chave do Google Gemini para a conta atual respeitando a escolha entre
+ * Gemini 1 (`gemini`) e Gemini 2 (`gemini_2`).
+ */
+export async function chaveGeminiDaConta(
+  env: GeminiEnv,
+  kv: KVNamespace | undefined,
+  identidade: Identidade | null,
+  requestedSlot?: unknown,
+): Promise<string> {
+  let keysMap: Record<string, string> = {};
+  if (kv) {
+    try {
+      const blob = await kv.get(CHAVE_DAS_CHAVES);
+      if (blob) keysMap = JSON.parse(blob) as Record<string, string>;
+    } catch {
+      keysMap = {};
+    }
+  }
+  const resolved = resolverChaveGeminiDoMapa(
+    keysMap,
+    env,
+    podeHerdarChaveDoDono(env, identidade),
+    requestedSlot,
+  );
+  return resolved.key;
+}
+
+export async function chaveGeminiDoPedido(
+  request: Request,
+  env: GeminiEnv,
+  doCorpo?: unknown,
+  requestedSlot?: unknown,
+): Promise<string> {
+  const enviada = typeof doCorpo === "string" ? doCorpo.trim() : "";
+  if (enviada) return enviada;
+  const identidade = await identificar(request, env);
+  return chaveGeminiDaConta(env, kvDoPedido(env, identidade), identidade, requestedSlot);
+}
+
 /**
  * Esta requisição pode cair na variável de ambiente quando a conta não tem a
  * chave cadastrada?

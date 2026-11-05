@@ -68,14 +68,17 @@ describe("openRouterIdFor", () => {
 });
 
 describe("AI_MODELS e POST_LANGUAGES (Criar Post)", () => {
-  it("expõe modelos diretos do Google Gemini além de OpenAI e OpenRouter", async () => {
+  it("expõe apenas os modelos atuais do Google Gemini separados de OpenAI e OpenRouter", async () => {
     const { AI_MODELS } = await import("../services/aiService");
     const providers = new Set(AI_MODELS.map((m) => m.provider));
     expect(providers.has("gemini")).toBe(true);
     expect(providers.has("openai")).toBe(true);
     expect(providers.has("openrouter")).toBe(true);
-    expect(AI_MODELS.some((m) => m.id === "gemini-2.5-flash" && m.provider === "gemini")).toBe(true);
-    expect(AI_MODELS.some((m) => m.id === "gemini-2.5-pro" && m.provider === "gemini")).toBe(true);
+    expect(AI_MODELS.some((m) => m.id === "gemini-3.8-flash" && m.provider === "gemini")).toBe(true);
+    expect(AI_MODELS.some((m) => m.id === "gemini-3.1-flash-lite" && m.provider === "gemini")).toBe(true);
+    expect(AI_MODELS.some((m) => m.id === "gemini-4-argon" && m.provider === "gemini")).toBe(true);
+    expect(AI_MODELS.some((m) => m.id === "gemini-2.5-flash")).toBe(false);
+    expect(AI_MODELS.some((m) => m.id === "gemini-2.5-pro")).toBe(false);
   });
 
   it("suporta Português BR, Francês, Espanhol, Crioulo Haitiano, Inglês, Italiano e Alemão", async () => {

@@ -35,6 +35,17 @@ describe("a duração pedida contra o limite real do Seedance", () => {
     expect(veredicto.segundos).toBe(MAXIMO_DE_SEGUNDOS);
   });
 
+  it("no Gemini Omni Flash 1.1 o limite é 10s (aceita até 10s e avisa acima de 10s)", () => {
+    expect(avaliarDuracao(10, "gemini-omni-1.1-flash")).toEqual({
+      segundos: 10,
+      precisaDeCenas: false,
+    });
+    expect(avaliarDuracao(11, "gemini-omni-1.1-flash")).toEqual({
+      segundos: 10,
+      precisaDeCenas: true,
+    });
+  });
+
   it("o limite é o da BytePlus, não um número inventado aqui", () => {
     const rota = readFileSync("functions/api/hyperframes-byteplus.ts", "utf-8");
     // A rota corta pelo limite de cada modelo: 12 no Seedance 1.x (o menor),

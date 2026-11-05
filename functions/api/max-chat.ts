@@ -3,7 +3,7 @@
 // Route: /api/max-chat
 
 import { identificar, contaDaIdentidade, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
-import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
+import { podeHerdarChaveDoDono, resolverChaveGeminiDoMapa } from "../../cf-shared/chavesDaConta";
 import { chatCompletionBody, type ChatVendor } from "../../cf-shared/openaiChat";
 import { DEFAULT_SERVER_MODEL, openRouterIdFor } from "../../cf-shared/aiModels";
 import {
@@ -49,12 +49,13 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
   try {
-    const { messages, gemId, cognitiveMode, aiProvider, language } = (await request.json()) as {
+    const { messages, gemId, cognitiveMode, aiProvider, language, geminiSlot } = (await request.json()) as {
       messages?: { role: string; content: string }[];
       gemId?: MaxGemId;
       cognitiveMode?: MaxCognitiveMode;
       aiProvider?: MaxAiProvider;
       language?: string;
+      geminiSlot?: string;
     };
     if (!messages || !Array.isArray(messages) || messages.length === 0) {
       return json({ error: "Mensagens são obrigatórias" }, 400);
@@ -65,11 +66,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const keys = blob ? (JSON.parse(blob) as Record<string, string>) : {};
     const podeHerdar = podeHerdarChaveDoDono(env, identidade);
     const rawOpenaiKey = String(keys.openai || (podeHerdar ? env.OPENAI_API_KEY || "" : "")).trim();
-    const rawGeminiKey = String(keys.gemini || (podeHerdar ? env.GEMINI_API_KEY || "" : "")).trim();
+    const geminiResolved = resolverChaveGeminiDoMapa(keys, env, podeHerdar, geminiSlot);
     const openrouterKey = String(keys.openrouter || (podeHerdar ? env.OPENROUTER_API_KEY || "" : "")).trim();
 
     const isGoogleKey = (k: string) => k.startsWith("AIza") || k.startsWith("AQ.");
-    const geminiKey = rawGeminiKey || (isGoogleKey(rawOpenaiKey) ? rawOpenaiKey : "");
+    const geminiKey = geminiResolved.key;
     const openaiKey = isGoogleKey(rawOpenaiKey) ? "" : rawOpenaiKey;
 
     // ISOLAMENTO ESTRITO DE PROVEDOR:
@@ -94,12 +95,12 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       vendor = "gemini";
       url = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
       key = geminiKey;
-      model = "gemini-2.5-flash";
+      model = "gemini-3.8-flash";
       if (!key) {
         return json(
           {
             error:
-              "Você selecionou Google Gemini, mas a chave Gemini não está configurada em Configurações. Nenhum outro provedor (como OpenAI) foi acionado para proteger seus créditos.",
+              `Você selecionou ${geminiResolved.slotLabel}, mas essa chave não está configurada em Configurações → Central de APIs (ou alterne entre Gemini 1 e Gemini 2). Nenhum outro provedor foi acionado para proteger seus créditos.`,
             code: "PROVIDER_KEY_MISSING",
             provider: "gemini",
           },

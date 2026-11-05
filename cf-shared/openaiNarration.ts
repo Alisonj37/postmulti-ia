@@ -1,12 +1,21 @@
 import { fetchWithTimeout } from "./timeout";
 import { narrationResultError } from "./narration";
 
-const VOICES: Record<string, string> = { francisca: "nova", antonio: "onyx", thalita: "shimmer" };
+const VOICES: Record<string, string> = {
+  francisca: "nova",
+  antonio: "onyx",
+  thalita: "shimmer",
+  kore: "nova",
+  charon: "onyx",
+  zephyr: "shimmer",
+  puck: "echo",
+  fenrir: "fable",
+};
 const DEADLINE_MS = 60_000;
 
 /** Speech and word timestamps are produced from the same MP3, entirely server-side. */
 export async function openaiNarration(text: string, requestedVoice: string, key: string, rate?: string) {
-  const voice = VOICES[requestedVoice] || "nova";
+  const voice = VOICES[String(requestedVoice || "").toLowerCase()] || "nova";
   const speed = rate && /^[+-]\d{1,2}%$/.test(rate) ? 1 + Number(rate.slice(0, -1)) / 100 : 1;
   const speech = await fetchWithTimeout("https://api.openai.com/v1/audio/speech", {
     method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },

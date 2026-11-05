@@ -7,7 +7,7 @@ import { narrationResultError } from "../../cf-shared/narration";
 // completamente diferente nos dois casos.
 
 import { apiFetch } from "@/lib/apiClient";
-import { notifyProviderErrorIfQuotaRelated } from "@/services/aiService";
+import { getActiveGeminiSlot, notifyProviderErrorIfQuotaRelated } from "@/services/aiService";
 import { getActiveAppLanguage } from "@/services/promptManager";
 import type { AspectRatio, HyperframesProject, ProjectSummary, RenderQuality, RenderServerHealth } from "../../cf-shared/hyperframes";
 
@@ -124,6 +124,7 @@ export async function generateVideoScript(options: {
   const payload = {
     ...options,
     language: options.language || getActiveAppLanguage(),
+    geminiSlot: getActiveGeminiSlot(),
   };
   const response = await apiFetch("/api/hyperframes-script", {
     method: "POST",
@@ -241,8 +242,12 @@ export interface TimedCaption {
   fim: number;
 }
 
+export type NarrationProvider = "gemini" | "openai" | "edge";
+export type GeminiTtsModel = "gemini-3.8-flash-lite-tts" | "gemini-3.8-flash-tts";
+
 export interface Narration {
-  provider?: "edge" | "openai";
+  provider?: NarrationProvider;
+  model?: string;
   paidCreditsRequired?: boolean;
   url: string;
   seconds: number;
@@ -258,25 +263,35 @@ export interface Narration {
   targetSeconds?: number | null;
 }
 
-/** As vozes de pt-BR do Edge, confirmadas contra o serviço. */
+/** Vozes do Studio (mapeadas prioritariamente para o Gemini 3.8 TTS e OpenAI). */
 export const VOZES_NARRACAO = [
-  { id: "francisca", label: "Francisca" },
-  { id: "antonio", label: "Antônio" },
-  { id: "thalita", label: "Thalita" },
+  { id: "francisca", label: "Francisca (Kore)" },
+  { id: "antonio", label: "Antônio (Charon)" },
+  { id: "thalita", label: "Thalita (Zephyr)" },
+  { id: "puck", label: "Puck (Dinâmica)" },
+  { id: "fenrir", label: "Fenrir (Narrador)" },
 ] as const;
 
+export const PROVEDORES_NARRACAO: { id: "gemini" | "openai"; label: string }[] = [
+  { id: "gemini", label: "✨ Gemini 3.8 TTS (Principal)" },
+  { id: "openai", label: "🤖 OpenAI TTS" },
+];
+
+export const MODELOS_GEMINI_TTS: { id: GeminiTtsModel; label: string }[] = [
+  { id: "gemini-3.8-flash-lite-tts", label: "Gemini 3.8 Flash Lite TTS (Rápido / Padrão)" },
+  { id: "gemini-3.8-flash-tts", label: "Gemini 3.8 Flash TTS (Voice Design / Expressivo)" },
+];
+
 /**
- * Gera a narração e devolve a URL do MP3 com as legendas já cronometradas.
- *
- * As legendas vêm junto porque o Edge sabe em que segundo cada palavra é
- * falada — e é isso que permite a legenda acompanhar a voz em vez de ficar
- * parada na tela.
+ * Gera a narração e devolve a URL do áudio com as legendas já cronometradas.
+ * Prioriza o Google Gemini 3.8 TTS por padrão, mantendo a OpenAI disponível.
  */
 export async function generateNarration(
   text: string,
   voice: string,
   targetSeconds?: number,
   signal?: AbortSignal,
+  options?: { provider?: NarrationProvider; model?: GeminiTtsModel },
 ): Promise<Narration> {
   // Com targetSeconds, o servidor encaixa a fala na duração escolhida: corta o
   // que não cabe e, se sobrar tempo demais, fala um pouco mais devagar.
@@ -284,10 +299,26 @@ export async function generateNarration(
     signal,
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, voice, ...(targetSeconds ? { targetSeconds } : {}) }),
+    body: JSON.stringify({
+      text,
+      voice,
+      geminiSlot: getActiveGeminiSlot(),
+      ...(targetSeconds ? { targetSeconds } : {}),
+      ...(options?.provider ? { provider: options.provider } : {}),
+      ...(options?.model ? { model: options.model } : {}),
+    }),
   });
   const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!response.ok) throw new Error((data.error as string) || `Erro ${response.status}`);
+  if (!response.ok) {
+    const errText = (data.error as string) || `Erro ${response.status}`;
+    const errProvider = (data.provider as string) || options?.provider || "gemini";
+    if (errProvider === "gemini" || errProvider === "openai") {
+      notifyProviderErrorIfQuotaRelated(errText, errProvider, response.status, {
+        code: data.code as string | undefined,
+      });
+    }
+    throw new Error(errText);
+  }
   const problem = narrationResultError(data, targetSeconds);
   if (problem) throw new Error(problem);
   if (typeof data.url !== "string" || !/^https?:\/\//.test(data.url) || !(Number(data.bytes) > 0)) {
@@ -335,7 +366,7 @@ export const generateBytePlusMedia = (
   kind: BytePlusMediaKind,
   prompt: string,
   options: { ratio: AspectRatio; duration?: number; model?: string; imageUrls?: string[] },
-) => bytePlusRequest<{ job: BytePlusMediaJob }>({ action: "create", kind, prompt, ...options });
+) => bytePlusRequest<{ job: BytePlusMediaJob }>({ action: "create", kind, prompt, geminiSlot: getActiveGeminiSlot(), ...options });
 
 /** Consulta o vídeo Seedance e devolve a URL R2 assim que ele estiver pronto. */
 export const getBytePlusMediaStatus = (jobId: string) =>

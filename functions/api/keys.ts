@@ -48,7 +48,7 @@ const CLIENT_READABLE = new Set([
   "amazon_scraped_images", "modelo_servidor", "rapidapi_host",
   "markupgo_template", "markupgo_template_cover", "markupgo_template_content",
   "markupgo_template_cta", "cloudinary_cloud", "cloudinary_preset",
-  "byteplus_image_model", "byteplus_video_model",
+  "byteplus_image_model", "byteplus_video_model", "gemini_active_slot",
 ]);
 
 const FORBIDDEN_KEY_NAMES = new Set(["__proto__", "constructor", "prototype"]);

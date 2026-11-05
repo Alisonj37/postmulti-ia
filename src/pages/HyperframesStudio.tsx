@@ -50,6 +50,7 @@ import {
   Copy,
   Save,
   Pause,
+  Upload,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -91,13 +92,15 @@ import AvisoServidorDeRender from "@/components/AvisoServidorDeRender";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import type { ChaveDeTexto } from "@/lib/i18n";
 import { estimarCusto, emMinutos, PRAZO_DO_RENDER_S } from "../../cf-shared/hyperframesCusto";
-import { avaliarDuracao, MAXIMO_DE_SEGUNDOS, promptDeVideoUnico } from "../../cf-shared/videoUnico";
+import { avaliarDuracao, maximoDeSegundosPorModelo, promptDeVideoUnico } from "../../cf-shared/videoUnico";
 import { planScriptScenes } from "../../cf-shared/hyperframesScenes";
 import {
   ModuloDesligado,
   createProject,
   CLIMAS_MUSICA,
   VOZES_NARRACAO,
+  PROVEDORES_NARRACAO,
+  MODELOS_GEMINI_TTS,
   findFreeMusic,
   generateVideoScript,
   findFreeSceneAssets,
@@ -112,6 +115,7 @@ import {
   cancelRender,
   requestRender,
   updateProject,
+  type GeminiTtsModel,
   type RenderJob,
   type ProjectSummary,
 } from "@/services/hyperframesService";
@@ -127,8 +131,18 @@ const RECOVERY_KEY = "pmia_hyperframes_recovery";
 
 /** Estados em que ainda faz sentido continuar perguntando. */
 const VIVOS = ["queued", "preparing", "rendering", "uploading", "cancelling"];
-const BYTEPLUS_IMAGE_MODELS = [{ id: "seedream-4-5-251128", label: "Seedream 4.5 — melhor qualidade" }, { id: "seedream-4-0-250828", label: "Seedream 4.0 — reserva" }];
-const BYTEPLUS_VIDEO_MODELS = [{ id: "seedance-1-5-pro-251215", label: "Seedance 1.5 Pro — melhor qualidade" }, { id: "seedance-1-0-pro-250528", label: "Seedance 1.0 Pro — reserva" }, { id: "seedance-1-0-pro-fast-251015", label: "Seedance 1.0 Pro Fast — mais rápido" }];
+const BYTEPLUS_IMAGE_MODELS = [
+  { id: "gemini-3.1-flash-lite-image", label: "✨ Gemini Flash Image — Google IA (Principal)" },
+  { id: "gemini-nano-banana-2.1", label: "✨ Gemini Nano Banana 2.1 — Google IA (Alta Qualidade)" },
+  { id: "seedream-4-5-251128", label: "Seedream 4.5 — BytePlus" },
+  { id: "seedream-4-0-250828", label: "Seedream 4.0 — BytePlus" },
+];
+const BYTEPLUS_VIDEO_MODELS = [
+  { id: "gemini-omni-1.1-flash", label: "✨ Gemini Omni Flash 1.1 — Google IA (Principal)" },
+  { id: "seedance-1-5-pro-251215", label: "Seedance 1.5 Pro — BytePlus" },
+  { id: "seedance-1-0-pro-250528", label: "Seedance 1.0 Pro — BytePlus" },
+  { id: "seedance-1-0-pro-fast-251015", label: "Seedance 1.0 Pro Fast — BytePlus" },
+];
 
 type StudioScene = TemplateSceneInput & {
   continuityIds?: string[];
@@ -156,7 +170,7 @@ export default function HyperframesStudio() {
   }, [duracao]);
   const [script, setScript] = useState(HYPERFRAMES_QUICK_PRESETS[0].script);
   const [scriptTopic, setScriptTopic] = useState(HYPERFRAMES_QUICK_PRESETS[0].topic);
-  const [scriptProvider, setScriptProvider] = useState<"openai" | "openrouter">("openai");
+  const [scriptProvider, setScriptProvider] = useState<"gemini" | "openai" | "openrouter">("gemini");
   const [researchScript, setResearchScript] = useState(true);
   const [generatingScript, setGeneratingScript] = useState(false);
   const [scriptSourceCount, setScriptSourceCount] = useState(0);
@@ -182,6 +196,8 @@ export default function HyperframesStudio() {
   const [musicUrl, setMusicUrl] = useState("");
   const [climaMusica, setClimaMusica] = useState("calmo");
   const [voz, setVoz] = useState("francisca");
+  const [ttsProvider, setTtsProvider] = useState<"gemini" | "openai">("gemini");
+  const [geminiTtsModel, setGeminiTtsModel] = useState<GeminiTtsModel>("gemini-3.8-flash-lite-tts");
   const [motionCaptionStyle, setMotionCaptionStyle] = useState<MotionCaptionStyle>("capcut");
   const [creditoMusica, setCreditoMusica] = useState("");
   const [buscandoMusica, setBuscandoMusica] = useState(false);
@@ -204,6 +220,10 @@ export default function HyperframesStudio() {
   const [audioOpen, setAudioOpen] = useState(false);
   const [duracaoPorCena, setDuracaoPorCena] = useState(5);
   const [bibliotecaCenaIndex, setBibliotecaCenaIndex] = useState<number | null>(null);
+  const [omniRefImages, setOmniRefImages] = useState<string[]>([]);
+  const [omniRefUrlInput, setOmniRefUrlInput] = useState("");
+  const [omniRefLibraryOpen, setOmniRefLibraryOpen] = useState(false);
+  const omniRefFileInputRef = useRef<HTMLInputElement>(null);
   const [activePresetId, setActivePresetId] = useState<string | null>(HYPERFRAMES_QUICK_PRESETS[0].id);
   const [turboRunning, setTurboRunning] = useState(false);
   const [turboStepLabel, setTurboStepLabel] = useState("");
@@ -246,7 +266,15 @@ export default function HyperframesStudio() {
   const narrationStatus = !narration.enabled ? "Vídeo sem narração."
     : narrando ? "Gerando voz e legendas…"
     : narration.error || (narration.needsUpdate ? "O texto, a voz ou a duração mudou. Gere a narração novamente."
-    : narration.ready ? (narration.source === "external" ? "Áudio externo pronto. Sem legendas automáticas." : narration.result?.provider === "openai" ? "Voz e legendas prontas pela OpenAI (cobrança na chave configurada)." : "Voz e legendas prontas.")
+    : narration.ready ? (
+        narration.source === "external"
+          ? "Áudio externo pronto. Sem legendas automáticas."
+          : narration.result?.provider === "gemini"
+            ? "Voz e legendas prontas pelo Google Gemini 3.8 TTS (prioridade principal)."
+            : narration.result?.provider === "openai"
+              ? "Voz e legendas prontas pela OpenAI (cobrança na chave configurada)."
+              : "Voz e legendas prontas."
+      )
     : "Gere a voz e as legendas antes de exportar, ou desative a narração.");
 
   const formato = FORMATOS[aspectRatio];
@@ -779,16 +807,20 @@ export default function HyperframesStudio() {
     const texto = (script.trim() || [title, subtitle].filter(Boolean).join(". ")).trim();
     if (!texto) { toast.error(t("hf.erro.roteiroAntesNarracao")); return; }
     try {
-      const r = await generateStudioNarration(texto, voice, targetSeconds);
+      const r = await generateStudioNarration(texto, voice, targetSeconds, {
+        provider: ttsProvider,
+        model: ttsProvider === "gemini" ? geminiTtsModel : undefined,
+      });
       if (epoch !== projectEpochRef.current) return;
       if (r.textUsed) setScript(r.textUsed);
-      toast.success(`Narração pronta: ${r.seconds.toFixed(1)}s, com ${r.captions.length} legendas sincronizadas.${r.trimmed ? " O roteiro foi encurtado para caber no vídeo." : ""}`);
+      const providerLabel = r.provider === "gemini" ? "Gemini 3.8 TTS" : r.provider === "openai" ? "OpenAI TTS" : "Edge TTS";
+      toast.success(`Narração pronta (${providerLabel}): ${r.seconds.toFixed(1)}s, com ${r.captions.length} legendas sincronizadas.${r.trimmed ? " O roteiro foi encurtado para caber no vídeo." : ""}`);
     } catch (error) {
       if (epoch === projectEpochRef.current && !(error instanceof Error && error.name === "AbortError")) {
         toast.error(error instanceof Error ? error.message : t("hf.erroNarracao"));
       }
     }
-  }, [script, title, subtitle, voz, duracao, generateStudioNarration, t]);
+  }, [script, title, subtitle, voz, duracao, generateStudioNarration, ttsProvider, geminiTtsModel, t]);
 
   const escolherVoz = (voice: string) => {
     setVoz(voice);
@@ -1005,7 +1037,12 @@ export default function HyperframesStudio() {
 
       setTurboStepLabel("2/3 Gerando voz, trilha e cenas...");
       const [narrationRes, musicRes, assetsRes] = await Promise.allSettled([
-        narration.enabled ? generateStudioNarration(currentScript, voz, duracao) : Promise.resolve(null),
+        narration.enabled
+          ? generateStudioNarration(currentScript, voz, duracao, {
+              provider: ttsProvider,
+              model: ttsProvider === "gemini" ? geminiTtsModel : undefined,
+            })
+          : Promise.resolve(null),
         findFreeMusic(climaMusica, duracao),
         planned.length > 0
           ? findFreeSceneAssets(
@@ -1074,6 +1111,8 @@ export default function HyperframesStudio() {
     setScenes,
     narration.enabled,
     generateStudioNarration,
+    ttsProvider,
+    geminiTtsModel,
     idioma,
     t,
   ]);
@@ -1095,13 +1134,16 @@ export default function HyperframesStudio() {
       toast.error(t("hf.faltaRoteiroVideo"));
       return;
     }
-    const { segundos, precisaDeCenas } = avaliarDuracao(duracao);
+    const limiteSegundos = maximoDeSegundosPorModelo(modeloVideo);
+    const ehOmniFlash = modeloVideo.startsWith("gemini-omni");
+    const nomeModelo = ehOmniFlash ? "Gemini Omni Flash 1.1" : "Seedance";
+    const { segundos, precisaDeCenas } = avaliarDuracao(duracao, modeloVideo);
     if (precisaDeCenas) {
-      // AVISAR, não cortar calado. A rota truncaria para 12s em silêncio, e a
+      // AVISAR, não cortar calado. A rota truncaria em silêncio, e a
       // pessoa receberia um vídeo mais curto do que pediu achando que o
       // aplicativo errou.
       toast.error(
-        `Um vídeo só vai até ${MAXIMO_DE_SEGUNDOS}s — é o limite do Seedance. Para ${duracao}s, use "Criar vídeos com Seedance" e monte por cenas.`,
+        `Um vídeo único no ${nomeModelo} vai até ${limiteSegundos}s. Para ${duracao}s, reduza a duração para ${limiteSegundos}s ou use "Criar vídeos" para montar por cenas.`,
         { duration: 12000 },
       );
       return;
@@ -1111,11 +1153,16 @@ export default function HyperframesStudio() {
     setGerandoVideoUnico(true);
     try {
       const prompt = promptDeVideoUnico({ roteiro: script, marca: brand, cta }) + sufixoDeContinuidade(elenco);
+      const refUrls = [
+        ...omniRefImages,
+        ...(imageUrl.trim() ? [imageUrl.trim()] : []),
+        ...referenciasDeContinuidade(elenco),
+      ].slice(0, 3);
       let { job } = await generateBytePlusMedia("video", prompt, {
         ratio: aspectRatio,
         duration: segundos,
         model: modeloVideo,
-        imageUrls: imageUrl.trim() ? [imageUrl.trim()] : referenciasDeContinuidade(elenco),
+        imageUrls: refUrls,
       });
 
       let falhasDeRede = 0;
@@ -1152,7 +1199,7 @@ export default function HyperframesStudio() {
     } finally {
       setGerandoVideoUnico(false);
     }
-  }, [script, title, duracao, brand, cta, aspectRatio, modeloVideo, elenco, imageUrl, t]);
+  }, [script, title, duracao, brand, cta, aspectRatio, modeloVideo, elenco, imageUrl, omniRefImages, t]);
 
   const montarCenasBytePlus = useCallback(
     async (kind: "image" | "video") => {
@@ -1203,7 +1250,7 @@ export default function HyperframesStudio() {
 
         const secondsPerVideoScene =
           kind === "video"
-            ? Math.max(4, Math.min(12, Math.round(duracao / aprovadas.length)))
+            ? Math.max(4, Math.min(maximoDeSegundosPorModelo(modeloVideo), Math.round(duracao / aprovadas.length)))
             : 0;
         // Mostra e salva o storyboard ANTES das chamadas. Cada resultado é
         // aplicado individualmente; uma cena com erro não apaga as que já
@@ -1230,12 +1277,16 @@ export default function HyperframesStudio() {
               sufixoDeCinema(cinema);
             let generatedJobId = "";
             try {
+              const sceneRefs = [
+                ...(kind === "video" && scene.mediaType === "image" && scene.mediaUrl ? [scene.mediaUrl] : []),
+                ...omniRefImages,
+                ...referenciasDeContinuidade(elenco, scene.continuityIds),
+              ].slice(0, 3);
               let { job: generated } = await generateBytePlusMedia(kind, prompt, {
                 ratio: aspectRatio,
                 duration: kind === "video" ? secondsPerVideoScene : Math.max(2, Math.round(duracao / aprovadas.length)),
                 model: kind === "image" ? modeloImagem : modeloVideo,
-                imageUrls: kind === "video" && scene.mediaType === "image" && scene.mediaUrl
-                  ? [scene.mediaUrl] : referenciasDeContinuidade(elenco, scene.continuityIds),
+                imageUrls: sceneRefs,
               });
               generatedJobId = generated.id;
               bytePlusResumeRef.current.add(generated.id);
@@ -1332,6 +1383,7 @@ export default function HyperframesStudio() {
       modeloVideo,
       scenes,
       elenco,
+      omniRefImages,
       cinema,
       t,
       setScenes,
@@ -1712,6 +1764,10 @@ export default function HyperframesStudio() {
                 onFindMusic={() => void buscarTrilha()}
                 findingMusic={buscandoMusica}
                 musicCredit={creditoMusica}
+                ttsProvider={ttsProvider}
+                onTtsProviderChange={setTtsProvider}
+                geminiTtsModel={geminiTtsModel}
+                onGeminiTtsModelChange={setGeminiTtsModel}
               />}
             />
 
@@ -1865,11 +1921,12 @@ export default function HyperframesStudio() {
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1">
                   <Label className="text-xs">{t("hf.provedorRoteiro")}</Label>
-                  <Select value={scriptProvider} onValueChange={(value) => setScriptProvider(value as "openai" | "openrouter")}>
+                  <Select value={scriptProvider} onValueChange={(value) => setScriptProvider(value as "gemini" | "openai" | "openrouter")}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="openai">OpenAI</SelectItem>
-                      <SelectItem value="openrouter">OpenRouter</SelectItem>
+                      <SelectItem value="gemini">✨ Google Gemini (Principal)</SelectItem>
+                      <SelectItem value="openai">🧠 OpenAI</SelectItem>
+                      <SelectItem value="openrouter">🌐 OpenRouter</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -1915,6 +1972,157 @@ export default function HyperframesStudio() {
               <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1"><Label className="text-xs">{t("series.modeloImagem")}</Label><Select value={modeloImagem} onValueChange={setModeloImagem}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{BYTEPLUS_IMAGE_MODELS.map((m) => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}</SelectContent></Select></div>
                 <div className="space-y-1"><Label className="text-xs">{t("hf.modeloVideo")}</Label><Select value={modeloVideo} onValueChange={setModeloVideo}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{BYTEPLUS_VIDEO_MODELS.map((m) => <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>)}</SelectContent></Select></div>
+              </div>
+
+              {/* Imagens de Referência para o Vídeo (Gemini Omni Flash 1.1 / Image-to-Video) */}
+              <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-semibold text-emerald-400 flex items-center gap-1.5">
+                      🖼️ Imagens de Referência para o Vídeo (Opcional · até 3 fotos)
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Envie fotos de produto, personagem ou cenário para o <strong className="text-foreground">Gemini Omni Flash 1.1</strong> animar ou usar como referência visual.
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-mono text-emerald-400 shrink-0">
+                    {omniRefImages.length}/3
+                  </span>
+                </div>
+
+                <input
+                  ref={omniRefFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  onChange={(event) => {
+                    const files = Array.from(event.target.files || []);
+                    if (!files.length) return;
+                    const remaining = 3 - omniRefImages.length;
+                    if (remaining <= 0) {
+                      toast.info("Limite de 3 imagens de referência atingido.");
+                      event.target.value = "";
+                      return;
+                    }
+                    files.slice(0, remaining).forEach((file) => {
+                      if (file.size > 8 * 1024 * 1024) {
+                        toast.error(`A imagem "${file.name}" excede 8 MB.`);
+                        return;
+                      }
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        const result = typeof reader.result === "string" ? reader.result : "";
+                        if (result.startsWith("data:image/")) {
+                          setOmniRefImages((prev) =>
+                            prev.length < 3 && !prev.includes(result) ? [...prev, result] : prev,
+                          );
+                        }
+                      };
+                      reader.readAsDataURL(file);
+                    });
+                    event.target.value = "";
+                  }}
+                />
+
+                {omniRefImages.length > 0 && (
+                  <div className="flex flex-wrap gap-2">
+                    {omniRefImages.map((imgSrc, idx) => (
+                      <div
+                        key={idx}
+                        className="relative w-16 h-16 rounded-lg overflow-hidden border border-emerald-500/40 bg-black/40 group"
+                      >
+                        <img src={imgSrc} alt={`Referência ${idx + 1}`} className="w-full h-full object-cover" />
+                        <button
+                          type="button"
+                          onClick={() => setOmniRefImages((prev) => prev.filter((_, i) => i !== idx))}
+                          className="absolute top-0.5 right-0.5 rounded-full bg-black/80 text-white p-0.5 hover:bg-destructive transition"
+                          title="Remover imagem de referência"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="absolute bottom-0.5 left-1 rounded bg-black/75 px-1 text-[9px] font-bold text-emerald-300">
+                          Ref {idx + 1}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-1.5">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={omniRefImages.length >= 3}
+                    onClick={() => omniRefFileInputRef.current?.click()}
+                    className="h-8 text-xs gap-1.5"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    Enviar Foto
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={omniRefImages.length >= 3}
+                    onClick={() => setOmniRefLibraryOpen(true)}
+                    className="h-8 text-xs gap-1.5"
+                  >
+                    <Images className="w-3.5 h-3.5" />
+                    Da Biblioteca
+                  </Button>
+                  {omniRefImages.length > 0 && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setOmniRefImages([])}
+                      className="h-8 text-xs text-muted-foreground hover:text-destructive"
+                    >
+                      Limpar ({omniRefImages.length})
+                    </Button>
+                  )}
+                </div>
+
+                <div className="flex gap-1.5">
+                  <Input
+                    value={omniRefUrlInput}
+                    onChange={(e) => setOmniRefUrlInput(e.target.value)}
+                    placeholder="Ou cole a URL da imagem (https://...)"
+                    className="h-8 text-xs"
+                    disabled={omniRefImages.length >= 3}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={omniRefImages.length >= 3 || !omniRefUrlInput.trim()}
+                    onClick={() => {
+                      const u = omniRefUrlInput.trim();
+                      if (!u.startsWith("https://") && !u.startsWith("http://") && !u.startsWith("/media/")) {
+                        toast.error("Informe uma URL válida começando com https://");
+                        return;
+                      }
+                      setOmniRefImages((prev) => (prev.length < 3 && !prev.includes(u) ? [...prev, u] : prev));
+                      setOmniRefUrlInput("");
+                    }}
+                    className="h-8 text-xs shrink-0"
+                  >
+                    Adicionar URL
+                  </Button>
+                </div>
+
+                <MediaLibraryPicker
+                  open={omniRefLibraryOpen}
+                  onOpenChange={setOmniRefLibraryOpen}
+                  accept={["image"]}
+                  title="Escolher imagem de referência para o vídeo"
+                  onPick={(url) => {
+                    setOmniRefImages((prev) => (prev.length < 3 && !prev.includes(url) ? [...prev, url] : prev));
+                    setOmniRefLibraryOpen(false);
+                  }}
+                />
               </div>
               {/* O número sai ANTES do clique: com BYO API, quantas cenas serão
                   geradas é preço, e não detalhe de interface. */}
@@ -1970,12 +2178,12 @@ export default function HyperframesStudio() {
                   className="w-full gap-2"
                   onClick={() => void gerarVideoUnico()}
                   disabled={gerandoVideoUnico || !!gerandoBytePlus || montandoCenas}
-                  title={t("hf.videoUnicoDica", { n: MAXIMO_DE_SEGUNDOS })}
+                  title={t("hf.videoUnicoDica", { n: maximoDeSegundosPorModelo(modeloVideo) })}
                 >
                   {gerandoVideoUnico ? <Loader2 className="w-4 h-4 animate-spin" /> : <Film className="w-4 h-4" />}
                   {gerandoVideoUnico
                     ? t("hf.gerandoVideoUnico")
-                    : t("hf.videoUnico", { n: MAXIMO_DE_SEGUNDOS })}
+                    : t("hf.videoUnico", { n: maximoDeSegundosPorModelo(modeloVideo) })}
                 </Button>
                 {videoUnicoUrl && (
                   <div className="rounded-lg border border-border p-2 space-y-2">
@@ -2496,9 +2704,35 @@ export default function HyperframesStudio() {
                 Incluir narração e legendas
               </label>
               <p role="status" className="text-xs">{narrationStatus}</p>
-              <p className="text-xs text-muted-foreground">A OpenAI configurada gera a voz e sincroniza as legendas, com cobrança de API. Vozes de IA: Francisca → Nova; Antônio → Onyx; Thalita → Shimmer.</p>
+              <p className="text-xs text-muted-foreground">Prioridade principal: Google Gemini 3.8 TTS (vozes Kore, Charon, Zephyr, Puck, Fenrir), com OpenAI TTS disponível como opção.</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                <div className="space-y-1">
+                  <Label className="text-xs">Motor de Voz (TTS)</Label>
+                  <Select value={ttsProvider} onValueChange={(v) => setTtsProvider(v as "gemini" | "openai")}>
+                    <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {PROVEDORES_NARRACAO.map((p) => (
+                        <SelectItem key={p.id} value={p.id}>{p.label}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                {ttsProvider === "gemini" && (
+                  <div className="space-y-1">
+                    <Label className="text-xs">Modelo Gemini 3.8 TTS</Label>
+                    <Select value={geminiTtsModel} onValueChange={(v) => setGeminiTtsModel(v as GeminiTtsModel)}>
+                      <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {MODELOS_GEMINI_TTS.map((m) => (
+                          <SelectItem key={m.id} value={m.id}>{m.label}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+              </div>
               <Label htmlFor="hf-narration">{t("hf.narracao")}</Label>
-              <Input id="hf-narration" value={narrationUrl} onChange={(e) => narration.setExternalUrl(e.target.value)} placeholder="https://.../narracao.mp3" />
+              <Input id="hf-narration" value={narrationUrl} onChange={(e) => narration.setExternalUrl(e.target.value)} placeholder="https://.../narracao.wav" />
               <div className="flex flex-wrap gap-1.5 pt-1">
                 {VOZES_NARRACAO.map((v) => (
                   <button

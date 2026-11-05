@@ -1,5 +1,11 @@
 import { useIdioma } from "@/contexts/IdiomaContext";
-import { VOZES_NARRACAO, CLIMAS_MUSICA } from "@/services/hyperframesService";
+import {
+  VOZES_NARRACAO,
+  CLIMAS_MUSICA,
+  PROVEDORES_NARRACAO,
+  MODELOS_GEMINI_TTS,
+  type GeminiTtsModel,
+} from "@/services/hyperframesService";
 import type { MotionCaptionStyle } from "../../cf-shared/motionComposition";
 
 export default function MotionAudioControls({
@@ -27,6 +33,10 @@ export default function MotionAudioControls({
   enabled = true,
   onEnabledChange,
   status,
+  ttsProvider = "gemini",
+  onTtsProviderChange,
+  geminiTtsModel = "gemini-3.8-flash-lite-tts",
+  onGeminiTtsModelChange,
 }: {
   text: string;
   voice: string;
@@ -52,6 +62,10 @@ export default function MotionAudioControls({
   enabled?: boolean;
   onEnabledChange?: (enabled: boolean) => void;
   status?: string;
+  ttsProvider?: "gemini" | "openai";
+  onTtsProviderChange?: (provider: "gemini" | "openai") => void;
+  geminiTtsModel?: GeminiTtsModel;
+  onGeminiTtsModelChange?: (model: GeminiTtsModel) => void;
 }) {
   const { idioma } = useIdioma();
   const label = (pt: string, en: string) => (idioma === "en" ? en : pt);
@@ -78,10 +92,49 @@ export default function MotionAudioControls({
         <input type="checkbox" checked={enabled} disabled={disabled} onChange={(e) => onEnabledChange(e.target.checked)} />
         {label("Incluir narração e legendas", "Include narration and captions")}
       </label>}
-      <p className="mt-2 text-xs text-slate-400">{label("A OpenAI configurada gera voz e legendas com cobrança de API. Vozes de IA: Francisca → Nova; Antônio → Onyx; Thalita → Shimmer.", "Configured OpenAI generates voice and captions with API billing. AI voices: Francisca → Nova; Antônio → Onyx; Thalita → Shimmer.")}</p>
+      <p className="mt-2 text-xs text-slate-400">
+        {label(
+          "Prioridade principal: Google Gemini 3.8 TTS (vozes Kore, Charon, Zephyr, Puck, Fenrir), com OpenAI TTS disponível como opção.",
+          "Primary priority: Google Gemini 3.8 TTS (voices Kore, Charon, Zephyr, Puck, Fenrir), with OpenAI TTS available as an option.",
+        )}
+      </p>
       {status && <p role="status" className="mt-2 text-xs text-cyan-200">{status}</p>}
       <fieldset disabled={disabled || busy || findingMusic} className="mt-3 space-y-3 disabled:opacity-60">
         <fieldset disabled={!enabled} className="space-y-3 disabled:opacity-60">
+        {onTtsProviderChange && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <label className="block space-y-1 text-xs text-slate-300">
+              <span>{label("Motor de Voz (TTS)", "Voice Engine (TTS)")}</span>
+              <select
+                className={control}
+                value={ttsProvider}
+                onChange={(e) => onTtsProviderChange(e.target.value as "gemini" | "openai")}
+              >
+                {PROVEDORES_NARRACAO.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {ttsProvider === "gemini" && onGeminiTtsModelChange && (
+              <label className="block space-y-1 text-xs text-slate-300">
+                <span>{label("Modelo Gemini 3.8 TTS", "Gemini 3.8 TTS Model")}</span>
+                <select
+                  className={control}
+                  value={geminiTtsModel}
+                  onChange={(e) => onGeminiTtsModelChange(e.target.value as GeminiTtsModel)}
+                >
+                  {MODELOS_GEMINI_TTS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+        )}
         <label className="block space-y-1 text-xs text-slate-300">
           <span className="font-medium">{label("Texto da narração e legendas", "Narration & captions script")}</span>
           <textarea

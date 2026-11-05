@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { generateNarration, type Narration } from "@/services/hyperframesService";
+import {
+  generateNarration,
+  type GeminiTtsModel,
+  type Narration,
+  type NarrationProvider,
+} from "@/services/hyperframesService";
 import { narrationIdentity, sameNarration, narrationResultError, type NarrationIdentity } from "../../cf-shared/narration";
 
 interface SavedNarration {
@@ -27,7 +32,12 @@ export function useStudioNarration(text: string, voice: string, duration: number
   }, []);
   useEffect(() => () => { sequence.current++; abort.current?.abort(); }, []);
 
-  const generate = useCallback(async (requestedText: string, requestedVoice: string, requestedDuration: number) => {
+  const generate = useCallback(async (
+    requestedText: string,
+    requestedVoice: string,
+    requestedDuration: number,
+    options?: { provider?: NarrationProvider; model?: GeminiTtsModel },
+  ) => {
     cancel();
     const id = sequence.current;
     const project = epoch.current;
@@ -39,7 +49,9 @@ export function useStudioNarration(text: string, voice: string, duration: number
     const active = () => id === sequence.current && epoch.current === project &&
       sameNarration(identity, current.current.identity);
     try {
-      const result = await generateNarration(requestedText, requestedVoice, requestedDuration, controller.signal);
+      const result = options
+        ? await generateNarration(requestedText, requestedVoice, requestedDuration, controller.signal, options)
+        : await generateNarration(requestedText, requestedVoice, requestedDuration, controller.signal);
       if (!active()) throw new DOMException("A narração foi substituída por outra edição.", "AbortError");
       setSaved({ enabled: true, source: "generated", result,
         identity: narrationIdentity(result.textUsed || requestedText, requestedVoice, requestedDuration) });

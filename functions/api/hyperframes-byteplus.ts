@@ -3,12 +3,19 @@ import { mediaSegura } from "../../cf-shared/hyperframesTemplates";
 import { copyToBucket, type R2Bucket } from "../../cf-shared/mediaStore";
 import { contaDaIdentidade, identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { kvDaConta } from "../../cf-shared/kvDaConta";
-import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
+import { podeHerdarChaveDoDono, resolverChaveGeminiDoMapa } from "../../cf-shared/chavesDaConta";
 import { fetchWithTimeout, withTimeout } from "../../cf-shared/timeout";
 import { MEDIA_JOURNAL_PREFIX, MEDIA_KEY, addItems, type MediaItem } from "../../cf-shared/mediaLibrary";
 import { readList, writeList } from "../../cf-shared/kvStore";
 import { timingSafeEqual } from "../../cf-shared/session";
 import { byteplusAudioReferences, byteplusReferences, type BytePlusVideoRole } from "../../cf-shared/byteplusReferences";
+import {
+  generateGeminiImageBytes,
+  generateOmniFlashVideo,
+  isGeminiImageModel,
+  isGeminiOmniVideoModel,
+  sanitizeOmniReferenceImages,
+} from "../../cf-shared/geminiOmniVideo";
 
 interface KvNamespace {
   get(key: string): Promise<string | null>;
@@ -19,6 +26,7 @@ interface Env extends AcessoEnv {
   HYPERFRAMES_ENABLED?: string;
   MCP_ACCESS_TOKEN?: string;
   HYPERFRAMES_SECRET?: string;
+  GEMINI_API_KEY?: string;
   BYTEPLUS_API_KEY?: string;
   BYTEPLUS_API_BASE_URL?: string;
   BYTEPLUS_IMAGE_MODEL?: string;
@@ -392,13 +400,128 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
     return json({ job });
   }
 
-  const missing = configured(configuredEnv);
-  if (missing) return json({ error: missing }, 503);
-
   const kind = body.kind === "video" ? "video" : "image";
   const prompt = String(body.prompt || "").trim();
   if (!prompt) return json({ error: "Informe o prompt da mídia." }, 400);
   if (prompt.length > 12000) return json({ error: "O prompt ultrapassa 12.000 caracteres. Reduza o texto antes de gerar." }, 400);
+  const ratio = ["9:16", "16:9", "1:1", "4:5"].includes(String(body.ratio)) ? String(body.ratio) : "9:16";
+  const requestedModel = String(body.model || "").trim();
+
+  // ── CAMINHO GOOGLE GEMINI (Omni Flash 1.1 Vídeo / Gemini Image) ────────
+  const useGeminiOmniVideo = kind === "video" && isGeminiOmniVideoModel(requestedModel);
+  const useGeminiImage = kind === "image" && isGeminiImageModel(requestedModel);
+
+  if (useGeminiOmniVideo || useGeminiImage) {
+    const geminiRefImages = sanitizeOmniReferenceImages(body.imageUrls);
+    let keysMap: Record<string, string> = {};
+    if (configuredEnv.PMIA_KV) {
+      try {
+        const rawKeys = await configuredEnv.PMIA_KV.get("api_keys");
+        if (rawKeys) keysMap = JSON.parse(rawKeys) as Record<string, string>;
+      } catch {
+        keysMap = {};
+      }
+    }
+    const herdar = !internalScope && podeHerdarChaveDoDono(env, identidade);
+    const geminiResolved = resolverChaveGeminiDoMapa(keysMap, configuredEnv, herdar, body.geminiSlot);
+    if (!geminiResolved.key) {
+      return json(
+        {
+          error: `Adicione sua chave do ${geminiResolved.slotLabel} em Configurações → Central de APIs (ou alterne entre Gemini 1 e Gemini 2) para gerar ${kind === "video" ? "vídeo com o Gemini Omni Flash 1.1" : "imagem com o Google Gemini"}.`,
+          code: "PROVIDER_KEY_MISSING",
+          provider: "gemini",
+        },
+        503,
+      );
+    }
+
+    const origin = new URL(request.url).origin;
+    const jobId = crypto.randomUUID();
+    try {
+      if (useGeminiOmniVideo) {
+        const videoResult = await generateOmniFlashVideo({
+          prompt,
+          key: geminiResolved.key,
+          slotLabel: geminiResolved.slotLabel,
+          aspectRatio: ratio,
+          durationSeconds: Number(body.duration) || 5,
+          imageUrls: geminiRefImages,
+          origin,
+        });
+        let url: string;
+        if (configuredEnv.PMIA_MEDIA) {
+          const storageKey = `hyperframes/omni/${jobId}.mp4`;
+          await configuredEnv.PMIA_MEDIA.put(storageKey, videoResult.bytes.buffer as ArrayBuffer, {
+            httpMetadata: { contentType: videoResult.mimeType || "video/mp4" },
+          });
+          url = `${origin}/media/${storageKey}`;
+        } else {
+          let bin = "";
+          const chunk = 0x8000;
+          for (let i = 0; i < videoResult.bytes.length; i += chunk) {
+            const sub = videoResult.bytes.subarray(i, i + chunk);
+            for (let j = 0; j < sub.length; j++) bin += String.fromCharCode(sub[j]);
+          }
+          url = `data:${videoResult.mimeType || "video/mp4"};base64,${btoa(bin)}`;
+        }
+        const job: BytePlusJob = {
+          id: jobId,
+          kind: "video",
+          status: "completed",
+          prompt,
+          url,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        await save(configuredEnv, job);
+        await registerCompletedMedia(configuredEnv, job, origin);
+        return json({ job }, 201);
+      } else {
+        const imgResult = await generateGeminiImageBytes({
+          prompt,
+          key: geminiResolved.key,
+          slotLabel: geminiResolved.slotLabel,
+          model: requestedModel,
+          aspectRatio: ratio,
+          imageUrls: geminiRefImages,
+          origin,
+        });
+        let url: string;
+        if (configuredEnv.PMIA_MEDIA) {
+          const ext = imgResult.mimeType.includes("jpeg") ? "jpg" : "png";
+          const storageKey = `hyperframes/gemini-img/${jobId}.${ext}`;
+          await configuredEnv.PMIA_MEDIA.put(storageKey, imgResult.bytes.buffer as ArrayBuffer, {
+            httpMetadata: { contentType: imgResult.mimeType || "image/png" },
+          });
+          url = `${origin}/media/${storageKey}`;
+        } else {
+          url = `data:${imgResult.mimeType || "image/png"};base64,${imgResult.base64}`;
+        }
+        const job: BytePlusJob = {
+          id: jobId,
+          kind: "image",
+          status: "completed",
+          prompt,
+          url,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        await save(configuredEnv, job);
+        await registerCompletedMedia(configuredEnv, job, origin);
+        return json({ job }, 201);
+      }
+    } catch (error) {
+      return json(
+        {
+          error: error instanceof Error ? error.message : "Não foi possível gerar a mídia pelo Google Gemini.",
+          provider: "gemini",
+        },
+        502,
+      );
+    }
+  }
+
+  // ── CAMINHO BYTEPLUS (Seedream / Seedance) ────────────────────────────
   const imageRole: BytePlusVideoRole = kind === "video" && body.imageRole === "reference_image" ? "reference_image" : "first_frame";
   let imageUrls: string[];
   let audioUrls: string[];
@@ -406,8 +529,10 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
     imageUrls = byteplusReferences(body.imageUrls, kind, imageRole);
     audioUrls = kind === "video" ? byteplusAudioReferences(body.audioUrls) : [];
   } catch (error) { return json({ error: (error as Error).message }, 400); }
-  const ratio = ["9:16", "16:9", "1:1", "4:5"].includes(String(body.ratio)) ? String(body.ratio) : "9:16";
-  const requestedModel = String(body.model || "").trim();
+
+  const missing = configured(configuredEnv);
+  if (missing) return json({ error: missing }, 503);
+
   const allowedModels = kind === "image" ? ["seedream-4-5-251128", "seedream-4-0-250828"] : [
     "dreamina-seedance-2-5-260628", "dreamina-seedance-2-0-260128",
     "dreamina-seedance-2-0-fast-260128", "dreamina-seedance-2-0-mini-260615",

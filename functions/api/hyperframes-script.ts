@@ -4,7 +4,7 @@ import { pesquisarEconomizando } from "../../cf-shared/economiaDeScraping";
 import { type ScrapeKeys, type SearchResultItem } from "../../cf-shared/scraping";
 import { hyperframesEnabled } from "../../cf-shared/hyperframes";
 import { identificar, contaDaIdentidade, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
-import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
+import { podeHerdarChaveDoDono, resolverChaveGeminiDoMapa } from "../../cf-shared/chavesDaConta";
 import { cortarTexto, orcamentoDePalavras } from "../../cf-shared/encaixeDaNarracao";
 import {
   buildRateLimitHeaders,
@@ -32,6 +32,8 @@ interface StoredKeys extends ScrapeKeys {
   openai?: string;
   openrouter?: string;
   gemini?: string;
+  gemini_2?: string;
+  gemini_active_slot?: string;
 }
 
 const cors: Record<string, string> = {
@@ -134,6 +136,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     provider?: unknown;
     research?: unknown;
     language?: unknown;
+    geminiSlot?: unknown;
   };
   const topic = String(body.topic || "").replace(/\s+/g, " ").trim().slice(0, 700);
   if (!topic) return json({ error: "Informe o tema do vídeo." }, 400);
@@ -149,10 +152,15 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const keys = await storedKeys(kv);
   const herdarEnv = podeHerdarChaveDoDono(env, identidade);
   const rawOpenaiKey = (keys.openai || (herdarEnv ? env.OPENAI_API_KEY : "") || "").trim();
-  const rawGeminiKey = (keys.gemini || (herdarEnv ? env.GEMINI_API_KEY : "") || "").trim();
+  const geminiResolved = resolverChaveGeminiDoMapa(
+    keys as Record<string, string | undefined>,
+    env,
+    herdarEnv,
+    body.geminiSlot,
+  );
   const openrouterKey = (keys.openrouter || (herdarEnv ? env.OPENROUTER_API_KEY : "") || "").trim();
   const isGoogleKey = (k: string) => k.startsWith("AIza") || k.startsWith("AQ.");
-  const geminiKey = rawGeminiKey || (isGoogleKey(rawOpenaiKey) ? rawOpenaiKey : "");
+  const geminiKey = geminiResolved.key;
   const openaiKey = isGoogleKey(rawOpenaiKey) ? "" : rawOpenaiKey;
 
   if (provider === "openai" && !openaiKey) {
@@ -178,7 +186,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   if (provider === "gemini" && !geminiKey) {
     return json(
       {
-        error: "A chave do Google Gemini não está configurada em Configurações. Nenhum outro provedor foi acionado.",
+        error: `A chave do ${geminiResolved.slotLabel} não está configurada em Configurações (ou alterne entre Gemini 1 e Gemini 2). Nenhum outro provedor foi acionado.`,
         code: "PROVIDER_KEY_MISSING",
         provider: "gemini",
       },
@@ -223,7 +231,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     );
   }
 
-  const activeModel = provider === "gemini" ? "gemini-2.5-flash" : DEFAULT_SERVER_MODEL;
+  const activeModel = provider === "gemini" ? "gemini-3.8-flash" : DEFAULT_SERVER_MODEL;
 
   try {
     const generated = await generateServerText(

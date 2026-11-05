@@ -21,6 +21,13 @@ import { uploadMedia } from "@/services/lateService";
 import { dataUrlToBlob } from "@/lib/dataUrl";
 import VideoActions from "@/components/VideoActions";
 import { rememberMedia } from "@/services/mediaLibraryService";
+import { notifyProviderErrorIfQuotaRelated } from "@/services/aiService";
+import {
+  PROVEDORES_NARRACAO,
+  VOZES_NARRACAO,
+  MODELOS_GEMINI_TTS,
+  type GeminiTtsModel,
+} from "@/services/hyperframesService";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import type { ChaveDeTexto } from "@/lib/i18n";
 
@@ -81,8 +88,11 @@ export default function KieAiTalkingSection() {
   const [generatingImage, setGeneratingImage] = useState(false);
   const [aiImageUrl, setAiImageUrl] = useState<string | null>(null);
 
-  // AI speech (text-to-speech)
+  // AI speech (text-to-speech) — Gemini 3.8 TTS como prioridade principal
   const [speechText, setSpeechText] = useState("");
+  const [ttsProvider, setTtsProvider] = useState<"gemini" | "openai">("gemini");
+  const [ttsVoice, setTtsVoice] = useState("francisca");
+  const [geminiTtsModel, setGeminiTtsModel] = useState<GeminiTtsModel>("gemini-3.8-flash-lite-tts");
   const [generatingAudio, setGeneratingAudio] = useState(false);
   const [aiAudioUrl, setAiAudioUrl] = useState<string | null>(null);
 
@@ -154,14 +164,31 @@ export default function KieAiTalkingSection() {
       const res = await apiFetch("/api/text-to-speech", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: speechText.trim(), emotion }),
+        body: JSON.stringify({
+          text: speechText.trim(),
+          emotion,
+          provider: ttsProvider,
+          voice: ttsVoice,
+          model: ttsProvider === "gemini" ? geminiTtsModel : undefined,
+        }),
       });
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data?.error || `Erro ao gerar áudio (${res.status})`);
+        const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+        const errText = (data?.error as string) || `Erro ao gerar áudio (${res.status})`;
+        const errProv = (data?.provider as string) || ttsProvider;
+        if (errProv === "gemini" || errProv === "openai") {
+          notifyProviderErrorIfQuotaRelated(errText, errProv, res.status, {
+            code: data?.code as string | undefined,
+          });
+        }
+        throw new Error(errText);
       }
       const blob = await res.blob();
-      const file = new File([blob], `talking-object-speech-${Date.now()}.mp3`, { type: "audio/mpeg" });
+      const contentType = (res.headers.get("content-type") || blob.type || "audio/wav").toLowerCase();
+      const isWav = contentType.includes("wav");
+      const ext = isWav ? "wav" : "mp3";
+      const mime = isWav ? "audio/wav" : "audio/mpeg";
+      const file = new File([blob], `talking-object-speech-${Date.now()}.${ext}`, { type: mime });
       const hosted = await uploadMedia(file);
       setAiAudioUrl(hosted);
       toast.success(t("estudio.falando.narracaoPronta"));
@@ -358,7 +385,53 @@ export default function KieAiTalkingSection() {
         <ModeToggle mode={audioMode} onChange={setAudioMode} />
 
         {audioMode === "ai" && (
-          <div className="space-y-2 rounded-lg border border-border bg-accent/10 p-3">
+          <div className="space-y-2.5 rounded-lg border border-border bg-accent/10 p-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label className="block space-y-1 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">Motor de Voz (TTS)</span>
+                <select
+                  value={ttsProvider}
+                  onChange={(e) => setTtsProvider(e.target.value as "gemini" | "openai")}
+                  className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                >
+                  {PROVEDORES_NARRACAO.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="block space-y-1 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">Voz da Narração</span>
+                <select
+                  value={ttsVoice}
+                  onChange={(e) => setTtsVoice(e.target.value)}
+                  className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                >
+                  {VOZES_NARRACAO.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {ttsProvider === "gemini" && (
+              <label className="block space-y-1 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">Modelo Gemini 3.8 TTS</span>
+                <select
+                  value={geminiTtsModel}
+                  onChange={(e) => setGeminiTtsModel(e.target.value as GeminiTtsModel)}
+                  className="w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                >
+                  {MODELOS_GEMINI_TTS.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <Textarea
               placeholder={t("estudio.falando.falaExemplo")}
               value={speechText}

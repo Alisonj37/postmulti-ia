@@ -1,21 +1,20 @@
+import { geminiNarration } from "../../cf-shared/geminiNarration";
 import { openaiNarration } from "../../cf-shared/openaiNarration";
-import { chaveGuardada } from "../../cf-shared/chavesDaConta";
+import { podeHerdarChaveDoDono, resolverChaveGeminiDoMapa } from "../../cf-shared/chavesDaConta";
 import { kvDaConta } from "../../cf-shared/kvDaConta";
 import { narrationResultError } from "../../cf-shared/narration";
-// Narração pelo Edge, com alternativa OpenAI configurada por conta.
+// Narração prioritária pelo Google Gemini 3.8 TTS, com OpenAI e Edge disponíveis.
 //
 // O CAMINHO, E POR QUE ELE É ASSIM:
 //
-// O cliente do Edge fala por WebSocket com um token calculado na hora — código
-// de Node, que não vive num Worker. Ele mora no container do renderer. Esta
-// rota é a ponta que a tela conhece: recebe o texto, pede a narração ao
-// renderer, guarda o MP3 no nosso bucket e devolve a URL com as legendas já
-// cortadas e cronometradas.
-//
-// O MP3 NÃO VOLTA PARA A TELA. O container devolve base64, que é prático para
-// uma resposta interna e péssimo para o navegador: inflaria a resposta em um
-// terço e, principalmente, a composição precisa de uma URL que o renderizador
-// consiga buscar depois. Guardar no R2 aqui resolve as duas coisas de uma vez.
+// 1. Quando o usuário escolhe ou tem configurado o Google Gemini 3.8 TTS
+//    (`gemini-3.8-flash-lite-tts` / `gemini-3.8-flash-tts`), o áudio WAV e as
+//    legendas sincronizadas saem direto pelo Gemini 3.8 TTS como prioridade #1.
+// 2. A OpenAI continua disponível como opção explícita (ou quando apenas a chave
+//    OpenAI estiver configurada no modo automático), sem fallback silencioso
+//    cruzado entre provedores pagos quando um provedor específico foi escolhido.
+// 3. O arquivo de áudio é gravado no bucket R2 (`PMIA_MEDIA`) e a rota devolve
+//    a URL pública `/media/...` com as legendas já cortadas e cronometradas.
 
 import { hyperframesEnabled } from "../../cf-shared/hyperframes";
 import { contaDaIdentidade, identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
@@ -45,6 +44,7 @@ interface Env extends AcessoEnv {
   HYPERFRAMES_ENABLED?: string;
   HYPERFRAMES_WORKER_URL?: string;
   HYPERFRAMES_SECRET?: string;
+  GEMINI_API_KEY?: string;
   PMIA_MEDIA?: R2Bucket;
 }
 
@@ -54,11 +54,16 @@ export interface Caption {
   fim: number;
 }
 
-/** As vozes de pt-BR confirmadas contra o serviço, não copiadas de uma lista. */
+/** As vozes de narração suportadas pelo Studio (mapeadas para Gemini 3.8 TTS, OpenAI e Edge). */
 export const VOZES = [
-  { id: "francisca", label: "Francisca (feminina)" },
-  { id: "antonio", label: "Antônio (masculina)" },
-  { id: "thalita", label: "Thalita (feminina)" },
+  { id: "francisca", label: "Francisca (Gemini Kore — feminina)" },
+  { id: "antonio", label: "Antônio (Gemini Charon — masculina)" },
+  { id: "thalita", label: "Thalita (Gemini Zephyr — feminina)" },
+  { id: "puck", label: "Puck (Gemini 3.8 — dinâmica)" },
+  { id: "fenrir", label: "Fenrir (Gemini 3.8 — narrador)" },
+  { id: "kore", label: "Kore (Gemini 3.8 — natural)" },
+  { id: "charon", label: "Charon (Gemini 3.8 — grave)" },
+  { id: "zephyr", label: "Zephyr (Gemini 3.8 — expressiva)" },
 ];
 
 /** Falar uma frase leva segundos; o container ainda pode precisar acordar. */
@@ -83,6 +88,11 @@ function bytesDeBase64(base64: string): Uint8Array {
   return bytes;
 }
 
+function pareceChaveGoogle(valor: string): boolean {
+  const v = valor.trim();
+  return v.startsWith("AIza") || v.startsWith("AQ.");
+}
+
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
@@ -101,34 +111,73 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   const internalSecret = request.headers.get("x-pmia-internal-secret") || "";
   const requestedScope = request.headers.get("x-pmia-account-scope") || "";
   // Comparação em tempo constante, como em toda outra porta do aplicativo
-  // (login, cron do Instagram, fila de comentários). `===` sai no primeiro
-  // byte diferente, e essa diferença de tempo, medida muitas vezes, entrega
-  // o segredo byte a byte. Estas três rotas eram as únicas fora do padrão.
+  // (login, cron do Instagram, fila de comentários).
   const internalScope = autorizadoPeloMcp && !!env.HYPERFRAMES_SECRET && timingSafeEqual(internalSecret, env.HYPERFRAMES_SECRET)
     ? requestedScope.trim()
     : "";
   const tenantId = internalScope || contaDaIdentidade(identidade) || "owner";
 
-
-  const corpo = (await request.json().catch(() => ({}))) as { text?: unknown; voice?: unknown; targetSeconds?: unknown };
+  const corpo = (await request.json().catch(() => ({}))) as {
+    text?: unknown;
+    voice?: unknown;
+    targetSeconds?: unknown;
+    provider?: unknown;
+    model?: unknown;
+    geminiSlot?: unknown;
+  };
   const textoOriginal = String(corpo.text || "").replace(/\s+/g, " ").trim();
   if (!textoOriginal) return json({ error: "Escreva o texto da narração." }, 400);
   if (textoOriginal.length > MAX_CARACTERES) {
     return json({ error: `O texto tem ${textoOriginal.length} caracteres; o limite é ${MAX_CARACTERES}.` }, 400);
   }
-  const voz = String(corpo.voice || "francisca");
+  const voz = String(corpo.voice || "francisca").toLowerCase();
   if (!VOZES.some((item) => item.id === voz)) return json({ error: "Escolha uma voz válida." }, 400);
   const alvo = Number(corpo.targetSeconds);
   const temAlvo = Number.isFinite(alvo) && alvo >= 1;
 
+  const requestedProviderRaw = String(corpo.provider || "").trim().toLowerCase();
+  const requestedProvider: "gemini" | "openai" | "edge" | "auto" =
+    requestedProviderRaw === "gemini" || requestedProviderRaw === "openai" || requestedProviderRaw === "edge"
+      ? requestedProviderRaw
+      : "auto";
+  const requestedModel = typeof corpo.model === "string" ? corpo.model.trim() : undefined;
+
   const keyScope = internalScope ? kvDaConta(env.PMIA_KV, internalScope === "owner" ? null : internalScope) : kvDoPedido(env, identidade);
-  const openaiKey = (await chaveGuardada(keyScope, "openai")).trim();
-  let useOpenai = Boolean(openaiKey) || !env.HYPERFRAMES_WORKER_URL || !env.HYPERFRAMES_SECRET;
+  let keysMap: Record<string, string> = {};
+  if (keyScope) {
+    try {
+      const blob = await keyScope.get("api_keys");
+      if (blob) keysMap = JSON.parse(blob) as Record<string, string>;
+    } catch {
+      keysMap = {};
+    }
+  }
+  const rawOpenaiKey = String(keysMap.openai || "").trim();
+  const openaiKey = pareceChaveGoogle(rawOpenaiKey) ? "" : rawOpenaiKey;
+  const geminiResolved = resolverChaveGeminiDoMapa(
+    keysMap,
+    env,
+    podeHerdarChaveDoDono(env, identidade),
+    corpo.geminiSlot,
+  );
+  const geminiKey = geminiResolved.key;
 
-  type Resultado = { provider?: "edge" | "openai"; paidCreditsRequired?: boolean; audioBase64?: string; seconds?: number; voice?: string; captions?: Caption[]; words?: PalavraCronometrada[] };
+  type Resultado = {
+    provider?: "gemini" | "edge" | "openai";
+    model?: string;
+    contentType?: string;
+    fileExtension?: string;
+    paidCreditsRequired?: boolean;
+    audioBase64?: string;
+    seconds?: number;
+    voice?: string;
+    captions?: Caption[];
+    words?: PalavraCronometrada[];
+  };
 
-  /** Uma ida ao container. Devolve a resposta de erro pronta quando falha. */
+  /** Uma ida ao container Edge. Devolve a resposta de erro pronta quando falha. */
   const narrarEdge = async (texto: string, rate?: string): Promise<Resultado | Response> => {
+    const edgeVoice = voz === "antonio" || voz === "thalita" ? voz : "francisca";
     let resposta: Response;
     try {
       resposta = await fetchWithTimeout(
@@ -136,7 +185,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
         {
           method: "POST",
           headers: { "content-type": "application/json", authorization: `Bearer ${env.HYPERFRAMES_SECRET}` },
-          body: JSON.stringify({ text: texto, voice: voz, ...(rate ? { rate } : {}) }),
+          body: JSON.stringify({ text: texto, voice: edgeVoice, ...(rate ? { rate } : {}) }),
         },
         TTS_TIMEOUT_MS,
       );
@@ -156,16 +205,119 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     }
   };
 
+  // Prioridade de provedor:
+  // 1. Quando o usuário escolhe explicitamente "gemini" ou "openai", usa
+  //    estritamente o provedor escolhido (sem fallback silencioso entre provedores pagos).
+  // 2. No modo automático ("auto"), prioriza Gemini 3.8 TTS em 1º lugar,
+  //    seguido de OpenAI em 2º lugar e Edge em 3º lugar.
   const narrar = async (texto: string, rate?: string): Promise<Resultado | Response> => {
-    if (!useOpenai) {
+    if (requestedProvider === "gemini") {
+      if (!geminiKey) {
+        return json(
+          {
+            error:
+              "Provedor Google Gemini 3.8 TTS selecionado, mas nenhuma chave do Gemini está configurada. Adicione sua chave em Configurações → Central de APIs ou selecione OpenAI como provedor de voz.",
+            code: "PROVIDER_KEY_MISSING",
+            provider: "gemini",
+          },
+          503,
+        );
+      }
+      try {
+        return await geminiNarration(texto, voz, geminiKey, {
+          rate,
+          targetSeconds: temAlvo ? alvo : undefined,
+          model: requestedModel,
+        });
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Não foi possível gerar a narração pelo Gemini 3.8 TTS.";
+        const isQuota = /429|RESOURCE_EXHAUSTED|cota|limite/i.test(msg);
+        return json(
+          {
+            error: msg,
+            ...(isQuota ? { code: "PROVIDER_QUOTA_EXHAUSTED", provider: "gemini" } : {}),
+          },
+          isQuota ? 429 : 502,
+        );
+      }
+    }
+
+    if (requestedProvider === "openai") {
+      if (!openaiKey) {
+        return json(
+          {
+            error:
+              "Provedor OpenAI TTS selecionado, mas nenhuma chave da OpenAI está configurada. Adicione sua chave em Configurações → Central de APIs ou selecione Gemini 3.8 TTS.",
+            code: "PROVIDER_KEY_MISSING",
+            provider: "openai",
+          },
+          503,
+        );
+      }
+      try {
+        return await openaiNarration(texto, voz, openaiKey, rate);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "Não foi possível gerar a narração pela OpenAI.";
+        const isQuota = /429|quota|insufficient_quota/i.test(msg);
+        return json(
+          {
+            error: msg,
+            ...(isQuota ? { code: "PROVIDER_QUOTA_EXHAUSTED", provider: "openai" } : {}),
+          },
+          isQuota ? 429 : 502,
+        );
+      }
+    }
+
+    if (requestedProvider === "edge") {
+      if (!env.HYPERFRAMES_WORKER_URL || !env.HYPERFRAMES_SECRET) {
+        return json({ error: "O servidor Edge TTS não está configurado neste ambiente." }, 503);
+      }
       const edge = await narrarEdge(texto, rate);
       if (!(edge instanceof Response)) return { ...edge, provider: "edge", paidCreditsRequired: false };
-      if (!openaiKey) return edge;
-      useOpenai = true;
+      return edge;
     }
-    if (!openaiKey) return json({ error: "Configure a chave OpenAI em Configurações para gerar voz e legendas quando o Edge estiver indisponível." }, 503);
-    try { return await openaiNarration(texto, voz, openaiKey, rate); }
-    catch (error) { return json({ error: error instanceof Error ? error.message : "Não foi possível gerar a narração pela OpenAI." }, 502); }
+
+    // Modo automático: 1º Gemini 3.8 TTS (prioridade principal) -> 2º OpenAI -> 3º Edge
+    if (geminiKey) {
+      try {
+        return await geminiNarration(texto, voz, geminiKey, {
+          rate,
+          targetSeconds: temAlvo ? alvo : undefined,
+          model: requestedModel,
+        });
+      } catch (error) {
+        return json(
+          { error: error instanceof Error ? error.message : "Não foi possível gerar a narração pelo Gemini 3.8 TTS." },
+          502,
+        );
+      }
+    }
+
+    if (openaiKey) {
+      try {
+        return await openaiNarration(texto, voz, openaiKey, rate);
+      } catch (error) {
+        return json(
+          { error: error instanceof Error ? error.message : "Não foi possível gerar a narração pela OpenAI." },
+          502,
+        );
+      }
+    }
+
+    if (env.HYPERFRAMES_WORKER_URL && env.HYPERFRAMES_SECRET) {
+      const edge = await narrarEdge(texto, rate);
+      if (!(edge instanceof Response)) return { ...edge, provider: "edge", paidCreditsRequired: false };
+      return edge;
+    }
+
+    return json(
+      {
+        error:
+          "Configure a chave do Google Gemini (prioridade principal) ou da OpenAI em Configurações → Central de APIs para gerar voz e legendas sincronizadas.",
+      },
+      503,
+    );
   };
 
   // ── O TEMPO ESCOLHIDO É A LEI ─────────────────────────────────────────
@@ -225,9 +377,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   catch { return json({ error: "O renderer devolveu áudio corrompido." }, 502); }
   if (bytes.byteLength === 0) return json({ error: "O renderer devolveu áudio vazio." }, 502);
   const tenantPath = tenantId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 100) || "owner";
-  const chave = `hyperframes/tenants/${tenantPath}/narracao/${crypto.randomUUID()}.mp3`;
+  const ext = dados.fileExtension || (dados.provider === "gemini" ? "wav" : "mp3");
+  const contentType = dados.contentType || (dados.provider === "gemini" ? "audio/wav" : "audio/mpeg");
+  const chave = `hyperframes/tenants/${tenantPath}/narracao/${crypto.randomUUID()}.${ext}`;
   try {
-    await env.PMIA_MEDIA.put(chave, bytes, { httpMetadata: { contentType: "audio/mpeg" } });
+    await env.PMIA_MEDIA.put(chave, bytes, { httpMetadata: { contentType } });
   } catch (e) {
     return json({ error: `Não consegui guardar a narração: ${e instanceof Error ? e.message : "erro"}` }, 502);
   }
@@ -239,6 +393,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     captions: dados.captions || [],
     bytes: bytes.byteLength,
     provider: dados.provider || "edge",
+    ...(dados.model ? { model: dados.model } : {}),
     paidCreditsRequired: dados.paidCreditsRequired === true,
     // O texto que de fato foi falado. Quando o encaixe cortou, a tela mostra
     // isto no lugar do roteiro — a legenda e o campo não podem discordar.

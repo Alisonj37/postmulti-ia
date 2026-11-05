@@ -70,6 +70,10 @@ const COMO_TESTAR: Record<string, { url: string; cabecalho: (chave: string) => R
     url: "https://generativelanguage.googleapis.com/v1beta/openai/models",
     cabecalho: (chave) => ({ Authorization: `Bearer ${chave}` }),
   },
+  gemini_2: {
+    url: "https://generativelanguage.googleapis.com/v1beta/openai/models",
+    cabecalho: (chave) => ({ Authorization: `Bearer ${chave}` }),
+  },
   // Devolve os dados da própria chave (limite e crédito). Gratuito.
   //
   // O endereço é `/auth/key`, e não `/key`: é o que a validação que já existia

@@ -16,6 +16,7 @@ import CoverGeneratorDialog from "@/components/CoverGeneratorDialog";
 import SocialCardDialog from "@/components/SocialCardDialog";
 import { rememberMedia } from "@/services/mediaLibraryService";
 import { looksLikeVideoUrl } from "../../cf-shared/postTypeInference";
+import { getActiveGeminiSlot } from "@/services/aiService";
 
 const QUANTITY_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 10];
 
@@ -25,6 +26,8 @@ const QUANTITY_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 10];
  * is a Cloudflare model on the free daily allocation; "kieai" is the paid path.
  */
 const ENGINES = [
+  { value: "gemini-3.1-flash-lite-image", label: "✨ Google Gemini — Flash Image (Rápido / Crédito Google)" },
+  { value: "gemini-nano-banana-2.1", label: "✨ Google Gemini — Nano Banana 2.1 (Alta Qualidade)" },
   { value: "@cf/black-forest-labs/flux-1-schnell", label: "Grátis — FLUX.1 schnell (rápido)" },
   { value: "@cf/leonardo/lucid-origin", label: "Grátis — Lucid Origin (melhor qualidade)" },
   { value: "@cf/leonardo/phoenix-1.0", label: "Grátis — Phoenix 1.0 (segue o prompt)" },
@@ -35,10 +38,11 @@ const ENGINES = [
 
 const isFree = (value: string) => value.startsWith("@cf/");
 const isSeedream = (value: string) => value.startsWith("seedream");
+const isGeminiImg = (value: string) => value.startsWith("gemini-");
 const resolveEngineParam = (value: string) =>
-  isFree(value) ? "workers-ai" : isSeedream(value) ? "seedream" : "kieai";
+  isFree(value) ? "workers-ai" : isGeminiImg(value) ? "gemini" : isSeedream(value) ? "seedream" : "kieai";
 const resolveModelParam = (value: string) =>
-  isFree(value) || isSeedream(value) ? value : undefined;
+  isFree(value) || isSeedream(value) || isGeminiImg(value) ? value : undefined;
 
 const ASPECT_RATIOS: { value: string; label: string }[] = [
   { value: "1:1", label: "1:1 — Quadrado" },
@@ -129,6 +133,7 @@ export default function ImageGeneratorPanel({
           aspectRatio: effectiveRatio,
           engine: resolveEngineParam(engine),
           model: resolveModelParam(engine),
+          geminiSlot: getActiveGeminiSlot(),
           ...apiKeys,
       });
       if (error) throw new Error(edgeErrorMessage(error, "Erro ao gerar imagem"));
@@ -171,6 +176,7 @@ export default function ImageGeneratorPanel({
           carouselTotal: images.length,
           engine: resolveEngineParam(engine),
           model: resolveModelParam(engine),
+          geminiSlot: getActiveGeminiSlot(),
           ...apiKeys,
       });
       if (error) throw new Error(edgeErrorMessage(error, "Erro ao regenerar imagem"));
