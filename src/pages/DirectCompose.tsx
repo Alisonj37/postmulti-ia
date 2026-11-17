@@ -14,7 +14,7 @@ import { fetchYouTubeAccounts, type YouTubeAccount } from "@/services/youtubeSer
 import { fetchLinkedInAccounts, type LinkedInAccount } from "@/services/linkedinService";
 import { publishToDirectTargets, type DirectKey, type MetaTarget } from "@/services/directPublish";
 import ManualProfileShare from "@/components/ManualProfileShare";
-import { uploadMedia, getCloudinaryConfig, toDirectUrl } from "@/services/cloudinaryService";
+import { uploadMedia, toDirectUrl } from "@/services/cloudinaryService";
 import { apiFetch } from "@/lib/apiClient";
 import AiMediaToolbar from "@/components/AiMediaToolbar";
 import { rememberMedia } from "@/services/mediaLibraryService";
@@ -115,11 +115,6 @@ export default function DirectCompose() {
   };
 
   const handleFile = async (file: File) => {
-    const cfg = await getCloudinaryConfig();
-    if (!cfg) {
-      toast.error(t("comum.configureCloudinary"));
-      return;
-    }
     setUploading(true);
     try {
       const uploaded = await uploadMedia(file);

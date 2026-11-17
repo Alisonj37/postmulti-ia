@@ -74,7 +74,7 @@ export default function Compose() {
   const [carouselMode, setCarouselMode] = useState(false);
   const [carouselOpened, setCarouselOpened] = useState(false);
   const carouselRef = useRef<HTMLDivElement>(null);
-  const [showTypePicker, setShowTypePicker] = useState(false);
+  const [showTypePicker, setShowTypePicker] = useState(true);
   const [videoDuration, setVideoDuration] = useState<number | null>(null);
   const [manualPlatforms, setManualPlatforms] = useState<string[]>([]);
   const [generating, setGenerating] = useState(false);
@@ -167,17 +167,7 @@ export default function Compose() {
     return () => { if (hashtagTimeout.current) clearTimeout(hashtagTimeout.current); };
   }, [content, autoHashtags, postLanguage]);
 
-  // Derive selected platform names from selected account IDs
-  const selectedPlatformNames = Array.from(
-    new Set(
-      selectedAccountIds
-        .map((id) => accounts.find((a) => a._id === id)?.platform)
-        .filter(Boolean)
-        .map((p) => PLATFORM_MAP[p!] || p!)
-    )
-  );
-
-  // Derive raw platform keys for PostTypeSelector (account-derived ∪ manual)
+  // Derive raw platform keys for PostTypeSelector (Zernio accounts ∪ Direct accounts ∪ manual)
   const accountPlatformKeys = Array.from(
     new Set(
       selectedAccountIds
@@ -185,11 +175,38 @@ export default function Compose() {
         .filter(Boolean) as string[]
     )
   );
-  // A escolha manual só vale como substituta: com contas conectadas, quem diz
-  // a rede é o perfil. Somar as duas deixaria uma escolha antiga do seletor
-  // manual influenciando o formato sem estar visível em lugar nenhum.
+  const directPlatformKeys = Array.from(
+    new Set(
+      directSelected.flatMap((key) => {
+        if (key.startsWith("meta:")) {
+          const id = key.slice("meta:".length);
+          const targets = directMetaTargets[id];
+          return targets && targets.length > 0 ? targets : ["facebook"];
+        }
+        if (key.startsWith("youtube:")) return ["youtube"];
+        if (key.startsWith("linkedin:")) return ["linkedin"];
+        return [];
+      })
+    )
+  );
+  const connectedPlatformKeys = Array.from(new Set([...accountPlatformKeys, ...directPlatformKeys]));
+  // A escolha manual só vale como substituta quando nenhuma conta (Zernio ou
+  // direta) está selecionada e não há contas Zernio carregadas.
   const activePlatformKeys =
-    accounts.length === 0 ? Array.from(new Set(manualPlatforms)) : Array.from(new Set(accountPlatformKeys));
+    connectedPlatformKeys.length > 0
+      ? connectedPlatformKeys
+      : accounts.length === 0
+        ? Array.from(new Set(manualPlatforms))
+        : [];
+
+  // Derive selected platform names from active platforms (Zernio + Direct)
+  const selectedPlatformNames = Array.from(
+    new Set(
+      connectedPlatformKeys
+        .filter(Boolean)
+        .map((p) => PLATFORM_MAP[p!] || p!)
+    )
+  );
 
   // The studio is available before connecting an account. Only supported
   // feed formats are overridden; video-only destinations retain their checks.
@@ -239,6 +256,9 @@ export default function Compose() {
 
   const isVideoRequired = hasVideoRequirement(activePlatformKeys, postTypes);
   const isStory = hasStoryType(activePlatformKeys, postTypes);
+  const isReel = activePlatformKeys.some(
+    (p) => postTypes[p] === "fb-reels" || postTypes[p] === "ig-reels",
+  );
   const charLimit = getCharLimit(activePlatformKeys, postTypes);
 
   // O que está anexado, seja arquivo do dispositivo ou mídia já hospedada
@@ -518,6 +538,7 @@ export default function Compose() {
     platformNames: selectedPlatformNames,
     requiresVideo: isVideoRequired || (isCarousel && directSelected.some((key) => key.startsWith("youtube:"))),
     isCarousel,
+    isStory,
     carouselSlideCount: carouselImageUrls.length,
     hashtagCount: hashtags.length,
     scheduledAt: scheduledDateTime,
@@ -696,7 +717,7 @@ export default function Compose() {
           media: midiaDireta,
           videoFile: videoLocal,
           tags: hashtags.map((h) => h.replace(/^#/, "")),
-          postFormat: isStory ? "story" : "feed",
+          postFormat: isStory ? "story" : isReel ? "reel" : "feed",
           scheduledAt,
           onProgress: setPublishStatus,
         });

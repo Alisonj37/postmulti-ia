@@ -58,7 +58,24 @@ export const onRequest = async (context: {
     "Content-Security-Policy",
     "default-src 'none'; img-src 'self' data: blob:; media-src 'self' data: blob:; style-src 'unsafe-inline'; sandbox",
   );
-  if (!headers.has("Content-Type")) headers.set("Content-Type", "application/octet-stream");
+  const currentType = (headers.get("Content-Type") || "").toLowerCase().split(";")[0].trim();
+  if (!currentType || currentType === "application/octet-stream" || currentType === "binary/octet-stream") {
+    const ext = /\.([a-z0-9]+)$/i.exec(key)?.[1]?.toLowerCase() || "";
+    const mimeByExt: Record<string, string> = {
+      jpg: "image/jpeg",
+      jpeg: "image/jpeg",
+      png: "image/png",
+      webp: "image/webp",
+      gif: "image/gif",
+      mp4: "video/mp4",
+      mov: "video/quicktime",
+      webm: "video/webm",
+      mp3: "audio/mpeg",
+      wav: "audio/wav",
+      m4a: "audio/mp4",
+    };
+    headers.set("Content-Type", mimeByExt[ext] || "application/octet-stream");
+  }
 
   const rangeHeader = request.headers.get("Range") || request.headers.get("range");
   if (rangeHeader && request.method === "GET" && object.size > 0) {

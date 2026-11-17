@@ -13,6 +13,7 @@ import { readList, type KVNamespace } from "../../cf-shared/kvStore";
 import { contarPublicacao, recusaDePublicacao } from "../../cf-shared/travaDeLimite";
 import { type Rede } from "../../cf-shared/limitesDoPlano";
 import { recordHistory as appendHistory } from "../../cf-shared/historyStore";
+import { putBase64ToBucket, type R2Bucket } from "../../cf-shared/mediaStore";
 
 /** O KV já no escopo da conta — é o que estas funções auxiliares recebem. */
 type KVDoPedido =
@@ -22,7 +23,37 @@ type KVDoPedido =
     }
   | undefined;
 
-type Env = AcessoEnv;
+interface Env extends AcessoEnv {
+  PMIA_MEDIA?: R2Bucket;
+}
+
+async function normalizeMediaItem(
+  rawUrl: string,
+  rawType: "image" | "video" | undefined,
+  origin: string,
+  bucket?: R2Bucket,
+): Promise<{ url: string; type: "image" | "video" }> {
+  const hintedVideo = /#(?:pmia-)?video$/i.test(rawUrl);
+  let url = rawUrl.replace(/#(?:pmia-)?video$/i, "").trim();
+  const inferredVideo = hintedVideo || /\.(mp4|mov|webm)(\?|$)/i.test(url) || url.startsWith("data:video/");
+  const type: "image" | "video" = rawType || (inferredVideo ? "video" : "image");
+
+  if (url.startsWith("/") && origin) {
+    url = `${origin.replace(/\/$/, "")}${url}`;
+  } else if (url.startsWith("data:") && bucket && origin) {
+    const match = /^data:([^;,]+)?;base64,(.+)$/i.exec(url);
+    if (match) {
+      const mime = match[1] || (type === "video" ? "video/mp4" : "image/png");
+      try {
+        const stored = await putBase64ToBucket(bucket, match[2], mime, origin);
+        url = stored.url;
+      } catch {
+        // Se falhar ao gravar no R2, mantém a data URL para o fallback direto no Facebook.
+      }
+    }
+  }
+  return { url, type };
+}
 
 interface StoredMetaAccount {
   id: string;
@@ -111,6 +142,23 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
     const recusa = await recusaDePublicacao(kv, identidade, targets);
     if (recusa) return recusa;
+
+    let origin = "";
+    try {
+      origin = new URL(request.url).origin;
+    } catch {
+      origin = "";
+    }
+    if (body.mediaUrls && body.mediaUrls.length > 0) {
+      body.mediaUrls = await Promise.all(
+        body.mediaUrls.map((m) => normalizeMediaItem(m.url, m.type, origin, env.PMIA_MEDIA)),
+      );
+    }
+    if (body.mediaUrl) {
+      const normalized = await normalizeMediaItem(body.mediaUrl, body.mediaType, origin, env.PMIA_MEDIA);
+      body.mediaUrl = normalized.url;
+      body.mediaType = normalized.type;
+    }
 
     const { results, errors } = await publishToMetaTargets(body, targets);
 

@@ -19,8 +19,9 @@ import {
   type MetaAccount,
   type MetaHistoryEntry,
   type MetaLoginPage,
+  type PostFormat,
 } from "@/services/metaService";
-import { uploadMedia, getCloudinaryConfig, toDirectUrl } from "@/services/cloudinaryService";
+import { uploadMedia, toDirectUrl } from "@/services/cloudinaryService";
 import { apiFetch } from "@/lib/apiClient";
 import MetaTokenCheck from "@/components/MetaTokenCheck";
 import { useIdioma } from "@/contexts/IdiomaContext";
@@ -65,6 +66,7 @@ export default function MetaBusiness() {
   const [uploading, setUploading] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
   const [importingLink, setImportingLink] = useState(false);
+  const [postFormat, setPostFormat] = useState<PostFormat>("feed");
   const [scheduleAt, setScheduleAt] = useState("");
   const [publishing, setPublishing] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -289,11 +291,6 @@ export default function MetaBusiness() {
   };
 
   const handleFile = async (file: File) => {
-    const cfg = await getCloudinaryConfig();
-    if (!cfg) {
-      toast.error(t("comum.configureCloudinary"));
-      return;
-    }
     setUploading(true);
     try {
       const uploaded = await uploadMedia(file);
@@ -349,6 +346,14 @@ export default function MetaBusiness() {
       toast.error(t("meta.selecioneDestino"));
       return;
     }
+    if (postFormat === "story" && !mediaUrl) {
+      toast.error(t("direto.storyPrecisaMidia"));
+      return;
+    }
+    if (postFormat === "story" && scheduleAt) {
+      toast.error(t("direto.storySemAgendamento"), { duration: 12000 });
+      return;
+    }
     if (targets.has("instagram") && !mediaUrl) {
       toast.error(t("meta.instagramExigeMidia"));
       return;
@@ -361,6 +366,7 @@ export default function MetaBusiness() {
         mediaUrl: mediaUrl || undefined,
         mediaType: mediaType || undefined,
         targets: [...targets],
+        postType: postFormat,
         scheduledAt: scheduleAt || undefined,
       });
       if (result.errors && Object.keys(result.errors).length > 0) {
@@ -584,6 +590,36 @@ export default function MetaBusiness() {
                 <Instagram className="w-3.5 h-3.5" /> Instagram {!selectedAccount?.igUserId && t("meta.semIdConfigurado")}
               </button>
             </div>
+          </div>
+
+          <div>
+            <Label className="text-xs mb-1.5 block">{t("direto.formato")}</Label>
+            <div className="flex gap-2 flex-wrap">
+              {([
+                { value: "feed" as const, label: "direto.feed" as const, hint: "direto.feedDica" as const },
+                { value: "reel" as const, label: "direto.reel" as const, hint: "direto.reelDica" as const },
+                { value: "story" as const, label: "direto.story" as const, hint: "direto.storyDica" as const },
+              ]).map((f) => {
+                const on = postFormat === f.value;
+                return (
+                  <button
+                    key={f.value}
+                    type="button"
+                    onClick={() => setPostFormat(f.value)}
+                    title={t(f.hint)}
+                    className={`px-3 py-1.5 rounded-lg border text-xs transition ${on ? "border-primary bg-primary/10 text-foreground" : "border-border text-muted-foreground hover:border-primary/50"}`}
+                  >
+                    {t(f.label)}
+                  </button>
+                );
+              })}
+            </div>
+            {postFormat === "story" && (
+              <p className="text-[11px] text-muted-foreground mt-2 flex items-start gap-1">
+                <Info className="w-3 h-3 mt-0.5 shrink-0" />
+                <span><Destacado texto={t("direto.storyAviso")} /></span>
+              </p>
+            )}
           </div>
 
           <Textarea value={message} onChange={(e) => setMessage(e.target.value)} placeholder={t("meta.textoPublicacao")} className="min-h-[90px] text-sm bg-accent/20 border-border" />

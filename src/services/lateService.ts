@@ -10,9 +10,28 @@ const API_BASE = "/api";
 const uploadedFileUrls = new WeakMap<File, string>();
 const inFlightFileUploads = new WeakMap<File, Promise<string>>();
 
-/** Remove âncoras internas (#video / #pmia-video) antes de enviar a URL para APIs externas. */
+/** Remove âncoras internas (#video / #pmia-video) e resolve caminhos relativos (/media/...) antes de enviar a URL para APIs externas. */
 export function cleanExternalMediaUrl(url: string): string {
-  return url.replace(/#(?:pmia-)?video$/i, "");
+  const cleaned = url.replace(/#(?:pmia-)?video$/i, "");
+  if (cleaned.startsWith("/") && typeof window !== "undefined" && window.location?.origin) {
+    return `${window.location.origin}${cleaned}`;
+  }
+  return cleaned;
+}
+
+/** Converte data URL (ex.: imagem gerada por IA ou SocialCard) em File e hospeda via uploadMedia. */
+async function ensureHostedMediaUrl(url: string): Promise<string> {
+  if (!url.startsWith("data:")) return cleanExternalMediaUrl(url);
+  const match = /^data:([^;,]+)?;base64,(.+)$/i.exec(url);
+  if (!match) return url;
+  const mime = match[1] || "image/png";
+  const ext = mime.includes("jpeg") || mime.includes("jpg") ? "jpg" : mime.includes("webp") ? "webp" : mime.startsWith("video/") ? "mp4" : "png";
+  const raw = atob(match[2]);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  const file = new File([bytes.buffer as ArrayBuffer], `story-${Date.now()}.${ext}`, { type: mime });
+  const hosted = await uploadMedia(file);
+  return cleanExternalMediaUrl(hosted);
 }
 
 /** Call the late-proxy Cloudflare function (Zernio passthrough) */
@@ -234,12 +253,13 @@ export async function createPost(params: CreatePostParams) {
 
   // Carousel: multiple images
   if (carouselImageUrls && carouselImageUrls.length > 0) {
-    mediaItems = carouselImageUrls.map((url) => ({ url: cleanExternalMediaUrl(url), type: "image" }));
+    const hosted = await Promise.all(carouselImageUrls.map(ensureHostedMediaUrl));
+    mediaItems = hosted.map((url) => ({ url, type: "image" }));
   } else if (coverUrl) {
-    mediaItems = [{ url: cleanExternalMediaUrl(coverUrl), type: "image" }];
+    mediaItems = [{ url: await ensureHostedMediaUrl(coverUrl), type: "image" }];
   } else if (safeMediaUrl) {
     const resolvedType = mediaType || (looksLikeVideoUrl(safeMediaUrl) ? "video" : "image");
-    mediaItems = [{ url: cleanExternalMediaUrl(safeMediaUrl), type: resolvedType }];
+    mediaItems = [{ url: await ensureHostedMediaUrl(safeMediaUrl), type: resolvedType }];
   } else if (mediaFile) {
     const publicUrl = await uploadMedia(mediaFile);
     const type = mediaFile.type.startsWith("video/") ? "video" : "image";
@@ -247,10 +267,12 @@ export async function createPost(params: CreatePostParams) {
   } else if (mediaUrls && mediaUrls.length > 0) {
     const remoteUrls = mediaUrls.filter((u) => !u.startsWith("blob:"));
     if (remoteUrls.length > 0) {
-      mediaItems = remoteUrls.map((url) => ({
-        url: cleanExternalMediaUrl(url),
-        type: looksLikeVideoUrl(url) ? "video" : "image",
-      }));
+      mediaItems = await Promise.all(
+        remoteUrls.map(async (url) => ({
+          url: await ensureHostedMediaUrl(url),
+          type: looksLikeVideoUrl(url) ? "video" : "image",
+        })),
+      );
     }
   }
 

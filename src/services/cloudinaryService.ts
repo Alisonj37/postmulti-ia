@@ -88,10 +88,20 @@ export async function uploadFromUrl(url: string): Promise<UploadResult> {
   return { publicId: data.public_id, cloudName: cfg.cloudName, originalUrl: data.secure_url };
 }
 
-/** Upload any local file (image or video) via Cloudinary's auto-detect endpoint. */
+/** Upload any local file (image or video) via Cloudinary's auto-detect endpoint, falling back to the app's R2/Zernio uploader when Cloudinary is not configured. */
 export async function uploadMedia(file: File): Promise<UploadResult & { resourceType: string }> {
   const cfg = await getCloudinaryConfig();
-  if (!cfg) throw new Error("Configure o Cloudinary (Cloud name + Upload preset) em Configurações.");
+  if (!cfg) {
+    const { uploadMedia: uploadAppMedia, cleanExternalMediaUrl } = await import("./lateService");
+    const rawUrl = await uploadAppMedia(file);
+    const resourceType = file.type.startsWith("video/") ? "video" : "image";
+    return {
+      publicId: "",
+      cloudName: "",
+      originalUrl: cleanExternalMediaUrl(rawUrl),
+      resourceType,
+    };
+  }
   const form = new FormData();
   form.append("file", file);
   form.append("upload_preset", cfg.preset);

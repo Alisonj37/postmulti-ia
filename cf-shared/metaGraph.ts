@@ -3,7 +3,7 @@ import { fetchWithTimeout } from "./timeout";
 
 /** Vídeo é arquivo grande: baixar e enviar leva mais que uma chamada normal. */
 const VIDEO_TIMEOUT_MS = 90_000;
-import { explainGraphError } from "./graphErrors";
+import { explainGraphError, GraphError } from "./graphErrors";
 // functions/api/meta-publish.ts (REST) and the MCP tool in _middleware.ts.
 // Independent from Zernio.
 
@@ -48,11 +48,17 @@ export interface MetaPublishBody {
 
 export type MetaPostType = "feed" | "reel" | "story";
 
+function cleanMediaHash(url: string): { url: string; hintedVideo: boolean } {
+  const hintedVideo = /#(?:pmia-)?video$/i.test(url);
+  return { url: url.replace(/#(?:pmia-)?video$/i, ""), hintedVideo };
+}
+
 async function graphPost(path: string, params: Record<string, string>, timeoutMs?: number): Promise<Record<string, unknown>> {
   const isVideoOrPublishCall =
     Boolean(params.file_url || params.video_url) ||
     path.endsWith("/videos") ||
     path.endsWith("/media_publish") ||
+    path.endsWith("/photo_stories") ||
     path.endsWith("/video_stories");
   const effectiveTimeout = timeoutMs ?? (isVideoOrPublishCall ? VIDEO_TIMEOUT_MS : undefined);
   const res = await fetchWithTimeout(
@@ -66,8 +72,11 @@ async function graphPost(path: string, params: Record<string, string>, timeoutMs
   );
   const data = (await res.json()) as Record<string, unknown>;
   if (!res.ok || data.error) {
-    const err = data.error as { message?: string } | undefined;
-    throw new Error(err?.message || `Graph API erro: ${res.status}`);
+    const err = data.error as { message?: string; code?: number; error_user_msg?: string; error_user_title?: string } | undefined;
+    const msg = err?.error_user_msg && err?.message && !err.message.includes(err.error_user_msg)
+      ? `${err.message} (${err.error_user_msg})`
+      : err?.message || err?.error_user_msg || `Graph API erro: ${res.status}`;
+    throw new GraphError(msg, err?.code ?? 0);
   }
   return data;
 }
@@ -83,7 +92,7 @@ export const STORY_LIMITS = {
   recommendedAspect: "9:16",
   maxImageBytes: 8 * 1024 * 1024,
   maxVideoBytes: 4 * 1024 * 1024 * 1024,
-  imageContentTypes: ["image/jpeg", "image/jpg", "image/png"],
+  imageContentTypes: ["image/jpeg", "image/jpg", "image/png", "image/webp"],
   videoContentTypes: ["video/mp4", "video/quicktime"],
 };
 
@@ -96,14 +105,35 @@ export const STORY_LIMITS = {
  * não impõe nenhuma.
  */
 export async function validateStoryMedia(
-  url: string,
+  rawUrl: string,
   type: "image" | "video",
 ): Promise<{ ok: boolean; reason?: string }> {
+  const { url } = cleanMediaHash(rawUrl);
+  if (url.startsWith("data:")) {
+    const match = /^data:([^;,]+)?(?:;base64)?,(.*)$/i.exec(url);
+    if (!match) return { ok: false, reason: "a imagem em base64 está em formato inválido." };
+    const mime = (match[1] || "").toLowerCase().trim();
+    if (mime && type === "image" && !STORY_LIMITS.imageContentTypes.includes(mime)) {
+      return { ok: false, reason: `o Story aceita JPEG ou PNG; esta URL devolveu "${mime}".` };
+    }
+    const approxBytes = Math.floor((match[2].length * 3) / 4);
+    const maxBytes = type === "image" ? STORY_LIMITS.maxImageBytes : STORY_LIMITS.maxVideoBytes;
+    if (approxBytes > maxBytes) {
+      return { ok: false, reason: `o arquivo tem ${(approxBytes / 1024 / 1024).toFixed(1)} MB e o limite para Story é ${(maxBytes / 1024 / 1024).toFixed(0)} MB.` };
+    }
+    return { ok: true };
+  }
+
   let res: Response;
   try {
     res = await fetchWithTimeout(url, { method: "HEAD" }, 15_000);
   } catch {
     return { ok: true }; // sem resposta clara: deixa a Meta decidir
+  }
+  // Muitos CDNs, URLs assinadas e servidores de mídia recusam HEAD (405/501/403/400)
+  // mas aceitam GET normalmente quando a Meta busca o arquivo.
+  if (res.status === 405 || res.status === 501 || res.status === 403 || res.status === 400) {
+    return { ok: true };
   }
   if (!res.ok) {
     return { ok: false, reason: `a URL da mídia respondeu ${res.status} — confirme que o link é público e direto para o arquivo.` };
@@ -117,10 +147,11 @@ export async function validateStoryMedia(
         "a URL devolveu uma página HTML em vez do arquivo de mídia (típico de link do Google Drive sem compartilhamento público). Use um link direto para o arquivo.",
     };
   }
-  if (contentType && type === "image" && !STORY_LIMITS.imageContentTypes.includes(contentType)) {
+  const isGenericBinary = contentType === "application/octet-stream" || contentType === "binary/octet-stream";
+  if (contentType && !isGenericBinary && type === "image" && !STORY_LIMITS.imageContentTypes.includes(contentType)) {
     return { ok: false, reason: `o Story aceita JPEG ou PNG; esta URL devolveu "${contentType}".` };
   }
-  if (contentType && type === "video" && !STORY_LIMITS.videoContentTypes.includes(contentType)) {
+  if (contentType && !isGenericBinary && type === "video" && !STORY_LIMITS.videoContentTypes.includes(contentType)) {
     return { ok: false, reason: `o Story aceita MP4 ou MOV (H.264); esta URL devolveu "${contentType}".` };
   }
 
@@ -135,9 +166,33 @@ export async function validateStoryMedia(
 /**
  * Story de foto no Facebook: a foto é enviada como não publicada (não vira
  * post no feed) e o id resultante é promovido a Story.
+ * Se a imagem vier como data URL (ex.: gerada por IA sem bucket R2), sobe os
+ * bytes direto em multipart/form-data para /{pageId}/photos.
  */
 async function publishFacebookPhotoStory(pageId: string, token: string, imageUrl: string): Promise<Record<string, unknown>> {
-  const photo = await graphPost(`${pageId}/photos`, { access_token: token, url: imageUrl, published: "false" });
+  let photo: Record<string, unknown>;
+  if (imageUrl.startsWith("data:")) {
+    const match = /^data:([^;,]+)?;base64,(.*)$/i.exec(imageUrl);
+    if (!match) throw new Error("Imagem em base64 inválida para publicar no Story do Facebook.");
+    const mime = match[1] || "image/png";
+    const raw = atob(match[2]);
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    const form = new FormData();
+    form.append("access_token", token);
+    form.append("published", "false");
+    form.append("source", new Blob([bytes.buffer as ArrayBuffer], { type: mime }), mime === "image/jpeg" ? "story.jpg" : "story.png");
+    const res = await fetchWithTimeout(`${GRAPH}/${pageId}/photos`, { method: "POST", body: form }, VIDEO_TIMEOUT_MS);
+    const data = (await res.json()) as Record<string, unknown>;
+    if (!res.ok || data.error) {
+      const err = data.error as { message?: string; code?: number; error_user_msg?: string } | undefined;
+      throw new GraphError(err?.error_user_msg || err?.message || `Graph API erro: ${res.status}`, err?.code ?? 0);
+    }
+    photo = data;
+  } else {
+    photo = await graphPost(`${pageId}/photos`, { access_token: token, url: imageUrl, published: "false" });
+  }
+  if (!photo.id) throw new Error("O Facebook não devolveu o ID da foto para publicar no Story.");
   return graphPost(`${pageId}/photo_stories`, { access_token: token, photo_id: String(photo.id) });
 }
 
@@ -196,8 +251,15 @@ async function publishInstagramStory(
 
 /** Cada mídia vira um card de Story — publicados em ordem, um por vez. */
 function storyItems(body: MetaPublishBody): { url: string; type: "image" | "video" }[] {
-  if (body.mediaUrls && body.mediaUrls.length > 0) return body.mediaUrls;
-  if (body.mediaUrl) return [{ url: body.mediaUrl, type: body.mediaType ?? "image" }];
+  const normalize = (item: { url: string; type: "image" | "video" }) => {
+    const { url, hintedVideo } = cleanMediaHash(item.url);
+    return { url, type: hintedVideo ? ("video" as const) : item.type };
+  };
+  if (body.mediaUrls && body.mediaUrls.length > 0) return body.mediaUrls.map(normalize);
+  if (body.mediaUrl) {
+    const { url, hintedVideo } = cleanMediaHash(body.mediaUrl);
+    return [{ url, type: hintedVideo ? "video" : (body.mediaType ?? "image") }];
+  }
   return [];
 }
 

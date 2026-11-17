@@ -47,6 +47,8 @@ export interface ComposePreflightInput {
   /** Algum formato escolhido exige vídeo (Reels, Shorts, TikTok…). */
   requiresVideo: boolean;
   isCarousel: boolean;
+  /** Story (Facebook/Instagram): não exige texto e sempre exige mídia. */
+  isStory?: boolean;
   carouselSlideCount: number;
   hashtagCount: number;
   /** "now" = publicar agora; "schedule" = agendar. */
@@ -59,7 +61,7 @@ export interface ComposePreflightInput {
 export function runComposePreflight(input: ComposePreflightInput): PreflightIssue[] {
   const issues: PreflightIssue[] = [];
 
-  if (!input.content.trim()) {
+  if (!input.content.trim() && !input.isStory) {
     issues.push({ level: "block", message: "O post está sem texto." });
   }
   if (input.accountCount === 0) {
@@ -75,11 +77,16 @@ export function runComposePreflight(input: ComposePreflightInput): PreflightIssu
     });
   }
 
-  // A Meta não aceita post de feed sem mídia — a publicação falha no envio.
+  // A Meta não aceita post de feed no Instagram nem Story (Facebook/Instagram) sem mídia.
   // Quando o formato já exige vídeo, o aviso abaixo diz a mesma coisa com mais
   // precisão; repetir os dois só encheria o painel.
   const faltaVideoDoFormato = input.requiresVideo && input.mediaKind !== "video";
-  if (input.platformNames.includes("Instagram") && input.mediaKind === "none" && !faltaVideoDoFormato) {
+  if (input.isStory && input.mediaKind === "none" && !faltaVideoDoFormato) {
+    issues.push({
+      level: "block",
+      message: "Um Story exige uma imagem ou vídeo — anexe da galeria, escolha na biblioteca ou gere com IA.",
+    });
+  } else if (input.platformNames.includes("Instagram") && input.mediaKind === "none" && !faltaVideoDoFormato) {
     issues.push({
       level: "block",
       message: "O Instagram exige uma imagem ou vídeo. Anexe da galeria, escolha na biblioteca ou gere com IA.",

@@ -248,6 +248,31 @@ describe("validateStoryMedia", () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("rede caiu"); }));
     expect(await validateStoryMedia("https://cdn/a.jpg", "image")).toEqual({ ok: true });
   });
+
+  it("aceita image/webp, application/octet-stream (R2/S3) e servidores que recusam HEAD com 405", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, headers: new Headers({ "content-type": "image/webp" }) })));
+    expect(await validateStoryMedia("https://cdn/a.webp", "image")).toEqual({ ok: true });
+
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, headers: new Headers({ "content-type": "application/octet-stream" }) })));
+    expect(await validateStoryMedia("https://cdn/media/2026/a.png", "image")).toEqual({ ok: true });
+
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: false, status: 405, headers: new Headers() })));
+    expect(await validateStoryMedia("https://cdn/signed-url", "video")).toEqual({ ok: true });
+  });
+
+  it("limpa âncora #video/#pmia-video e detecta vídeo no Story do Facebook", async () => {
+    const calls = mockGraph(
+      [{ match: "/page1/video_stories", body: { video_id: "vid9", upload_url: "https://rupload.facebook.com/x", success: true, post_id: "story9" } }],
+      "video/mp4",
+    );
+    await publishFacebook({
+      ...acc,
+      postType: "story",
+      mediaUrl: "https://cdn/story-clip#pmia-video",
+    });
+    expect(calls.some((c) => c.url.includes("/page1/video_stories"))).toBe(true);
+    expect(calls.some((c) => c.url.includes("#pmia-video"))).toBe(false);
+  });
 });
 
 describe("sem regressão em feed/reel", () => {

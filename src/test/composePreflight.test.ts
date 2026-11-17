@@ -42,6 +42,19 @@ describe("bloqueios", () => {
     expect(firstBlocker(r)).toMatch(/sem texto/i);
   });
 
+  it("Story (Facebook ou Instagram) aceita publicação sem texto, mas exige mídia", () => {
+    const okSemTexto = runComposePreflight(
+      base({ content: "   ", isStory: true, platformNames: ["Facebook"], mediaKind: "image", channelTexts: [] }),
+    );
+    expect(hasBlockers(okSemTexto)).toBe(false);
+
+    const semMidia = runComposePreflight(
+      base({ content: "Texto qualquer", isStory: true, platformNames: ["Facebook"], mediaKind: "none", channelTexts: [] }),
+    );
+    expect(hasBlockers(semMidia)).toBe(true);
+    expect(firstBlocker(semMidia)).toMatch(/Story exige uma imagem ou vídeo/i);
+  });
+
   it("sem perfil escolhido", () => {
     expect(hasBlockers(runComposePreflight(base({ accountCount: 0, channelTexts: [] })))).toBe(true);
   });
