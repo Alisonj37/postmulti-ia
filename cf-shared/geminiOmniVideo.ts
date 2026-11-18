@@ -216,10 +216,10 @@ export async function generateOmniFlashVideo(params: OmniFlashVideoRequest): Pro
         ]
       : cleanPrompt;
 
-  try {
-    const interaction = await ai.interactions.create(
+  const createForModel = (modelId: string) =>
+    ai.interactions.create(
       {
-        model: GEMINI_OMNI_VIDEO_MODEL,
+        model: modelId,
         input: inputPayload,
         ...(params.previousInteractionId ? { previous_interaction_id: params.previousInteractionId } : {}),
         background: false,
@@ -234,6 +234,19 @@ export async function generateOmniFlashVideo(params: OmniFlashVideoRequest): Pro
       },
       { timeout: 300_000 },
     );
+
+  try {
+    let interaction;
+    try {
+      interaction = await createForModel(GEMINI_OMNI_VIDEO_MODEL);
+    } catch (primaryErr) {
+      const rawMsg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+      if (/\b404\b|not[_\s-]?found|is not found/i.test(rawMsg)) {
+        interaction = await createForModel("gemini-omni-1.2-flash");
+      } else {
+        throw primaryErr;
+      }
+    }
 
     const videoPart = interaction.output_video;
     if (videoPart?.data) {

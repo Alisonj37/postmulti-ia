@@ -26,7 +26,7 @@
 //   DELETE { id }   -> { ok }
 
 import { identificar, contaDaIdentidade, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
-import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
+import { podeHerdarChaveDoDono, resolverChaveGeminiDoMapa } from "../../cf-shared/chavesDaConta";
 import { planoEfetivo } from "../../cf-shared/recursosDoPlano";
 import { readList, readRecord, writeList, type KVNamespace } from "../../cf-shared/kvStore";
 import { chatCompletionBody, type ChatVendor } from "../../cf-shared/openaiChat";
@@ -946,17 +946,23 @@ async function runAgent(
 }
 
 async function getKey(env: Env, name: string): Promise<string | null> {
+  let map: Record<string, string> = {};
   if (env.PMIA_KV) {
     try {
       const blob = await env.PMIA_KV.get("api_keys");
       if (blob) {
-        const val = (JSON.parse(blob) as Record<string, string>)[name];
-        if (val && val.trim()) return val.trim();
+        map = JSON.parse(blob) as Record<string, string>;
       }
     } catch {
       /* ignore */
     }
   }
+  if (name === "gemini") {
+    const resolved = resolverChaveGeminiDoMapa(map, env, Boolean(env.CAN_INHERIT_OWNER_KEYS));
+    return resolved.key || null;
+  }
+  const val = map[name];
+  if (val && val.trim()) return val.trim();
   if (env.CAN_INHERIT_OWNER_KEYS) {
     const inherited = { gemini: env.GEMINI_API_KEY, openai: env.OPENAI_API_KEY, openrouter: env.OPENROUTER_API_KEY };
     const key = inherited[name as keyof typeof inherited];

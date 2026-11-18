@@ -48,3 +48,28 @@ describe("chatCompletionBody — OpenRouter", () => {
     expect(body).not.toHaveProperty("temperature");
   });
 });
+
+describe("chatCompletionBody — Google Gemini", () => {
+  it("drops temperature on gemini-4-* models (which reject deprecated sampling params with HTTP 400)", () => {
+    const body = chatCompletionBody("gemini", {
+      model: "gemini-4-argon",
+      messages,
+      maxTokens: 1024,
+      temperature: 0.8,
+    });
+    expect(body.max_tokens).toBe(1024);
+    expect(body).not.toHaveProperty("temperature");
+  });
+
+  it("preserves temperature on non-Gemini-4 models", () => {
+    const body = chatCompletionBody("gemini", {
+      model: "gemini-3.1-flash-lite",
+      messages,
+      maxTokens: 512,
+      temperature: 0.7,
+    });
+    expect(body.max_tokens).toBe(512);
+    expect(body.temperature).toBe(0.7);
+  });
+});
+

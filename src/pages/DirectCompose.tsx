@@ -14,7 +14,7 @@ import { fetchYouTubeAccounts, type YouTubeAccount } from "@/services/youtubeSer
 import { fetchLinkedInAccounts, type LinkedInAccount } from "@/services/linkedinService";
 import { publishToDirectTargets, type DirectKey, type MetaTarget } from "@/services/directPublish";
 import ManualProfileShare from "@/components/ManualProfileShare";
-import { uploadMedia, toDirectUrl } from "@/services/cloudinaryService";
+import { getCloudinaryConfig, uploadMedia, toDirectUrl } from "@/services/cloudinaryService";
 import { apiFetch } from "@/lib/apiClient";
 import AiMediaToolbar from "@/components/AiMediaToolbar";
 import { rememberMedia } from "@/services/mediaLibraryService";
@@ -123,7 +123,8 @@ export default function DirectCompose() {
       rememberMedia([{ url: uploaded.originalUrl, title: message.split("\n")[0]?.slice(0, 80), source: "upload" }]);
       toast.success(t("comum.midiaEnviada"));
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t("comum.erroEnviarMidia"));
+      const configured = Boolean(await getCloudinaryConfig().catch(() => null));
+      toast.error(!configured ? t("comum.configureCloudinary") : err instanceof Error ? err.message : t("comum.erroEnviarMidia"));
     } finally {
       setUploading(false);
     }

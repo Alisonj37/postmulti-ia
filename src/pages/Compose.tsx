@@ -348,8 +348,8 @@ export default function Compose() {
   const currentLangOption = getPostLanguageOption(postLanguage);
 
   useEffect(() => {
-    if (idioma && idioma !== postLanguage) {
-      setPostLanguage(idioma);
+    if (idioma) {
+      setPostLanguage((prev) => (prev === idioma ? prev : idioma));
     }
   }, [idioma]);
 

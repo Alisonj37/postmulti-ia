@@ -2,7 +2,7 @@
 // Route: /api/video-edit-plan
 
 import { identificar, contaDaIdentidade, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
-import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
+import { podeHerdarChaveDoDono, resolverChaveGeminiDoMapa } from "../../cf-shared/chavesDaConta";
 import { chatCompletionBody, type ChatVendor } from "../../cf-shared/openaiChat";
 import { DEFAULT_SERVER_MODEL, openRouterIdFor } from "../../cf-shared/aiModels";
 import { VIDEO_OPERATION_TYPES } from "../../cf-shared/videoEditor";
@@ -73,10 +73,15 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       (herdarEnv ? env.OPENAI_API_KEY : "") ||
       ""
     ).trim();
-    const rawGeminiKey = (rawKeys.gemini || (herdarEnv ? env.GEMINI_API_KEY : "") || "").trim();
     const openrouterKey = (rawKeys.openrouter || (herdarEnv ? env.OPENROUTER_API_KEY : "") || "").trim();
     const isGoogleKey = (k: string) => k.startsWith("AIza") || k.startsWith("AQ.");
-    const geminiKey = rawGeminiKey || (isGoogleKey(rawOpenaiKey) ? rawOpenaiKey : "");
+    const geminiKey =
+      resolverChaveGeminiDoMapa(
+        rawKeys,
+        env,
+        herdarEnv,
+        typeof body.geminiSlot === "string" ? body.geminiSlot : undefined,
+      ).key || (isGoogleKey(rawOpenaiKey) ? rawOpenaiKey : "");
     const openaiKey = isGoogleKey(rawOpenaiKey) ? "" : rawOpenaiKey;
 
     const requestedProvider: ChatVendor =

@@ -72,6 +72,9 @@ export function chatCompletionBody(vendor: ChatVendor, opts: ChatBodyOptions): R
   }
 
   body.max_tokens = opts.maxTokens;
-  if (opts.temperature !== undefined) body.temperature = opts.temperature;
+  const isGemini4 = vendor === "gemini" && /^gemini-4-/i.test(opts.model.trim());
+  if (opts.temperature !== undefined && !isGemini4) {
+    body.temperature = opts.temperature;
+  }
   return body;
 }

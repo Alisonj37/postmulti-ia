@@ -47,7 +47,8 @@ import { contasHabilitadas, type AcessoEnv } from "../cf-shared/acesso";
 import { avaliarConta, ehDono, lerConta } from "../cf-shared/contas";
 import { contaDoToken } from "../cf-shared/mcpDaConta";
 import { kvDaConta } from "../cf-shared/kvDaConta";
-import { chaveGuardada } from "../cf-shared/chavesDaConta";
+import { chaveGuardada, resolverChaveGeminiDoMapa, type GeminiEnv } from "../cf-shared/chavesDaConta";
+import { generateGeminiImageBytes } from "../cf-shared/geminiOmniVideo";
 import { zernioProxy, unpublishPostRaw, deletePostRaw } from "../cf-shared/zernio";
 import { fetchAnalytics } from "../cf-shared/analytics";
 import { publishToMetaTargets, type MetaPostType } from "../cf-shared/metaGraph";
@@ -347,8 +348,10 @@ async function getStoredKey(env: Env, name: string): Promise<string | null> {
   if (!env.PMIA_KV) return null;
   try {
     const blob = await env.PMIA_KV.get("api_keys");
-    if (!blob) return null;
-    const map = JSON.parse(blob) as Record<string, string>;
+    const map = blob ? (JSON.parse(blob) as Record<string, string>) : {};
+    if (name === "gemini") {
+      return resolverChaveGeminiDoMapa(map, env as GeminiEnv, !env.PMIA_ACCOUNT_SCOPE).key || null;
+    }
     return map[name] || null;
   } catch {
     return null;
@@ -2783,9 +2786,28 @@ async function generateGeminiImage(
   prompt: string,
   aspectRatio: string,
   origin: string,
+  inputImage?: string,
+  model?: string,
 ): Promise<string> {
   const validRatio = ["1:1", "16:9", "9:16", "4:3", "3:4"].includes(aspectRatio) ? aspectRatio : "1:1";
-  // 1) Tenta Imagen 3 via Google AI Studio
+  // 1) Tenta os modelos atuais do Google Gemini (gemini-3.1-flash-lite-image / nano-banana-2.1)
+  try {
+    const modern = await generateGeminiImageBytes({
+      prompt,
+      key: geminiKey,
+      model,
+      aspectRatio: validRatio,
+      imageUrls: inputImage ? [inputImage] : undefined,
+      origin,
+    });
+    if (modern.base64) {
+      return hostBase64Image(env, modern.base64, modern.mimeType || "image/png", origin);
+    }
+  } catch {
+    // Segue para fallback REST caso o modelo/endpoint Interactions falhe nesta chave
+  }
+
+  // 2) Fallback Imagen 3 via Google AI Studio
   const imagenRes = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=${encodeURIComponent(geminiKey)}`,
     {
@@ -2866,11 +2888,19 @@ async function toolGenerateImage(env: Env, args: Record<string, unknown>, origin
   if (requestedEngine === "gemini") {
     const geminiKey = await getStoredKey(env, "gemini");
     if (!geminiKey) throw new Error("Google Gemini não configurado. Adicione sua chave em Configurações > Central de APIs.");
-    const imageUrl = await generateGeminiImage(env, geminiKey, prompt, aspectRatio, origin);
+    const imageUrl = await generateGeminiImage(
+      env,
+      geminiKey,
+      prompt,
+      aspectRatio,
+      origin,
+      inputImage,
+      typeof args.model === "string" ? args.model : undefined,
+    );
     await saveGeneratedMediaToLibrary(env, { url: imageUrl, kind: "image", title: prompt, source: "max-gemini" });
     return {
       imageUrl,
-      engine: "Google Gemini (Imagen 3 / Flash Image)",
+      engine: "Google Gemini (Flash Image / Nano Banana)",
       note: "Imagem gerada via Google Gemini e salva na Biblioteca de Mídia. Publique com create_post usando media_urls.",
     };
   }

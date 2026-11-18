@@ -2,7 +2,7 @@
 // Generates 5 hashtags for a post via OpenAI, using the key saved in Settings (or sent in the body)
 // (managed in Settings). Route: /api/generate-hashtags
 
-import { chaveOpenaiDoPedido, podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
+import { chaveOpenaiDoPedido, podeHerdarChaveDoDono, resolverChaveGeminiDoMapa } from "../../cf-shared/chavesDaConta";
 import { identificar, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
 import { requireSession } from "../../cf-shared/session";
 import { chatCompletionBody } from "../../cf-shared/openaiChat";
@@ -47,7 +47,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const openaiKey =
       (await chaveOpenaiDoPedido(request, env, b.openaiApiKey)) ||
       (herdarEnv ? env.OPENAI_API_KEY || "" : "").trim();
-    const geminiKey = (keysMap.gemini || (herdarEnv ? env.GEMINI_API_KEY : "") || "").trim();
+    const geminiKey = resolverChaveGeminiDoMapa(keysMap, env, herdarEnv, b.geminiSlot).key;
     const openrouterKey = (keysMap.openrouter || (herdarEnv ? env.OPENROUTER_API_KEY : "") || "").trim();
 
     let apiUrl = "https://api.openai.com/v1/chat/completions";

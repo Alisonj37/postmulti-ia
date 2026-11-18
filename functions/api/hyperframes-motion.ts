@@ -1,5 +1,5 @@
 import { identificar, contaDaIdentidade, kvDoPedido, type AcessoEnv } from "../../cf-shared/acesso";
-import { podeHerdarChaveDoDono } from "../../cf-shared/chavesDaConta";
+import { podeHerdarChaveDoDono, resolverChaveGeminiDoMapa } from "../../cf-shared/chavesDaConta";
 import { hyperframesEnabled } from "../../cf-shared/hyperframes";
 import { generateServerText } from "../../cf-shared/serverAi";
 import { DEFAULT_SERVER_MODEL } from "../../cf-shared/aiModels";
@@ -46,17 +46,12 @@ export const onRequest = async ({ request, env }: { request: Request; env: Env }
   const userId = contaDaIdentidade(identity) ?? "owner";
 
   try {
-    const rawKeys = JSON.parse((await kv.get("api_keys")) || "{}") as {
-      openai?: string;
-      openrouter?: string;
-      gemini?: string;
-    };
+    const rawKeys = JSON.parse((await kv.get("api_keys")) || "{}") as Record<string, string>;
     const herdarEnv = podeHerdarChaveDoDono(env, identity);
     const rawOpenaiKey = (rawKeys.openai || (herdarEnv ? env.OPENAI_API_KEY : "") || "").trim();
-    const rawGeminiKey = (rawKeys.gemini || (herdarEnv ? env.GEMINI_API_KEY : "") || "").trim();
+    const geminiKey = resolverChaveGeminiDoMapa(rawKeys, env, herdarEnv).key;
     const openrouterKey = (rawKeys.openrouter || (herdarEnv ? env.OPENROUTER_API_KEY : "") || "").trim();
     const isGoogleKey = (k: string) => k.startsWith("AIza") || k.startsWith("AQ.");
-    const geminiKey = rawGeminiKey || (isGoogleKey(rawOpenaiKey) ? rawOpenaiKey : "");
     const openaiKey = isGoogleKey(rawOpenaiKey) ? "" : rawOpenaiKey;
     const keys: Record<ChatVendor, string> = {
       openai: openaiKey,
