@@ -91,10 +91,12 @@ const NOME_DO_RECURSO: Record<RecursoDoPlano, ChaveDeTexto> = {
  * "Analytics básico" enquanto o analytics era do Pro.
  */
 function recursosNovos(faixa: Faixa): Plan["features"] {
-  return recursosQueAFaixaAdiciona(faixa).map((r) => ({
-    labelKey: NOME_DO_RECURSO[r],
-    included: true,
-  }));
+  return recursosQueAFaixaAdiciona(faixa)
+    .filter((r) => r !== "inteligenciaViral")
+    .map((r) => ({
+      labelKey: NOME_DO_RECURSO[r],
+      included: true,
+    }));
 }
 
 const PLANS: Plan[] = [

@@ -10,6 +10,11 @@ export interface LinkedInAccount {
   accessToken: string; // masked ("••••1234") when returned from GET
   authorUrn: string;
   obtainedAt?: string;
+  expiresAt?: string;
+  postAsOrg?: boolean;
+  connectionSource?: "oauth" | "manual";
+  hasRefreshToken?: boolean;
+  refreshToken?: string;
 }
 
 /** Omitting profileId uses the active profile; pass "all" to bypass the filter (the Perfis page needs every account). */
@@ -81,11 +86,33 @@ export async function fetchLinkedInHistory(): Promise<LinkedInHistoryEntry[]> {
 export interface LinkedInOAuthResult {
   accessToken: string;
   expiresIn?: number;
+  expiresAt?: string;
+  refreshToken?: string;
   personUrn: string | null;
+  suggestedName?: string;
+  updatedAccount?: LinkedInAccount;
+}
+
+export interface LinkedInRefreshResult {
+  ok: boolean;
+  refreshed: boolean;
+  method?: "refresh_token";
+  needsOAuth?: boolean;
+  needsCredentials?: boolean;
+  url?: string;
+  state?: string;
+  postAsOrg?: boolean;
+  account?: LinkedInAccount;
 }
 
 /** Exchanges the ?code=... from LinkedIn's OAuth redirect for an access token + person URN. */
-export async function exchangeLinkedInCode(params: { code: string; clientId: string; clientSecret: string; redirectUri: string }): Promise<LinkedInOAuthResult> {
+export async function exchangeLinkedInCode(params: {
+  code: string;
+  clientId?: string;
+  clientSecret?: string;
+  redirectUri: string;
+  accountId?: string;
+}): Promise<LinkedInOAuthResult> {
   const res = await apiFetch("/api/linkedin-oauth-exchange", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -93,5 +120,37 @@ export async function exchangeLinkedInCode(params: { code: string; clientId: str
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
+  return data;
+}
+
+export async function startLinkedInLogin(params: {
+  redirectUri: string;
+  postAsOrg?: boolean;
+  clientId?: string;
+  clientSecret?: string;
+}): Promise<{ ok: boolean; url: string; state: string }> {
+  const res = await apiFetch("/api/linkedin-oauth-exchange", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "start", ...params }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
+  return data;
+}
+
+export async function refreshLinkedInAccount(accountId: string, redirectUri: string): Promise<LinkedInRefreshResult> {
+  const res = await apiFetch("/api/linkedin-oauth-exchange", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "refresh", accountId, redirectUri }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (data?.needsCredentials) {
+      return { ok: false, refreshed: false, needsCredentials: true };
+    }
+    throw new Error(data.error || `Erro ${res.status}`);
+  }
   return data;
 }

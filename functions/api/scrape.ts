@@ -22,24 +22,44 @@ function isProvider(value: unknown): value is Provider {
   return typeof value === "string" && (PROVIDERS as readonly string[]).includes(value);
 }
 
+function errorStatus(message: string): number {
+  if (/URL inválida|Informe|Configure a chave|Nenhum provedor|Digite uma palavra-chave/i.test(message)) return 400;
+  if (/\b429\b|limite/i.test(message)) return 429;
+  if (/\b(401|402|403)\b|cr[eé]dito|unauthori[sz]ed|billing|quota/i.test(message)) return 400;
+  return 502;
+}
+
 export const onRequest = async (context: { request: Request; env: Env }): Promise<Response> => {
   const { request, env } = context;
   if (request.method === "OPTIONS") return new Response(null, { headers: cors });
   const identidade = await identificar(request, env);
   if (!identidade) return json({ error: "Não autorizado — faça login" }, 401);
 
+  let body: {
+    mode?: "extract" | "search";
+    provider?: string;
+    target?: string;
+    topic?: string;
+  };
   try {
-    const body = (await request.json()) as {
-      mode?: "extract" | "search";
-      provider?: string;
-      target?: string;
-      topic?: string;
-    };
+    body = (await request.json()) as typeof body;
+  } catch {
+    return json({ error: "Corpo JSON inválido" }, 400);
+  }
+
+  try {
     const mode = body.mode === "search" ? "search" : "extract";
     const target = String(body.target || "").trim();
     const kv = kvDoPedido(env, identidade);
     const blob = await kv?.get("api_keys");
-    const stored = blob ? JSON.parse(blob) as Record<string, string> : {};
+    let stored: Record<string, string> = {};
+    if (blob) {
+      try {
+        stored = JSON.parse(blob) as Record<string, string>;
+      } catch {
+        stored = {};
+      }
+    }
     const keys: ScrapeKeys = {
       jina: stored.jina,
       firecrawl: stored.firecrawl,
@@ -63,6 +83,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       : (await pesquisarEconomizando(kv ?? undefined, target, keys, topic)).results;
     return json({ ok: true, results });
   } catch (e) {
-    return json({ error: e instanceof Error ? e.message : "Erro desconhecido" }, 500);
+    const message = e instanceof Error ? e.message : "Erro desconhecido";
+    return json({ error: message }, errorStatus(message));
   }
 };

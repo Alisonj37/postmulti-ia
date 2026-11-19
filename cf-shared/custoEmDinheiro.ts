@@ -156,3 +156,31 @@ export function passaDoTeto(estimativa: EstimativaDeGasto, tetoUsd: number | und
   if (tetoUsd === undefined || tetoUsd === null || !Number.isFinite(tetoUsd) || tetoUsd <= 0) return false;
   return estimativa.totalUsd > tetoUsd;
 }
+
+/**
+ * Mapeia o ID técnico de um modelo (Kie.ai / BytePlus / OpenAI) para a chave
+ * correspondente na tabela PRECOS. Modelos sem correspondência continuam
+ * retornando chave desconhecida para nunca mentir US$0.
+ */
+export function servicoPorModelo(modelId?: string | null): string {
+  const m = (modelId || "").toLowerCase();
+  if (!m) return "modelo-desconhecido";
+  if (m.includes("veo")) return "kie-veo";
+  if (m.includes("seedance") || m.includes("kling") || m.includes("talking") || m.includes("lipsync")) {
+    return "byteplus-seedance";
+  }
+  if (m.includes("seedream")) return "byteplus-seedream";
+  if (m.includes("nano-banana") || m.includes("flux") || m.includes("gpt-image") || m.includes("ideogram") || m.includes("kie")) {
+    return "kie-imagem";
+  }
+  if (m.includes("tts") || m.includes("openai")) return "openai-tts";
+  return m;
+}
+
+/** Interpreta um teto digitado pelo usuário ("2.50" ou "2,50"). Inválido/<=0 vira null (sem teto). */
+export function parseTetoUsd(raw?: string | number | null): number | null {
+  if (raw === undefined || raw === null) return null;
+  const num = typeof raw === "number" ? raw : Number(String(raw).trim().replace(",", "."));
+  if (!Number.isFinite(num) || num <= 0) return null;
+  return Math.round(num * 100) / 100;
+}

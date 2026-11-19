@@ -3,7 +3,7 @@
 // functions/api/scrape.ts (keys passed from the client) and the MCP tools in
 // _middleware.ts (keys read from the server-side KV store).
 
-import { fetchWithTimeout, MEDIA_TIMEOUT_MS } from "./timeout";
+import { fetchWithTimeout } from "./timeout";
 import { publicHttpUrl } from "./mediaStore";
 export interface ScrapeKeys {
   jina?: string;
@@ -48,9 +48,23 @@ export const PROVIDERS = ["jina", "firecrawl", "tavily", "exa"] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
 function requireKey(keys: ScrapeKeys, provider: Provider, label: string): string {
-  const key = keys[provider];
+  const key = keys[provider]?.trim();
   if (!key) throw new Error(`Configure a chave do ${label} em Configurações`);
   return key;
+}
+
+async function parseJsonSafe<T>(res: Response, providerLabel: string): Promise<T> {
+  const raw = await res.text();
+  if (!raw.trim()) {
+    if (!res.ok) throw new Error(`${providerLabel} erro ${res.status}`);
+    return {} as T;
+  }
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    const clean = raw.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 140);
+    throw new Error(`${providerLabel} erro ${res.status}${clean ? `: ${clean}` : ""}`);
+  }
 }
 
 // ---- Jina AI ----
@@ -63,16 +77,20 @@ async function extractJina(url: string, key?: string): Promise<ScrapeResult> {
   const res = await fetchWithTimeout(`https://r.jina.ai/${url}`, {
     headers: { Accept: "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) },
   });
-  const data = (await res.json()) as { code?: number; data?: { title?: string; url?: string; content?: string }; message?: string };
+  if (res.status === 429) {
+    throw new Error(
+      key
+        ? "429: Limite de uso do Jina AI atingido. Tente novamente em instantes."
+        : "429: Limite gratuito do Jina AI atingido (sem chave, o limite é baixo — ~20 req/min). Adicione uma chave gratuita do Jina em Configurações para um limite bem maior, ou tente de novo em instantes."
+    );
+  }
+  const data = await parseJsonSafe<{
+    code?: number;
+    data?: { title?: string; url?: string; content?: string };
+    message?: string;
+  }>(res, "Jina AI");
   if (!res.ok || (data.code && data.code >= 400)) {
-    if (res.status === 429) {
-      throw new Error(
-        key
-          ? "Limite de uso do Jina AI atingido. Tente novamente em instantes."
-          : "Limite gratuito do Jina AI atingido (sem chave, o limite é baixo — ~20 req/min). Adicione uma chave gratuita do Jina em Configurações para um limite bem maior, ou tente de novo em instantes."
-      );
-    }
-    throw new Error(data.message || `Jina AI erro ${res.status}`);
+    throw new Error(data.message || `Jina AI erro ${data.code || res.status}`);
   }
   const d = data.data || {};
   return { provider: "jina", title: d.title, url: d.url || url, content: d.content || "" };
@@ -83,7 +101,10 @@ async function searchJina(query: string, key: string, topic: SearchTopic): Promi
   const res = await fetchWithTimeout(`https://s.jina.ai/${encodeURIComponent(query)}`, {
     headers: { Accept: "application/json", Authorization: `Bearer ${key}` },
   });
-  const data = (await res.json()) as { data?: { title?: string; url: string; content?: string; description?: string }[]; message?: string };
+  const data = await parseJsonSafe<{
+    data?: { title?: string; url: string; content?: string; description?: string }[];
+    message?: string;
+  }>(res, "Jina AI");
   if (!res.ok) throw new Error(data.message || `Jina AI erro ${res.status}`);
   return (data.data || []).map((it) => ({ title: it.title, url: it.url, content: it.content || it.description || "" }));
 }
@@ -96,7 +117,11 @@ async function extractFirecrawl(url: string, key: string): Promise<ScrapeResult>
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({ url, formats: ["markdown"] }),
   });
-  const data = (await res.json()) as { success?: boolean; error?: string; data?: { markdown?: string; metadata?: { title?: string } } };
+  const data = await parseJsonSafe<{
+    success?: boolean;
+    error?: string;
+    data?: { markdown?: string; metadata?: { title?: string } };
+  }>(res, "Firecrawl");
   if (!res.ok || !data.success) throw new Error(data.error || `Firecrawl erro ${res.status}`);
   return { provider: "firecrawl", title: data.data?.metadata?.title, url, content: data.data?.markdown || "" };
 }
@@ -110,7 +135,11 @@ async function searchFirecrawl(query: string, key: string, topic: SearchTopic): 
     // para embasar um artigo e custam metade do padrão.
     body: JSON.stringify({ query, limit: 5, scrapeOptions: { formats: ["markdown"] } }),
   });
-  const data = (await res.json()) as { success?: boolean; error?: string; data?: { title?: string; url: string; markdown?: string; description?: string }[] };
+  const data = await parseJsonSafe<{
+    success?: boolean;
+    error?: string;
+    data?: { title?: string; url: string; markdown?: string; description?: string }[];
+  }>(res, "Firecrawl");
   if (!res.ok || !data.success) throw new Error(data.error || `Firecrawl erro ${res.status}`);
   return (data.data || []).map((it) => ({ title: it.title, url: it.url, content: it.markdown || it.description || "" }));
 }
@@ -123,8 +152,11 @@ async function extractTavily(url: string, key: string): Promise<ScrapeResult> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ api_key: key, urls: [url] }),
   });
-  const data = (await res.json()) as { error?: string; results?: { url: string; raw_content?: string }[] };
-  if (!res.ok) throw new Error(data.error || `Tavily erro ${res.status}`);
+  const data = await parseJsonSafe<{ error?: string; detail?: string; results?: { url: string; raw_content?: string }[] }>(
+    res,
+    "Tavily"
+  );
+  if (!res.ok) throw new Error(data.error || data.detail || `Tavily erro ${res.status}`);
   const result = (data.results || [])[0];
   if (!result) throw new Error("Tavily não conseguiu extrair essa URL");
   return { provider: "tavily", url, content: result.raw_content || "" };
@@ -137,8 +169,12 @@ async function searchTavily(query: string, key: string, topic: SearchTopic): Pro
     // Tavily filters natively; "general" is its name for an unfiltered search.
     body: JSON.stringify({ api_key: key, query, topic: topic === "web" ? "general" : topic }),
   });
-  const data = (await res.json()) as { error?: string; results?: { title?: string; url: string; content?: string }[] };
-  if (!res.ok) throw new Error(data.error || `Tavily erro ${res.status}`);
+  const data = await parseJsonSafe<{
+    error?: string;
+    detail?: string;
+    results?: { title?: string; url: string; content?: string }[];
+  }>(res, "Tavily");
+  if (!res.ok) throw new Error(data.error || data.detail || `Tavily erro ${res.status}`);
   return (data.results || []).map((it) => ({ title: it.title, url: it.url, content: it.content || "" }));
 }
 
@@ -150,7 +186,10 @@ async function extractExa(url: string, key: string): Promise<ScrapeResult> {
     headers: { "x-api-key": key, "Content-Type": "application/json" },
     body: JSON.stringify({ urls: [url], text: true }),
   });
-  const data = (await res.json()) as { error?: string; results?: { title?: string; url: string; text?: string }[] };
+  const data = await parseJsonSafe<{ error?: string; results?: { title?: string; url: string; text?: string }[] }>(
+    res,
+    "Exa"
+  );
   if (!res.ok) throw new Error(data.error || `Exa erro ${res.status}`);
   const result = (data.results || [])[0];
   if (!result) throw new Error("Exa não conseguiu extrair essa URL");
@@ -171,19 +210,34 @@ async function searchExa(query: string, key: string, topic: SearchTopic): Promis
     headers: { "x-api-key": key, "Content-Type": "application/json" },
     body: JSON.stringify({ query, numResults: 5, contents: { text: true }, ...(category ? { category } : {}) }),
   });
-  const data = (await res.json()) as { error?: string; results?: { title?: string; url: string; text?: string }[] };
+  const data = await parseJsonSafe<{ error?: string; results?: { title?: string; url: string; text?: string }[] }>(
+    res,
+    "Exa"
+  );
   if (!res.ok) throw new Error(data.error || `Exa erro ${res.status}`);
   return (data.results || []).map((it) => ({ title: it.title, url: it.url, content: it.text || "" }));
 }
 
 // ---- Dispatch ----
 
-export async function extractUrl(provider: Provider, url: string, keys: ScrapeKeys): Promise<ScrapeResult> {
+function validatePublicUrl(url: string): string {
   const safeUrl = publicHttpUrl(url);
   if (!safeUrl) {
     throw new Error("URL inválida ou bloqueada: informe um endereço HTTP/HTTPS público.");
   }
-  const targetUrl = safeUrl.toString();
+  return safeUrl.toString();
+}
+
+function validateSearchQuery(query: string): string {
+  const clean = query.trim();
+  if (!clean) {
+    throw new Error("Digite uma palavra-chave ou pergunta para pesquisar.");
+  }
+  return clean;
+}
+
+export async function extractUrl(provider: Provider, url: string, keys: ScrapeKeys): Promise<ScrapeResult> {
+  const targetUrl = validatePublicUrl(url);
   switch (provider) {
     case "jina":
       return extractJina(targetUrl, keys.jina);
@@ -202,16 +256,17 @@ export async function searchQuery(
   keys: ScrapeKeys,
   topic: SearchTopic = "web"
 ): Promise<SearchResultItem[]> {
+  const cleanQuery = validateSearchQuery(query);
   switch (provider) {
     case "jina":
       // Unlike Jina's Reader (extract), Search always requires a key.
-      return searchJina(query, requireKey(keys, "jina", "Jina AI (a pesquisa exige chave, diferente da extração de URL)"), topic);
+      return searchJina(cleanQuery, requireKey(keys, "jina", "Jina AI (a pesquisa exige chave, diferente da extração de URL)"), topic);
     case "firecrawl":
-      return searchFirecrawl(query, requireKey(keys, "firecrawl", "Firecrawl"), topic);
+      return searchFirecrawl(cleanQuery, requireKey(keys, "firecrawl", "Firecrawl"), topic);
     case "tavily":
-      return searchTavily(query, requireKey(keys, "tavily", "Tavily"), topic);
+      return searchTavily(cleanQuery, requireKey(keys, "tavily", "Tavily"), topic);
     case "exa":
-      return searchExa(query, requireKey(keys, "exa", "Exa"), topic);
+      return searchExa(cleanQuery, requireKey(keys, "exa", "Exa"), topic);
   }
 }
 
@@ -221,11 +276,12 @@ export async function extractAuto(
   keys: ScrapeKeys,
   aoFalhar?: (provider: Provider, erro: unknown) => void,
 ): Promise<ScrapeResult> {
+  const targetUrl = validatePublicUrl(url);
   let lastErr: unknown;
   for (const p of PROVIDERS) {
     if (p !== "jina" && !keys[p]) continue;
     try {
-      return await extractUrl(p, url, keys);
+      return await extractUrl(p, targetUrl, keys);
     } catch (e) {
       lastErr = e;
       aoFalhar?.(p, e);
@@ -240,12 +296,13 @@ export async function searchAuto(
   topic: SearchTopic = "web",
   aoFalhar?: (provider: Provider, erro: unknown) => void,
 ): Promise<SearchResultItem[]> {
+  const cleanQuery = validateSearchQuery(query);
   let lastErr: unknown;
   for (const p of PROVIDERS) {
     // Unlike extract, Jina's Search endpoint always requires a key too — skip it here instead of a doomed request.
     if (!keys[p]) continue;
     try {
-      return await searchQuery(p, query, keys, topic);
+      return await searchQuery(p, cleanQuery, keys, topic);
     } catch (e) {
       lastErr = e;
       aoFalhar?.(p, e);

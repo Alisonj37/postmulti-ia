@@ -11,7 +11,7 @@ import { readList, writeList, removeById, maskSecret, resolveSecret, type KVName
 
 type Env = AcessoEnv;
 
-const KV_KEY = "linkedin_accounts";
+export const KV_KEY = "linkedin_accounts";
 
 const cors: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -25,6 +25,24 @@ export interface LinkedInAccount {
   accessToken: string;
   authorUrn: string; // "urn:li:person:XXXX" or "urn:li:organization:XXXX"
   obtainedAt?: string; // ISO — used to warn when the 60-day token is due to expire
+  expiresAt?: string;
+  refreshToken?: string;
+  postAsOrg?: boolean;
+  connectionSource?: "oauth" | "manual";
+}
+
+function publicAccount(a: LinkedInAccount) {
+  return {
+    id: a.id,
+    label: a.label,
+    authorUrn: a.authorUrn,
+    obtainedAt: a.obtainedAt,
+    expiresAt: a.expiresAt,
+    postAsOrg: a.postAsOrg,
+    connectionSource: a.connectionSource,
+    hasRefreshToken: Boolean(a.refreshToken),
+    accessToken: maskSecret(a.accessToken),
+  };
 }
 
 function json(payload: unknown, status = 200): Response {
@@ -48,8 +66,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     const profileId = await resolveProfileId(kv, new URL(request.url).searchParams.get("profile_id"));
     const assignments = await loadAssignments(kv);
     const accounts = filterAccountsByProfile(all, "linkedin", (a) => a.id, profileId, assignments);
-    const masked = accounts.map((a) => ({ ...a, accessToken: maskSecret(a.accessToken) }));
-    return json({ kvConfigured, accounts: masked, profileId });
+    return json({ kvConfigured, accounts: accounts.map(publicAccount), profileId });
   }
 
   if (!kvConfigured) return json({ error: "Armazenamento (KV) não configurado no Cloudflare", kvConfigured: false }, 503);
@@ -68,14 +85,28 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       const recusa = recusaDeConexao(identidade, "linkedin", accounts.length, !!existing);
       if (recusa) return recusa;
       const accessToken = resolveSecret(body.accessToken, existing?.accessToken);
+      const refreshToken = resolveSecret(body.refreshToken, existing?.refreshToken);
       if (!accessToken) return json({ error: "accessToken é obrigatório" }, 400);
 
       const id = body.id || `li-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      // Refresh obtainedAt whenever a new token is actually provided (skip on a pure metadata edit).
-      const obtainedAt = body.accessToken ? new Date().toISOString() : existing?.obtainedAt || new Date().toISOString();
-      const account: LinkedInAccount = { id, label: body.label, accessToken, authorUrn: body.authorUrn, obtainedAt };
+      // Refresh obtainedAt/expiresAt whenever a new token is actually provided (skip on a pure metadata edit).
+      const tokenUpdated = Boolean(body.accessToken && !String(body.accessToken).includes("••••"));
+      const nowIso = new Date().toISOString();
+      const obtainedAt = tokenUpdated ? nowIso : existing?.obtainedAt || nowIso;
+      const expiresAt = body.expiresAt || (tokenUpdated ? new Date(Date.now() + 60 * 86_400_000).toISOString() : existing?.expiresAt);
+      const account: LinkedInAccount = {
+        id,
+        label: body.label,
+        accessToken,
+        authorUrn: body.authorUrn,
+        obtainedAt,
+        expiresAt,
+        refreshToken: refreshToken || undefined,
+        postAsOrg: body.postAsOrg ?? (body.authorUrn.startsWith("urn:li:organization:") ? true : existing?.postAsOrg),
+        connectionSource: body.connectionSource || existing?.connectionSource || "manual",
+      };
       await writeList(kv!, KV_KEY, [...accounts.filter((a) => a.id !== id), account]);
-      return json({ ok: true, account: { ...account, accessToken: maskSecret(account.accessToken) } });
+      return json({ ok: true, account: publicAccount(account) });
     }
 
     if (request.method === "DELETE") {

@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from "react";
-import { Facebook, Instagram, Plus, Trash2, Pencil, Loader2, Send, Clock, Upload, Link2, Info, X, History, CheckCircle2, XCircle, Zap, Check } from "lucide-react";
+import { Facebook, Instagram, Plus, Trash2, Pencil, Loader2, Send, Clock, Upload, Link2, Info, X, History, CheckCircle2, XCircle, Zap, Check, RefreshCw, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -16,11 +16,13 @@ import {
   startMetaLogin,
   exchangeMetaCode,
   saveMetaSelectedPages,
+  refreshMetaAccount,
   type MetaAccount,
   type MetaHistoryEntry,
   type MetaLoginPage,
   type PostFormat,
 } from "@/services/metaService";
+import { evaluateTokenValidity } from "../../cf-shared/tokenValidity";
 import { uploadMedia, toDirectUrl } from "@/services/cloudinaryService";
 import { apiFetch } from "@/lib/apiClient";
 import MetaTokenCheck from "@/components/MetaTokenCheck";
@@ -74,6 +76,7 @@ export default function MetaBusiness() {
   const [history, setHistory] = useState<MetaHistoryEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
   const [clearing, setClearing] = useState(false);
+  const [renewingId, setRenewingId] = useState<string | null>(null);
   // Apagar em lote confirma no próprio botão, dizendo quantos registros somem.
   const [confirmClear, setConfirmClear] = useState(false);
 
@@ -178,6 +181,28 @@ export default function MetaBusiness() {
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t("meta.erroIniciarLogin"), { duration: 12000 });
       setOauthConnecting(false);
+    }
+  };
+
+  const handleRenewAccount = async (acc: MetaAccount) => {
+    setRenewingId(acc.id);
+    try {
+      const r = await refreshMetaAccount(acc.id, redirectUri);
+      if (r.refreshed) {
+        toast.success(`Token de "${acc.label}" renovado para os próximos 60 dias!`);
+        load();
+        return;
+      }
+      if (r.needsOAuth && r.url && r.state) {
+        sessionStorage.setItem(META_OAUTH_STATE_KEY, r.state);
+        window.location.href = r.url;
+        return;
+      }
+      toast.info("Cole um novo token de Página/Sistema ou conecte via Facebook OAuth.");
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Erro ao renovar token Meta");
+    } finally {
+      setRenewingId(null);
     }
   };
 
@@ -388,7 +413,7 @@ export default function MetaBusiness() {
   };
 
   return (
-    <div className="p-6 space-y-6 max-w-5xl">
+    <div className="p-4 sm:p-6 space-y-6 max-w-5xl">
       <div>
         <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
           <Facebook className="w-6 h-6 text-primary" />
@@ -416,10 +441,10 @@ export default function MetaBusiness() {
       </div>
 
       {/* Accounts */}
-      <div className="glass rounded-xl p-5 space-y-4">
-        <div className="flex items-center justify-between">
+      <div className="glass rounded-xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-lg font-semibold text-foreground">{t("meta.contasConfiguradas")}</h3>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button size="sm" className="gap-1" onClick={conectarComFacebook} disabled={oauthConnecting}>
               {oauthConnecting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Zap className="w-4 h-4" />}
               {t("meta.conectarFacebook")}
@@ -526,35 +551,82 @@ export default function MetaBusiness() {
           <p className="text-sm text-muted-foreground">{t("meta.semContas")}</p>
         ) : (
           <div className="space-y-2">
-            {accounts.map((acc) => (
-              <div
-                key={acc.id}
-                onClick={() => setSelectedId(acc.id)}
-                className={`flex items-center justify-between p-3 rounded-lg border cursor-pointer transition ${selectedId === acc.id ? "border-primary bg-primary/10" : "border-border"}`}
-              >
-                <div className="flex items-center gap-3">
-                  <div className="flex gap-1">
-                    <Facebook className="w-4 h-4 text-blue-400" />
-                    {acc.igUserId && <Instagram className="w-4 h-4 text-pink-400" />}
+            {accounts.map((acc) => {
+              const val = evaluateTokenValidity({
+                platform: "meta",
+                obtainedAt: acc.obtainedAt,
+                expiresAt: acc.expiresAt,
+                neverExpires: acc.neverExpires,
+              });
+              return (
+                <div
+                  key={acc.id}
+                  onClick={() => setSelectedId(acc.id)}
+                  className={`flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg border cursor-pointer transition ${selectedId === acc.id ? "border-primary bg-primary/10" : "border-border"}`}
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="flex gap-1 shrink-0">
+                      <Facebook className="w-4 h-4 text-blue-400" />
+                      {acc.igUserId && <Instagram className="w-4 h-4 text-pink-400" />}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="text-sm font-medium text-foreground truncate">{acc.label}</p>
+                        {val.status === "permanent" && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                            Permanente
+                          </span>
+                        )}
+                        {val.status === "healthy" && val.daysRemaining !== null && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                            Válido · {val.daysRemaining}d
+                          </span>
+                        )}
+                        {val.status === "expiring" && (
+                          <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                            <AlertTriangle className="w-2.5 h-2.5" /> Expira em {val.daysRemaining}d
+                          </span>
+                        )}
+                        {val.status === "expired" && (
+                          <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-red-500/15 text-red-400 border border-red-500/30">
+                            <XCircle className="w-2.5 h-2.5" /> Token expirado
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground break-all">
+                        {t("meta.linhaConta", { pagina: acc.pageId, tokenFb: acc.pageAccessToken })}
+                        {acc.igAccessToken ? t("meta.tokenIgProprio", { token: acc.igAccessToken }) : t("meta.tokenIgDaPagina")}
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-sm font-medium text-foreground">{acc.label}</p>
-                    <p className="text-[11px] text-muted-foreground">
-                      {t("meta.linhaConta", { pagina: acc.pageId, tokenFb: acc.pageAccessToken })}
-                      {acc.igAccessToken ? t("meta.tokenIgProprio", { token: acc.igAccessToken }) : t("meta.tokenIgDaPagina")}
-                    </p>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {!val.neverExpires && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={val.needsRenewal ? "default" : "outline"}
+                        disabled={renewingId === acc.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleRenewAccount(acc);
+                        }}
+                        className="h-7 px-2 text-[11px] gap-1"
+                        title="Renovar token em 1 clique"
+                      >
+                        {renewingId === acc.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                        Renovar
+                      </Button>
+                    )}
+                    <button onClick={(e) => { e.stopPropagation(); openEditAccountForm(acc); }} className="p-1.5 rounded-md text-muted-foreground hover:text-primary hover:bg-primary/10">
+                      <Pencil className="w-4 h-4" />
+                    </button>
+                    <button onClick={(e) => { e.stopPropagation(); handleDelete(acc.id); }} className="p-1.5 rounded-md text-muted-foreground hover:text-red-400 hover:bg-red-500/10">
+                      <Trash2 className="w-4 h-4" />
+                    </button>
                   </div>
                 </div>
-                <div className="flex gap-1">
-                  <button onClick={(e) => { e.stopPropagation(); openEditAccountForm(acc); }} className="p-1.5 rounded-md text-muted-foreground hover:text-primary hover:bg-primary/10">
-                    <Pencil className="w-4 h-4" />
-                  </button>
-                  <button onClick={(e) => { e.stopPropagation(); handleDelete(acc.id); }} className="p-1.5 rounded-md text-muted-foreground hover:text-red-400 hover:bg-red-500/10">
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

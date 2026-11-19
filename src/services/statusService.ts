@@ -9,6 +9,8 @@ export interface ServiceCheck {
   label: string;
   status: CheckStatus;
   detail: string;
+  actionTo?: string;
+  actionLabel?: string;
 }
 
 export interface StatusEvent {

@@ -58,9 +58,18 @@ async function callScrape<T>(mode: "extract" | "search", provider: ScrapeProvide
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ mode, provider: provider === "auto" ? undefined : provider, target, topic }),
   });
-  const data = await res.json();
+  const raw = await res.text();
+  let data: { error?: string } & Record<string, unknown> = {};
+  if (raw.trim()) {
+    try {
+      data = JSON.parse(raw) as { error?: string } & Record<string, unknown>;
+    } catch {
+      if (!res.ok) throw new Error(`Erro ${res.status} ao consultar o servidor de scraping`);
+      throw new Error("Resposta inválida do servidor de scraping");
+    }
+  }
   if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
-  return data;
+  return data as T;
 }
 
 /** Prepend https:// when the user pastes a bare domain (e.g. "example.com/post"). */

@@ -14,6 +14,10 @@ export interface MetaAccount {
   igAccessToken?: string;
   igUserId?: string;
   appId?: string;
+  obtainedAt?: string;
+  expiresAt?: string;
+  neverExpires?: boolean;
+  connectionSource?: "oauth" | "manual";
 }
 
 /** Omitting profileId uses the active profile; pass "all" to bypass the filter (the Perfis page needs every account). */
@@ -81,6 +85,20 @@ async function metaOAuth<T>(action: string, params: Record<string, unknown>): Pr
 
 export function startMetaLogin(redirectUri: string): Promise<{ url: string; state: string }> {
   return metaOAuth("start", { redirectUri });
+}
+
+export interface MetaRefreshResult {
+  ok: boolean;
+  refreshed: boolean;
+  method?: "exchange";
+  needsOAuth?: boolean;
+  url?: string;
+  state?: string;
+  account?: MetaAccount;
+}
+
+export function refreshMetaAccount(accountId: string, redirectUri: string): Promise<MetaRefreshResult> {
+  return metaOAuth("refresh", { accountId, redirectUri });
 }
 
 export interface MetaLoginPage {

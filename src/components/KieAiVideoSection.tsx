@@ -24,6 +24,9 @@ import { Link, useSearchParams } from "react-router-dom";
 import { PARAMETRO_DA_IMAGEM, imagemAceitavel } from "@/lib/estudioDeVideo";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import type { ChaveDeTexto } from "@/lib/i18n";
+import AvisoDeCusto from "@/components/AvisoDeCusto";
+import { useTetoGastoUsd } from "@/lib/custoControle";
+import { estimarGasto, passaDoTeto, servicoPorModelo } from "../../cf-shared/custoEmDinheiro";
 
 const ASPECT_RATIOS: { value: VideoAspectRatio; label: ChaveDeTexto }[] = [
   { value: "16:9", label: "estudio.proporcao.horizontal" },
@@ -51,6 +54,15 @@ export default function KieAiVideoSection() {
   const [history, setHistory] = useState<KieGenerationJob[]>([]);
   const resumingRef = useRef(false);
   const [searchParams, setSearchParams] = useSearchParams();
+  const tetoUsd = useTetoGastoUsd();
+  const [autorizadoTeto, setAutorizadoTeto] = useState(false);
+
+  const estimativa = estimarGasto([{ servico: servicoPorModelo(model), quantidade: duration }]);
+  const bloqueadoPorTeto = passaDoTeto(estimativa, tetoUsd) && !autorizadoTeto;
+
+  useEffect(() => {
+    setAutorizadoTeto(false);
+  }, [model, duration]);
 
   useEffect(() => {
     isKieConfigured().then(setConfigured);
@@ -93,6 +105,10 @@ export default function KieAiVideoSection() {
   const handleGenerate = async () => {
     if (!prompt.trim()) {
       toast.error(t("estudio.cena.faltaPrompt"));
+      return;
+    }
+    if (bloqueadoPorTeto) {
+      toast.error("Custo estimado acima do seu teto configurado. Marque a confirmação abaixo para continuar.");
       return;
     }
     const usedPrompt = prompt.trim();
@@ -244,10 +260,17 @@ export default function KieAiVideoSection() {
         </div>
       </div>
 
+      <AvisoDeCusto
+        estimativa={estimativa}
+        tetoUsd={tetoUsd}
+        autorizadoAcimaDoTeto={autorizadoTeto}
+        onAutorizarChange={setAutorizadoTeto}
+      />
+
       {/* Generate button */}
       <Button
         onClick={handleGenerate}
-        disabled={generating || !prompt.trim() || configured === false}
+        disabled={generating || !prompt.trim() || configured === false || bloqueadoPorTeto}
         className="w-full h-12 text-base font-semibold bg-primary text-primary-foreground hover:bg-primary/90"
       >
         {generating ? (

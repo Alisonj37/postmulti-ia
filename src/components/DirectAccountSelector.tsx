@@ -9,9 +9,11 @@
 // Instagram ligado a ela. São dois destinos atrás de um nome, então cada conta
 // abre os dois botões — dá para mandar só para um, ou para os dois.
 
-import { Facebook, Instagram, Youtube, Linkedin, Loader2 } from "lucide-react";
+import { Facebook, Instagram, Youtube, Linkedin, Loader2, AlertTriangle } from "lucide-react";
+import { Link } from "react-router-dom";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import type { DirectAccounts, DirectKey, MetaTarget } from "@/services/directPublish";
+import { evaluateTokenValidity } from "../../cf-shared/tokenValidity";
 
 interface Props {
   accounts: DirectAccounts;
@@ -81,6 +83,12 @@ export default function DirectAccountSelector({
           <div className="space-y-2">
             {accounts.meta.map((acc) => {
               const alvos = metaTargets[acc.id] || ["facebook"];
+              const val = evaluateTokenValidity({
+                platform: "meta",
+                obtainedAt: acc.obtainedAt,
+                expiresAt: acc.expiresAt,
+                neverExpires: acc.neverExpires,
+              });
               return (
                 <div key={acc.id} className="flex flex-wrap items-center gap-2">
                   <span className="text-sm text-foreground mr-1">{acc.label}</span>
@@ -95,6 +103,15 @@ export default function DirectAccountSelector({
                       <Instagram className="inline w-3.5 h-3.5 mr-1 -mt-0.5" />
                       Instagram
                     </button>
+                  )}
+                  {val.needsRenewal && (
+                    <Link
+                      to="/accounts"
+                      className="inline-flex items-center gap-1 text-[11px] text-amber-400 hover:underline"
+                    >
+                      <AlertTriangle className="w-3 h-3" />
+                      {val.status === "expired" ? "Token expirado (renovar)" : `Expira em ${val.daysRemaining}d`}
+                    </Link>
                   )}
                 </div>
               );
@@ -121,12 +138,30 @@ export default function DirectAccountSelector({
         <div>
           <p className="text-xs font-medium text-muted-foreground mb-2">LinkedIn</p>
           <div className="flex flex-wrap gap-2">
-            {accounts.linkedin.map((acc) => (
-              <button key={acc.id} type="button" className={pill(marcado(`linkedin:${acc.id}`))} onClick={() => alternar(`linkedin:${acc.id}`)}>
-                <Linkedin className="inline w-3.5 h-3.5 mr-1 -mt-0.5" />
-                {acc.label}
-              </button>
-            ))}
+            {accounts.linkedin.map((acc) => {
+              const val = evaluateTokenValidity({
+                platform: "linkedin",
+                obtainedAt: acc.obtainedAt,
+                expiresAt: acc.expiresAt,
+              });
+              return (
+                <div key={acc.id} className="inline-flex flex-wrap items-center gap-1.5">
+                  <button type="button" className={pill(marcado(`linkedin:${acc.id}`))} onClick={() => alternar(`linkedin:${acc.id}`)}>
+                    <Linkedin className="inline w-3.5 h-3.5 mr-1 -mt-0.5" />
+                    {acc.label}
+                  </button>
+                  {val.needsRenewal && (
+                    <Link
+                      to="/accounts"
+                      className="inline-flex items-center gap-1 text-[11px] text-amber-400 hover:underline"
+                    >
+                      <AlertTriangle className="w-3 h-3" />
+                      {val.status === "expired" ? "Token expirado (renovar)" : `Expira em ${val.daysRemaining}d`}
+                    </Link>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

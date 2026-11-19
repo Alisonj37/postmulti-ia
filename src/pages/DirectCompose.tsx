@@ -13,7 +13,6 @@ import { fetchMetaAccounts, type MetaAccount, type PostFormat } from "@/services
 import { fetchYouTubeAccounts, type YouTubeAccount } from "@/services/youtubeService";
 import { fetchLinkedInAccounts, type LinkedInAccount } from "@/services/linkedinService";
 import { publishToDirectTargets, type DirectKey, type MetaTarget } from "@/services/directPublish";
-import ManualProfileShare from "@/components/ManualProfileShare";
 import { getCloudinaryConfig, uploadMedia, toDirectUrl } from "@/services/cloudinaryService";
 import { apiFetch } from "@/lib/apiClient";
 import AiMediaToolbar from "@/components/AiMediaToolbar";
@@ -237,7 +236,7 @@ export default function DirectCompose() {
   };
 
   return (
-    <div className="p-6 space-y-6 max-w-5xl">
+    <div className="p-4 sm:p-6 space-y-6 max-w-5xl">
       <div>
         <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
           <Layers className="w-6 h-6 text-primary" />
@@ -455,16 +454,14 @@ export default function DirectCompose() {
             </Button>
           </div>
 
-          <ManualProfileShare message={message} media={mediaItems} scheduledAt={scheduleAt || undefined} />
-
           {results && (
-            <div className="glass rounded-xl p-5 space-y-2">
+            <div className="glass rounded-xl p-4 sm:p-5 space-y-2">
               <h3 className="text-lg font-semibold text-foreground flex items-center gap-2"><Info className="w-4 h-4 text-primary" /> {t("direto.resultado")}</h3>
               {results.map((r, i) => (
-                <div key={i} className="flex items-center justify-between p-2.5 rounded-lg border border-border">
+                <div key={i} className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg border border-border">
                   <span className="text-sm text-foreground">{r.label}</span>
-                  <span className={`flex items-center gap-1.5 text-xs ${r.ok ? "text-emerald-400" : "text-red-400"}`}>
-                    {r.ok ? <CheckCircle2 className="w-3.5 h-3.5" /> : <XCircle className="w-3.5 h-3.5" />} {r.detail}
+                  <span className={`flex items-center gap-1.5 text-xs break-words ${r.ok ? "text-emerald-400" : "text-red-400"}`}>
+                    {r.ok ? <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> : <XCircle className="w-3.5 h-3.5 shrink-0" />} {r.detail}
                   </span>
                 </div>
               ))}

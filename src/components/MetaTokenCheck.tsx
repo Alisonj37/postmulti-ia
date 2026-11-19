@@ -93,16 +93,27 @@ export default function MetaTokenCheck() {
         <div key={c.accountId} className="rounded-lg border border-border p-3 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-sm font-semibold text-foreground">{c.label}</p>
-            <span
-              className={cn(
-                "text-[11px] px-2 py-0.5 rounded-md border",
-                c.summary.failing.length === 0
-                  ? "border-emerald-500/30 text-emerald-400"
-                  : "border-amber-500/30 text-amber-400",
-              )}
-            >
-              {c.summary.ok}/{c.summary.total} funcionando
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {c.neverExpires ? (
+                <span className="text-[11px] px-2 py-0.5 rounded-md border border-emerald-500/30 text-emerald-400">
+                  Permanente
+                </span>
+              ) : c.tokenExpiresAt ? (
+                <span className="text-[11px] px-2 py-0.5 rounded-md border border-border text-muted-foreground">
+                  Vence em {new Date(c.tokenExpiresAt).toLocaleDateString("pt-BR")}
+                </span>
+              ) : null}
+              <span
+                className={cn(
+                  "text-[11px] px-2 py-0.5 rounded-md border",
+                  c.summary.failing.length === 0
+                    ? "border-emerald-500/30 text-emerald-400"
+                    : "border-amber-500/30 text-amber-400",
+                )}
+              >
+                {c.summary.ok}/{c.summary.total} funcionando
+              </span>
+            </div>
           </div>
 
           {c.facebook.length > 0 && (

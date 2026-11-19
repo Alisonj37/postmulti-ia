@@ -20,7 +20,9 @@ import {
   type CheckStatus,
   type StatusLevel,
 } from "@/services/statusService";
+import { Link } from "react-router-dom";
 import { CabecalhoDaPagina } from "@/components/CascaDaPagina";
+import TokenValidityMonitor from "@/components/TokenValidityMonitor";
 
 const chartConfig = {
   disponibilidade: { label: "Disponibilidade", color: "hsl(142 71% 45%)" },
@@ -84,7 +86,7 @@ export default function Status() {
   const overall = OVERALL_META[status?.overall ?? "ok"];
 
   return (
-    <div className="p-6 space-y-6 max-w-6xl">
+    <div className="p-4 sm:p-6 space-y-6 max-w-6xl">
       <CabecalhoDaPagina
         titulo="Painel de Status"
         subtitulo="Saúde da infraestrutura, problemas recentes e histórico de disponibilidade"
@@ -190,12 +192,19 @@ export default function Status() {
             {status?.checks.map((check) => {
               const meta = OVERALL_META[check.status];
               return (
-                <div key={check.id} className="flex items-start gap-2.5">
-                  <meta.Icon className="w-4 h-4 shrink-0 mt-0.5" style={{ color: meta.color }} />
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-foreground">{check.label}</p>
-                    <p className="text-xs text-muted-foreground">{check.detail}</p>
+                <div key={check.id} className="flex items-start justify-between gap-2.5">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <meta.Icon className="w-4 h-4 shrink-0 mt-0.5" style={{ color: meta.color }} />
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-foreground">{check.label}</p>
+                      <p className="text-xs text-muted-foreground break-words">{check.detail}</p>
+                    </div>
                   </div>
+                  {check.actionTo && check.actionLabel && (
+                    <Button asChild variant="outline" size="sm" className="h-7 px-2 text-[11px] shrink-0">
+                      <Link to={check.actionTo}>{check.actionLabel}</Link>
+                    </Button>
+                  )}
                 </div>
               );
             })}
@@ -203,8 +212,10 @@ export default function Status() {
         </div>
       </div>
 
+      <TokenValidityMonitor compact onRenewed={() => load(true)} />
+
       {/* Recent logs */}
-      <div className="glass rounded-xl p-5">
+      <div className="glass rounded-xl p-4 sm:p-5">
         <h2 className="text-lg font-bold text-foreground mb-4">Logs Recentes</h2>
         {!status?.events.length ? (
           <div className="py-10 text-center">
@@ -218,7 +229,7 @@ export default function Status() {
               return (
                 <div
                   key={event.id}
-                  className="flex items-start gap-3 py-2.5 border-b border-border last:border-0"
+                  className="flex flex-wrap sm:flex-nowrap items-start gap-2 sm:gap-3 py-2.5 border-b border-border last:border-0"
                 >
                   <span
                     className={`text-[10px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${meta.className}`}

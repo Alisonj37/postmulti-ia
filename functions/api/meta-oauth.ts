@@ -80,6 +80,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     redirectUri?: string;
     code?: string;
     sessionKey?: string;
+    accountId?: string;
     selections?: { pageId: string; label?: string }[];
   };
 
@@ -89,6 +90,58 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       const state = crypto.randomUUID();
       const url = buildAuthorizeUrl({ appId, redirectUri: String(body.redirectUri || ""), state });
       return json({ url, state });
+    }
+
+    if (body.action === "refresh") {
+      if (!body.accountId) return json({ error: "accountId é obrigatório" }, 400);
+      const accounts = await readList<MetaAccount>(env.PMIA_KV, META_ACCOUNTS_KEY);
+      const existing = accounts.find((a) => a.id === body.accountId);
+      if (!existing) return json({ error: "Conta Meta não encontrada" }, 404);
+
+      const appId = await getStoredKey(env, "meta_app_id");
+      const appSecret = await getStoredKey(env, "meta_app_secret");
+
+      // 1) Tenta estender silenciosamente via fb_exchange_token se App ID/Secret estiverem no cofre.
+      if (appId && appSecret) {
+        try {
+          const extended = await exchangeForLongLivedToken(appId, appSecret, existing.pageAccessToken);
+          if (extended.accessToken) {
+            const nowIso = new Date().toISOString();
+            const ttlSec = extended.expiresInSec || 60 * 86_400;
+            const updated: MetaAccount = {
+              ...existing,
+              pageAccessToken: extended.accessToken,
+              obtainedAt: nowIso,
+              expiresAt: new Date(Date.now() + ttlSec * 1000).toISOString(),
+              neverExpires: false,
+            };
+            await writeList(env.PMIA_KV, META_ACCOUNTS_KEY, [...accounts.filter((a) => a.id !== existing.id), updated]);
+            return json({
+              ok: true,
+              refreshed: true,
+              method: "exchange",
+              account: {
+                ...updated,
+                pageAccessToken: maskSecret(updated.pageAccessToken),
+                igAccessToken: updated.igAccessToken ? maskSecret(updated.igAccessToken) : undefined,
+              },
+            });
+          }
+        } catch {
+          // Segue para OAuth de 1 clique quando a Meta exigir nova autorização do usuário.
+        }
+      }
+
+      // 2) Se houver App ID e redirectUri, retorna URL OAuth pronta para renovação em 1 clique.
+      if (appId && body.redirectUri) {
+        const state = crypto.randomUUID();
+        const url = buildAuthorizeUrl({ appId, redirectUri: String(body.redirectUri), state });
+        return json({ ok: true, refreshed: false, needsOAuth: true, url, state });
+      }
+
+      return json({
+        error: "Cadastre o Meta App ID em Configurações (ou cole um novo token manualmente) para renovar em 1 clique.",
+      }, 400);
     }
 
     if (body.action === "exchange") {
@@ -108,7 +161,11 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       }
 
       const sessionKey = crypto.randomUUID();
-      await env.PMIA_KV.put(sessionKeyFor(sessionKey), JSON.stringify(pages), { expirationTtl: SESSION_TTL_SEC });
+      await env.PMIA_KV.put(
+        sessionKeyFor(sessionKey),
+        JSON.stringify({ pages, expiresInSec: longLived.expiresInSec }),
+        { expirationTtl: SESSION_TTL_SEC },
+      );
 
       return json({
         sessionKey,
@@ -125,11 +182,15 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       if (!cached) {
         return json({ error: "Essa sessão de login expirou (10 minutos) — clique em Conectar conta de novo." }, 400);
       }
-      const pages = JSON.parse(cached) as ManagedPage[];
+      const parsedCache = JSON.parse(cached) as ManagedPage[] | { pages: ManagedPage[]; expiresInSec?: number };
+      const pages = Array.isArray(parsedCache) ? parsedCache : parsedCache.pages || [];
+      const expiresInSec = Array.isArray(parsedCache) ? undefined : parsedCache.expiresInSec;
 
       const existing = await readList<MetaAccount>(env.PMIA_KV, META_ACCOUNTS_KEY);
       const saved: MetaAccount[] = [];
       const missing: string[] = [];
+      const nowIso = new Date().toISOString();
+      const expiresAtIso = new Date(Date.now() + (expiresInSec || 60 * 86_400) * 1000).toISOString();
 
       let next = existing;
       for (const sel of selections) {
@@ -146,6 +207,10 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
           pageId: page.pageId,
           pageAccessToken: page.pageAccessToken,
           igUserId: page.igUserId,
+          obtainedAt: nowIso,
+          expiresAt: expiresAtIso,
+          neverExpires: false,
+          connectionSource: "oauth",
         };
         next = [...next.filter((a) => a.id !== account.id), account];
         saved.push(account);
@@ -170,7 +235,7 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       });
     }
 
-    return json({ error: "action deve ser 'start', 'exchange' ou 'save'" }, 400);
+    return json({ error: "action deve ser 'start', 'refresh', 'exchange' ou 'save'" }, 400);
   } catch (e) {
     return json({ error: e instanceof Error ? e.message : "Erro desconhecido" }, 400);
   }

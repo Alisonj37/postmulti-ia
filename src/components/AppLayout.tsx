@@ -29,7 +29,6 @@ import {
   Repeat2,
   ScanSearch,
   Settings,
-  Sparkles,
   Store,
   UserCog,
   Users,
@@ -78,7 +77,6 @@ const navSections: { title: ChaveDeTexto; items: { to: string; icon: typeof Layo
     items: [
       { to: "/estudio", icon: Store, label: "nav.contentStudio" },
       { to: "/scraping", icon: ScanSearch, label: "nav.scraping" },
-      { to: "/inteligencia-viral", icon: Sparkles, label: "nav.viralIntelligence" },
       { to: "/biblioteca", icon: Images, label: "nav.biblioteca" },
       { to: "/criativos", icon: ImagePlus, label: "nav.criativos" },
     ],
@@ -477,7 +475,7 @@ export default function AppLayout() {
             isMaxPage ? "h-[calc(100dvh-60px)] overflow-hidden" : "overflow-y-auto"
           }`}
         >
-          <div className={isMaxPage ? "max-w-[1400px] mx-auto h-full flex flex-col" : "max-w-[1400px] mx-auto"}>
+          <div className={isMaxPage ? "max-w-[1400px] mx-auto h-full flex flex-col" : "max-w-[1400px] mx-auto pb-24 md:pb-6"}>
             <ProviderQuotaAlert />
             <div className={isMaxPage ? "flex-1 min-h-0" : undefined}>
               <Outlet />

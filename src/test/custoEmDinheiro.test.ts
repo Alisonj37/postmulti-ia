@@ -3,7 +3,9 @@ import {
   PRECOS,
   ehApenasPiso,
   estimarGasto,
+  parseTetoUsd,
   passaDoTeto,
+  servicoPorModelo,
 } from "../../cf-shared/custoEmDinheiro";
 
 // Estimativa de gasto. Estes testes são sobre NÃO MENTIR: um número errado é
@@ -117,3 +119,22 @@ describe("o teto de orçamento", () => {
     expect(passaDoTeto(qualquer, -1)).toBe(false);
   });
 });
+
+describe("servicoPorModelo e parseTetoUsd", () => {
+  it("mapeia modelos conhecidos para chaves de PRECOS e mantém desconhecidos sem US$0 falso", () => {
+    expect(servicoPorModelo("veo3_fast")).toBe("kie-veo");
+    expect(servicoPorModelo("seedance-1-5-pro")).toBe("byteplus-seedance");
+    expect(servicoPorModelo("seedream-4-5")).toBe("byteplus-seedream");
+    expect(servicoPorModelo("nano-banana-pro")).toBe("kie-imagem");
+    expect(servicoPorModelo("gemini-omni-flash")).toBe("gemini-omni-flash");
+  });
+
+  it("interpreta teto digitado com ponto ou vírgula e ignora valores inválidos", () => {
+    expect(parseTetoUsd("1,50")).toBe(1.5);
+    expect(parseTetoUsd("2.5")).toBe(2.5);
+    expect(parseTetoUsd("")).toBeNull();
+    expect(parseTetoUsd("0")).toBeNull();
+    expect(parseTetoUsd("-3")).toBeNull();
+  });
+});
+

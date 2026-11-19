@@ -49,6 +49,9 @@ import {
   quantidadeValida,
 } from "../../cf-shared/criativos";
 import type { ChaveDeTexto } from "@/lib/i18n";
+import AvisoDeCusto from "@/components/AvisoDeCusto";
+import { useTetoGastoUsd } from "@/lib/custoControle";
+import { estimarGasto, passaDoTeto, servicoPorModelo } from "../../cf-shared/custoEmDinheiro";
 
 const FORMATOS: ImageAspectRatio[] = ["1:1", "4:5", "9:16", "16:9"];
 /** De quanto em quanto tempo a tela pergunta pelas peças que ainda estão gerando. */
@@ -88,8 +91,18 @@ export default function Criativos() {
   const [jobs, setJobs] = useState<ResumoDoJob[]>([]);
   const [aberto, setAberto] = useState<string | null>(null);
   const consultando = useRef(false);
+  const tetoUsd = useTetoGastoUsd();
+  const [autorizadoTeto, setAutorizadoTeto] = useState(false);
 
   const linkInvalido = fotoUrl.trim() !== "" && !fotoAceitavel(fotoUrl);
+  const estimativa = estimarGasto([
+    { servico: servicoPorModelo(modeloImagem), quantidade: quantidadeValida(quantidade) },
+  ]);
+  const bloqueadoPorTeto = passaDoTeto(estimativa, tetoUsd) && !autorizadoTeto;
+
+  useEffect(() => {
+    setAutorizadoTeto(false);
+  }, [modeloImagem, quantidade]);
 
   const trocarJob = useCallback((novo: ResumoDoJob) => {
     setJobs((atuais) => {
@@ -152,6 +165,10 @@ export default function Criativos() {
     const falta = oQueFalta({ fotoUrl, chaveOpenai, chaveKie });
     if (falta) {
       toast.error(t(falta as ChaveDeTexto), { duration: 10000 });
+      return;
+    }
+    if (bloqueadoPorTeto) {
+      toast.error(t("gasto.acimaDoTeto"));
       return;
     }
 
@@ -303,9 +320,16 @@ export default function Criativos() {
 
         {/* O custo é do cliente: dizer isso antes do botão, e não depois da
             fatura, é a diferença entre transparência e surpresa. */}
+        <AvisoDeCusto
+          estimativa={estimativa}
+          tetoUsd={tetoUsd}
+          autorizadoAcimaDoTeto={autorizadoTeto}
+          onAutorizarChange={setAutorizadoTeto}
+          rotulo={t("criativos.custoEstimado")}
+        />
         <p className="text-[11px] text-muted-foreground">{t("criativos.custoAviso")}</p>
 
-        <Button onClick={gerar} disabled={pedindo || enviando || linkInvalido} className="w-full gap-2">
+        <Button onClick={gerar} disabled={pedindo || enviando || linkInvalido || bloqueadoPorTeto} className="w-full gap-2">
           {pedindo ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
           {pedindo ? t("criativos.analisando") : t("criativos.gerar")}
         </Button>

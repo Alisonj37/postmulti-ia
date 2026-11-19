@@ -30,6 +30,13 @@ export interface MetaAccount {
   igAccessToken?: string;
   igUserId?: string;
   appId?: string;
+  /** Data ISO de obtenção/atualização do token (usada para monitorar janela de 60 dias). */
+  obtainedAt?: string;
+  /** Data ISO de expiração estimada ou informada pela Meta. */
+  expiresAt?: string;
+  /** Verdadeiro quando o token é permanente (ex.: Usuário do Sistema com expires_at === 0). */
+  neverExpires?: boolean;
+  connectionSource?: "oauth" | "manual";
 }
 
 function json(payload: unknown, status = 200): Response {
@@ -81,6 +88,14 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
       if (!pageAccessToken) return json({ error: "pageAccessToken é obrigatório" }, 400);
 
       const id = body.id || `meta-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const tokenUpdated = Boolean(body.pageAccessToken && !String(body.pageAccessToken).includes("••••"));
+      const nowIso = new Date().toISOString();
+      const obtainedAt = tokenUpdated ? nowIso : existing?.obtainedAt || nowIso;
+      const neverExpires = body.neverExpires ?? (tokenUpdated ? undefined : existing?.neverExpires);
+      const expiresAt = neverExpires
+        ? undefined
+        : body.expiresAt || (tokenUpdated ? new Date(Date.now() + 60 * 86_400_000).toISOString() : existing?.expiresAt);
+
       const account: MetaAccount = {
         id,
         label: body.label,
@@ -89,6 +104,10 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
         igAccessToken: igAccessToken || undefined,
         igUserId: body.igUserId || undefined,
         appId: body.appId || undefined,
+        obtainedAt,
+        expiresAt,
+        neverExpires,
+        connectionSource: body.connectionSource || existing?.connectionSource || "manual",
       };
       await writeList(kv!, KV_KEY, [...accounts.filter((a) => a.id !== id), account]);
       // Sem esta inscrição nenhum comentário da conta chega ao "comentário

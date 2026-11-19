@@ -1,5 +1,5 @@
-import { useEffect, useState, useRef } from "react";
-import { Linkedin, Plus, Trash2, Pencil, Loader2, Send, Upload, Link2, Info, X, History, CheckCircle2, XCircle, Copy } from "lucide-react";
+import { useCallback, useEffect, useState, useRef } from "react";
+import { Linkedin, Plus, Trash2, Pencil, Loader2, Send, Upload, Link2, Info, X, History, CheckCircle2, XCircle, Copy, RefreshCw, AlertTriangle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -12,9 +12,13 @@ import {
   publishToLinkedIn,
   fetchLinkedInHistory,
   exchangeLinkedInCode,
+  startLinkedInLogin,
+  refreshLinkedInAccount,
   type LinkedInAccount,
   type LinkedInHistoryEntry,
 } from "@/services/linkedinService";
+import { evaluateTokenValidity } from "../../cf-shared/tokenValidity";
+import { hasApiKey } from "@/services/apiKeyService";
 import { uploadMedia, getCloudinaryConfig, toDirectUrl } from "@/services/cloudinaryService";
 import { apiFetch } from "@/lib/apiClient";
 import { useIdioma } from "@/contexts/IdiomaContext";
@@ -22,11 +26,6 @@ import { Destacado } from "@/components/Destacado";
 
 const emptyForm = { id: "", label: "", accessToken: "", authorUrn: "" };
 const CONNECT_SESSION_KEY = "pmia_linkedin_connect";
-
-function daysAgo(iso?: string): number | null {
-  if (!iso) return null;
-  return Math.floor((Date.now() - new Date(iso).getTime()) / 86400000);
-}
 
 export default function LinkedInDirect() {
   const { t, dataHora } = useIdioma();
@@ -39,8 +38,10 @@ export default function LinkedInDirect() {
 
   const [connectClientId, setConnectClientId] = useState("");
   const [connectClientSecret, setConnectClientSecret] = useState("");
+  const [hasSavedCredentials, setHasSavedCredentials] = useState(false);
   const [postAsOrg, setPostAsOrg] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const [renewingId, setRenewingId] = useState<string | null>(null);
   const redirectUri = typeof window !== "undefined" ? `${window.location.origin}${window.location.pathname}` : "";
 
   const [selectedId, setSelectedId] = useState<string>("");
@@ -55,7 +56,10 @@ export default function LinkedInDirect() {
   const [history, setHistory] = useState<LinkedInHistoryEntry[]>([]);
   const [historyLoading, setHistoryLoading] = useState(true);
 
-  const load = () => {
+  const tRef = useRef(t);
+  tRef.current = t;
+
+  const load = useCallback(() => {
     setLoading(true);
     fetchLinkedInAccounts()
       .then((data) => {
@@ -63,9 +67,9 @@ export default function LinkedInDirect() {
         setKvConfigured(data.kvConfigured);
         setSelectedId((current) => current || data.accounts[0]?.id || "");
       })
-      .catch(() => toast.error(t("li.erroCarregarContas")))
+      .catch(() => toast.error(tRef.current("li.erroCarregarContas")))
       .finally(() => setLoading(false));
-  };
+  }, []);
 
   const loadHistory = () => {
     setHistoryLoading(true);
@@ -75,11 +79,10 @@ export default function LinkedInDirect() {
       .finally(() => setHistoryLoading(false));
   };
 
-  // Uma vez, ao abrir. `load` fecha sobre `t` só para a mensagem de erro —
-  // recarregar a lista de contas ao trocar de idioma seria uma chamada de rede
-  // a mais sem nada de novo na tela.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(load, []);
+  useEffect(() => {
+    load();
+    hasApiKey("linkedin_client_id").then(setHasSavedCredentials).catch(() => {});
+  }, [load]);
   useEffect(loadHistory, []);
 
   // Second half of the "Conectar com LinkedIn" flow: LinkedIn redirects back
@@ -99,11 +102,28 @@ export default function LinkedInDirect() {
     window.history.replaceState({}, "", window.location.pathname);
     if (!stashed) return;
     sessionStorage.removeItem(CONNECT_SESSION_KEY);
-    const { clientId, clientSecret, postAsOrg: wasOrg } = JSON.parse(stashed) as { clientId: string; clientSecret: string; postAsOrg: boolean };
+    const { clientId, clientSecret, postAsOrg: wasOrg, renewAccountId } = JSON.parse(stashed) as {
+      clientId?: string;
+      clientSecret?: string;
+      postAsOrg?: boolean;
+      renewAccountId?: string;
+    };
     setConnecting(true);
-    exchangeLinkedInCode({ code, clientId, clientSecret, redirectUri: `${window.location.origin}${window.location.pathname}` })
+    exchangeLinkedInCode({
+      code,
+      clientId: clientId || undefined,
+      clientSecret: clientSecret || undefined,
+      redirectUri: `${window.location.origin}${window.location.pathname}`,
+      accountId: renewAccountId,
+    })
       .then((result) => {
+        if (result.updatedAccount) {
+          toast.success(`Token de "${result.updatedAccount.label}" renovado com sucesso!`);
+          load();
+          return;
+        }
         toast.success(t("li.conectado"));
+        setHasSavedCredentials(true);
         setForm({
           id: "",
           label: "",
@@ -125,20 +145,66 @@ export default function LinkedInDirect() {
 
   const selectedAccount = accounts.find((a) => a.id === selectedId);
 
-  const handleConnect = () => {
-    if (!connectClientId || !connectClientSecret) {
+  const handleConnect = async () => {
+    const hasManual = Boolean(connectClientId.trim() && connectClientSecret.trim());
+    if (!hasManual && !hasSavedCredentials) {
       toast.error(t("li.preenchaClient"));
       return;
     }
-    sessionStorage.setItem(CONNECT_SESSION_KEY, JSON.stringify({ clientId: connectClientId, clientSecret: connectClientSecret, postAsOrg }));
-    const scope = postAsOrg ? "openid profile w_organization_social" : "openid profile w_member_social";
-    const authorizeUrl = `https://www.linkedin.com/oauth/v2/authorization?${new URLSearchParams({
-      response_type: "code",
-      client_id: connectClientId,
-      redirect_uri: redirectUri,
-      scope,
-    }).toString()}`;
-    window.location.href = authorizeUrl;
+    if (hasManual) {
+      sessionStorage.setItem(
+        CONNECT_SESSION_KEY,
+        JSON.stringify({ clientId: connectClientId.trim(), clientSecret: connectClientSecret.trim(), postAsOrg }),
+      );
+      const scope = postAsOrg ? "openid profile w_organization_social" : "openid profile w_member_social";
+      const authorizeUrl = `https://www.linkedin.com/oauth/v2/authorization?${new URLSearchParams({
+        response_type: "code",
+        client_id: connectClientId.trim(),
+        redirect_uri: redirectUri,
+        scope,
+      }).toString()}`;
+      window.location.href = authorizeUrl;
+      return;
+    }
+    setConnecting(true);
+    try {
+      const r = await startLinkedInLogin({ redirectUri, postAsOrg });
+      sessionStorage.setItem(
+        CONNECT_SESSION_KEY,
+        JSON.stringify({ clientId: "", clientSecret: "", postAsOrg }),
+      );
+      window.location.href = r.url;
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : t("li.erroConectar"), { duration: 9000 });
+      setConnecting(false);
+    }
+  };
+
+  const handleRenewAccount = async (acc: LinkedInAccount) => {
+    setRenewingId(acc.id);
+    try {
+      const r = await refreshLinkedInAccount(acc.id, redirectUri);
+      if (r.refreshed) {
+        toast.success(`Token de "${acc.label}" renovado automaticamente!`);
+        load();
+        return;
+      }
+      if (r.needsOAuth && r.url) {
+        sessionStorage.setItem(
+          CONNECT_SESSION_KEY,
+          JSON.stringify({ clientId: "", clientSecret: "", postAsOrg: Boolean(r.postAsOrg), renewAccountId: acc.id }),
+        );
+        window.location.href = r.url;
+        return;
+      }
+      toast.info("Preencha o Client ID e Secret acima uma vez e conecte para habilitar a renovação em 1 clique.", {
+        duration: 7000,
+      });
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "Erro ao renovar token do LinkedIn");
+    } finally {
+      setRenewingId(null);
+    }
   };
 
   const openNewAccountForm = () => {
@@ -266,7 +332,7 @@ export default function LinkedInDirect() {
   };
 
   return (
-    <div className="p-6 space-y-6 max-w-5xl">
+    <div className="p-4 sm:p-6 space-y-6 max-w-5xl">
       <div>
         <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
           <Linkedin className="w-6 h-6 text-primary" />
@@ -293,8 +359,15 @@ export default function LinkedInDirect() {
       </div>
 
       {/* Connect flow */}
-      <div className="glass rounded-xl p-5 space-y-4">
-        <h3 className="text-lg font-semibold text-foreground">{t("li.conectar")}</h3>
+      <div className="glass rounded-xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-lg font-semibold text-foreground">{t("li.conectar")}</h3>
+          {hasSavedCredentials && (
+            <span className="text-[11px] px-2 py-0.5 rounded-md border border-emerald-500/30 bg-emerald-500/10 text-emerald-400">
+              Credenciais salvas no cofre (1 clique ativo)
+            </span>
+          )}
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <div>
             <Label className="text-xs">{t("li.clientId")}</Label>
@@ -326,8 +399,8 @@ export default function LinkedInDirect() {
       </div>
 
       {/* Accounts */}
-      <div className="glass rounded-xl p-5 space-y-4">
-        <div className="flex items-center justify-between">
+      <div className="glass rounded-xl p-4 sm:p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-lg font-semibold text-foreground">{t("li.contasConfiguradas")}</h3>
           <Button size="sm" variant="outline" className="gap-1" onClick={() => (showForm ? setShowForm(false) : openNewAccountForm())}>
             <Plus className="w-4 h-4" /> {showForm ? t("comum.cancelar") : t("li.adicionarManual")}
@@ -371,23 +444,57 @@ export default function LinkedInDirect() {
         ) : (
           <div className="space-y-2">
             {accounts.map((acc) => {
-              const age = daysAgo(acc.obtainedAt);
-              const expiring = age !== null && age >= 50;
+              const val = evaluateTokenValidity({
+                platform: "linkedin",
+                obtainedAt: acc.obtainedAt,
+                expiresAt: acc.expiresAt,
+              });
               return (
                 <div
                   key={acc.id}
                   onClick={() => setSelectedId(acc.id)}
-                  className={`flex items-center justify-between p-3 rounded-lg border cursor-pointer transition ${selectedId === acc.id ? "border-primary bg-primary/10" : "border-border"}`}
+                  className={`flex flex-wrap items-center justify-between gap-2 p-3 rounded-lg border cursor-pointer transition ${selectedId === acc.id ? "border-primary bg-primary/10" : "border-border"}`}
                 >
-                  <div className="flex items-center gap-3">
-                    <Linkedin className="w-4 h-4 text-blue-400" />
-                    <div>
-                      <p className="text-sm font-medium text-foreground">{acc.label}</p>
-                      <p className="text-[11px] text-muted-foreground">{t("li.linhaConta", { urn: acc.authorUrn, token: acc.accessToken })}</p>
-                      {expiring && <p className="text-[11px] text-amber-400">{t("li.tokenExpirando", { dias: age ?? 0 })}</p>}
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <Linkedin className="w-4 h-4 text-blue-400 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="text-sm font-medium text-foreground truncate">{acc.label}</p>
+                        {val.status === "healthy" && val.daysRemaining !== null && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                            Válido · {val.daysRemaining}d
+                          </span>
+                        )}
+                        {val.status === "expiring" && (
+                          <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30">
+                            <AlertTriangle className="w-2.5 h-2.5" /> {t("li.tokenExpirando", { dias: val.daysElapsed ?? 50 })}
+                          </span>
+                        )}
+                        {val.status === "expired" && (
+                          <span className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-red-500/15 text-red-400 border border-red-500/30">
+                            <XCircle className="w-2.5 h-2.5" /> Token expirado
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground break-all">{t("li.linhaConta", { urn: acc.authorUrn, token: acc.accessToken })}</p>
                     </div>
                   </div>
-                  <div className="flex gap-1">
+                  <div className="flex items-center gap-1 shrink-0">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={val.needsRenewal ? "default" : "outline"}
+                      disabled={renewingId === acc.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleRenewAccount(acc);
+                      }}
+                      className="h-7 px-2 text-[11px] gap-1"
+                      title="Renovar token em 1 clique"
+                    >
+                      {renewingId === acc.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+                      Renovar
+                    </Button>
                     <button onClick={(e) => { e.stopPropagation(); openEditAccountForm(acc); }} className="p-1.5 rounded-md text-muted-foreground hover:text-primary hover:bg-primary/10">
                       <Pencil className="w-4 h-4" />
                     </button>

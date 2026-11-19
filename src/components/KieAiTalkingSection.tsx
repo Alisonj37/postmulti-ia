@@ -30,6 +30,9 @@ import {
 } from "@/services/hyperframesService";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import type { ChaveDeTexto } from "@/lib/i18n";
+import AvisoDeCusto from "@/components/AvisoDeCusto";
+import { useTetoGastoUsd } from "@/lib/custoControle";
+import { estimarGasto, passaDoTeto, type ItemDeGasto } from "../../cf-shared/custoEmDinheiro";
 
 type InputMode = "url" | "file" | "ai";
 
@@ -102,6 +105,18 @@ export default function KieAiTalkingSection() {
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [activeJob, setActiveJob] = useState<KieGenerationJob | null>(null);
   const resumingRef = useRef(false);
+  const tetoUsd = useTetoGastoUsd();
+  const [autorizadoTeto, setAutorizadoTeto] = useState(false);
+
+  const itensEstimativa: ItemDeGasto[] = [{ servico: "byteplus-seedance", quantidade: 5 }];
+  if (audioMode === "ai" && ttsProvider === "openai" && speechText.trim()) {
+    itensEstimativa.push({
+      servico: "openai-tts",
+      quantidade: Math.max(0.1, speechText.trim().length / 1000),
+    });
+  }
+  const estimativa = estimarGasto(itensEstimativa);
+  const bloqueadoPorTeto = passaDoTeto(estimativa, tetoUsd) && !autorizadoTeto;
 
   useEffect(() => {
     isKieConfigured().then(setConfigured);
@@ -206,6 +221,10 @@ export default function KieAiTalkingSection() {
     }
     if (!hasAudio) {
       toast.error(t("estudio.falando.faltaAudio"));
+      return;
+    }
+    if (bloqueadoPorTeto) {
+      toast.error("Custo estimado acima do seu teto configurado. Marque a confirmação abaixo para continuar.");
       return;
     }
 
@@ -484,10 +503,18 @@ export default function KieAiTalkingSection() {
         />
       </div>
 
+      <AvisoDeCusto
+        estimativa={estimativa}
+        tetoUsd={tetoUsd}
+        autorizadoAcimaDoTeto={autorizadoTeto}
+        onAutorizarChange={setAutorizadoTeto}
+        rotulo="Custo base estimado do Talking Object"
+      />
+
       {/* Generate Button */}
       <Button
         onClick={handleGenerate}
-        disabled={generating || !hasImage || !hasAudio || configured === false}
+        disabled={generating || !hasImage || !hasAudio || configured === false || bloqueadoPorTeto}
         className="w-full bg-primary text-primary-foreground hover:bg-primary/90"
       >
         {generating ? (

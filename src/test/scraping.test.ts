@@ -126,4 +126,19 @@ describe("cf-shared/scraping", () => {
       expect(bodyOfCall().topic).toBe("general");
     });
   });
+
+  it("não quebra com SyntaxError quando o provedor responde HTML em vez de JSON (502/403)", async () => {
+    (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+      new Response("<html><body><h1>502 Bad Gateway</h1></body></html>", {
+        status: 502,
+        headers: { "Content-Type": "text/html" },
+      })
+    );
+    await expect(extractUrl("jina", "https://x.com", {})).rejects.toThrow(/Jina AI erro 502.*502 Bad Gateway/);
+  });
+
+  it("recusa busca vazia antes de gastar chamada na API", async () => {
+    await expect(searchQuery("tavily", "   ", { tavily: "tk" })).rejects.toThrow(/palavra-chave/i);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
 });

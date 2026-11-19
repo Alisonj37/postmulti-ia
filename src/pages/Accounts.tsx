@@ -12,6 +12,7 @@ import AvisoPerfilSemContas from "@/components/AvisoPerfilSemContas";
 import { usePerfilSemContas } from "@/hooks/usePerfilSemContas";
 import { apiFetch } from "@/lib/apiClient";
 import { CabecalhoDaPagina } from "@/components/CascaDaPagina";
+import TokenValidityMonitor from "@/components/TokenValidityMonitor";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import type { ChaveDeTexto } from "@/lib/i18n";
 
@@ -137,7 +138,7 @@ export default function Accounts() {
   };
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="p-4 sm:p-6 space-y-6">
       <CabecalhoDaPagina
         titulo={t("contas.titulo")}
         subtitulo={t("contas.subtitulo")}
@@ -156,6 +157,8 @@ export default function Accounts() {
           </>
         }
       />
+
+      <TokenValidityMonitor onRenewed={load} />
 
       {/* Connect platform modal */}
       <Dialog open={showConnectModal} onOpenChange={setShowConnectModal}>

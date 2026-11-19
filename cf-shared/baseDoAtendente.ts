@@ -83,7 +83,7 @@ const RECURSOS_DA_LANDING = [
 /** Onde cada tela fica no menu — para o atendente dizer "vá em X". */
 const TELAS: [Chave, string][] = [
   ["nav.painel", "/dashboard"], ["nav.criarPost", "/compose"], ["nav.agenda", "/agenda"],
-  ["nav.contentStudio", "/estudio"], ["nav.scraping", "/scraping"], ["nav.viralIntelligence", "/inteligencia-viral"],
+  ["nav.contentStudio", "/estudio"], ["nav.scraping", "/scraping"],
   ["nav.biblioteca", "/biblioteca"], ["nav.designTools", "/design-tools"], ["nav.criativos", "/criativos"],
   ["nav.videoStudio", "/video-studio"], ["nav.editorVideo", "/editor-video"], ["nav.max", "/max"],
   ["nav.automacoes", "/automations"], ["nav.comentarioDm", "/comment-automations"], ["nav.canais", "/accounts"],
@@ -124,7 +124,6 @@ export function baseDoAtendente(appUrl = ""): string {
     ...RECURSOS_DA_LANDING.map((id) => `- ${t(`lp.f.${id}` as Chave)}: ${t(`lp.f.${id}Desc` as Chave)}`),
     `- ${t("recurso.contentStudio")}: artigos otimizados para busca e para IA (SEO/AEO/GEO), reviews com link de afiliado e publicação no WordPress.`,
     `- ${t("recurso.criativos")}: gera variações de criativos (imagens de anúncio) a partir da foto do produto.`,
-    `- ${t("recurso.inteligenciaViral")}: avalia oportunidades de conteúdo e sugere roteiros.`,
     `- ${t("nav.agenda")}: planeja e agenda os posts da semana em todas as redes.`,
     `- ${t("nav.videoStudio")} → Séries com personagens: elenco com até 4 fotos por personagem, falas com sincronia labial, várias versões por cena e montagem do episódio.`,
     "",

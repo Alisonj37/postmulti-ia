@@ -1,8 +1,10 @@
 import { useState, useEffect, useMemo } from "react";
-import { Key, Eye, EyeOff, Save, Trash2, CheckCircle, Loader2, XCircle, Copy, Plug, RefreshCw, Download, Search, Bot, Sliders, Activity, HelpCircle, ChevronDown } from "lucide-react";
+import { Key, Eye, EyeOff, Save, Trash2, CheckCircle, Loader2, XCircle, Copy, Plug, RefreshCw, Download, Search, Bot, Sliders, Activity, HelpCircle, ChevronDown, DollarSign } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "sonner";
+import { PRECOS } from "../../cf-shared/custoEmDinheiro";
+import { TETO_KEY, salvarTetoGastoUsd } from "@/lib/custoControle";
 import {
   validateApiKey,
   getAllApiKeys,
@@ -376,15 +378,46 @@ export default function Settings() {
   // quando a chave foi revogada, expirou ou o cartão do provedor recusou.
   const [testando, setTestando] = useState<Record<string, boolean>>({});
   const [teste, setTeste] = useState<Record<string, { ok: boolean; texto: string }>>({});
+  const [tetoInput, setTetoInput] = useState("");
+  const [savingTeto, setSavingTeto] = useState(false);
 
   useEffect(() => {
     (async () => {
-      setSavedKeys(getAllApiKeys()); // show cached immediately
+      const cached = getAllApiKeys();
+      setSavedKeys(cached); // show cached immediately
+      setTetoInput(cached[TETO_KEY] || "");
       await syncApiKeysFromServer(); // then pull the synced keys
-      setSavedKeys(getAllApiKeys());
+      const synced = getAllApiKeys();
+      setSavedKeys(synced);
+      setTetoInput(synced[TETO_KEY] || "");
       setLoading(false);
     })();
   }, []);
+
+  const handleSaveTeto = async (valorOverride?: string) => {
+    const raw = valorOverride !== undefined ? valorOverride : tetoInput;
+    setSavingTeto(true);
+    try {
+      const saved = await salvarTetoGastoUsd(raw);
+      if (saved === null) {
+        setTetoInput("");
+        setSavedKeys((prev) => {
+          const next = { ...prev };
+          delete next[TETO_KEY];
+          return next;
+        });
+        toast.success("Teto de gasto removido (sem limite por geração).");
+      } else {
+        setTetoInput(String(saved));
+        setSavedKeys((prev) => ({ ...prev, [TETO_KEY]: String(saved) }));
+        toast.success(`Teto configurado para US$ ${saved.toFixed(2).replace(".", ",")} por geração.`);
+      }
+    } catch {
+      toast.error("Não foi possível salvar o teto de gasto.");
+    } finally {
+      setSavingTeto(false);
+    }
+  };
 
   const toggleVisibility = (id: string) =>
     setVisible((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -966,6 +999,86 @@ export default function Settings() {
               </div>
             );
           })()}
+
+          {/* Controle de Custos e Teto por Geração */}
+          <div className="rounded-xl border border-border bg-card/70 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-foreground flex items-center gap-1.5">
+                  <DollarSign className="w-4 h-4 text-primary" /> Controle de Custos — Teto por Geração (USD)
+                </h3>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Defina um valor máximo estimado em dólar por geração de vídeo ou criativo. Acima desse teto, o app exige confirmação explícita antes de cobrar na sua chave.
+                </p>
+              </div>
+              {savedKeys[TETO_KEY] && (
+                <span className="text-xs px-2.5 py-1 rounded-md border border-primary/30 bg-primary/10 text-primary font-medium">
+                  Teto ativo: US$ {Number(savedKeys[TETO_KEY]).toFixed(2).replace(".", ",")}
+                </span>
+              )}
+            </div>
+
+            <div className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
+              <div className="relative flex-1 max-w-xs">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs text-muted-foreground">US$</span>
+                <Input
+                  type="text"
+                  inputMode="decimal"
+                  value={tetoInput}
+                  onChange={(e) => setTetoInput(e.target.value)}
+                  placeholder="Ex.: 1.50 (vazio = sem teto)"
+                  className="pl-10 h-9 text-xs bg-accent/20 border-border"
+                />
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void handleSaveTeto()}
+                  disabled={savingTeto}
+                  className="h-9 gap-1.5 text-xs"
+                >
+                  {savingTeto ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                  Salvar teto
+                </Button>
+                {(["0.50", "1.00", "2.50"] as const).map((preset) => (
+                  <Button
+                    key={preset}
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={savingTeto}
+                    onClick={() => void handleSaveTeto(preset)}
+                    className="h-9 text-xs"
+                  >
+                    US$ {preset.replace(".", ",")}
+                  </Button>
+                ))}
+                {savedKeys[TETO_KEY] && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={savingTeto}
+                    onClick={() => void handleSaveTeto("")}
+                    className="h-9 text-xs text-muted-foreground"
+                  >
+                    Remover teto
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1 text-[11px] text-muted-foreground">
+              <span>Referências:</span>
+              {Object.entries(PRECOS).map(([k, info]) => (
+                <span key={k}>
+                  <strong className="text-foreground/80">{k}</strong>: US$ {info.preco.usd.toFixed(3)}/
+                  {info.unidade === "imagem" ? "img" : info.unidade === "segundoDeVideo" ? "s" : "1k chars"}
+                </span>
+              ))}
+            </div>
+          </div>
 
           {/* Barra de filtro por categoria e busca rápida */}
           <div className="rounded-xl border border-border bg-card/60 p-3.5 space-y-3">

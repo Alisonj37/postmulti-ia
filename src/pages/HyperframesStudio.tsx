@@ -86,7 +86,10 @@ import {
   removerCena,
   resumirStoryboard,
 } from "../../cf-shared/storyboard";
-import { ehApenasPiso, estimarGasto } from "../../cf-shared/custoEmDinheiro";
+import { ehApenasPiso, estimarGasto, passaDoTeto, servicoPorModelo } from "../../cf-shared/custoEmDinheiro";
+import { Checkbox } from "@/components/ui/checkbox";
+import { formatarUsd } from "@/components/AvisoDeCusto";
+import { useTetoGastoUsd } from "@/lib/custoControle";
 import PainelDeContinuidade from "@/components/PainelDeContinuidade";
 import AvisoServidorDeRender from "@/components/AvisoServidorDeRender";
 import { useIdioma } from "@/contexts/IdiomaContext";
@@ -251,6 +254,8 @@ export default function HyperframesStudio() {
   const [enviando, setEnviando] = useState(false);
   const [desligado, setDesligado] = useState<string | null>(null);
   const [painelAtivo, setPainelAtivo] = useState<"motion" | "roteiro" | "videouse">("motion");
+  const tetoUsd = useTetoGastoUsd();
+  const [autorizadoTeto, setAutorizadoTeto] = useState(false);
   const completedHandledRef = useRef<string | null>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const previewStageRef = useRef<HTMLDivElement>(null);
@@ -310,9 +315,19 @@ export default function HyperframesStudio() {
           quantidade: storyboardAGerar * Math.max(4, Math.min(12, Math.round(duracao / Math.max(1, storyboardAGerar)))),
         },
       ]),
+      videoUnico: estimarGasto([{ servico: servicoPorModelo(modeloVideo), quantidade: duracao }]),
     }),
-    [storyboardAGerar, duracao],
+    [storyboardAGerar, duracao, modeloVideo],
   );
+
+  const algumPassaDoTeto =
+    passaDoTeto(gastoDaGeracao.imagem, tetoUsd) ||
+    passaDoTeto(gastoDaGeracao.video, tetoUsd) ||
+    passaDoTeto(gastoDaGeracao.videoUnico, tetoUsd);
+
+  useEffect(() => {
+    setAutorizadoTeto(false);
+  }, [storyboardAGerar, duracao, modeloVideo, modeloImagem]);
 
   const storyboard = useMemo(
     () =>
@@ -1148,6 +1163,10 @@ export default function HyperframesStudio() {
       );
       return;
     }
+    if (passaDoTeto(gastoDaGeracao.videoUnico, tetoUsd) && !autorizadoTeto) {
+      toast.error(`Custo estimado (${formatarUsd(gastoDaGeracao.videoUnico.totalUsd)}) ultrapassa seu teto de ${formatarUsd(tetoUsd!)}. Confirme na caixa abaixo para continuar.`);
+      return;
+    }
 
     bytePlusCancelRef.current = false;
     setGerandoVideoUnico(true);
@@ -1199,12 +1218,17 @@ export default function HyperframesStudio() {
     } finally {
       setGerandoVideoUnico(false);
     }
-  }, [script, title, duracao, brand, cta, aspectRatio, modeloVideo, elenco, imageUrl, omniRefImages, t]);
+  }, [script, title, duracao, brand, cta, aspectRatio, modeloVideo, elenco, imageUrl, omniRefImages, gastoDaGeracao.videoUnico, tetoUsd, autorizadoTeto, t]);
 
   const montarCenasBytePlus = useCallback(
     async (kind: "image" | "video") => {
       if (!script.trim()) {
         toast.error(t("hf.faltaRoteiroCenas"));
+        return;
+      }
+      const gastoAlvo = kind === "image" ? gastoDaGeracao.imagem : gastoDaGeracao.video;
+      if (passaDoTeto(gastoAlvo, tetoUsd) && !autorizadoTeto) {
+        toast.error(`Custo estimado (${formatarUsd(gastoAlvo.totalUsd)}) ultrapassa seu teto de ${formatarUsd(tetoUsd!)}. Confirme abaixo antes de gerar.`);
         return;
       }
       bytePlusCancelRef.current = false;
@@ -1385,6 +1409,10 @@ export default function HyperframesStudio() {
       elenco,
       omniRefImages,
       cinema,
+      gastoDaGeracao.imagem,
+      gastoDaGeracao.video,
+      tetoUsd,
+      autorizadoTeto,
       t,
       setScenes,
       updateScene,
@@ -2159,12 +2187,39 @@ export default function HyperframesStudio() {
                   )}
                 </div>
               )}
+              {algumPassaDoTeto && tetoUsd && (
+                <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 space-y-2 text-xs text-amber-200">
+                  <p className="flex items-start gap-1.5 font-medium text-amber-300">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                      Uma ou mais opções abaixo ultrapassam o seu teto configurado ({formatarUsd(tetoUsd)}).
+                    </span>
+                  </p>
+                  <label className="flex items-center gap-2 cursor-pointer text-foreground">
+                    <Checkbox
+                      checked={autorizadoTeto}
+                      onCheckedChange={(v) => setAutorizadoTeto(Boolean(v))}
+                    />
+                    <span>Confirmo gerar mesmo acima do teto configurado</span>
+                  </label>
+                </div>
+              )}
               <div className="grid gap-2">
-                <Button variant="outline" className="w-full gap-2" onClick={() => void montarCenasBytePlus("image")} disabled={!!gerandoBytePlus || montandoCenas}>
+                <Button
+                  variant="outline"
+                  className="w-full gap-2"
+                  onClick={() => void montarCenasBytePlus("image")}
+                  disabled={!!gerandoBytePlus || montandoCenas || (passaDoTeto(gastoDaGeracao.imagem, tetoUsd) && !autorizadoTeto)}
+                >
                   {gerandoBytePlus === "image" ? <Loader2 className="w-4 h-4 animate-spin" /> : <WandSparkles className="w-4 h-4" />}
                   {gerandoBytePlus === "image" ? t("hf.gerandoImagens") : t("hf.criarImagens")}
                 </Button>
-                <Button variant="outline" className="w-full gap-2" onClick={() => void montarCenasBytePlus("video")} disabled={!!gerandoBytePlus || montandoCenas}>
+                <Button
+                  variant="outline"
+                  className="w-full gap-2"
+                  onClick={() => void montarCenasBytePlus("video")}
+                  disabled={!!gerandoBytePlus || montandoCenas || (passaDoTeto(gastoDaGeracao.video, tetoUsd) && !autorizadoTeto)}
+                >
                   {gerandoBytePlus === "video" ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />}
                   {gerandoBytePlus === "video" ? t("hf.gerandoVideos") : t("hf.criarVideos")}
                 </Button>
@@ -2177,7 +2232,7 @@ export default function HyperframesStudio() {
                   variant="outline"
                   className="w-full gap-2"
                   onClick={() => void gerarVideoUnico()}
-                  disabled={gerandoVideoUnico || !!gerandoBytePlus || montandoCenas}
+                  disabled={gerandoVideoUnico || !!gerandoBytePlus || montandoCenas || (passaDoTeto(gastoDaGeracao.videoUnico, tetoUsd) && !autorizadoTeto)}
                   title={t("hf.videoUnicoDica", { n: maximoDeSegundosPorModelo(modeloVideo) })}
                 >
                   {gerandoVideoUnico ? <Loader2 className="w-4 h-4 animate-spin" /> : <Film className="w-4 h-4" />}

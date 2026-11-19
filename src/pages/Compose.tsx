@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import { Sparkles, Send, Clock, CalendarIcon, Loader2, AlertTriangle, FileText, Link2, Wand2, X, ChevronDown, ShieldAlert, Languages, Layers } from "lucide-react";
@@ -42,7 +42,6 @@ import { firstBlocker, hasBlockers, runComposePreflight } from "../../cf-shared/
 import ImageGeneratorPanel from "@/components/ImageGeneratorPanel";
 import CarouselBuilder, { type CarouselSlide } from "@/components/CarouselBuilder";
 import KieAiComposeSection from "@/components/KieAiComposeSection";
-import ManualProfileShare from "@/components/ManualProfileShare";
 import PlatformPicker from "@/components/PlatformPicker";
 import DirectAccountSelector from "@/components/DirectAccountSelector";
 import {
@@ -216,31 +215,6 @@ export default function Compose() {
       .map((p) => [p, p === "instagram" ? "ig-carousel" : "fb-carousel"])),
   } : basePostTypes;
   const isCarousel = carouselMode || isCarouselPost(postTypes);
-  // Mídia para o compartilhamento manual no perfil pessoal: as imagens
-  // hospedadas e as do carrossel, mais o arquivo local ORIGINAL quando
-  // houver. NUNCA um link blob: o vídeo do aparelho chega ao `images`
-  // como blob de prévia, que morre (revogado / aba nova) e abria a página
-  // "Não foi possível acessar seu arquivo". Por isso os blobs são
-  // filtrados aqui e o File é passado direto — baixar e compartilhar
-  // usam o File, não o link.
-  const manualMedia = useMemo(() => {
-    const seen = new Set<string>();
-    const out: { url: string; type: "image" | "video"; file?: File }[] = [];
-    const push = (url: string) => {
-      if (!url || url.startsWith("blob:") || seen.has(url)) return;
-      seen.add(url);
-      out.push({ url, type: looksLikeVideoUrl(url) ? "video" : "image" });
-    };
-    (isCarousel ? carouselImageUrls : images).forEach(push);
-    if (imageFile && !isCarousel) {
-      out.push({
-        url: imageFile.name,
-        type: imageFile.type.startsWith("video") ? "video" : "image",
-        file: imageFile,
-      });
-    }
-    return out;
-  }, [images, carouselImageUrls, imageFile, isCarousel]);
 
   const selectCreationMode = (carousel: boolean) => {
     setCarouselMode(carousel);
@@ -825,7 +799,7 @@ export default function Compose() {
   };
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="p-4 sm:p-6 space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-foreground">{t("compose.titulo")}</h1>
         <p className="text-muted-foreground text-sm">{t("compose.subtitulo")}</p>
@@ -1365,15 +1339,15 @@ export default function Compose() {
               Um toast some em segundos e não cabe quatro redes; aqui fica na
               tela, e a falha aparece com o motivo ao lado do nome da conta. */}
           {directResults && directResults.length > 0 && (
-            <div className="glass rounded-xl p-5 space-y-2">
+            <div className="glass rounded-xl p-4 sm:p-5 space-y-2">
               <h3 className="text-sm font-semibold text-foreground">{t("compose.resultadoPorConta")}</h3>
               {directResults.map((r, i) => (
-                <div key={i} className="flex items-start gap-2 text-xs">
+                <div key={i} className="flex flex-wrap items-start gap-2 text-xs">
                   <span className={cn("shrink-0 mt-0.5", r.ok ? "text-green-400" : "text-red-400")}>
                     {r.ok ? "✓" : "✕"}
                   </span>
-                  <span className="text-foreground">{r.label}</span>
-                  <span className={cn("ml-auto text-right", r.ok ? "text-muted-foreground" : "text-red-300")}>
+                  <span className="text-foreground font-medium">{r.label}</span>
+                  <span className={cn("ml-auto text-right break-words", r.ok ? "text-muted-foreground" : "text-red-300")}>
                     {r.detail}
                   </span>
                 </div>
@@ -1406,7 +1380,7 @@ export default function Compose() {
           )}
 
           {/* Ações */}
-          <div className="flex gap-3">
+          <div className="flex flex-col sm:flex-row gap-3">
             <Button
               onClick={() => handlePublish(false)}
               disabled={publishing || hasBlockers(preflightNow)}
@@ -1437,15 +1411,6 @@ export default function Compose() {
               {publishing && publishStatus ? publishStatus : t("compose.agendar")}
             </Button>
           </div>
-
-          {/* Perfil pessoal (manual): o mesmo card do Publicar Direto, aqui
-              na tela Criar Post, onde o post de fato é criado — e não só
-              escondido numa tela secundária. */}
-          <ManualProfileShare
-            message={content}
-            media={manualMedia}
-            scheduledAt={scheduleDate ? scheduleDate.toISOString() : undefined}
-          />
         </div>
 
         <div className="space-y-4">

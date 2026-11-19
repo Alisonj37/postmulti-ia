@@ -38,6 +38,12 @@ export interface AccountCheck {
   scopeError?: string;
   /** Tarefas que o token pode executar na Página (CREATE_CONTENT, ANALYZE…). */
   tasks?: string[];
+  /** Data ISO de expiração retornada por /debug_token, quando o token expira. */
+  tokenExpiresAt?: string | null;
+  /** Data ISO de expiração de acesso a dados (90 dias Meta), quando retornada. */
+  dataAccessExpiresAt?: string | null;
+  /** Verdadeiro quando o /debug_token informa expires_at === 0 (ex.: Usuário do Sistema). */
+  neverExpires?: boolean;
 }
 
 export type GraphFetch = (url: string) => Promise<{ ok: boolean; status: number; json: Record<string, unknown> }>;
@@ -99,9 +105,26 @@ export async function checkMetaAccount(
     url.searchParams.set("input_token", fbToken);
     url.searchParams.set("access_token", fbToken);
     const r = await fetcher(url.toString());
-    const data = (r.json.data || {}) as { scopes?: string[] };
+    const data = (r.json.data || {}) as {
+      scopes?: string[];
+      expires_at?: number;
+      data_access_expires_at?: number;
+      is_valid?: boolean;
+    };
     if (r.ok && Array.isArray(data.scopes)) out.scopes = data.scopes;
-    else out.scopeError = errorOf(r.json);
+    else if (!r.ok || r.json.error) out.scopeError = errorOf(r.json);
+    if (r.ok && typeof data.expires_at === "number") {
+      if (data.expires_at === 0) {
+        out.neverExpires = true;
+        out.tokenExpiresAt = null;
+      } else if (data.expires_at > 0) {
+        out.neverExpires = false;
+        out.tokenExpiresAt = new Date(data.expires_at * 1000).toISOString();
+      }
+    }
+    if (r.ok && typeof data.data_access_expires_at === "number" && data.data_access_expires_at > 0) {
+      out.dataAccessExpiresAt = new Date(data.data_access_expires_at * 1000).toISOString();
+    }
   } catch {
     out.scopeError = "não foi possível ler os escopos deste token";
   }
