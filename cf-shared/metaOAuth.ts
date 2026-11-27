@@ -31,12 +31,12 @@ export const META_OAUTH_SCOPES = [
   "instagram_content_publish",
   "instagram_manage_insights",
   "business_management",
-  // As três do "comentário vira DM". Sem elas o login entregava um token que
-  // não lia comentário, não mandava DM e não inscrevia a Página no webhook —
-  // a automação era configurável na tela e muda na prática.
-  "instagram_manage_comments",
-  "instagram_manage_messages",
-  "pages_manage_metadata",
+  // NÃO pedir instagram_manage_comments, instagram_manage_messages nem
+  // pages_manage_metadata: a Meta não reconhece essas permissões e o login
+  // inteiro é bloqueado com "Invalid Scopes" — o botão "Conectar com
+  // Facebook" parou de funcionar em 27/11/2026 por causa delas. Sem elas o
+  // token não lê comentário, não manda DM e não inscreve a Página no webhook,
+  // mas pedir é pior: nada é autorizado.
 ] as const;
 
 export interface AuthorizeParams {

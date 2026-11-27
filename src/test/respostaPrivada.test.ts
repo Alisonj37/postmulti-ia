@@ -65,11 +65,15 @@ describe("inscrição da Página no webhook", () => {
   });
 });
 
-describe("o login da Meta pede o que a automação precisa", () => {
+describe("o login da Meta não pede permissões que a Meta não reconhece", () => {
+  // instagram_manage_comments, instagram_manage_messages e pages_manage_metadata
+  // não existem na Meta: pedir qualquer uma delas faz o login inteiro ser
+  // bloqueado com "Invalid Scopes" — o botão "Conectar com Facebook" parou
+  // de funcionar em 27/11/2026 por causa delas.
   it.each(["instagram_manage_comments", "instagram_manage_messages", "pages_manage_metadata"])(
     "%s",
     (escopo) => {
-      expect(META_OAUTH_SCOPES as readonly string[]).toContain(escopo);
+      expect(META_OAUTH_SCOPES as readonly string[]).not.toContain(escopo);
     },
   );
 });
