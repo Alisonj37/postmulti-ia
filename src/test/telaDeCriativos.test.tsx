@@ -17,7 +17,7 @@ vi.mock("@/services/criativosService", () => ({
 }));
 
 let chaves: Record<string, boolean> = {};
-vi.mock("@/services/apiKeyService", () => ({ hasApiKey: async (n: string) => !!chaves[n] }));
+vi.mock("@/services/apiKeyService", () => ({ hasApiKey: async (n: string) => !!chaves[n], getApiKey: async () => null }));
 vi.mock("@/components/ModelSelector", () => ({ default: () => null }));
 const toastError = vi.fn();
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: (...a: unknown[]) => toastError(...a), warning: vi.fn() } }));
