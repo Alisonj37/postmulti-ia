@@ -17,6 +17,7 @@ import SocialCardDialog from "@/components/SocialCardDialog";
 import { rememberMedia } from "@/services/mediaLibraryService";
 import { looksLikeVideoUrl } from "../../cf-shared/postTypeInference";
 import { getActiveGeminiSlot } from "@/services/aiService";
+import { resolveFileMime } from "@/lib/tipoDeMidia";
 
 const QUANTITY_OPTIONS = [1, 2, 3, 4, 5, 6, 8, 10];
 
@@ -214,12 +215,18 @@ export default function ImageGeneratorPanel({
     if (!files || files.length === 0) return;
 
     const fileArray = Array.from(files).slice(0, 10);
-    const firstIsVideo = fileArray[0]?.type.startsWith("video/");
+    const firstRaw = fileArray[0];
+    const firstMime = firstRaw ? await resolveFileMime(firstRaw) : "";
+    const firstIsVideo = firstMime.startsWith("video/");
 
-    if (fileArray.length === 1 && firstIsVideo) {
-      // A single video: keep the raw File (uploaded directly at publish
-      // time) and preview it locally — a post has only one video.
-      const file = fileArray[0];
+    if (fileArray.length === 1 && firstIsVideo && firstRaw) {
+      // A single video: keep the raw File (normalizado com o MIME real quando o
+      // tablet entrega `file.type` vazio) and preview it locally — a post has only one video.
+      const safeName = (firstRaw.name || "").trim() || "video.mp4";
+      const file =
+        firstMime && firstRaw.type !== firstMime
+          ? new File([firstRaw], safeName, { type: firstMime, lastModified: firstRaw.lastModified })
+          : firstRaw;
       onImageFileChange(file);
       // ENDEREÇO LOCAL, NÃO BASE64. Ler o vídeo inteiro com readAsDataURL
       // transformava 50 MB de vídeo em ~67 MB de texto na memória do celular,

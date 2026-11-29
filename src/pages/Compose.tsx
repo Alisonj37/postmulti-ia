@@ -38,6 +38,7 @@ import AccountSelector from "@/components/AccountSelector";
 import PostTypeSelector, { hasVideoRequirement, hasStoryType, getCharLimit, postTypeKey, platformLabel, hasPostTypes } from "@/components/PostTypeSelector";
 import { applyInference, detectMediaKind, inferPostTypes, looksLikeVideoUrl } from "../../cf-shared/postTypeInference";
 import { precisaHospedar } from "@/lib/hospedagemDaMidia";
+import { isVideoFile } from "@/lib/tipoDeMidia";
 import { firstBlocker, hasBlockers, runComposePreflight } from "../../cf-shared/composePreflight";
 import ImageGeneratorPanel from "@/components/ImageGeneratorPanel";
 import CarouselBuilder, { type CarouselSlide } from "@/components/CarouselBuilder";
@@ -97,8 +98,50 @@ export default function Compose() {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [carouselSlides, setCarouselSlides] = useState<CarouselSlide[]>([]);
   const [carouselImageUrls, setCarouselImageUrls] = useState<string[]>([]);
+  const defaultScheduleTime = () => {
+    const dt = new Date(Date.now() + 60 * 60 * 1000);
+    const mins = Math.ceil(dt.getMinutes() / 15) * 15;
+    if (mins === 60) {
+      dt.setHours(dt.getHours() + 1, 0, 0, 0);
+    } else {
+      dt.setMinutes(mins, 0, 0);
+    }
+    return `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`;
+  };
+
   const [scheduleDate, setScheduleDate] = useState<Date>();
-  const [scheduleTime, setScheduleTime] = useState("12:00");
+  const [scheduleTime, setScheduleTime] = useState(defaultScheduleTime);
+  const [calendarOpen, setCalendarOpen] = useState(false);
+
+  const handleSelectScheduleDate = (date: Date | undefined) => {
+    setScheduleDate(date);
+    setCalendarOpen(false);
+    if (date) {
+      const [h, m] = scheduleTime.split(":").map(Number);
+      const candidate = new Date(date);
+      candidate.setHours(Number.isFinite(h) ? h : 12, Number.isFinite(m) ? m : 0, 0, 0);
+      if (candidate.getTime() <= Date.now()) {
+        setScheduleTime(defaultScheduleTime());
+      }
+    }
+  };
+
+  const applyQuickSchedule = (preset: "1h" | "tomorrow9" | "tomorrow18") => {
+    const dt = new Date();
+    if (preset === "1h") {
+      dt.setTime(dt.getTime() + 60 * 60 * 1000);
+      const mins = Math.ceil(dt.getMinutes() / 5) * 5;
+      if (mins === 60) dt.setHours(dt.getHours() + 1, 0, 0, 0);
+      else dt.setMinutes(mins, 0, 0);
+    } else {
+      dt.setDate(dt.getDate() + 1);
+      dt.setHours(preset === "tomorrow9" ? 9 : 18, 0, 0, 0);
+    }
+    setScheduleDate(new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()));
+    setScheduleTime(`${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`);
+    setCalendarOpen(false);
+  };
+
   const [accounts, setAccounts] = useState<ZernioAccount[]>([]);
   const [hashtags, setHashtags] = useState<string[]>([]);
   const [loadingHashtags, setLoadingHashtags] = useState(false);
@@ -122,9 +165,10 @@ export default function Compose() {
   useEffect(() => {
     const state = location.state as { scrapedContent?: string; scrapedImages?: string[] } | null;
     const scraped = state?.scrapedContent;
-    if (scraped) {
-      setContent(scraped);
-      if (state?.scrapedImages?.length) setImages(state.scrapedImages);
+    const scrapedImages = state?.scrapedImages;
+    if (scraped || (scrapedImages && scrapedImages.length > 0)) {
+      if (scraped?.trim()) setContent(scraped);
+      if (scrapedImages?.length) setImages(scrapedImages);
       window.history.replaceState({}, "");
       toast.info(t("compose.toast.importado"));
     }
@@ -237,7 +281,7 @@ export default function Compose() {
 
   // O que está anexado, seja arquivo do dispositivo ou mídia já hospedada
   // (upload anterior, geração por IA, scraping) — o formato sai daqui.
-  const mediaKind = detectMediaKind({ fileType: imageFile?.type, urls: images });
+  const mediaKind = detectMediaKind({ fileType: imageFile?.type, fileName: imageFile?.name, urls: images });
   const mediaIsVideo = mediaKind === "video";
 
   // Duração só para separar Shorts de vídeo longo no YouTube.
@@ -279,7 +323,7 @@ export default function Compose() {
       selectedAccountIds.length === 0 &&
       directSelected.length > 0 &&
       directSelected.every((k) => k.startsWith("youtube:"));
-    if (soYouTubeDireto && imageFile.type.startsWith("video/")) return;
+    if (soYouTubeDireto && isVideoFile(imageFile)) return;
 
     uploadMedia(imageFile).catch(() => {
       // Falha silenciosa no pré-envio; handlePublish tentará novamente e mostrará o erro se necessário.
@@ -604,7 +648,7 @@ export default function Compose() {
 
       let sharedType: "image" | "video" | undefined =
         mediaIsVideo ||
-        (sharedFile && sharedFile.type.startsWith("video/")) ||
+        (sharedFile && isVideoFile(sharedFile)) ||
         looksLikeVideoUrl(sharedUrl)
           ? "video"
           : sharedUrl || sharedFile
@@ -613,7 +657,7 @@ export default function Compose() {
 
       // O arquivo local vira URL quando há lote Zernio ou destino direto
       // (exceto quando o único destino é YouTube direto com vídeo local).
-      const videoLocal = sharedFile && sharedFile.type.startsWith("video/") ? sharedFile : null;
+      const videoLocal = sharedFile && isVideoFile(sharedFile) ? sharedFile : null;
       const temYouTubeDireto = directSelected.some((k) => k.startsWith("youtube:"));
       const precisaDeLink =
         !sharedUrl &&
@@ -636,7 +680,7 @@ export default function Compose() {
           sharedUrl = await uploadMedia(sharedFile, (fracao) =>
             setPublishStatus(`${t("compose.status.enviandoMidia")} ${Math.round(fracao * 100)}%`),
           );
-          sharedType = sharedFile.type.startsWith("video/") ? "video" : "image";
+          sharedType = isVideoFile(sharedFile) || looksLikeVideoUrl(sharedUrl) ? "video" : "image";
           sharedFile = null;
         } catch (e) {
           // Sem link, as outras redes não recebem o vídeo — mas o YouTube, que
@@ -769,17 +813,18 @@ export default function Compose() {
         setImageFile(null);
         setHashtags([]);
         setDirectSelected([]);
+        if (schedule) setScheduleDate(undefined);
         return;
       }
 
       if (isCarousel) {
-        toast.success(t("compose.toast.carrosselOk"));
+        toast.success(schedule ? t("compose.toast.postAgendado") : t("compose.toast.carrosselOk"));
         setCarouselSlides([]);
         setCarouselImageUrls([]);
         setCarouselOpened(false);
         selectCreationMode(false);
       } else if (isStory) {
-        toast.success(t("compose.toast.storyOk"));
+        toast.success(schedule ? t("compose.toast.postAgendado") : t("compose.toast.storyOk"));
       } else {
         toast.success(schedule ? t("compose.toast.postAgendado") : t("compose.toast.postPublicado"));
       }
@@ -787,6 +832,7 @@ export default function Compose() {
       setImages([]);
       setImageFile(null);
       setHashtags([]);
+      if (schedule) setScheduleDate(undefined);
       clearVariants();
     } catch (err) {
       const msg = err instanceof Error ? err.message : t("comum.erroDesconhecido");
@@ -983,14 +1029,14 @@ export default function Compose() {
             </div>
 
             {/* Model selector + quick generate button */}
-            <div className="flex gap-2 mb-3">
-              <div className="flex-1">
+            <div className="flex flex-col sm:flex-row gap-2 mb-3">
+              <div className="flex-1 min-w-0">
                 <ModelSelector value={modelId} onChange={setModelId} />
               </div>
               <Button
                 onClick={handleAiGenerate}
                 disabled={generating || generatingArticle || translating}
-                className="bg-primary text-primary-foreground hover:bg-primary/90 shrink-0"
+                className="bg-primary text-primary-foreground hover:bg-primary/90 shrink-0 min-h-[42px]"
               >
                 <Sparkles className="w-4 h-4 mr-1" />
                 {generating
@@ -1000,19 +1046,19 @@ export default function Compose() {
             </div>
 
             {/* Full article/post generation from a keyword or title (SEO/GEO) */}
-            <div className="flex gap-2 mb-3">
+            <div className="flex flex-col sm:flex-row gap-2 mb-3">
               <Input
                 value={keyword}
                 onChange={(e) => setKeyword(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && handleGenerateArticle()}
                 placeholder={t("compose.palavraChave.placeholder")}
-                className="flex-1 bg-accent/30 border-border text-sm"
+                className="flex-1 bg-accent/30 border-border text-sm min-h-[42px]"
               />
               <Button
                 onClick={handleGenerateArticle}
                 disabled={generating || generatingArticle || !keyword.trim()}
                 variant="outline"
-                className="border-primary/40 text-primary hover:bg-primary/10 shrink-0 gap-1.5"
+                className="border-primary/40 text-primary hover:bg-primary/10 shrink-0 gap-1.5 min-h-[42px]"
               >
                 {generatingArticle ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileText className="w-4 h-4" />}
                 {generatingArticle ? t("compose.gerandoArtigo") : t("compose.gerarArtigo")}
@@ -1281,19 +1327,32 @@ export default function Compose() {
             </div>
           )}
 
-          <div className="glass rounded-xl p-5">
-            <h2 className="font-semibold text-foreground mb-3">{t("compose.agendamento")}</h2>
-            <div className="flex flex-wrap gap-3">
-              <Popover>
+          <div className="glass rounded-xl p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <h2 className="font-semibold text-foreground">{t("compose.agendamento")}</h2>
+              {scheduleDate && (
+                <button
+                  type="button"
+                  onClick={() => setScheduleDate(undefined)}
+                  className="text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  {idioma === "en" ? "Clear schedule" : "Limpar agendamento"}
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
                 <PopoverTrigger asChild>
                   <Button
+                    type="button"
                     variant="outline"
                     className={cn(
-                      "w-[200px] justify-start text-left font-normal",
+                      "min-h-[44px] w-full sm:w-[210px] justify-start text-left font-normal",
                       !scheduleDate && "text-muted-foreground"
                     )}
                   >
-                    <CalendarIcon className="w-4 h-4 mr-2" />
+                    <CalendarIcon className="w-4 h-4 mr-2 shrink-0" />
                     {scheduleDate ? format(scheduleDate, idioma === "en" ? "MM/dd/yyyy" : "dd/MM/yyyy") : t("compose.selecionarData")}
                   </Button>
                 </PopoverTrigger>
@@ -1301,7 +1360,7 @@ export default function Compose() {
                   <Calendar
                     mode="single"
                     selected={scheduleDate}
-                    onSelect={setScheduleDate}
+                    onSelect={handleSelectScheduleDate}
                     initialFocus
                     className="p-3 pointer-events-auto"
                   />
@@ -1311,9 +1370,40 @@ export default function Compose() {
                 type="time"
                 value={scheduleTime}
                 onChange={(e) => setScheduleTime(e.target.value)}
-                className="w-[140px] bg-accent/30 border-border"
+                className="min-h-[44px] w-full sm:w-[150px] bg-accent/30 border-border"
               />
             </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => applyQuickSchedule("1h")}
+                className="px-3 py-1.5 min-h-[36px] rounded-lg border border-border bg-accent/20 text-xs text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors"
+              >
+                {idioma === "en" ? "In 1 hour" : "Daqui a 1 hora"}
+              </button>
+              <button
+                type="button"
+                onClick={() => applyQuickSchedule("tomorrow9")}
+                className="px-3 py-1.5 min-h-[36px] rounded-lg border border-border bg-accent/20 text-xs text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors"
+              >
+                {idioma === "en" ? "Tomorrow 09:00" : "Amanhã 09:00"}
+              </button>
+              <button
+                type="button"
+                onClick={() => applyQuickSchedule("tomorrow18")}
+                className="px-3 py-1.5 min-h-[36px] rounded-lg border border-border bg-accent/20 text-xs text-muted-foreground hover:text-foreground hover:border-primary/50 transition-colors"
+              >
+                {idioma === "en" ? "Tomorrow 18:00" : "Amanhã 18:00"}
+              </button>
+            </div>
+            {scheduleDate && (
+              <p className="text-xs text-primary flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 shrink-0" />
+                {idioma === "en"
+                  ? `Scheduled mode active for ${format(scheduleDate, "MM/dd/yyyy")} at ${scheduleTime}. All selected channels will be scheduled (nothing publishes immediately).`
+                  : `Modo agendamento ativo para ${format(scheduleDate, "dd/MM/yyyy")} às ${scheduleTime}. Todos os canais marcados serão agendados (nada publica na hora).`}
+              </p>
+            )}
           </div>
 
           {/* Carousel progress */}
@@ -1379,37 +1469,74 @@ export default function Compose() {
             </div>
           )}
 
-          {/* Ações */}
+          {/* Ações — quando uma data de agendamento está selecionada, o botão
+              principal vira AGENDAR para evitar publicar na hora por engano. */}
           <div className="flex flex-col sm:flex-row gap-3">
-            <Button
-              onClick={() => handlePublish(false)}
-              disabled={publishing || hasBlockers(preflightNow)}
-              title={firstBlocker(preflightNow) ?? undefined}
-              className="bg-primary text-primary-foreground hover:bg-primary/90 flex-1"
-            >
-              {publishing ? (
-                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-              ) : (
-                <Send className="w-4 h-4 mr-2" />
-              )}
-              {publishing && publishStatus ? publishStatus : t("compose.publicarAgora")}
-            </Button>
-            <Button
-              onClick={() => handlePublish(true)}
-              // Sem data escolhida o botão continua clicável: um botão morto
-              // sem explicação ao lado de um campo vazio não ensina nada. O
-              // clique diz o que falta, e o campo está logo acima.
-              disabled={publishing || hasBlockers(scheduleDate ? preflightSchedule : preflightNow)}
-              title={firstBlocker(preflightSchedule) ?? undefined}
-              className="bg-secondary text-secondary-foreground hover:bg-secondary/90 flex-1"
-            >
-              {publishing ? (
-                <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-              ) : (
-                <Clock className="w-4 h-4 mr-2" />
-              )}
-              {publishing && publishStatus ? publishStatus : t("compose.agendar")}
-            </Button>
+            {scheduleDate ? (
+              <>
+                <Button
+                  onClick={() => handlePublish(true)}
+                  disabled={publishing || hasBlockers(preflightSchedule)}
+                  title={firstBlocker(preflightSchedule) ?? undefined}
+                  className="bg-primary text-primary-foreground hover:bg-primary/90 flex-1 min-h-[46px]"
+                >
+                  {publishing ? (
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  ) : (
+                    <Clock className="w-4 h-4 mr-2" />
+                  )}
+                  {publishing && publishStatus
+                    ? publishStatus
+                    : `${t("compose.agendar")} (${format(scheduleDate, idioma === "en" ? "MM/dd" : "dd/MM")} · ${scheduleTime})`}
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => handlePublish(false)}
+                  disabled={publishing || hasBlockers(preflightNow)}
+                  title={firstBlocker(preflightNow) ?? undefined}
+                  className="min-h-[46px] sm:w-auto"
+                >
+                  {publishing ? (
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  ) : (
+                    <Send className="w-4 h-4 mr-2" />
+                  )}
+                  {t("compose.publicarAgora")}
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  onClick={() => handlePublish(false)}
+                  disabled={publishing || hasBlockers(preflightNow)}
+                  title={firstBlocker(preflightNow) ?? undefined}
+                  className="bg-primary text-primary-foreground hover:bg-primary/90 flex-1 min-h-[46px]"
+                >
+                  {publishing ? (
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  ) : (
+                    <Send className="w-4 h-4 mr-2" />
+                  )}
+                  {publishing && publishStatus ? publishStatus : t("compose.publicarAgora")}
+                </Button>
+                <Button
+                  onClick={() => handlePublish(true)}
+                  // Sem data escolhida o botão continua clicável: um botão morto
+                  // sem explicação ao lado de um campo vazio não ensina nada. O
+                  // clique diz o que falta, e o campo está logo acima.
+                  disabled={publishing || hasBlockers(preflightNow)}
+                  title={firstBlocker(preflightSchedule) ?? undefined}
+                  className="bg-secondary text-secondary-foreground hover:bg-secondary/90 flex-1 min-h-[46px]"
+                >
+                  {publishing ? (
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                  ) : (
+                    <Clock className="w-4 h-4 mr-2" />
+                  )}
+                  {publishing && publishStatus ? publishStatus : t("compose.agendar")}
+                </Button>
+              </>
+            )}
           </div>
         </div>
 

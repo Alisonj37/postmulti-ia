@@ -25,7 +25,7 @@ interface Props {
 }
 
 const pill = (ativo: boolean) =>
-  `px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+  `px-3 py-2 min-h-[38px] rounded-lg text-xs font-medium border transition-colors ${
     ativo
       ? "bg-primary text-primary-foreground border-primary"
       : "bg-muted/40 text-muted-foreground border-border hover:bg-muted"
@@ -46,13 +46,13 @@ export default function DirectAccountSelector({
     onSelectedChange(marcado(k) ? selected.filter((x) => x !== k) : [...selected, k]);
 
   const alternarAlvo = (id: string, alvo: MetaTarget) => {
-    const atuais = metaTargets[id] || ["facebook"];
+    const chave: DirectKey = `meta:${id}`;
+    const atuais = marcado(chave) ? (metaTargets[id] || ["facebook"]) : [];
     const novos = atuais.includes(alvo) ? atuais.filter((t) => t !== alvo) : [...atuais, alvo];
     onMetaTargetsChange({ ...metaTargets, [id]: novos });
 
     // Desmarcar as duas redes é o mesmo que não querer a conta — deixá-la
     // marcada sem destino nenhum publicaria em lugar nenhum e daria erro.
-    const chave: DirectKey = `meta:${id}`;
     if (novos.length === 0) onSelectedChange(selected.filter((x) => x !== chave));
     else if (!marcado(chave)) onSelectedChange([...selected, chave]);
   };
@@ -82,7 +82,8 @@ export default function DirectAccountSelector({
           <p className="text-xs font-medium text-muted-foreground mb-2">Meta</p>
           <div className="space-y-2">
             {accounts.meta.map((acc) => {
-              const alvos = metaTargets[acc.id] || ["facebook"];
+              const contaMarcada = marcado(`meta:${acc.id}`);
+              const alvos = contaMarcada ? (metaTargets[acc.id] || ["facebook"]) : [];
               const val = evaluateTokenValidity({
                 platform: "meta",
                 obtainedAt: acc.obtainedAt,

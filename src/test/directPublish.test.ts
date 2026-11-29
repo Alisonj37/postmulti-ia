@@ -3,10 +3,18 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 const publishToMeta = vi.fn();
 const publishToYouTube = vi.fn();
 const publishToLinkedIn = vi.fn();
+const scheduleDirectPost = vi.fn();
 
 vi.mock("@/services/metaService", () => ({ publishToMeta: (...a: unknown[]) => publishToMeta(...a) }));
 vi.mock("@/services/youtubeService", () => ({ publishToYouTube: (...a: unknown[]) => publishToYouTube(...a) }));
 vi.mock("@/services/linkedinService", () => ({ publishToLinkedIn: (...a: unknown[]) => publishToLinkedIn(...a) }));
+vi.mock("@/services/scheduledPostsService", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/services/scheduledPostsService")>();
+  return {
+    ...actual,
+    scheduleDirectPost: (...a: unknown[]) => scheduleDirectPost(...a),
+  };
+});
 
 const { publishToDirectTargets } = await import("../services/directPublish");
 type Input = Parameters<typeof publishToDirectTargets>[0];
@@ -34,6 +42,7 @@ beforeEach(() => {
   publishToMeta.mockResolvedValue({ results: { facebook: {}, instagram: {} } });
   publishToYouTube.mockResolvedValue({ ok: true });
   publishToLinkedIn.mockResolvedValue({ ok: true });
+  scheduleDirectPost.mockResolvedValue({ ok: true, item: { id: "sched-1" } });
 });
 
 describe("publishToDirectTargets", () => {
@@ -68,6 +77,71 @@ describe("publishToDirectTargets", () => {
     });
     expect(r.every((row) => row.ok)).toBe(true);
     expect(r.map((row) => row.detail)).toEqual(["Agendado", "Agendado"]);
+  });
+
+  it("ao agendar em vários canais (Facebook + Instagram + LinkedIn + YouTube), NUNCA publica LinkedIn ou Instagram na hora", async () => {
+    const futureIso = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+    const r = await rodar({
+      selected: ["meta:m1", "linkedin:l1", "youtube:y1"],
+      metaTargets: { m1: ["facebook", "instagram"] },
+      scheduledAt: futureIso,
+    });
+
+    expect(r).toHaveLength(4);
+    expect(r.every((row) => row.ok && row.detail === "Agendado")).toBe(true);
+
+    // Facebook (Feed/Video >10min) vai no agendamento nativo da Meta; Instagram vai para a fila agendada.
+    expect(publishToMeta).toHaveBeenCalledTimes(1);
+    expect(publishToMeta.mock.calls[0][0].targets).toEqual(["facebook"]);
+    expect(publishToMeta.mock.calls[0][0].scheduledAt).toBe(futureIso);
+
+    // LinkedIn NUNCA chama publishToLinkedIn quando scheduledAt está preenchido.
+    expect(publishToLinkedIn).not.toHaveBeenCalled();
+
+    // Fila agendada recebeu Instagram e LinkedIn.
+    expect(scheduleDirectPost).toHaveBeenCalledTimes(2);
+    expect(scheduleDirectPost).toHaveBeenCalledWith(
+      expect.objectContaining({ platform: "meta", accountId: "m1", targets: ["instagram"], scheduledAt: futureIso }),
+    );
+    expect(scheduleDirectPost).toHaveBeenCalledWith(
+      expect.objectContaining({ platform: "linkedin", accountId: "l1", scheduledAt: futureIso }),
+    );
+  });
+
+  it("agendar Story na Meta manda Facebook e Instagram para a fila agendada (sem publicar na hora)", async () => {
+    const futureIso = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
+    const r = await rodar({
+      selected: ["meta:m1"],
+      metaTargets: { m1: ["facebook", "instagram"] },
+      postFormat: "story",
+      scheduledAt: futureIso,
+    });
+
+    expect(r).toHaveLength(2);
+    expect(r.every((row) => row.ok && row.detail === "Agendado")).toBe(true);
+    expect(publishToMeta).not.toHaveBeenCalled();
+    expect(scheduleDirectPost).toHaveBeenCalledWith(
+      expect.objectContaining({
+        platform: "meta",
+        accountId: "m1",
+        targets: ["facebook", "instagram"],
+        postType: "story",
+        scheduledAt: futureIso,
+      }),
+    );
+  });
+
+  it("data de agendamento inválida falha com clareza e não publica nada imediatamente", async () => {
+    const r = await rodar({
+      selected: ["meta:m1", "youtube:y1", "linkedin:l1"],
+      scheduledAt: "data-invalida",
+    });
+    expect(r).toHaveLength(1);
+    expect(r[0].ok).toBe(false);
+    expect(publishToMeta).not.toHaveBeenCalled();
+    expect(publishToYouTube).not.toHaveBeenCalled();
+    expect(publishToLinkedIn).not.toHaveBeenCalled();
+    expect(scheduleDirectPost).not.toHaveBeenCalled();
   });
 
   it("a linha que falhou carrega o motivo, não só um X", async () => {

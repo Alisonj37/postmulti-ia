@@ -41,12 +41,28 @@
   --shadow-glow: 0 0 20px rgba(0,200,255,0.3), 0 4px 15px rgba(0,200,255,0.15);
 }
 
+html, body {
+  overflow-x: clip;
+}
+
 body {
   background: var(--bg-base);
   color: var(--text-primary);
   font-family: var(--font-body);
   font-size: 14px;
   line-height: 1.6;
+}
+
+button, a, [role="button"] {
+  touch-action: manipulation;
+}
+
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
 }
 
 h1, h2, h3, h4 { font-family: var(--font-display); }

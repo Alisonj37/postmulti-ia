@@ -143,6 +143,15 @@ describe("envio de vídeo em partes", () => {
     expect((await pedir({ action: "start", contentType: "video/mp4" })).status).toBe(401);
   });
 
+  it("aceita vídeo da galeria de tablet que chega com file.type vazio", async () => {
+    const bucket = bucketFalso();
+    ligar(bucket);
+    const header = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x00, 0x00]);
+    const tabletVideo = new File([header], "1000045123", { type: "" });
+    const url = await enviarEmPartes(tabletVideo, { esperar: semEsperar });
+    expect(url).toMatch(/^https:\/\/app\.exemplo\/media\/\d{4}-\d{2}-\d{2}\/[a-z0-9]+\.mp4$/);
+  });
+
   it("não aceita chave inventada (só as geradas pelo servidor)", async () => {
     const bucket = bucketFalso();
     const res = await onRequest({

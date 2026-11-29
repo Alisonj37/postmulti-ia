@@ -179,12 +179,24 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
 
     // A cópia acontece antes de gravar o registro para o item já nascer com o
     // endereço definitivo — senão a galeria mostraria o link de origem até
-    // alguém mandar copiar depois.
+    // alguém mandar copiar depois. Se o arquivo JÁ foi enviado ao nosso próprio
+    // bucket (/media/<chave> via /api/media-upload), apenas apontamos para ele
+    // sem baixar tudo de novo para a RAM do Worker (o que estourava em vídeos).
     if (bucket) {
+      const ownMediaPrefix = `${origin.replace(/\/$/, "")}/media/`;
       const known = new Set(current.map((i) => i.url));
       let budget = MAX_COPIES_PER_REQUEST;
       for (const input of incoming) {
-        if (budget <= 0 || known.has(input.url)) continue;
+        if (known.has(input.url)) continue;
+        if (input.url.startsWith(ownMediaPrefix)) {
+          const ownKey = input.url.slice(ownMediaPrefix.length).split(/[?#]/)[0];
+          if (ownKey) {
+            input.storedKey = ownKey;
+            input.storedUrl = input.url.split("#")[0];
+            continue;
+          }
+        }
+        if (budget <= 0) continue;
         budget--;
         try {
           const r = await copyToBucket(bucket, input.url, origin);

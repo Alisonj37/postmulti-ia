@@ -18,7 +18,9 @@
 import { publishToMeta, type MetaAccount } from "@/services/metaService";
 import { enviarVideoAoYouTube, publishToYouTube, type YouTubeAccount } from "@/services/youtubeService";
 import { publishToLinkedIn, type LinkedInAccount } from "@/services/linkedinService";
+import { scheduleDirectPost, toScheduledIso } from "@/services/scheduledPostsService";
 import { logUserActivity } from "@/services/activityLogService";
+import { isVideoFile } from "@/lib/tipoDeMidia";
 
 export type DirectPlatform = "meta" | "youtube" | "linkedin";
 
@@ -100,6 +102,26 @@ const FORMAT_LABEL: Record<string, string> = { story: "Story", reel: "Reel", fee
 const erro = (e: unknown): string => (e instanceof Error ? e.message : "Erro desconhecido");
 
 /**
+ * Confere se o Facebook aceita agendamento nativo da Graph API para esta data.
+ * Stories e horários com menos de 10 minutos de antecedência (ou além da janela
+ * nativa) vão para a fila agendada do PostMulti IA em vez de falhar ou publicar
+ * na hora errada.
+ */
+function canFacebookScheduleNatively(
+  scheduledIso: string,
+  postFormat: "feed" | "reel" | "story" | undefined,
+  media: { url: string; type: "image" | "video" }[],
+): boolean {
+  if (postFormat === "story") return false;
+  const ts = new Date(scheduledIso).getTime();
+  const now = Date.now();
+  if (!Number.isFinite(ts) || ts < now + 10 * 60_000) return false;
+  const isSingleVideo = media.length === 1 && media[0].type === "video";
+  const maxAheadMs = (isSingleVideo ? 180 : 30) * 24 * 60 * 60 * 1000;
+  return ts <= now + maxAheadMs;
+}
+
+/**
  * Publica em cada destino selecionado e devolve o resultado de cada um.
  *
  * Nunca lança por falha de um destino: quem chama precisa da lista inteira para
@@ -107,6 +129,12 @@ const erro = (e: unknown): string => (e instanceof Error ? e.message : "Erro des
  */
 export async function publishToDirectTargets(input: DirectPublishInput): Promise<DirectResultRow[]> {
   const { selected, accounts, metaTargets, message, media, onProgress } = input;
+  const hasSchedule = Boolean(input.scheduledAt?.trim());
+  const scheduledIso = hasSchedule ? toScheduledIso(input.scheduledAt) : undefined;
+
+  if (hasSchedule && !scheduledIso) {
+    return [{ label: "Agendamento", ok: false, detail: "A data/hora de agendamento é inválida." }];
+  }
 
   const video = media.find((m) => m.type === "video");
   // O filtro precisa do predicado de tipo: o LinkedIn só aceita imagem, e sem
@@ -121,13 +149,80 @@ export async function publishToDirectTargets(input: DirectPublishInput): Promise
       if (plataforma === "meta") {
         const conta = accounts.meta.find((a) => a.id === id);
         if (!conta) return [];
-        onProgress?.(`Publicando em ${conta.label} ${passo}...`);
+        onProgress?.(`${scheduledIso ? "Agendando" : "Publicando"} em ${conta.label} ${passo}...`);
 
         // Sem escolha explícita, só o Facebook: o Instagram exige mídia e
         // recusaria um post de texto, virando erro numa rede que o usuário nem
         // pediu.
         const alvos = metaTargets[id]?.length ? metaTargets[id] : (["facebook"] as MetaTarget[]);
         const formato = FORMAT_LABEL[input.postFormat || "feed"];
+
+        if (scheduledIso) {
+          const nativeTargets: MetaTarget[] = [];
+          const queuedTargets: MetaTarget[] = [];
+
+          for (const alvo of alvos) {
+            if (alvo === "facebook" && canFacebookScheduleNatively(scheduledIso, input.postFormat, media)) {
+              nativeTargets.push(alvo);
+            } else {
+              queuedTargets.push(alvo);
+            }
+          }
+
+          const rows: DirectResultRow[] = [];
+
+          if (nativeTargets.length > 0) {
+            try {
+              const r = await publishToMeta({
+                accountId: id,
+                message,
+                mediaUrls: media.length > 0 ? media : undefined,
+                targets: nativeTargets,
+                postType: input.postFormat,
+                scheduledAt: scheduledIso,
+              });
+              for (const alvo of nativeTargets) {
+                const label = `${conta.label} (${alvo === "facebook" ? "Facebook" : "Instagram"} · ${formato})`;
+                rows.push(
+                  r.results?.[alvo]
+                    ? { label, ok: true, detail: "Agendado" }
+                    : { label, ok: false, detail: r.errors?.[alvo] || "Erro desconhecido" },
+                );
+              }
+            } catch (e) {
+              for (const alvo of nativeTargets) {
+                const label = `${conta.label} (${alvo === "facebook" ? "Facebook" : "Instagram"} · ${formato})`;
+                rows.push({ label, ok: false, detail: erro(e) });
+              }
+            }
+          }
+
+          if (queuedTargets.length > 0) {
+            try {
+              await scheduleDirectPost({
+                platform: "meta",
+                accountId: id,
+                accountLabel: conta.label,
+                targets: queuedTargets,
+                postType: input.postFormat,
+                message,
+                mediaUrls: media.length > 0 ? media : undefined,
+                scheduledAt: scheduledIso,
+              });
+              for (const alvo of queuedTargets) {
+                const label = `${conta.label} (${alvo === "facebook" ? "Facebook" : "Instagram"} · ${formato})`;
+                rows.push({ label, ok: true, detail: "Agendado" });
+              }
+            } catch (e) {
+              for (const alvo of queuedTargets) {
+                const label = `${conta.label} (${alvo === "facebook" ? "Facebook" : "Instagram"} · ${formato})`;
+                rows.push({ label, ok: false, detail: erro(e) });
+              }
+            }
+          }
+
+          return rows;
+        }
 
         try {
           const r = await publishToMeta({
@@ -136,12 +231,11 @@ export async function publishToDirectTargets(input: DirectPublishInput): Promise
             mediaUrls: media.length > 0 ? media : undefined,
             targets: alvos,
             postType: input.postFormat,
-            scheduledAt: input.scheduledAt,
           });
           return alvos.map((alvo) => {
             const label = `${conta.label} (${alvo === "facebook" ? "Facebook" : "Instagram"} · ${formato})`;
             return r.results?.[alvo]
-              ? { label, ok: true, detail: input.scheduledAt ? "Agendado" : "Publicado" }
+              ? { label, ok: true, detail: "Publicado" }
               : { label, ok: false, detail: r.errors?.[alvo] || "Erro desconhecido" };
           });
         } catch (e) {
@@ -156,7 +250,7 @@ export async function publishToDirectTargets(input: DirectPublishInput): Promise
         // O YouTube é o único que não aceita post sem vídeo. Recusar aqui, com a
         // linha dizendo o porquê, é melhor que deixar a API devolver um erro
         // técnico depois de o usuário ter esperado o upload.
-        let arquivo = input.videoFile && input.videoFile.type.startsWith("video/") ? input.videoFile : null;
+        let arquivo = input.videoFile && isVideoFile(input.videoFile) ? input.videoFile : null;
         if (!video && !arquivo) {
           return [{ label: conta.label, ok: false, detail: "O YouTube precisa de um vídeo — este post não tem." }];
         }
@@ -173,13 +267,15 @@ export async function publishToDirectTargets(input: DirectPublishInput): Promise
           }
         }
 
-        onProgress?.(`Enviando ao YouTube: ${conta.label} ${passo}...`);
+        onProgress?.(`${scheduledIso ? "Agendando" : "Enviando"} ao YouTube: ${conta.label} ${passo}...`);
+        const firstNonEmptyLine = message.split("\n").map((l) => l.trim()).find(Boolean) || "";
+        const fileStem = (arquivo?.name || "").replace(/\.[^.]+$/, "").trim();
         const dados = {
           accountId: id,
-          title: (input.title || message.split("\n")[0] || "").trim().slice(0, 100),
+          title: (input.title?.trim() || firstNonEmptyLine || fileStem || "Vídeo").slice(0, 100),
           description: message,
           tags: input.tags,
-          scheduledAt: input.scheduledAt,
+          scheduledAt: scheduledIso,
         };
         try {
           // O arquivo do aparelho vai direto ao Google; o link só é usado quando
@@ -189,7 +285,7 @@ export async function publishToDirectTargets(input: DirectPublishInput): Promise
                 onProgress?.(`Enviando ao YouTube: ${conta.label} ${passo} — ${Math.round(f * 100)}%`),
               )
             : await publishToYouTube({ ...dados, videoUrl: video!.url });
-          return [{ label: conta.label, ok: r.ok, detail: r.ok ? (input.scheduledAt ? "Agendado" : "Publicado") : r.error || "Erro desconhecido" }];
+          return [{ label: conta.label, ok: r.ok, detail: r.ok ? (scheduledIso ? "Agendado" : "Publicado") : r.error || "Erro desconhecido" }];
         } catch (e) {
           return [{ label: conta.label, ok: false, detail: erro(e) }];
         }
@@ -197,6 +293,26 @@ export async function publishToDirectTargets(input: DirectPublishInput): Promise
 
       const conta = accounts.linkedin.find((a) => a.id === id);
       if (!conta) return [];
+
+      // Quando o usuário pediu agendamento, o LinkedIn NUNCA pode publicar na hora:
+      // vai para a fila agendada no servidor e é publicado automaticamente no horário.
+      if (scheduledIso) {
+        onProgress?.(`Agendando no LinkedIn: ${conta.label} ${passo}...`);
+        try {
+          await scheduleDirectPost({
+            platform: "linkedin",
+            accountId: id,
+            accountLabel: conta.label,
+            message,
+            mediaUrls: imagens.length > 0 ? imagens : undefined,
+            scheduledAt: scheduledIso,
+          });
+          return [{ label: conta.label, ok: true, detail: "Agendado" }];
+        } catch (e) {
+          return [{ label: conta.label, ok: false, detail: erro(e) }];
+        }
+      }
+
       onProgress?.(`Publicando no LinkedIn: ${conta.label} ${passo}...`);
       try {
         const r = await publishToLinkedIn({

@@ -7,6 +7,7 @@
 // Route: /api/process-comment-queue   POST  (header: X-Cron-Secret)
 
 import { processDueDms } from "../../cf-shared/commentAutomations";
+import { processDueScheduledPosts } from "../../cf-shared/scheduledDirectPosts";
 import { timingSafeEqual } from "../../cf-shared/session";
 import { recordUptimeSample } from "../../cf-shared/statusStore";
 import { type AcessoEnv } from "../../cf-shared/acesso";
@@ -42,10 +43,20 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
     // A fila de cada cliente é a fila dele. O agendador não tem sessão, então a
     // varredura passa por cada conta liberada — e a suspensa fica de fora, que
     // é o que faz a suspensão valer também para a automação.
-    const { resultados, erros } = await emCadaConta(env, (kv) => processDueDms(kv));
+    const { resultados, erros } = await emCadaConta(env, async (kv) => {
+      const dms = await processDueDms(kv);
+      const scheduled = await processDueScheduledPosts(kv);
+      return { dms, scheduled };
+    });
     const result = resultados.reduce(
-      (soma, r) => ({ processed: soma.processed + (r?.processed || 0), remaining: soma.remaining + (r?.remaining || 0) }),
-      { processed: 0, remaining: 0 },
+      (soma, r) => ({
+        processed: soma.processed + (r?.dms?.processed || 0),
+        remaining: soma.remaining + (r?.dms?.remaining || 0),
+        scheduledProcessed: soma.scheduledProcessed + (r?.scheduled?.processed || 0),
+        scheduledFailed: soma.scheduledFailed + (r?.scheduled?.failed || 0),
+        scheduledRemaining: soma.scheduledRemaining + (r?.scheduled?.remaining || 0),
+      }),
+      { processed: 0, remaining: 0, scheduledProcessed: 0, scheduledFailed: 0, scheduledRemaining: 0 },
     );
     // A amostra de disponibilidade é da INSTALAÇÃO, não de um cliente: vai no
     // KV global de propósito.

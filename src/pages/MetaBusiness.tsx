@@ -25,6 +25,7 @@ import {
 import { evaluateTokenValidity } from "../../cf-shared/tokenValidity";
 import { uploadMedia, toDirectUrl } from "@/services/cloudinaryService";
 import { apiFetch } from "@/lib/apiClient";
+import { scheduleDirectPost, toScheduledIso } from "@/services/scheduledPostsService";
 import MetaTokenCheck from "@/components/MetaTokenCheck";
 import { useIdioma } from "@/contexts/IdiomaContext";
 import { Destacado } from "@/components/Destacado";
@@ -375,30 +376,92 @@ export default function MetaBusiness() {
       toast.error(t("direto.storyPrecisaMidia"));
       return;
     }
-    if (postFormat === "story" && scheduleAt) {
-      toast.error(t("direto.storySemAgendamento"), { duration: 12000 });
-      return;
-    }
     if (targets.has("instagram") && !mediaUrl) {
       toast.error(t("meta.instagramExigeMidia"));
       return;
     }
+    const scheduledIso = scheduleAt.trim() ? toScheduledIso(scheduleAt) : undefined;
+    if (scheduleAt.trim() && (!scheduledIso || new Date(scheduledIso).getTime() <= Date.now())) {
+      toast.error("O horário do agendamento já passou. Escolha um horário no futuro.");
+      return;
+    }
     setPublishing(true);
     try {
+      const targetList = [...targets];
+      const scheduledMs = scheduledIso ? new Date(scheduledIso).getTime() : 0;
+      const maxNativeAheadMs = (mediaType === "video" ? 180 : 30) * 24 * 60 * 60 * 1000;
+      const canUseNativeFb = Boolean(
+        scheduledIso &&
+        postFormat !== "story" &&
+        scheduledMs >= Date.now() + 10 * 60_000 &&
+        scheduledMs <= Date.now() + maxNativeAheadMs,
+      );
+      const nativeTargets: ("facebook" | "instagram")[] = canUseNativeFb
+        ? targetList.filter((alvo) => alvo === "facebook")
+        : [];
+      const queuedTargets: ("facebook" | "instagram")[] = scheduledIso
+        ? targetList.filter((alvo) => !nativeTargets.includes(alvo))
+        : [];
+
+      if (scheduledIso) {
+        const anyErrors: string[] = [];
+        let anyOk = false;
+
+        if (nativeTargets.length > 0) {
+          const result = await publishToMeta({
+            accountId: selectedAccount.id,
+            message,
+            mediaUrl: mediaUrl || undefined,
+            mediaType: mediaType || undefined,
+            targets: nativeTargets,
+            postType: postFormat,
+            scheduledAt: scheduledIso,
+          });
+          if (result.errors) {
+            Object.entries(result.errors).forEach(([k, v]) => anyErrors.push(`${k}: ${v}`));
+          }
+          if (result.results && Object.keys(result.results).length > 0) anyOk = true;
+        }
+
+        if (queuedTargets.length > 0) {
+          await scheduleDirectPost({
+            platform: "meta",
+            accountId: selectedAccount.id,
+            accountLabel: selectedAccount.label,
+            targets: queuedTargets,
+            postType: postFormat,
+            message,
+            mediaUrls: mediaUrl ? [{ url: mediaUrl, type: mediaType || "image" }] : undefined,
+            scheduledAt: scheduledIso,
+          });
+          anyOk = true;
+        }
+
+        anyErrors.forEach((err) => toast.error(err, { duration: 9000 }));
+        if (anyOk) {
+          toast.success(t("comum.publicacaoAgendada"));
+          setMessage("");
+          setMediaUrl(null);
+          setMediaType(null);
+          setScheduleAt("");
+        }
+        loadHistory();
+        return;
+      }
+
       const result = await publishToMeta({
         accountId: selectedAccount.id,
         message,
         mediaUrl: mediaUrl || undefined,
         mediaType: mediaType || undefined,
-        targets: [...targets],
+        targets: targetList,
         postType: postFormat,
-        scheduledAt: scheduleAt || undefined,
       });
       if (result.errors && Object.keys(result.errors).length > 0) {
         Object.entries(result.errors).forEach(([k, v]) => toast.error(`${k}: ${v}`, { duration: 9000 }));
       }
       if (result.results && Object.keys(result.results).length > 0) {
-        toast.success(scheduleAt ? t("comum.publicacaoAgendada") : t("comum.publicadoSucesso"));
+        toast.success(t("comum.publicadoSucesso"));
         setMessage("");
         setMediaUrl(null);
         setMediaType(null);

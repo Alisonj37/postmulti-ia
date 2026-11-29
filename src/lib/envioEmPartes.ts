@@ -3,6 +3,7 @@
 // Um vídeo de celular enviado de uma vez só morria com "Failed to fetch" na
 // primeira oscilação da rede. Em pedaços, só o pedaço que caiu é reenviado.
 import { apiFetch } from "@/lib/apiClient";
+import { resolveFileMime } from "@/lib/tipoDeMidia";
 
 /** O R2 exige pelo menos 5 MB por parte (menos a última). */
 export const TAMANHO_DA_PARTE = 5 * 1024 * 1024;
@@ -47,11 +48,13 @@ export async function enviarEmPartes(
   opcoes: { aoProgredir?: (fracao: number) => void; esperar?: Espera } = {},
 ): Promise<string> {
   const esperar = opcoes.esperar ?? esperarDeVerdade;
+  const resolvedType = await resolveFileMime(file);
+  const safeName = (file.name || "").trim() || (resolvedType.startsWith("video/") ? "video.mp4" : resolvedType.startsWith("audio/") ? "audio.mp3" : "imagem.jpg");
 
   const { res: inicio, dados: aberto } = await pedir("/api/media-upload", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ action: "start", contentType: file.type, fileName: file.name }),
+    body: JSON.stringify({ action: "start", contentType: resolvedType || file.type, fileName: safeName }),
   }, PRAZO_CONTROLE_MS);
   if (!inicio.ok) {
     if ((inicio.status === 503 && aberto.semBucket === true) || inicio.status === 404) throw new SemArmazenamentoDoApp(String(aberto.error || inicio.status));

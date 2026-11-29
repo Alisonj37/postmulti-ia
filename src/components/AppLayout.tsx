@@ -293,7 +293,7 @@ export default function AppLayout() {
       >
         <button
           onClick={() => setMobileOpen(true)}
-          className="md:hidden shrink-0 p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+          className="lg:hidden shrink-0 p-2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
           aria-label="Abrir menu"
         >
           <Menu className="w-5 h-5" />
@@ -442,13 +442,13 @@ export default function AppLayout() {
         </aside>
 
         {mobileOpen && (
-          <div className="md:hidden fixed inset-0 z-[200] flex">
+          <div className="lg:hidden fixed inset-0 z-[200] flex">
             <div
               className="absolute inset-0 bg-black/60 backdrop-blur-sm"
               onClick={() => setMobileOpen(false)}
             />
             <aside
-              className="relative flex flex-col w-[260px] border-r"
+              className="relative flex flex-col w-[272px] max-w-[85vw] border-r"
               style={{
                 background: "var(--bg-surface)",
                 borderColor: "var(--border-subtle)",
@@ -460,7 +460,7 @@ export default function AppLayout() {
                 </span>
                 <button
                   onClick={() => setMobileOpen(false)}
-                  className="p-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
+                  className="p-2 min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -471,11 +471,11 @@ export default function AppLayout() {
         )}
 
         <main
-          className={`flex-1 md:ml-[72px] lg:ml-[240px] ${
+          className={`flex-1 min-w-0 w-full md:ml-[72px] lg:ml-[240px] ${
             isMaxPage ? "h-[calc(100dvh-60px)] overflow-hidden" : "overflow-y-auto"
           }`}
         >
-          <div className={isMaxPage ? "max-w-[1400px] mx-auto h-full flex flex-col" : "max-w-[1400px] mx-auto pb-24 md:pb-6"}>
+          <div className={isMaxPage ? "max-w-[1400px] mx-auto h-full flex flex-col" : "max-w-[1400px] mx-auto pb-28 lg:pb-10"}>
             <ProviderQuotaAlert />
             <div className={isMaxPage ? "flex-1 min-h-0" : undefined}>
               <Outlet />

@@ -18,6 +18,7 @@ import {
 } from "@/services/youtubeService";
 import { uploadMedia, getCloudinaryConfig, toDirectUrl } from "@/services/cloudinaryService";
 import { apiFetch } from "@/lib/apiClient";
+import { toScheduledIso } from "@/services/scheduledPostsService";
 import { rememberMedia } from "@/services/mediaLibraryService";
 import MediaLibraryPicker from "@/components/MediaLibraryPicker";
 import SocialCardDialog from "@/components/SocialCardDialog";
@@ -190,6 +191,11 @@ export default function YouTubeDirect() {
       toast.error(t("yt.escrevaTitulo"));
       return;
     }
+    const scheduledIso = scheduleAt.trim() ? toScheduledIso(scheduleAt) : undefined;
+    if (scheduleAt.trim() && (!scheduledIso || new Date(scheduledIso).getTime() <= Date.now())) {
+      toast.error("O horário do agendamento já passou. Escolha um horário no futuro.");
+      return;
+    }
     setPublishing(true);
     try {
       const result = await publishToYouTube({
@@ -199,7 +205,7 @@ export default function YouTubeDirect() {
         description,
         tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
         privacyStatus,
-        scheduledAt: scheduleAt || undefined,
+        scheduledAt: scheduledIso,
         thumbnailUrl: thumbnailUrl || undefined,
       });
       if (result.ok) {

@@ -31,6 +31,8 @@ import { formatBytes } from "../../cf-shared/mediaStore";
 import { reformatImage, SMART_CROP_FORMATS } from "@/services/smartCropService";
 import { uploadMedia } from "@/services/cloudinaryService";
 import { CabecalhoDaPagina } from "@/components/CascaDaPagina";
+import { resolveFileMime } from "@/lib/tipoDeMidia";
+import { looksLikeVideoUrl } from "../../cf-shared/postTypeInference";
 
 /**
  * Acervo de tudo que o aplicativo gerou ou recebeu.
@@ -99,6 +101,7 @@ export default function MediaLibrary() {
   const [reformatFormats, setReformatFormats] = useState<Set<string>>(new Set(Object.keys(SMART_CROP_FORMATS)));
   const [reformatBusy, setReformatBusy] = useState(false);
   const [uploading, setUploading] = useState(0);
+  const [uploadPercent, setUploadPercent] = useState<number | null>(null);
   const uploadRef = useRef<HTMLInputElement>(null);
   const audioUploadRef = useRef<HTMLInputElement>(null);
   // Renomear é inline: o card vira um campo de texto no lugar do próprio
@@ -250,10 +253,10 @@ export default function MediaLibrary() {
     }
   };
 
-  /** Tipo pelo MIME do próprio arquivo — mais confiável que adivinhar pela URL do CDN. */
-  const kindOfFile = (file: File): MediaKind => {
-    if (file.type.startsWith("video/")) return "video";
-    if (file.type.startsWith("audio/")) return "audio";
+  /** Tipo pelo MIME real do arquivo (com fallback por extensão/cabeçalho para tablets). */
+  const kindFromMime = (mime: string, resourceType?: string): MediaKind => {
+    if (mime.startsWith("video/") || resourceType === "video") return "video";
+    if (mime.startsWith("audio/") || resourceType === "audio") return "audio";
     return "image";
   };
 
@@ -261,19 +264,28 @@ export default function MediaLibrary() {
     const list = Array.from(files);
     if (list.length === 0) return;
     setUploading(list.length);
+    setUploadPercent(0);
     let ok = 0;
     const failures: string[] = [];
     try {
-      for (const file of list) {
+      for (const rawFile of list) {
         try {
-          const uploaded = await uploadMedia(file);
+          setUploadPercent(0);
+          const resolvedMime = await resolveFileMime(rawFile);
+          const safeFileName = (rawFile.name || "").trim() || (resolvedMime.startsWith("video/") ? "video.mp4" : resolvedMime.startsWith("audio/") ? "audio.mp3" : "imagem.jpg");
+          const file =
+            resolvedMime && rawFile.type !== resolvedMime
+              ? new File([rawFile], safeFileName, { type: resolvedMime, lastModified: rawFile.lastModified })
+              : rawFile;
+          const uploaded = await uploadMedia(file, (frac) => setUploadPercent(Math.round(frac * 100)));
+          const cleanTitle = (rawFile.name || "").replace(/\.[^.]+$/, "").trim().slice(0, TITLE_MAX) || undefined;
           // O nome do arquivo já é o rótulo que a pessoa reconhece — nasce como
           // título em vez de mais um "Sem título" na grade.
           const saved = await saveMedia([
             {
               url: uploaded.originalUrl,
-              kind: kindOfFile(file),
-              title: file.name.replace(/\.[^.]+$/, "").slice(0, TITLE_MAX),
+              kind: kindFromMime(resolvedMime, uploaded.resourceType),
+              title: cleanTitle,
               source: "upload",
               folder: uploadFolder.trim() || undefined,
             },
@@ -281,7 +293,7 @@ export default function MediaLibrary() {
           setItems(saved);
           ok++;
         } catch (err) {
-          failures.push(`${file.name}: ${err instanceof Error ? err.message : t("bib.falhou")}`);
+          failures.push(`${rawFile.name || "arquivo"}: ${err instanceof Error ? err.message : t("bib.falhou")}`);
         }
         setUploading((n) => n - 1);
       }
@@ -290,6 +302,7 @@ export default function MediaLibrary() {
       if (failures.length > 0) toast.error(failures.join(" · "), { duration: 12000 });
     } finally {
       setUploading(0);
+      setUploadPercent(null);
     }
   };
 
@@ -400,7 +413,9 @@ export default function MediaLibrary() {
     // mesmo caminho usado pela Central de Scraping.
     // Vai a cópia permanente quando existe: é ela que continua no ar depois que
     // o link temporário do gerador expirar.
-    navigate("/compose", { state: { scrapedContent: item.title || " ", scrapedImages: [bestUrl(item)] } });
+    const rawUrl = bestUrl(item);
+    const mediaUrl = item.kind === "video" && !looksLikeVideoUrl(rawUrl) ? `${rawUrl}#video` : rawUrl;
+    navigate("/compose", { state: { scrapedContent: item.title || "", scrapedImages: [mediaUrl] } });
   };
 
   return (
@@ -422,9 +437,11 @@ export default function MediaLibrary() {
             className="pl-7 h-9 w-40 bg-accent/30 border-border text-xs"
           />
         </div>
-        <Button size="sm" onClick={() => uploadRef.current?.click()} disabled={uploading > 0} className="gap-2">
+        <Button size="sm" onClick={() => uploadRef.current?.click()} disabled={uploading > 0} className="gap-2 min-h-[38px]">
           {uploading > 0 ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-          {uploading > 0 ? `Enviando (${uploading})...` : "Enviar do dispositivo"}
+          {uploading > 0
+            ? `Enviando (${uploading})${uploadPercent !== null && uploadPercent > 0 ? ` · ${uploadPercent}%` : "..."}`
+            : "Enviar do dispositivo"}
         </Button>
         {/* POR QUE SÃO DOIS INPUTS, E NÃO UM COM OS TRÊS TIPOS:
             no celular, o `accept` é o que decide qual app o sistema abre.

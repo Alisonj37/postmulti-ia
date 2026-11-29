@@ -1,5 +1,6 @@
 import { apiFetch } from "@/lib/apiClient";
 import { enviarEmPartes, SemArmazenamentoDoApp } from "@/lib/envioEmPartes";
+import { resolveFileMime } from "@/lib/tipoDeMidia";
 import { logUserActivity } from "@/services/activityLogService";
 import { looksLikeVideoUrl } from "../../cf-shared/postTypeInference";
 
@@ -139,22 +140,26 @@ export async function uploadMedia(file: File, aoProgredir?: (fracao: number) => 
   }
 
   const uploadTask = (async (): Promise<string> => {
+    const resolvedMime = (await resolveFileMime(file)) || file.type || "application/octet-stream";
+    const isVideo = resolvedMime.startsWith("video/");
+    const safeName = (file.name || "").trim() || (isVideo ? "video.mp4" : "imagem.jpg");
+
     try {
       const r2Url = await enviarEmPartes(file, { aoProgredir });
-      const finalUrl = file.type.startsWith("video/") && !looksLikeVideoUrl(r2Url) ? `${r2Url}#video` : r2Url;
+      const finalUrl = isVideo && !looksLikeVideoUrl(r2Url) ? `${r2Url}#video` : r2Url;
       uploadedFileUrls.set(file, finalUrl);
       return finalUrl;
     } catch (err) {
       if (!(err instanceof SemArmazenamentoDoApp)) throw err;
     }
 
-    const { uploadUrl, publicUrl } = await getPresignedUrl(file.name, file.type);
+    const { uploadUrl, publicUrl } = await getPresignedUrl(safeName, resolvedMime);
 
     let putRes: Response;
     try {
       putRes = await fetch(uploadUrl, {
         method: "PUT",
-        headers: { "Content-Type": file.type },
+        headers: { "Content-Type": resolvedMime },
         body: file,
       });
     } catch (err) {
@@ -166,7 +171,7 @@ export async function uploadMedia(file: File, aoProgredir?: (fracao: number) => 
       throw new Error(`Erro ao enviar mídia: ${putRes.status}`);
     }
 
-    const finalUrl = file.type.startsWith("video/") && !looksLikeVideoUrl(publicUrl) ? `${publicUrl}#video` : publicUrl;
+    const finalUrl = isVideo && !looksLikeVideoUrl(publicUrl) ? `${publicUrl}#video` : publicUrl;
     uploadedFileUrls.set(file, finalUrl);
     return finalUrl;
   })();
@@ -262,7 +267,8 @@ export async function createPost(params: CreatePostParams) {
     mediaItems = [{ url: await ensureHostedMediaUrl(safeMediaUrl), type: resolvedType }];
   } else if (mediaFile) {
     const publicUrl = await uploadMedia(mediaFile);
-    const type = mediaFile.type.startsWith("video/") ? "video" : "image";
+    const resolvedMime = await resolveFileMime(mediaFile);
+    const type = resolvedMime.startsWith("video/") || looksLikeVideoUrl(publicUrl) ? "video" : "image";
     mediaItems = [{ url: cleanExternalMediaUrl(publicUrl), type }];
   } else if (mediaUrls && mediaUrls.length > 0) {
     const remoteUrls = mediaUrls.filter((u) => !u.startsWith("blob:"));
@@ -282,11 +288,16 @@ export async function createPost(params: CreatePostParams) {
   };
 
   if (mediaItems) body.mediaItems = mediaItems;
-  if (publishNow) body.publishNow = true;
   if (postType) body.postType = postType;
   if (scheduledAt) {
-    body.scheduledFor = scheduledAt;
+    const parsed = new Date(scheduledAt);
+    if (Number.isNaN(parsed.getTime())) {
+      throw new Error("A data/hora de agendamento é inválida.");
+    }
+    body.scheduledFor = parsed.toISOString();
     body.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  } else if (publishNow) {
+    body.publishNow = true;
   }
 
   console.log(`[Zernio] createPost body:`, JSON.stringify(body, null, 2));

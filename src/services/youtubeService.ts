@@ -3,6 +3,7 @@
 // and /api/youtube-history, using a client's own OAuth Client ID/Secret +
 // refresh token instead of the Zernio API.
 import { apiFetch } from "@/lib/apiClient";
+import { resolveFileMime } from "@/lib/tipoDeMidia";
 
 export interface YouTubeAccount {
   id: string;
@@ -128,11 +129,13 @@ export async function enviarVideoAoYouTube(
   deps: Dependencias = padrao,
 ): Promise<{ ok: boolean; videoId?: string; url?: string; error?: string; thumbnailError?: string }> {
   const total = file.size;
+  const contentType = (await resolveFileMime(file)) || file.type || "video/mp4";
+  const safeTitle = (params.title?.trim() || file.name.replace(/\.[^.]+$/, "").trim() || "Vídeo").slice(0, 100);
 
   const ini = await apiFetch("/api/youtube-publish", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...params, action: "iniciar", contentType: file.type || "video/mp4", tamanho: total }),
+    body: JSON.stringify({ ...params, title: safeTitle, action: "iniciar", contentType, tamanho: total }),
   });
   const iniData = (await ini.json().catch(() => ({}))) as { uploadUrl?: string; error?: string };
   if (!ini.ok || !iniData.uploadUrl) throw new Error(iniData.error || `Erro ${ini.status} ao iniciar o envio ao YouTube`);

@@ -38,8 +38,45 @@ interface Env extends AcessoEnv {
   PMIA_MEDIA?: R2MultipartBucket;
 }
 
-/** Tipos que fazem sentido publicar. Outro tipo não entra no bucket público. */
-const TIPOS_ACEITOS = /^(video|image)\//;
+/** Tipos que fazem sentido guardar no acervo e publicar. Outro tipo não entra no bucket público. */
+const TIPOS_ACEITOS = /^(video|image|audio)\//;
+const EXT_PARA_MIME: Record<string, string> = {
+  mp4: "video/mp4",
+  m4v: "video/mp4",
+  mov: "video/quicktime",
+  qt: "video/quicktime",
+  webm: "video/webm",
+  mkv: "video/x-matroska",
+  "3gp": "video/3gpp",
+  "3g2": "video/3gpp2",
+  avi: "video/x-msvideo",
+  mpeg: "video/mpeg",
+  mpg: "video/mpeg",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  webp: "image/webp",
+  gif: "image/gif",
+  avif: "image/avif",
+  heic: "image/heic",
+  heif: "image/heif",
+  mp3: "audio/mpeg",
+  m4a: "audio/mp4",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  aac: "audio/aac",
+  flac: "audio/flac",
+};
+
+function resolverContentType(rawType: string, fileName: string): string {
+  const clean = rawType.split(";")[0].trim().toLowerCase();
+  if (TIPOS_ACEITOS.test(clean)) return clean;
+  if (!clean || clean === "application/octet-stream") {
+    const ext = /\.([a-z0-9]{2,5})(?:\?|#|$)/i.exec(fileName.trim())?.[1]?.toLowerCase();
+    if (ext && EXT_PARA_MIME[ext]) return EXT_PARA_MIME[ext];
+  }
+  return clean;
+}
 /** Chaves geradas por makeObjectKey: data/uuid.ext. Nada de caminho livre. */
 const CHAVE_VALIDA = /^\d{4}-\d{2}-\d{2}\/[a-z0-9]{12,40}\.[a-z0-9]{2,5}$/;
 /** O R2 aceita até 10 000 partes. */
@@ -94,9 +131,10 @@ export const onRequest = async (context: { request: Request; env: Env }): Promis
   };
 
   if (body.action === "start") {
-    const contentType = String(body.contentType || "").toLowerCase();
-    if (!TIPOS_ACEITOS.test(contentType)) return json({ error: "Só vídeo ou imagem podem ser enviados" }, 400);
-    const key = makeObjectKey(extensionFor(contentType, String(body.fileName || "")));
+    const fileName = String(body.fileName || "");
+    const contentType = resolverContentType(String(body.contentType || ""), fileName);
+    if (!TIPOS_ACEITOS.test(contentType)) return json({ error: "Só vídeo, imagem ou áudio podem ser enviados" }, 400);
+    const key = makeObjectKey(extensionFor(contentType, fileName));
     const envio = await bucket.createMultipartUpload(key, { httpMetadata: { contentType } });
     return json({ key: envio.key, uploadId: envio.uploadId });
   }

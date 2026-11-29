@@ -223,7 +223,7 @@ async function runRepost(
     const body: Record<string, unknown> = {
       content: payload.content,
       platforms: entries,
-      publishNow: true,
+      ...(payload.scheduledFor ? { scheduledFor: payload.scheduledFor } : { publishNow: true }),
     };
     if (payload.mediaUrls.length > 0) {
       body.mediaItems = payload.mediaUrls.map((url) => ({

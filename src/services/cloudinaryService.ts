@@ -88,27 +88,93 @@ export async function uploadFromUrl(url: string): Promise<UploadResult> {
   return { publicId: data.public_id, cloudName: cfg.cloudName, originalUrl: data.secure_url };
 }
 
-/** Upload any local file (image or video) via Cloudinary's auto-detect endpoint, falling back to the app's R2/Zernio uploader when Cloudinary is not configured. */
-export async function uploadMedia(file: File): Promise<UploadResult & { resourceType: string }> {
+/** Upload any local file (image, video or audio) with resilient chunked R2 upload for videos/audio and Cloudinary/Zernio fallback. */
+export async function uploadMedia(
+  file: File,
+  onProgress?: (fraction: number) => void,
+): Promise<UploadResult & { resourceType: string }> {
+  const { resolveFileMime } = await import("@/lib/tipoDeMidia");
+  const resolvedMime = await resolveFileMime(file);
+  const inferredResourceType = resolvedMime.startsWith("video/")
+    ? "video"
+    : resolvedMime.startsWith("audio/")
+      ? "audio"
+      : "image";
+
+  // Vídeos e áudios da galeria (especialmente em tablets) sobem em pedaços de
+  // 5 MB para o bucket R2 do próprio app com retentativa automática — evita
+  // quedas/timeouts do envio único do Cloudinary e dispensa re-cópia na biblioteca.
+  if (inferredResourceType === "video" || inferredResourceType === "audio") {
+    try {
+      const { enviarEmPartes, SemArmazenamentoDoApp } = await import("@/lib/envioEmPartes");
+      const { cleanExternalMediaUrl } = await import("./lateService");
+      const r2Url = await enviarEmPartes(file, { aoProgredir: onProgress });
+      return {
+        publicId: "",
+        cloudName: "",
+        originalUrl: cleanExternalMediaUrl(r2Url),
+        resourceType: inferredResourceType,
+      };
+    } catch (err) {
+      const { SemArmazenamentoDoApp } = await import("@/lib/envioEmPartes");
+      if (!(err instanceof SemArmazenamentoDoApp)) {
+        // Se o R2 existe e rejeitou por erro real (ex.: sessão expirada ou tipo não suportado),
+        // tenta Cloudinary se configurado antes de falhar.
+        const cfgCheck = await getCloudinaryConfig().catch(() => null);
+        if (!cfgCheck) throw err;
+      }
+    }
+  }
+
   const cfg = await getCloudinaryConfig();
   if (!cfg) {
     const { uploadMedia: uploadAppMedia, cleanExternalMediaUrl } = await import("./lateService");
-    const rawUrl = await uploadAppMedia(file);
-    const resourceType = file.type.startsWith("video/") ? "video" : "image";
+    const rawUrl = await uploadAppMedia(file, onProgress);
     return {
       publicId: "",
       cloudName: "",
       originalUrl: cleanExternalMediaUrl(rawUrl),
-      resourceType,
+      resourceType: inferredResourceType,
     };
   }
-  const form = new FormData();
-  form.append("file", file);
-  form.append("upload_preset", cfg.preset);
-  const res = await fetch(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/auto/upload`, { method: "POST", body: form });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error?.message || `Cloudinary erro ${res.status}`);
-  return { publicId: data.public_id, cloudName: cfg.cloudName, originalUrl: data.secure_url, resourceType: data.resource_type };
+
+  try {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("upload_preset", cfg.preset);
+    const res = await fetch(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/auto/upload`, { method: "POST", body: form });
+    const data = (await res.json().catch(() => ({}))) as {
+      public_id?: string;
+      secure_url?: string;
+      resource_type?: string;
+      error?: { message?: string };
+    };
+    if (!res.ok || !data.secure_url) {
+      throw new Error(data.error?.message || `Cloudinary erro ${res.status}`);
+    }
+    onProgress?.(1);
+    return {
+      publicId: data.public_id || "",
+      cloudName: cfg.cloudName,
+      originalUrl: data.secure_url,
+      resourceType: data.resource_type || inferredResourceType,
+    };
+  } catch (cloudErr) {
+    // Se o Cloudinary recusou (ex.: vídeo >100 MB, nome de arquivo do tablet ou rede instável),
+    // cai para o uploader do próprio app (R2 em partes / Zernio) antes de mostrar erro.
+    try {
+      const { uploadMedia: uploadAppMedia, cleanExternalMediaUrl } = await import("./lateService");
+      const rawUrl = await uploadAppMedia(file, onProgress);
+      return {
+        publicId: "",
+        cloudName: "",
+        originalUrl: cleanExternalMediaUrl(rawUrl),
+        resourceType: inferredResourceType,
+      };
+    } catch {
+      throw cloudErr;
+    }
+  }
 }
 
 /** Convert a Google Drive share link into a direct-download URL. */

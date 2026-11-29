@@ -14,6 +14,7 @@ import { generateBytePlusMedia } from "@/services/hyperframesService";
 import { postsAgendadosDaZernio, type JaAgendado } from "../../cf-shared/agendadosDaZernio";
 import { apiFetch } from "@/lib/apiClient";
 import { fetchAccounts, createPost, type ZernioAccount } from "@/services/lateService";
+import { cancelScheduledDirectPost, fetchScheduledDirectPosts, type ScheduledDirectPost } from "@/services/scheduledPostsService";
 import { groupAccountsByChannel } from "../../cf-shared/postVariants";
 import { buildSocialPostPrompt, CHANNEL_LABEL, checkChannelRules, trimToChannel, type SocialChannel } from "../../cf-shared/socialPost";
 import {
@@ -109,6 +110,7 @@ export default function WeekPlanner() {
   const [modeloKie, setModeloKie] = useState(MODELOS_KIE[0]?.value || "");
   const [imagemFixa, setImagemFixa] = useState("");
   const [jaAgendados, setJaAgendados] = useState<JaAgendado[]>([]);
+  const [diretosAgendados, setDiretosAgendados] = useState<ScheduledDirectPost[]>([]);
   const [agendadosVersao, setAgendadosVersao] = useState(0);
   const [progresso, setProgresso] = useState("");
 
@@ -121,6 +123,8 @@ export default function WeekPlanner() {
   const dias = useMemo(() => weekDays(weekStart), [weekStart]);
   const agendadosDoDia = (i: number) =>
     jaAgendados.filter((j) => new Date(j.at).toDateString() === dias[i].toDateString());
+  const diretosDoDia = (i: number) =>
+    diretosAgendados.filter((j) => j.status === "pending" && new Date(j.scheduledAt).toDateString() === dias[i].toDateString());
   const colunas = useMemo(() => groupByDay(planned, weekStart), [planned, weekStart]);
 
   useEffect(() => {
@@ -144,7 +148,7 @@ export default function WeekPlanner() {
   // OS QUE JÁ ESTÃO AGENDADOS: a grade só mostrava o que ainda não tinha sido
   // agendado — depois de tocar em "Agendar a semana" ela esvaziava e parecia
   // que nada tinha sido marcado. Agora mostra também o que está na fila da
-  // Zernio para a semana, e esses horários contam como ocupados.
+  // Zernio e na fila direta do PostMulti IA para a semana.
   useEffect(() => {
     let ativo = true;
     const fim = new Date(weekStart);
@@ -157,10 +161,27 @@ export default function WeekPlanner() {
         setJaAgendados(postsAgendadosDaZernio(dados, weekStart, fim));
       })
       .catch(() => ativo && setJaAgendados([]));
+
+    fetchScheduledDirectPosts()
+      .then((posts) => {
+        if (!ativo) return;
+        setDiretosAgendados(posts);
+      })
+      .catch(() => ativo && setDiretosAgendados([]));
     return () => {
       ativo = false;
     };
   }, [weekStart, agendadosVersao]);
+
+  const cancelarDiretoAgendado = async (id: string) => {
+    try {
+      const restantes = await cancelScheduledDirectPost(id);
+      setDiretosAgendados(restantes);
+      toast.success("Agendamento cancelado.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Erro ao cancelar agendamento");
+    }
+  };
 
   const artigo = articles.find((a) => a.id === articleId);
   const channelGroups = groupAccountsByChannel(accounts, selectedAccountIds);
@@ -351,7 +372,7 @@ export default function WeekPlanner() {
   };
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="p-4 sm:p-6 space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-foreground flex items-center gap-2">
           <CalendarRange className="w-6 h-6 text-primary" />
@@ -569,8 +590,8 @@ export default function WeekPlanner() {
 
         {/* A semana */}
         <div className="lg:col-span-2 space-y-4">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1">
               <Button variant="ghost" size="sm" onClick={() => setWeekOffset((v) => v - 1)} className="gap-1">
                 <ChevronLeft className="w-4 h-4" /> Anterior
               </Button>
@@ -591,6 +612,7 @@ export default function WeekPlanner() {
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
             {dias.map((dia, i) => {
               const doDia = colunas[i];
+              const diretos = diretosDoDia(i);
               const hoje = new Date().toDateString() === dia.toDateString();
               return (
                 <div
@@ -607,7 +629,7 @@ export default function WeekPlanner() {
                     <span className="text-xs text-muted-foreground">{dia.getDate()}</span>
                   </div>
 
-                  {doDia.length === 0 && agendadosDoDia(i).length === 0 && (
+                  {doDia.length === 0 && agendadosDoDia(i).length === 0 && diretos.length === 0 && (
                     <p className="text-xs text-muted-foreground/60">vazio</p>
                   )}
 
@@ -620,6 +642,29 @@ export default function WeekPlanner() {
                         <span className="text-[11px] text-emerald-300">agendado · {hhmm(j.at)}</span>
                       </div>
                       <p className="text-[11px] text-muted-foreground line-clamp-3">{j.text}</p>
+                    </div>
+                  ))}
+
+                  {diretos.map((d) => (
+                    <div key={d.id} className="rounded-lg border border-primary/40 bg-primary/5 p-2 space-y-1">
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-medium text-foreground truncate">
+                          {d.accountLabel}
+                          {d.targets?.length ? ` (${d.targets.join("/")})` : ""}
+                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <span className="text-[11px] text-primary">fila · {hhmm(d.scheduledAt)}</span>
+                          <button
+                            type="button"
+                            onClick={() => void cancelarDiretoAgendado(d.id)}
+                            className="text-muted-foreground hover:text-destructive p-0.5"
+                            title="Cancelar agendamento"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground line-clamp-3">{d.message || d.title}</p>
                     </div>
                   ))}
 

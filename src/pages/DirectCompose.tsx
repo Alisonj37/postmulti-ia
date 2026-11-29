@@ -13,7 +13,9 @@ import { fetchMetaAccounts, type MetaAccount, type PostFormat } from "@/services
 import { fetchYouTubeAccounts, type YouTubeAccount } from "@/services/youtubeService";
 import { fetchLinkedInAccounts, type LinkedInAccount } from "@/services/linkedinService";
 import { publishToDirectTargets, type DirectKey, type MetaTarget } from "@/services/directPublish";
-import { getCloudinaryConfig, uploadMedia, toDirectUrl } from "@/services/cloudinaryService";
+import { toScheduledIso } from "@/services/scheduledPostsService";
+import { uploadMedia, toDirectUrl } from "@/services/cloudinaryService";
+import { resolveFileMime } from "@/lib/tipoDeMidia";
 import { apiFetch } from "@/lib/apiClient";
 import AiMediaToolbar from "@/components/AiMediaToolbar";
 import { rememberMedia } from "@/services/mediaLibraryService";
@@ -113,17 +115,28 @@ export default function DirectCompose() {
     });
   };
 
-  const handleFile = async (file: File) => {
+  const handleFile = async (rawFile: File) => {
     setUploading(true);
     try {
+      const resolvedMime = await resolveFileMime(rawFile);
+      const safeName = (rawFile.name || "").trim() || (resolvedMime.startsWith("video/") ? "video.mp4" : "imagem.jpg");
+      const file =
+        resolvedMime && rawFile.type !== resolvedMime
+          ? new File([rawFile], safeName, { type: resolvedMime, lastModified: rawFile.lastModified })
+          : rawFile;
       const uploaded = await uploadMedia(file);
-      const type: "image" | "video" = uploaded.resourceType === "video" ? "video" : "image";
+      const type: "image" | "video" =
+        resolvedMime.startsWith("video/") || uploaded.resourceType === "video" ? "video" : "image";
       setMediaItems((prev) => [...prev, { url: uploaded.originalUrl, type }]);
-      rememberMedia([{ url: uploaded.originalUrl, title: message.split("\n")[0]?.slice(0, 80), source: "upload" }]);
+      rememberMedia([{
+        url: uploaded.originalUrl,
+        kind: type,
+        title: message.split("\n")[0]?.slice(0, 80) || rawFile.name.replace(/\.[^.]+$/, "").trim().slice(0, 80) || undefined,
+        source: "upload",
+      }]);
       toast.success(t("comum.midiaEnviada"));
     } catch (err) {
-      const configured = Boolean(await getCloudinaryConfig().catch(() => null));
-      toast.error(!configured ? t("comum.configureCloudinary") : err instanceof Error ? err.message : t("comum.erroEnviarMidia"));
+      toast.error(err instanceof Error ? err.message : t("comum.erroEnviarMidia"), { duration: 10000 });
     } finally {
       setUploading(false);
     }
@@ -173,7 +186,8 @@ export default function DirectCompose() {
       toast.error(t("direto.youtubeExigeVideo"));
       return;
     }
-    if (hasYouTubeSelected && !title.trim()) {
+    const effectiveTitle = title.trim() || message.split("\n").map((l) => l.trim()).find(Boolean) || "";
+    if (hasYouTubeSelected && !effectiveTitle) {
       toast.error(t("direto.informeTitulo"));
       return;
     }
@@ -181,20 +195,17 @@ export default function DirectCompose() {
       toast.error(t("direto.escrevaOuAnexe"));
       return;
     }
-    // Limitações reais das APIs, checadas antes de gastar uma chamada — e
-    // sem "consertar" nada por conta própria: nada de virar post de feed,
-    // nada de publicar agora quando o usuário pediu agendamento.
     const hasMetaSelected = [...selected].some((k) => k.startsWith("meta:"));
-    if (postFormat === "story" && hasMetaSelected) {
-      if (mediaItems.length === 0) {
-        toast.error(t("direto.storyPrecisaMidia"));
-        return;
-      }
-      if (scheduleAt) {
-        toast.error(
-          t("direto.storySemAgendamento"),
-          { duration: 12000 },
-        );
+    if (postFormat === "story" && hasMetaSelected && mediaItems.length === 0) {
+      toast.error(t("direto.storyPrecisaMidia"));
+      return;
+    }
+
+    let scheduledIso: string | undefined;
+    if (scheduleAt.trim()) {
+      scheduledIso = toScheduledIso(scheduleAt);
+      if (!scheduledIso || new Date(scheduledIso).getTime() <= Date.now()) {
+        toast.error(t("direto.agendarNoPassado"));
         return;
       }
     }
@@ -213,10 +224,10 @@ export default function DirectCompose() {
       ),
       message,
       media: mediaItems,
-      title: title.trim(),
+      title: effectiveTitle,
       tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
       postFormat,
-      scheduledAt: scheduleAt || undefined,
+      scheduledAt: scheduledIso,
       onProgress: setProgress,
     });
 
@@ -226,11 +237,12 @@ export default function DirectCompose() {
     const failCount = rows.filter((r) => !r.ok).length;
     const todosAgendados = rows.length > 0 && rows.every((r) => r.detail === "Agendado");
     if (failCount === 0) {
-      toast.success(scheduleAt
+      toast.success(scheduledIso
         ? todosAgendados ? t("direto.todasAgendadas") : t("direto.solicitacaoProcessada")
         : t("direto.todasOk"));
+      if (scheduledIso) setScheduleAt("");
     } else if (failCount === rows.length) toast.error(t("direto.todasFalharam"));
-    else toast.warning(scheduleAt
+    else toast.warning(scheduledIso
       ? t("direto.parcialProcessado", { quantas: failCount })
       : t("direto.parcial", { quantas: failCount }));
   };
@@ -441,16 +453,31 @@ export default function DirectCompose() {
             </div>
 
             <div>
-              <Label className="text-xs mb-1 flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> {t("direto.agendar")}</Label>
-              <Input type="datetime-local" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)} className="text-sm bg-accent/20 border-border max-w-xs" />
+              <div className="flex items-center justify-between max-w-xs mb-1">
+                <Label className="text-xs flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> {t("direto.agendar")}</Label>
+                {scheduleAt && (
+                  <button
+                    type="button"
+                    onClick={() => setScheduleAt("")}
+                    className="text-[11px] text-muted-foreground hover:text-foreground inline-flex items-center gap-1"
+                  >
+                    <X className="w-3 h-3" /> Limpar
+                  </button>
+                )}
+              </div>
+              <Input type="datetime-local" value={scheduleAt} onChange={(e) => setScheduleAt(e.target.value)} className="text-sm bg-accent/20 border-border max-w-xs min-h-[44px]" />
               {scheduleAt && (
-                <p className="text-[11px] text-muted-foreground mt-1">{t("direto.agendarAviso")}</p>
+                <p className="text-[11px] text-primary mt-1">{t("direto.agendarAviso")}</p>
               )}
             </div>
 
-            <Button onClick={handlePublish} disabled={publishing || selected.size === 0} className="w-full gap-2">
-              {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-              {publishing ? progress || t("direto.publicando") : t("direto.publicarEm", { quantas: selected.size || "" })}
+            <Button onClick={handlePublish} disabled={publishing || selected.size === 0} className="w-full gap-2 min-h-[46px]">
+              {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : scheduleAt ? <Clock className="w-4 h-4" /> : <Send className="w-4 h-4" />}
+              {publishing
+                ? progress || (scheduleAt ? t("direto.agendando") : t("direto.publicando"))
+                : scheduleAt
+                  ? t("direto.agendarEm", { quantas: selected.size || "" })
+                  : t("direto.publicarEm", { quantas: selected.size || "" })}
             </Button>
           </div>
 

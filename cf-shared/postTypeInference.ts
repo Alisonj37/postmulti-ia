@@ -27,7 +27,7 @@ export type MediaKind = "none" | "image" | "images" | "video";
 /** Limite do Shorts: acima disso o YouTube trata como vídeo comum. */
 export const SHORTS_MAX_SECONDS = 180;
 
-const VIDEO_EXTENSIONS = /\.(mp4|mov|webm|m4v|avi|mkv)(\?|#|$)/i;
+const VIDEO_EXTENSIONS = /\.(mp4|mov|webm|m4v|avi|mkv|3gp|3g2|mpeg|mpg)(\?|#|$)/i;
 const VIDEO_HINT_PATTERN = /(?:[?&#](?:video|pmia-video|mime=video|content_type=video|type=video)\b|\/video\/upload\/)/i;
 
 /** Uma URL de vídeo vinda da IA não vem com MIME type — sobra a extensão ou dica explícita de vídeo na URL. */
@@ -44,15 +44,23 @@ export function looksLikeVideoUrl(url: string | undefined): boolean {
 export interface MediaState {
   /** Arquivo anexado do dispositivo, quando houver. */
   fileType?: string | null;
+  /** Nome do arquivo local — fallback quando o tablet entrega `file.type` vazio. */
+  fileName?: string | null;
   /** URLs de mídia já hospedada (upload anterior, geração por IA, scraping). */
   urls?: string[];
 }
 
 export function detectMediaKind(media: MediaState): MediaKind {
-  if (media.fileType) return media.fileType.startsWith("video/") ? "video" : "image";
+  const declared = (media.fileType || "").trim().toLowerCase();
+  if (declared && declared !== "application/octet-stream") {
+    return declared.startsWith("video/") ? "video" : "image";
+  }
+  if (media.fileName && VIDEO_EXTENSIONS.test(media.fileName)) {
+    return "video";
+  }
 
   const urls = media.urls || [];
-  if (urls.length === 0) return "none";
+  if (urls.length === 0) return media.fileName ? "image" : "none";
   // Uma URL de vídeo entre as imagens ainda é um vídeo: o post vai levar ela.
   if (urls.some(looksLikeVideoUrl)) return "video";
   return urls.length > 1 ? "images" : "image";
